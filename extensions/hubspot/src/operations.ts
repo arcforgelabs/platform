@@ -28,9 +28,9 @@ function mergeCreateAssociations(type: string, p: D) {
   }
   if (extras.length) p.associations = extras;
 }
-function engagement(c: HubSpotClient, type: string, p: D) { if (!ENGAGEMENTS.includes(type as any)) throw new Error("Invalid engagement type."); if (p.action === "create") { p.properties = { ...(p.properties ?? {}), hs_timestamp: p.timestamp ?? String(Date.now()) }; mergeCreateAssociations(type, p); } return objectOp(c, type, p); }
-export const notes = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => { if (p.action === "create") { if (!s(p.body)) throw new Error("body is required for create."); p.properties = { ...(p.properties ?? {}), hs_note_body: p.body, hs_timestamp: p.timestamp ?? String(Date.now()) }; } return engagement(c, "notes", p); };
-export const tasks = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => { if (p.action === "complete") { p.action = "update"; p.properties = { ...(p.properties ?? {}), hs_task_status: "COMPLETED" }; } if (p.action === "create") p.properties = { ...(p.properties ?? {}), hs_timestamp: p.timestamp ?? String(Date.now()), ...(p.subject ? { hs_task_subject: p.subject } : {}), ...(p.body ? { hs_task_body: p.body } : {}) }; return engagement(c, "tasks", p); };
+function engagement(c: HubSpotClient, type: string, p: D) { if (!ENGAGEMENTS.includes(type as any)) throw new Error("Invalid engagement type."); if (p.action === "create") { p.properties = { ...(p.properties ?? {}), hs_timestamp: p.timestamp ?? p.properties?.hs_timestamp ?? String(Date.now()) }; mergeCreateAssociations(type, p); } return objectOp(c, type, p); }
+export const notes = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => { if (p.action === "create") { if (!s(p.body)) throw new Error("body is required for create."); p.properties = { ...(p.properties ?? {}), hs_note_body: p.body, hs_timestamp: p.timestamp ?? p.properties?.hs_timestamp ?? String(Date.now()) }; } return engagement(c, "notes", p); };
+export const tasks = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => { if (p.action === "complete") { p.action = "update"; p.properties = { ...(p.properties ?? {}), hs_task_status: "COMPLETED" }; } if (p.action === "create") p.properties = { ...(p.properties ?? {}), hs_timestamp: p.timestamp ?? p.properties?.hs_timestamp ?? String(Date.now()), ...(p.subject ? { hs_task_subject: p.subject } : {}), ...(p.body ? { hs_task_body: p.body } : {}) }; return engagement(c, "tasks", p); };
 export const emails = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => engagement(c, "emails", p); export const calls = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => engagement(c, "calls", p); export const meetings = (c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) => engagement(c, "meetings", p);
 export async function associations(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) { const action = required(p, "action", "hs_associations"); const from = required(p, "fromType", action), to = required(p, "toType", action), fromId = id(p, "fromId"); if (!OBJECTS.test(from) || !OBJECTS.test(to)) throw new Error("Invalid association object type."); const path = `/crm/v4/objects/${from}/${fromId}/associations/${to}`; if (action === "list") return c.request("GET", path); const toId = id(p, "toId"); if (action === "create") { const typeId = p.associationTypeId ?? defaultAssociation(from, to); if (typeId === undefined) return c.request("PUT", `/crm/v4/objects/${from}/${fromId}/associations/default/${to}/${toId}`); return c.request("PUT", `${path}/${toId}`, { body: [{ associationCategory: p.associationCategory ?? "HUBSPOT_DEFINED", associationTypeId: typeId }] }); } if (action === "delete") return c.request("DELETE", `${path}/${toId}`); throw new Error(`Unsupported action: ${action}.`); }
 function defaultAssociation(from: string, to: string) { const key = `${from}-${to}`; return ({ "contacts-companies": 1, "deals-contacts": 3, "deals-companies": 5, "tickets-contacts": 16, "notes-contacts": 202, "tasks-contacts": 204, "emails-contacts": 198, "calls-contacts": 194, "meetings-contacts": 200 } as Record<string, number>)[key] ?? (ENGAGEMENT_ASSOCIATION[from]?.[to]); }
@@ -51,11 +51,15 @@ export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConf
   const transcriptId = s(call?.properties?.hs_call_transcription_id);
   let transcript: unknown = null; let transcriptSource = "none: the call has no transcription id; read hs_call_body and notes on the linked records";
   if (transcriptId && IDS.test(transcriptId)) {
-    try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API"; }
+    // The dated 2026-09 API documents HubSpot-generated transcripts too (transcriptSource HUBSPOT_GENERATED); try it first, then the legacy v3 path.
+    let firstRefusal = "";
+    try { transcript = await c.request("GET", `/crm/extensions/calling/2026-09/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API 2026-09"; }
+    catch (error) { firstRefusal = refusal(error); }
+    if (!transcript) try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API v3"; }
     catch (error) {
       // Say why, so a refusal (403 scope or plan) and a missing transcript (404) can be told apart.
       const why = refusal(error);
-      transcriptSource = `the calling transcripts API refused it (${why}); read recap, hs_call_summary, hs_call_body and notes on the linked records`;
+      transcriptSource = `the calling transcripts API refused it (2026-09: ${firstRefusal}; v3: ${why}); read recap, hs_call_summary, hs_call_body and notes on the linked records`;
     }
   }
   // HubSpot's own call recap: AI summary, action items, questions and answers, participants. Best effort.

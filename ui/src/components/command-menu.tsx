@@ -75,13 +75,13 @@ export function CommandMenu() {
               {section.items.map((item) => (
                 <CommandItem
                   key={item.url}
-                  value={item.title}
+                  value={`${section.title}-${item.url}`}
                   onSelect={() => runCommand(() => navigate({ to: item.url }))}
                 >
                   <div className='flex size-4 items-center justify-center'>
                     <ArrowRight className='size-2 text-muted-foreground/80' />
                   </div>
-                  {item.title}
+                  {section.title} <ChevronRight /> {item.title}
                 </CommandItem>
               ))}
             </CommandGroup>

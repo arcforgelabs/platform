@@ -1,22 +1,64 @@
-import { Separator } from '@/components/ui/separator'
-
-type ContentSectionProps = {
+// A settings page: its name, then its rows. No subtitle (Samuel, 24 Nov
+// 2026): the rows say what each setting does.
+export function ContentSection({
+  title,
+  tag,
+  children,
+}: {
   title: string
-  desc: string
-  children: React.JSX.Element
+  // A small chip beside the title, such as Coming soon.
+  tag?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <div className='flex min-w-0 flex-1 flex-col'>
+      <div className='mb-4 flex items-center gap-2'>
+        <h1 className='text-xl font-normal tracking-tight text-strong'>
+          {title}
+        </h1>
+        {tag}
+      </div>
+      <div className='space-y-4 pb-12'>{children}</div>
+    </div>
+  )
 }
 
-export function ContentSection({ title, desc, children }: ContentSectionProps) {
+// A box of settings on a slightly lighter surface, as the Blacksmith
+// settings pages (Samuel, 24 Nov 2026): each box stands out from the page,
+// and a line parts the rows inside it.
+export function SettingsCard({ children }: { children: React.ReactNode }) {
   return (
-    <div className='flex flex-1 flex-col'>
-      <div className='flex-none'>
-        <h3 className='text-lg font-medium'>{title}</h3>
-        <p className='text-sm text-muted-foreground'>{desc}</p>
+    <div className='overflow-hidden rounded-lg border bg-card'>{children}</div>
+  )
+}
+
+// One setting: its name and help on the left, the control on the right. A
+// wide control (below) goes under the name instead.
+export function SettingRow({
+  id,
+  label,
+  help,
+  children,
+  below,
+}: {
+  id: string
+  label: string
+  help?: string
+  children?: React.ReactNode
+  below?: React.ReactNode
+}) {
+  return (
+    <div className='grid gap-3 border-t px-5 py-4 first:border-t-0'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <div className='min-w-0'>
+          <p id={id} className='text-sm font-medium text-strong'>
+            {label}
+          </p>
+          {help && <p className='text-sm text-muted-foreground'>{help}</p>}
+        </div>
+        {children}
       </div>
-      <Separator className='my-4 flex-none' />
-      <div className='faded-bottom h-full w-full overflow-y-auto scroll-smooth pe-4 pb-12'>
-        <div className='-mx-1 px-1.5 lg:max-w-xl'>{children}</div>
-      </div>
+      {below}
     </div>
   )
 }

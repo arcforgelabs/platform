@@ -9,6 +9,8 @@ type BaseNavItem = {
   match?: string[]
   // Shown only to staff (members of the Arc Forge account).
   staffOnly?: boolean
+  // A button that opens a menu in place of a link (settings-menu.tsx).
+  menu?: 'settings' | 'notifications'
 }
 
 type NavLink = BaseNavItem & {

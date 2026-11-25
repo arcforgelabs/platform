@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { demoUsage } from '@/lib/demo-data'
 
@@ -15,5 +15,23 @@ describe('Usage page', () => {
 
     await userEvent.click(s.getByRole('button', { name: 'Breakdown' }))
     await expect.element(s.getByText('Sam Ortiz')).toBeVisible()
+  })
+})
+
+describe('Usage page before usage is connected', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the whole layout with zeros, never a Coming soon card', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'not found' }, { status: 404 }))
+    )
+    const s = await renderRoute('/usage', {})
+    await expect
+      .element(s.getByRole('meter', { name: 'Included plan used' }))
+      .toHaveAttribute('aria-valuenow', '0')
+    await userEvent.click(s.getByRole('button', { name: 'Breakdown' }))
+    await expect.element(s.getByText('No usage yet.')).toBeVisible()
+    expect(s.getByText('Coming soon').elements()).toHaveLength(0)
   })
 })

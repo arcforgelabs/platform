@@ -1,16 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, demo, getJson, type Me } from './api'
-import {
-  demoBackups,
-  demoBilling,
-  demoSupport,
-  demoTeam,
-  demoUsage,
-} from './demo-data'
+import { demoBackups, demoBilling, demoTeam, demoUsage } from './demo-data'
 
 // Types for the console pages after Claws. The Worker routes for these come
 // later (seats: Keycloak organisations; usage: ClawRouter; billing:
-// Stripe; support: the support relay). Until a route exists it returns 404,
+// Stripe). Until a route exists it returns 404,
 // and the page says it is not connected yet.
 
 export type Role = 'owner' | 'admin' | 'member'
@@ -114,26 +108,14 @@ export type Usage = {
   byModel: UsageRow[]
 }
 
-export type SupportState = 'new' | 'fixing' | 'waiting' | 'live' | 'closed'
-
-export type SupportRequest = {
-  id: string
-  title: string
-  app: string
-  state: SupportState
-  reporter: string
-  inCarePlan: boolean
-  rating?: 'good' | 'bad'
-  updated: string
-  steps: { label: string; at?: string; note?: string }[]
-  demoDetails?: { claw: string; priority: 'normal' | 'urgent' }
-}
-
 export type Billing = {
   plan: string
   renews: string
   items: { name: string; detail: string; kind: 'included' | 'addon' }[]
   invoices: { id: string; date: string; items: string }[]
+  // The billing email and card on the Stripe customer, when known.
+  email?: string
+  card?: string
 }
 
 // Backups of each claw. Arc Forge holds the encryption key,
@@ -208,12 +190,6 @@ export const useTeam = (account?: string) =>
 
 export const useUsage = () =>
   useQuery({ queryKey: ['usage'], queryFn: demoOr(demoUsage, '/api/usage') })
-
-export const useSupport = () =>
-  useQuery({
-    queryKey: ['support'],
-    queryFn: demoOr(demoSupport, '/api/support'),
-  })
 
 export const useBilling = () =>
   useQuery({

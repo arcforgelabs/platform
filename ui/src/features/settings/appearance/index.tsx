@@ -3,7 +3,7 @@ import { AppearanceForm } from './appearance-form'
 
 export function SettingsAppearance() {
   return (
-    <ContentSection title='Appearance' desc='On this device.'>
+    <ContentSection title='Appearance'>
       <AppearanceForm />
     </ContentSection>
   )

@@ -8,6 +8,8 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   box connector API (optional): var CONNECTOR_ACCESS_AUD and the D1
+//   CHECKOUT_DB (connector-api.ts)
 //   staff step-up (optional): var STEP_UP_AUD (staff.ts); unset, staff big
 //   actions answer 404
 //   error reports (optional): var SENTRY_DSN (errors.ts)
@@ -24,6 +26,7 @@ import {
   type CheckoutEnv,
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
+import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
@@ -40,6 +43,7 @@ import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
+import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleDevices } from './routes/devices'
@@ -52,6 +56,8 @@ import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
+import { handleTicketAccess } from './routes/ticket-access'
+import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
 import { cookieKey } from './sealed-cookie'
 import { checkSession, SESSION_PATH } from './session'
@@ -69,6 +75,7 @@ import {
 export interface Env
   extends
     CheckoutEnv,
+    ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
     KeycloakEnv,
@@ -104,8 +111,11 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleSupportAccess,
+  handleTickets,
+  handleTicketAccess,
   handleBackups,
   handleDevices,
+  handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
   handleAppearance,
@@ -282,9 +292,17 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
             Number(b.id === ctx.staffAccount) -
             Number(a.id === ctx.staffAccount)
         )
+      // The name the person wrote in Settings, General; the sign-in's name
+      // when there is none (Samuel, 25 Nov 2026). Shown as written.
+      const kc =
+        dir?.nameOf && identity.uid
+          ? await dir.nameOf(identity.uid).catch(() => null)
+          : null
+      const full = kc ? `${kc.first} ${kc.last}`.trim() : ''
       return json({
         email: identity.email,
-        name: identity.name,
+        name: full || identity.name,
+        firstName: kc?.first.trim() || null,
         uid: identity.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.
@@ -357,16 +375,18 @@ export default {
         ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
         : url.pathname.startsWith('/api/runner/')
           ? await handleRunner(request, env)
-          : url.pathname.startsWith('/api/')
-            ? await handleApi(request, env)
-            : url.pathname.startsWith('/checkout/') ||
-                url.pathname === '/webhooks/stripe'
-              ? await handleCheckout(
-                  request,
-                  env,
-                  directoryFrom(env) ?? undefined
-                )
-              : await env.ASSETS.fetch(request)
+          : url.pathname.startsWith('/api/connector/')
+            ? await handleConnector(request, env)
+            : url.pathname.startsWith('/api/')
+              ? await handleApi(request, env)
+              : url.pathname.startsWith('/checkout/') ||
+                  url.pathname === '/webhooks/stripe'
+                ? await handleCheckout(
+                    request,
+                    env,
+                    directoryFrom(env) ?? undefined
+                  )
+                : await env.ASSETS.fetch(request)
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)

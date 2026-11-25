@@ -1,47 +1,45 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Cpu, LifeBuoy, Plus } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
-import { useUsage } from '@/lib/console-api'
+import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ClawCard } from '@/features/claws/claw-card'
+import { MascotPreview } from '@/components/mascot-preview'
+import { MASCOTS, mascotOf } from '@/components/mascots'
+import { PixelGlyph } from '@/components/pixel-glyph'
+import { ClawStatus } from '@/features/claws/claw-card'
 
-// Home: a greeting, the main agent's card, and big numbers for what is live
-// now, with Support as one quiet link. Every number here is
-// real data from the same routes as the other pages; a part with no data
-// hides.
+// Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
+// column in the middle of the window; the greeting; two 300 px cards side
+// by side with a 14 px gap; then 131 px wide rows. Every card and row has
+// 20 px padding, its own pixel glyph, and a hover state.
 export function Home() {
   const { data: me } = useMe()
-  const first = (me?.name ?? '').split(' ')[0]
+  // The first name from Settings, General, else the whole name, exactly as
+  // the person wrote it (Samuel, 25 Nov 2026).
+  const first = me?.firstName || me?.name || ''
   return (
     <>
       <Header title='Home' />
       <Main>
-        <div className='mx-auto max-w-6xl md:pt-6'>
-          <div className='mb-6 flex items-center gap-2'>
-            <h1 className='text-[28px] leading-tight font-normal tracking-tight text-strong max-md:text-2xl'>
+        <div className='mx-auto flex min-h-[calc(100svh-6rem)] max-w-[845px] flex-col justify-center gap-3.5 py-6'>
+          <div className='mb-2.5 flex items-center gap-2'>
+            <h1 className='text-2xl font-normal tracking-tight text-strong'>
               {greeting()}
               {first && `, ${first}`}
             </h1>
             {demo && <Badge variant='outline'>Demo data</Badge>}
           </div>
-          <div className='grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]'>
-            <MainAgent />
-            <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-1'>
-              <AgentsTile />
-              <UsageTile />
-              <Link
-                to='/support'
-                className='flex items-center gap-3 rounded-xl border bg-card px-5 py-4 text-strong outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                <LifeBuoy className='size-4 text-muted-foreground' />
-                Support
-              </Link>
-            </div>
+          <div className='grid gap-3.5 md:grid-cols-2'>
+            <AgentTile />
+            <SupportTile />
           </div>
+          <UsageRow />
+          <ActivityRow />
         </div>
       </Main>
     </>
@@ -54,109 +52,360 @@ function greeting(hour = new Date().getHours()) {
   return 'Good evening'
 }
 
-// The main agent, as its Agents card with a taller picture: the first agent
-// that is online (Samuel, 24 Nov 2026: a quick way to the main agent, in the
-// Agents page style).
-function MainAgent() {
+const surface = 'rounded-md border bg-card'
+
+// A big card: the picture at the top right, the name and one main button at
+// the bottom left of the top part, a line, then one quieter link.
+function Tile({
+  className,
+  picture,
+  title,
+  tag,
+  action,
+  foot,
+}: {
+  className?: string
+  picture: React.ReactNode
+  title: string
+  tag?: React.ReactNode
+  action: React.ReactNode
+  foot: React.ReactNode
+}) {
+  return (
+    <div
+      className={cn(
+        'group/tile flex min-h-[300px] flex-col px-5',
+        surface,
+        className
+      )}
+    >
+      <div className='relative flex flex-1 items-end pt-7 pb-4'>
+        <div className='absolute top-7 right-2 transition-transform duration-300 group-hover/tile:-translate-y-1'>
+          {picture}
+        </div>
+        <div className='relative grid min-w-0 gap-2.5'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <h2 className='truncate text-xl font-normal text-strong'>
+              {title}
+            </h2>
+            {tag}
+          </div>
+          <div>{action}</div>
+        </div>
+      </div>
+      <div className='border-t py-5'>{foot}</div>
+    </div>
+  )
+}
+
+const pill =
+  'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium outline-none transition-[filter] hover:brightness-110 focus-visible:ring-[3px] focus-visible:ring-ring/50'
+
+function FootLink({
+  to,
+  glyph,
+  title,
+  text,
+}: {
+  to: '/team' | '/usage' | '/support' | '/create-agent'
+  glyph: readonly string[]
+  title: string
+  text: string
+}) {
+  return (
+    <Link
+      to={to}
+      className='group flex items-center gap-4 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+    >
+      <span className='flex w-10 justify-center text-muted-foreground'>
+        <PixelGlyph rows={[...glyph]} cell={5} />
+      </span>
+      <span className='min-w-0 flex-1'>
+        <span className='block text-[13px] font-medium text-strong'>
+          {title}
+        </span>
+        <span className='block text-[13px] text-muted-foreground'>{text}</span>
+      </span>
+      <ArrowRight className='size-4 text-muted-foreground transition-transform group-hover:translate-x-1' />
+    </Link>
+  )
+}
+
+// The main agent: the first that is online. The accent tint sits over the
+// card, and the mascot has no fill of its own (the platform mascot rule).
+function AgentTile() {
   const { data: claws } = useClaws()
   const claw: Claw | undefined =
     claws?.find((c) => c.status === 'online') ?? claws?.[0]
-  if (claw) return <ClawCard claw={claw} layout='feature' />
+  const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
+  const foot = (
+    <FootLink
+      to='/team'
+      glyph={GLYPHS.invite}
+      title='Invite your team'
+      text='Every member can use every agent.'
+    />
+  )
+  if (!claw)
+    return (
+      <Tile
+        className={tint}
+        picture={
+          <span className='text-primary/40'>
+            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={9} />
+          </span>
+        }
+        title='No agent yet'
+        action={
+          <Link
+            to='/create-agent'
+            className={cn(pill, 'bg-primary text-primary-foreground')}
+          >
+            Create agent
+          </Link>
+        }
+        foot={foot}
+      />
+    )
   return (
-    <div className='flex min-h-52 flex-col items-start justify-end gap-3 rounded-xl border bg-card p-6'>
-      <h2 className='text-xl font-normal text-strong'>No agent yet</h2>
-      <Button asChild>
-        <Link to='/create-agent'>
-          <Plus /> Create agent
-        </Link>
-      </Button>
-    </div>
+    <Tile
+      className={tint}
+      picture={
+        <span className='text-primary'>
+          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
+        </span>
+      }
+      title={claw.label}
+      tag={<ClawStatus claw={claw} />}
+      action={
+        <a
+          href={claw.url}
+          target='_blank'
+          rel='noopener noreferrer'
+          className={cn(pill, 'bg-primary text-primary-foreground')}
+        >
+          Open agent
+        </a>
+      }
+      foot={foot}
+    />
   )
 }
 
-function Stat({
-  value,
-  label,
-  icon: Icon,
-  tag,
-  children,
-}: {
-  value: string
-  label: string
-  icon: React.ElementType
-  tag?: string
-  children?: React.ReactNode
-}) {
+function SupportTile() {
   return (
-    <div className='relative rounded-xl border bg-card px-5 pt-5 pb-4'>
-      {tag && (
-        <span className='absolute end-3 top-3 rounded-md border px-1.5 py-px text-[11px] text-strong'>
+    <Tile
+      picture={
+        <span className='text-strong/70'>
+          <PixelGlyph rows={[...GLYPHS.support]} cell={9} />
+        </span>
+      }
+      title='Support'
+      action={
+        <Link to='/support' className={cn(pill, 'bg-strong text-background')}>
+          Contact support
+        </Link>
+      }
+      foot={
+        <FootLink
+          to='/support'
+          glyph={GLYPHS.requests}
+          title='See your requests'
+          text='Arc Forge answers each request here.'
+        />
+      }
+    />
+  )
+}
+
+// A wide row: the glyph, the name with an optional tag, one line of text,
+// a picture on the right, and an arrow when it opens a page.
+function WideRow({
+  to,
+  glyph,
+  title,
+  tag,
+  text,
+  picture,
+}: {
+  to?: '/usage'
+  glyph: readonly string[]
+  title: string
+  tag?: React.ReactNode
+  text: string
+  picture: React.ReactNode
+}) {
+  const body = (
+    <>
+      <span className='flex w-[72px] shrink-0 justify-center text-strong'>
+        <PixelGlyph rows={[...glyph]} cell={8} />
+      </span>
+      <span className='min-w-0 flex-1'>
+        <span className='flex items-center gap-2'>
+          <span className='text-xl font-normal text-strong'>{title}</span>
           {tag}
         </span>
-      )}
-      <div className='font-number text-6xl leading-none font-medium text-strong tabular-nums'>
-        {value}
-      </div>
-      <div className='mt-3 flex items-center gap-2 text-[11px] font-medium tracking-[0.1em] text-muted-foreground uppercase'>
-        <Icon className='size-3.5' />
-        {label}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function AgentsTile() {
-  const { data: claws } = useClaws()
-  // No box reports a status yet: hide the tile, not a false 0.
-  if (!claws || !claws.some((c) => c.status)) return null
-  const online = claws.filter((c) => c.status === 'online').length
-  return (
-    <Link
-      to='/agents'
-      className='rounded-xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
-    >
-      <Stat
-        value={String(online)}
-        label='Agents online'
-        icon={Bot}
-        tag={`of ${claws.length}`}
+        <span className='mt-1 block max-w-sm text-[13px] leading-relaxed text-muted-foreground'>
+          {text}
+        </span>
+      </span>
+      <span className='shrink-0 max-sm:hidden'>{picture}</span>
+      <ArrowRight
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1',
+          !to && 'invisible'
+        )}
       />
+    </>
+  )
+  const box = cn(
+    'group flex min-h-[131px] items-center gap-5 px-5 outline-none',
+    surface
+  )
+  return to ? (
+    <Link
+      to={to}
+      className={cn(
+        box,
+        'transition-colors hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring/50'
+      )}
+    >
+      {body}
     </Link>
+  ) : (
+    <div className={box}>{body}</div>
   )
 }
 
-function UsageTile() {
-  const { data: usage } = useUsage()
-  if (!usage) return null
-  const { used, limit } = usage.included
-  const pct = Math.min(100, Math.round((used / limit) * 100))
+// A strip of squares, as Blacksmith's Sandboxes picture: lit up to a share
+// (0 to 1), column by column. On hover the lit columns fill again from the
+// left, one step at a time.
+function Squares({
+  share,
+  cols = 22,
+  soon = false,
+}: {
+  share: number
+  cols?: number
+  soon?: boolean
+}) {
+  const lit = Math.round(Math.min(1, Math.max(0, share)) * cols)
   return (
-    <Link
-      to='/usage'
-      className='rounded-xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+    <span
+      aria-hidden
+      className='grid w-[240px] gap-[4px]'
+      style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
     >
-      <Stat
-        value={money(used, usage.currency)}
-        label='AI used this month'
-        icon={Cpu}
-        tag={`Limit ${money(limit, usage.currency)}`}
-      >
-        <div
-          className='mt-4 h-2 overflow-hidden rounded-full bg-muted'
-          role='meter'
-          aria-label='Included plan used'
-          aria-valuenow={pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className='h-full bg-[repeating-linear-gradient(90deg,var(--color-primary)_0_6px,transparent_6px_8px)]'
-            style={{ width: `${pct}%` }}
+      {Array.from({ length: cols * 4 }, (_, i) => {
+        const col = i % cols
+        const on = col < lit
+        return (
+          <span
+            key={i}
+            style={{ transitionDelay: `${col * 25}ms` }}
+            className={cn(
+              'aspect-square rounded-[1.5px] motion-safe:transition-opacity motion-safe:ease-[steps(2)]',
+              on
+                ? cn(
+                    soon ? 'bg-muted-foreground/60' : 'bg-primary',
+                    'motion-safe:group-hover:animate-[pixel-in_400ms_steps(3)_both]'
+                  )
+                : 'bg-muted-foreground/25'
+            )}
           />
-        </div>
-        <div className='mt-2 text-xs text-muted-foreground'>{pct}% used</div>
-      </Stat>
-    </Link>
+        )
+      })}
+    </span>
+  )
+}
+
+// Usage's own picture: one pixel column for each day of the period, as tall
+// as that day's AI cost. Days still to come show one faint base pixel. On
+// hover the columns build up again from the bottom, day by day.
+const BAR_ROWS = 8
+
+// A heartbeat trace, for the hover when there is no usage yet.
+const BEAT = [
+  1, 1, 2, 3, 2, 1, 1, 4, 8, 3, 1, 2, 1, 1, 1, 2, 3, 2, 1, 1, 5, 7, 2, 1, 1, 2,
+  3, 4, 2, 1,
+]
+
+// Grey and still at rest. On hover it comes alive (Samuel, 25 Nov 2026): the
+// days rise in the accent and a pulse runs across them, left to right,
+// again and again, like a heartbeat monitor. With no usage yet, the trace
+// is a heartbeat shape.
+function DailyBars({ usage }: { usage?: Usage }) {
+  const days = usage ? periodDays(usage.periodStart, usage.periodEnd) : 30
+  const costs = Array.from({ length: days }, (_, i) => usage?.daily[i]?.cost)
+  const any = costs.some((c) => (c ?? 0) > 0)
+  const top = Math.max(0, ...costs.map((c) => c ?? 0)) || 1
+  const rest = costs.map((c) =>
+    c === undefined ? 1 : Math.max(1, Math.round((c / top) * BAR_ROWS))
+  )
+  const live = any ? rest : rest.map((_, i) => BEAT[i % BEAT.length])
+  return (
+    <span
+      aria-hidden
+      className='grid w-[240px] gap-[2px]'
+      style={{ gridTemplateColumns: `repeat(${days}, 1fr)` }}
+    >
+      {Array.from({ length: days * BAR_ROWS }, (_, i) => {
+        const col = i % days
+        const level = BAR_ROWS - Math.floor(i / days)
+        const still = level <= rest[col]
+        const alive = level <= live[col]
+        return (
+          <span
+            key={i}
+            style={{ animationDelay: `${col * 45 + level * 15}ms` }}
+            className={cn(
+              'aspect-square rounded-[1px] transition-colors',
+              still && 'bg-muted-foreground/25',
+              alive &&
+                'group-hover:bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-out_infinite]',
+              still && !alive && 'group-hover:bg-muted-foreground/15'
+            )}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
+function periodDays(start: string, end: string) {
+  const ms = Date.parse(end) - Date.parse(start)
+  return Number.isFinite(ms) ? Math.min(31, Math.max(1, ms / 864e5 + 1)) : 30
+}
+
+function UsageRow() {
+  const { data: usage } = useUsage()
+  return (
+    <WideRow
+      to='/usage'
+      glyph={GLYPHS.usage}
+      title='Usage'
+      text={
+        usage
+          ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)} AI use this month.`
+          : 'AI use by agent, person and model.'
+      }
+      picture={<DailyBars usage={usage} />}
+    />
+  )
+}
+
+function ActivityRow() {
+  return (
+    <WideRow
+      glyph={GLYPHS.activity}
+      title='Activity'
+      tag={
+        <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>
+          Coming soon
+        </span>
+      }
+      text='What each agent did, and who changed what.'
+      picture={<Squares share={0.4} soon />}
+    />
   )
 }

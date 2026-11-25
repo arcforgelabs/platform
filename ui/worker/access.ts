@@ -129,10 +129,24 @@ export async function verifyService(
     keys?: JWTVerifyGetKey
   }
 ): Promise<void> {
+  if (!options.clientId)
+    throw new AccessError('the runner API is not configured')
+  const clientId = await serviceClientId(request, options)
+  if (clientId !== options.clientId)
+    throw new AccessError('not the runner service token')
+}
+
+// The client ID of the Access service token that signed this request, after
+// the token is checked. A person's sign-in on a service app has an email;
+// a service token has none (or an empty one), so a person is refused.
+export async function serviceClientId(
+  request: Request,
+  options: { teamDomain: string; audience: string; keys?: JWTVerifyGetKey }
+): Promise<string> {
   const token = request.headers.get('cf-access-jwt-assertion')
   if (!token) throw new AccessError('no Access token')
-  if (!options.teamDomain || !options.audience || !options.clientId)
-    throw new AccessError('the runner API is not configured')
+  if (!options.teamDomain || !options.audience)
+    throw new AccessError('the service API is not configured')
   let payload
   try {
     ;({ payload } = await jwtVerify(
@@ -147,9 +161,8 @@ export async function verifyService(
   } catch (_e) {
     throw new AccessError('Access token is not valid')
   }
-  // A person's sign-in on the runner app has an email; the service token has
-  // none (or an empty one).
   const email = typeof payload.email === 'string' ? payload.email.trim() : ''
-  if (payload.common_name !== options.clientId || email)
-    throw new AccessError('not the runner service token')
+  if (typeof payload.common_name !== 'string' || !payload.common_name || email)
+    throw new AccessError('not a service token')
+  return payload.common_name
 }

@@ -243,7 +243,8 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
     groups = stack.of_type("vultr_firewall_group")
     for name, body in stack.of_type("vultr_instance").items():
         ref = attr(body, "firewall_group_id") or ""
-        m = re.fullmatch(r"vultr_firewall_group\.([A-Za-z0-9_-]+)\.id", ref)
+        # One box, or a box made only with its own counted group ([0]).
+        m = re.fullmatch(r"vultr_firewall_group\.([A-Za-z0-9_-]+)(?:\[0\])?\.id", ref)
         if not m or m.group(1) not in groups:
             problems.append(("BOX-FW-4", where, f"vultr_instance.{name} has no firewall_group_id from a vultr_firewall_group in this stack"))
         os_id = stack.value(attr(body, "os_id"))

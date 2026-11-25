@@ -122,6 +122,15 @@ describe('the account page acts as the person', () => {
     expect(cookies).not.toContain(jwt(ME))
   })
 
+  it('comes back to General from a name change or a start there', async () => {
+    const name = await signIn(ME, '/api/me/account/action?add=name')
+    expect(name.back.headers.get('location')).toBe('/settings/general')
+    const general = await signIn(ME, '/api/me/account/connect?from=general')
+    expect(general.back.headers.get('location')).toBe('/settings/general')
+    const other = await signIn(ME, '/api/me/account/connect?from=elsewhere')
+    expect(other.back.headers.get('location')).toBe('/settings/security')
+  })
+
   it('refuses a token for another person and ends that Keycloak session', async () => {
     const { back, cookies, seen } = await signIn(OTHER)
     expect(back.headers.get('location')).toBe(
@@ -254,7 +263,15 @@ describe('the account page acts as the person', () => {
             {
               os: 'Linux',
               browser: 'Firefox',
-              sessions: [{ id: 's1', ipAddress: '1.2.3.4', current: true }],
+              sessions: [
+                {
+                  id: 's1',
+                  ipAddress: '1.2.3.4',
+                  started: 1795000000,
+                  lastAccess: 1795560000,
+                  current: true,
+                },
+              ],
             },
           ])
         return Response.json([
@@ -282,8 +299,9 @@ describe('the account page acts as the person', () => {
           id: 's1',
           device: 'Firefox on Linux',
           ip: '1.2.3.4',
-          started: null,
-          lastAccess: null,
+          // Keycloak's seconds become milliseconds.
+          started: 1795000000000,
+          lastAccess: 1795560000000,
           current: true,
         },
       ],

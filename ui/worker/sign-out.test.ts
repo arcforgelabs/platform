@@ -25,9 +25,10 @@ function cleared(res: Response): string[] {
     .map((c) => c.split('=')[0])
 }
 
-// Access logout on the console, then on the team domain, then the console.
+// Access logout on the console, then the console. No team-domain page: it
+// showed "Failed to log out." (Samuel, 25 Nov 2026).
 const accessOut = `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(
-  `${TEAM}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${ORIGIN}/`)}`
+  `${ORIGIN}/`
 )}`
 
 describe('sign out', () => {
@@ -59,7 +60,7 @@ describe('sign out', () => {
     expect(cleared(res)).toContain('__Host-af-session')
   })
 
-  it('then ends the Access app and team sessions and opens the console', async () => {
+  it('then ends Access on the console only, and opens the console', async () => {
     const res = await get('/auth/signed-out')
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(accessOut)

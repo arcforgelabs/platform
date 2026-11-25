@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, getJson, useMe, type Me } from './api'
+import { ApiError, demo, getJson, useMe, type Me } from './api'
 
 // Accounts (account model Part 1). /api/me lists the person's accounts with
 // their live role; the field is absent while the Worker has no directory.
@@ -112,4 +112,13 @@ export function usePurchaseStatus(order: string, account?: string) {
       ),
     refetchInterval: 5000,
   })
+}
+
+// An empty organisation (worker/routes/accounts.ts POST /api/accounts). The
+// creator becomes its Owner after the email link, so it shows on /api/me
+// only then. Demo: nothing is sent.
+export type NewAccount = { id: string; name: string; pending: boolean }
+export async function createAccount(name: string): Promise<NewAccount> {
+  if (demo) return { id: 'cdemo1', name: name.trim(), pending: true }
+  return postJson<NewAccount>('/api/accounts', { name })
 }

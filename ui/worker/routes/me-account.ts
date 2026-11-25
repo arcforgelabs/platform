@@ -38,6 +38,9 @@ export const DONE_PATH = '/api/me/account/done'
 export const PAGE = '/settings/security'
 // Where the sign-out trip goes on (sign-out.ts).
 const SIGNED_OUT_PATH = '/auth/signed-out'
+// Your name is under General (Samuel, 25 Nov 2026); a name change goes back
+// there.
+const GENERAL = '/settings/general'
 const TOKEN_COOKIE = '__Host-af-account'
 const FLOW_COOKIE = '__Host-af-account-flow'
 const FLOW_SECONDS = 600
@@ -65,6 +68,8 @@ type Flow = {
   // This trip only ends the Keycloak session (sign-out.ts): it gets the
   // person's refresh token, so the logout needs no "sign out?" page.
   end?: boolean
+  // The page to come back to, when it is not Security.
+  page?: typeof GENERAL
   exp: number
 }
 type Held = { token: string; sub: string; exp: number }
@@ -85,7 +90,12 @@ async function start(
   ctx: RouteContext,
   key: CryptoKey,
   now: number,
-  opts: { silent: boolean; action?: string; end?: boolean }
+  opts: {
+    silent: boolean
+    action?: string
+    end?: boolean
+    page?: typeof GENERAL
+  }
 ): Promise<Response> {
   const { issuer } = ctx.meAccount!
   const flow: Flow = {
@@ -94,6 +104,7 @@ async function start(
     silent: opts.silent,
     action: opts.action,
     ...(opts.end ? { end: true } : {}),
+    page: opts.page,
     exp: now + FLOW_SECONDS * 1000,
   }
   const q = new URLSearchParams({
@@ -130,9 +141,9 @@ function subOf(token: string): string | null {
   }
 }
 
-function back(done: string | null, cookies: string[]): Response {
+function back(done: string | null, cookies: string[], page = PAGE): Response {
   const headers = new Headers({
-    location: done ? `${PAGE}?done=${done}` : PAGE,
+    location: done ? `${page}?done=${done}` : page,
     'cache-control': 'no-store',
   })
   for (const c of cookies) headers.append('set-cookie', c)
@@ -152,6 +163,7 @@ async function done(
   const shown = status ? (STATUS.has(status) ? status : 'error') : null
   if (!flow || p.get('state') !== flow.state) return back('error', [clearFlow])
   if (flow.end) return endKeycloak(ctx, flow, p.get('code'), clearFlow)
+  const page = flow.page ?? PAGE
 
   // No Keycloak session for a silent start. A change the person picked asks
   // on the sign-in page. Only opening the page does not: the console session
@@ -160,10 +172,14 @@ async function done(
   // instead, with a button.
   if (p.get('error') === 'login_required' && flow.silent)
     return flow.action
-      ? start(ctx, key, now, { silent: false, action: flow.action })
-      : back('sign-in', [clearFlow])
+      ? start(ctx, key, now, {
+          silent: false,
+          action: flow.action,
+          page: flow.page,
+        })
+      : back('sign-in', [clearFlow], page)
   const code = p.get('code')
-  if (!code) return back(shown ?? 'error', [clearFlow])
+  if (!code) return back(shown ?? 'error', [clearFlow], page)
 
   const res = await fetch(
     issuerUrl(ctx.meAccount!.issuer, '/protocol/openid-connect/token'),
@@ -178,7 +194,7 @@ async function done(
       }),
     }
   )
-  if (!res.ok) return back('error', [clearFlow])
+  if (!res.ok) return back('error', [clearFlow], page)
   const body = (await res.json()) as {
     access_token?: string
     refresh_token?: string
@@ -186,7 +202,7 @@ async function done(
   }
   const token = body.access_token ?? ''
   const sub = subOf(token)
-  if (!sub) return back('error', [clearFlow])
+  if (!sub) return back('error', [clearFlow], page)
   // Only the person Access signed in. Another person's Keycloak session is
   // ended at once: left alive, the next console sign-in would go through
   // silently as that person.
@@ -202,14 +218,15 @@ async function done(
           }),
         }
       ).catch(() => undefined)
-    return back('other-person', [clearFlow])
+    return back('other-person', [clearFlow], page)
   }
   const seconds = Math.max(0, Math.min(300, (body.expires_in ?? 0) - 10))
   const held: Held = { token, sub, exp: now + seconds * 1000 }
-  return back(shown, [
-    clearFlow,
-    setCookie(TOKEN_COOKIE, await seal(key, held), seconds),
-  ])
+  return back(
+    shown,
+    [clearFlow, setCookie(TOKEN_COOKIE, await seal(key, held), seconds)],
+    page
+  )
 }
 
 // The sign-out trip (sign-out.ts): a silent sign-in for the refresh token,
@@ -368,8 +385,9 @@ async function overview(ctx: RouteContext, token: string) {
         id: s.id,
         device: [d.browser, d.os].filter(Boolean).join(' on '),
         ip: s.ipAddress ?? '',
-        started: s.started ?? null,
-        lastAccess: s.lastAccess ?? null,
+        // Keycloak gives session times in seconds; the page wants ms.
+        started: s.started ? s.started * 1000 : null,
+        lastAccess: s.lastAccess ? s.lastAccess * 1000 : null,
         current: !!s.current,
       }))
     ),
@@ -405,8 +423,12 @@ export const handleMeAccount: Route = async (request, ctx) => {
     return done(request, ctx, key, now)
   if (request.method === 'GET' && path === '/end')
     return start(ctx, key, now, { silent: true, end: true })
+  const page = url.searchParams.get('from') === 'general' ? GENERAL : undefined
   if (request.method === 'GET' && path === '/connect')
-    return start(ctx, key, now, { silent: url.searchParams.get('ask') !== '1' })
+    return start(ctx, key, now, {
+      silent: url.searchParams.get('ask') !== '1',
+      page,
+    })
   if (request.method === 'GET' && path === '/action') {
     const p = url.searchParams
     const add = p.get('add')
@@ -420,7 +442,12 @@ export const handleMeAccount: Route = async (request, ctx) => {
       else if (link && ALIAS.test(link)) action = `idp_link:${link}`
     }
     if (!action) throw new HttpError(400, 'unknown action')
-    return start(ctx, key, now, { silent: true, action })
+    // A name change starts on General and comes back there.
+    return start(ctx, key, now, {
+      silent: true,
+      action,
+      page: add === 'name' ? GENERAL : page,
+    })
   }
 
   try {

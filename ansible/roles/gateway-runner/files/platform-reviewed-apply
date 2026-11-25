@@ -551,9 +551,15 @@ def count(stack: str, dest: str) -> int:
     return 0
 
 
-def run(stack: str, want: tuple[int, int], dest: str) -> int:
+def run(stack: str, want: tuple[int, int] | None, dest: str) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
     got = plan_counts(dest, stack)
+    if want is None and HOOKS_MODE:
+        # The hooks job names no counts: hooks_counts allows only 1/1 (name and
+        # route) or 1/0 (name only, #1783). 0/0 has nothing to apply.
+        if got[:2] not in ((1, 1), (1, 0)):
+            raise Refused(f"the hooks plan is {got[0]} add, {got[1]} change: nothing to apply")
+        want = got[:2]
     if got[:2] != want:
         raise Refused(f"the plan is {got[0]} add, {got[1]} change, no unlisted delete, not {want[0]}/{want[1]}")
     # #1415: 0 0 saves only outputs (for example after an apply whose provider
@@ -705,7 +711,8 @@ def main(argv: list[str]) -> int:
     if repair:
         stack, sha, want = SUPPORT_STACK, argv[1], None
     elif hooks:
-        stack, sha, want = argv[1], argv[2], (1, 1)
+        # 1/1 or 1/0, as hooks_counts returns; run refuses anything else (#1790).
+        stack, sha, want = argv[1], argv[2], None
         HOOKS_MODE = True
     elif counting:
         if (argv[1] not in COUNT_STACKS and not support_plan) or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
@@ -718,7 +725,8 @@ def main(argv: list[str]) -> int:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
     SOURCE_SHA = sha
-    if stack == SUPPORT_STACK and not counting and not repair and want != (0, 1):
+    # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
+    if stack == SUPPORT_STACK and not counting and not repair and not hooks and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
     if os.geteuid() != 0:
         raise SystemExit("run as root")

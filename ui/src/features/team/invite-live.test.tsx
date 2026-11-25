@@ -108,7 +108,7 @@ describe('Live invites', () => {
   it('gives a User no Invite button', async () => {
     worker('member')
     const s = await renderRoute('/team', { team: team('member') })
-    await expect.element(s.getByText('2 people.')).toBeVisible()
+    await expect.element(s.getByText('Kim', { exact: true })).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Invite', exact: true }))
       .not.toBeInTheDocument()

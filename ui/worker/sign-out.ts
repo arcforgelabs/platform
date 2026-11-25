@@ -8,8 +8,8 @@
 // went through Keycloak silently as the same person, or as whoever last
 // signed in on that browser. And it ended on Cloudflare's own page.
 //
-// Order: Keycloak first, then the Access app cookie, then the Access team
-// session, then the console address. With no session left, that address
+// Order: Keycloak first, then Access (its app logout also ends the team
+// session), then the console address. With no session left, that address
 // opens the Arc Forge sign-in page. The Keycloak step is a silent trip
 // (routes/me-account.ts, /api/me/account/end) that ends the session from
 // the Worker, so no "sign out?" page shows. Without the Worker's Keycloak
@@ -31,17 +31,19 @@ const COOKIES = [
 const END_TRIP = '/api/me/account/end'
 
 interface SignOutEnv {
-  ACCESS_TEAM_DOMAIN: string
   KEYCLOAK_ISSUER?: string
   KEYCLOAK_CLIENT_SECRET?: string
   CONSOLE_ORIGIN?: string
 }
 
-// Access accepts returnTo only for an address in the same Access account:
-// the console, and the team domain.
-function accessLogout(origin: string, teamDomain: string): string {
-  const team = `${teamDomain.replace(/\/+$/, '')}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`
-  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team)}`
+// Access app logout, then the console address. On 25 Nov 2026 the app
+// logout ended the Access team session too: the next visit went to the
+// Keycloak sign-in (Keycloak log, cloudflare-access LOGIN 02:35:22 UTC),
+// and the team-domain logout after it showed Cloudflare's "Failed to log
+// out." page (Samuel). So there is no team-domain step. Access accepts
+// returnTo only for an address in the same Access account.
+function accessLogout(origin: string): string {
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`
 }
 
 function to(location: string, clear: boolean): Response {
@@ -64,7 +66,7 @@ export function handleSignOut(
   if (request.method !== 'GET')
     return new Response(null, { status: 405, headers: { allow: 'GET' } })
   const origin = env.CONSOLE_ORIGIN || url.origin
-  const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN)
+  const access = accessLogout(origin)
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true)
   if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true)

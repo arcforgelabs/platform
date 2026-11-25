@@ -41,7 +41,7 @@ const account = {
   ],
 }
 
-describe('Sign-in and security page', () => {
+describe('Security page', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     sessionStorage.clear()
@@ -63,7 +63,7 @@ describe('Sign-in and security page', () => {
     )
     const s = await renderRoute('/settings/security?done=sign-in', {})
     await expect
-      .element(s.getByText('To see your sign-in settings, confirm it is you.'))
+      .element(s.getByText('To see your account settings, confirm it is you.'))
       .toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Confirm it is you' }))
@@ -73,12 +73,10 @@ describe('Sign-in and security page', () => {
   it('shows every part of the account in the console, with no Keycloak link', async () => {
     const s = await renderRoute('/settings/security', { 'me-account': account })
     await expect
-      .element(s.getByRole('heading', { name: 'Sign-in and security' }))
+      .element(s.getByRole('heading', { name: 'Security' }))
       .toBeVisible()
-    await expect.element(s.getByText('Jordan Lee')).toBeVisible()
-    await expect
-      .element(s.getByRole('link', { name: 'Edit name' }))
-      .toHaveAttribute('href', '/api/me/account/action?add=name')
+    // Your name is under General now.
+    expect(s.getByText('Jordan Lee').elements()).toHaveLength(0)
     await expect
       .element(s.getByRole('link', { name: 'Change password' }))
       .toHaveAttribute('href', '/api/me/account/action?add=password')
@@ -112,10 +110,15 @@ describe('Sign-in and security page', () => {
     ])
   })
 
-  it('is where Settings opens', async () => {
+  it('opens Settings on General, with your name and email', async () => {
     const s = await renderRoute('/settings', { 'me-account': account })
     await expect
-      .element(s.getByRole('heading', { name: 'Sign-in and security' }))
+      .element(s.getByRole('heading', { name: 'General' }))
       .toBeVisible()
+    await expect.element(s.getByText('Jordan Lee')).toBeVisible()
+    await expect.element(s.getByText('jordan@acme.example')).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Edit name' }))
+      .toHaveAttribute('href', '/api/me/account/action?add=name')
   })
 })

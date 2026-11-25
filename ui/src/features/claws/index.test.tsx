@@ -126,7 +126,7 @@ describe('Agents page', () => {
       .not.toBeInTheDocument()
   })
 
-  it('shows a running update on the card', async () => {
+  it('shows no update line on the card for now', async () => {
     const box = {
       claw: 'acme',
       label: 'Acme assistant',
@@ -145,7 +145,9 @@ describe('Agents page', () => {
         },
       ],
     })
-    await expect.element(s.getByText('OpenClaw update running')).toBeVisible()
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    // Samuel, 24 Nov 2026: no update line until updates are worked out.
+    expect(s.getByText('OpenClaw update running').elements()).toHaveLength(0)
   })
 
   it('tells a person with no agents how to get one', async () => {
@@ -201,7 +203,7 @@ describe('Agents page', () => {
 
     await s.getByRole('searchbox').fill('nothing here')
     await expect
-      .element(s.getByText('Nothing matches “nothing here”.'))
+      .element(s.getByText('Nothing matches “nothing here”'))
       .toBeVisible()
   })
 

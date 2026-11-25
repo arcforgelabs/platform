@@ -9,7 +9,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }))
 
 describe('Demo invites', () => {
-  it('previews selected access, counts the seat, and rejects a duplicate', async () => {
+  it('previews the invite in the list, and rejects a duplicate', async () => {
     const s = await renderRoute('/team', { team: demoTeam })
     await userEvent.click(
       s.getByRole('button', { name: 'Invite', exact: true })
@@ -23,20 +23,9 @@ describe('Demo invites', () => {
       'NEW@acme.example'
     )
     await userEvent.click(s.getByRole('button', { name: 'Preview invite' }))
-    await expect.element(s.getByText('5 of 10 seats used.')).toBeVisible()
-    await userEvent.click(s.getByText('new@acme.example', { exact: true }))
     await expect
-      .element(
-        s.getByRole('switch', {
-          name: 'new@acme.example can open Acme assistant',
-        })
-      )
-      .toBeChecked()
-    await expect
-      .element(
-        s.getByRole('switch', { name: 'new@acme.example can open Acme ops' })
-      )
-      .not.toBeChecked()
+      .element(s.getByText('new@acme.example', { exact: true }))
+      .toBeVisible()
     await userEvent.click(
       s.getByRole('button', { name: 'Invite', exact: true })
     )

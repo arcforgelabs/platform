@@ -145,19 +145,36 @@ test('a new account, its Owner, an Admin and a box user', async ({
     expect(await dir.roleOf(made.id, teammateId)).toBe('member')
   })
 
-  await test.step('box users: set, change level, clear', async () => {
+  await test.step('box users: every member by default, raise, clear', async () => {
     const box = 'b0test'
-    expect(await dir.boxUsers(made.id, box)).toEqual([])
-    await dir.setBoxUser(made.id, box, teammateId, 'operate')
-    expect(await dir.boxUsers(made.id, box)).toEqual([
-      { uid: teammateId, email: `${teammate.username}@example.test`, level: 'operate' },
-    ])
+    const levels = async () =>
+      (await dir.boxUsers(made.id, box))
+        .map((u) => [u.uid, u.level])
+        .sort()
+    // Every member opens every agent: the Owner administers, a User operates
+    // (Samuel, 24 Nov 2026).
+    const byDefault = [
+      [ownerId, 'administer'],
+      [teammateId, 'operate'],
+    ].sort()
+    expect(await levels()).toEqual(byDefault)
+    expect(
+      (await dir.boxUsers(made.id, box)).find((u) => u.uid === teammateId)
+    ).toEqual({
+      uid: teammateId,
+      email: `${teammate.username}@example.test`,
+      level: 'operate',
+    })
     await dir.setBoxUser(made.id, box, teammateId, 'administer')
-    expect((await dir.boxUsers(made.id, box)).map((u) => u.level)).toEqual([
-      'administer',
-    ])
+    expect(await levels()).toEqual(
+      [
+        [ownerId, 'administer'],
+        [teammateId, 'administer'],
+      ].sort()
+    )
+    // Clearing the extra level leaves the default.
     await dir.setBoxUser(made.id, box, teammateId, null)
-    expect(await dir.boxUsers(made.id, box)).toEqual([])
+    expect(await levels()).toEqual(byDefault)
   })
 
   await test.step("the Owner's sign-in rule reaches every member", async () => {
