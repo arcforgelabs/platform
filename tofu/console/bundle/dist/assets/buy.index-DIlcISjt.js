@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-BItl7fsU.js";var t=e;export{t as component};
