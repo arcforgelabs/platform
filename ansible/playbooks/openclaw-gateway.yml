@@ -91,7 +91,7 @@
     security_agent_status_only: true
     security_agent_wazuh: false
     security_agent_box: "{{ openclaw_gateway_customer.id }}"
-    security_agent_provider: "{{ 'vultr' if openclaw_gateway_customer.build | default('') == 'team-server' else 'linode' }}"
+    security_agent_provider: "{{ 'vultr' if openclaw_gateway_customer.build | default('') in ['team-server', 'team-cloud'] else 'linode' }}"
     security_agent_platform_repo: "{{ playbook_dir }}/../.."
   tasks:
     - name: Box status (Alloy, status only)
