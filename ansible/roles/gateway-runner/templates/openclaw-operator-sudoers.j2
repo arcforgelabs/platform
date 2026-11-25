@@ -77,7 +77,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-k
 # Console-made keys of the order: one key on the job's input for one fixed
 # slot, written by the installed place-key; and the remove of the one-time
 # Vultr owner key. No file, name, commit or option from the caller.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|website-sendgrid-plan|website-sendgrid-apply)$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|website-sendgrid-plan|website-sendgrid-apply)$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^remove-key vultr-owner$
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}

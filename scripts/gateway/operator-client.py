@@ -145,6 +145,8 @@ KEY_SLOTS = {
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
     # A Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash on Baseten).
     "baseten-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
+    # A Meta Model API key (Muse Ember, organization account, Standard mode).
+    "meta-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
     # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
     "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",

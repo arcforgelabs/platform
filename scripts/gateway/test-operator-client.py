@@ -881,7 +881,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot

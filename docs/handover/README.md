@@ -53,7 +53,7 @@ code PR ──merge──▶ main
  ask only per the framework: go queue <n> [with deletes <a> <b>]
                     │  queue-check go → approval JSON on the issue
                     ▼
- git fetch; queue-check job <id> --head <newest main>
+ git fetch; queue-check job <id> --head <newest main, or the wire's pinned commit>
                     │  then the job's code locks: a taken lock refuses it
           exit 0 ───┼─── exit 3: files changed → check the scope; ask only if outside
                     │    exit 4: stop, nothing runs
