@@ -78,7 +78,7 @@ function Tile({
       )}
     >
       <div className='relative flex flex-1 items-end pt-7 pb-4'>
-        <div className='absolute top-7 right-2 transition-transform duration-300 group-hover/tile:-translate-y-0.5'>
+        <div className='absolute top-7 right-2 transition-transform duration-300 group-hover/tile:-translate-y-1'>
           {picture}
         </div>
         <div className='relative grid min-w-0 gap-2.5'>
@@ -150,7 +150,7 @@ function AgentTile() {
         className={tint}
         picture={
           <span className='text-primary/40'>
-            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={8} />
+            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={9} />
           </span>
         }
         title='No agent yet'
@@ -170,7 +170,7 @@ function AgentTile() {
       className={tint}
       picture={
         <span className='text-primary'>
-          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={8} />
+          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={9} />
         </span>
       }
       title={claw.label}
