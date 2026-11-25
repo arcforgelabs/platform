@@ -29,6 +29,7 @@ TEMPLATE = {"policyId": "staff", "providers": ["bedrock-au", "openai"], "models"
 SECRET = "ab" * 32
 OPENAI = "sk-proj-" + "Q" * 40  # synthetic
 BASETEN = "AbCd1234." + "b" * 32  # synthetic
+META = "MeTa5678_" + "m" * 32  # synthetic
 BOX_TEMPLATE = {"providers": ["bedrock-au", "openai"], "models": ["openai/gpt-4o-transcribe"]}
 CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {},
              "_router": {"router_aud_per_usd": 1.53, "box_template": BOX_TEMPLATE}}
@@ -58,9 +59,9 @@ class FakeRouter:
         return {}
 
 
-def place_keys(d, openai, baseten=None):
+def place_keys(d, openai, baseten=None, meta=None):
     keys = {}
-    for provider, value in (("openai", openai), ("baseten", baseten)):
+    for provider, value in (("openai", openai), ("baseten", baseten), ("meta", meta)):
         keys[provider] = os.path.join(d, f"{provider}-boxes-key")
         if value is not None:
             os.close(os.open(keys[provider], os.O_WRONLY | os.O_CREAT, 0o600))
@@ -69,12 +70,12 @@ def place_keys(d, openai, baseten=None):
 
 
 class EnsureBox(unittest.TestCase):
-    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE, baseten=None):
+    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE, baseten=None, meta=None):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
             if keyfile is not None:
                 Path(env.format(box="c235hc")).write_text(keyfile)
-            keys = place_keys(d, openai, baseten)
+            keys = place_keys(d, openai, baseten, meta)
             note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, catalogue, env, lambda: SECRET, keys)
             path = Path(env.format(box="c235hc"))
             return note, (path.read_text() if path.exists() else None), (path.stat().st_mode & 0o777 if path.exists() else None)
@@ -88,7 +89,7 @@ class EnsureBox(unittest.TestCase):
         self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
         self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
         body = put[2]
-        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "reserve"))
+        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "soft"))
         self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
@@ -157,21 +158,26 @@ class EnsureBox(unittest.TestCase):
 
     def test_each_provider_of_ours_gets_its_own_grant_before_the_policy(self):
         # Baseten for DeepSeek V4.1 Flash (Samuel 24 Nov 2026): its own key and label; the policy comes last.
-        template = {"providers": ["openai", "baseten", "bedrock-au"], "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash"]}
+        # Meta for Muse Ember the same way (Samuel 24 Nov 2026).
+        template = {"providers": ["openai", "baseten", "meta", "bedrock-au"],
+                    "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash", "meta/muse-ember-1.0"]}
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": template}}
         fake = FakeRouter([TEMPLATE])
-        note, _, _ = self.run_ensure(fake, catalogue=catalogue, baseten=BASETEN)
+        note, _, _ = self.run_ensure(fake, catalogue=catalogue, baseten=BASETEN, meta=META)
         puts = [x for x in fake.calls if x[0] == "PUT"]
         self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace",
                                                 "/v1/admin/upstream-grants/tenants/c235hc/baseten?mode=replace",
+                                                "/v1/admin/upstream-grants/tenants/c235hc/meta?mode=replace",
                                                 "/v1/admin/policies/box_c235hc"])
         self.assertEqual((puts[1][2]["provider"], puts[1][2]["credential"], puts[1][2]["label"]),
                          ("baseten", BASETEN, "Arc Forge boxes (Baseten)"))
-        self.assertIn("OpenAI grant set; Baseten grant set", note)
+        self.assertEqual((puts[2][2]["provider"], puts[2][2]["credential"], puts[2][2]["label"]),
+                         ("meta", META, "Arc Forge boxes (Meta)"))
+        self.assertIn("OpenAI grant set; Baseten grant set; Meta grant set", note)
         # No Baseten key placed yet: nothing is written, not even the OpenAI grant's policy.
         fake = FakeRouter([TEMPLATE])
         with self.assertRaisesRegex(c.Refused, "no Baseten boxes key"):
-            self.run_ensure(fake, catalogue=catalogue)
+            self.run_ensure(fake, catalogue=catalogue, meta=META)
         self.assertNotIn("/v1/admin/policies/box_c235hc", [x[1] for x in fake.calls])
 
     def test_a_missing_or_bad_openai_key_stops_before_the_policy(self):
@@ -754,8 +760,11 @@ class RotateAdminToken(unittest.TestCase):
 
     def test_the_bundle_compares_the_sha256_of_the_bearer(self):
         bundle = (REPO / "tofu/clawrouter-router/bundle/index.js").read_text()
-        self.assertIn("safeEqual(await sha256Hex(token), expected2)", bundle)
+        self.assertRegex(bundle, r"const actual = (\w+) && expected2 \? await sha256Hex\(\1\) : null;")
+        self.assertIn("!safeEqual(actual, expected2)", bundle)
         self.assertIn("env.CLAWROUTER_ADMIN_TOKEN_SHA256", bundle)
+        # The admin token sign-in form stays closed while Access is set.
+        self.assertIn("if (env.CLAWROUTER_ACCESS_TEAM_DOMAIN || env.CLAWROUTER_ACCESS_AUD) return false;", bundle)
 
 
 if __name__ == "__main__":

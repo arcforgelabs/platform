@@ -5,7 +5,7 @@
     platform-clawrouter meter
     platform-clawrouter snapshot
     platform-clawrouter rotate-admin-token
-    platform-clawrouter reset-grants [openai|baseten]
+    platform-clawrouter reset-grants [openai|baseten|meta]
     platform-clawrouter refresh-boxes
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
@@ -17,7 +17,7 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
   2. the account's grant for each provider of the template that has a key
-     here (UPSTREAMS: openai, baseten):
+     here (UPSTREAMS: openai, baseten, meta):
      PUT /v1/admin/upstream-grants/tenants/<account id>/<provider>, an
      api_key grant with Arc Forge's boxes key of that provider (OpenAI
      project "arcforge boxes"; Baseten for DeepSeek V4.1 Flash with zero
@@ -30,8 +30,11 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
   3. PUT /v1/admin/policies/box_<box id>: the providers and models of the
      reviewed template in catalogue/router.json (box_template; no policy in
      the router console), tenant = the
-     account, a monthly budget in microUSD, budgetMode reserve (a hard stop;
-     soft fails open), no retained request content;
+     account, a monthly budget in microUSD, budgetMode soft (upstream's
+     default; Samuel 24 Nov 2026: reserve refuses dictation uploads and
+     unpriced models before the call, soft checks the box total beside each
+     call and can go over by the calls in flight), no retained request
+     content;
      An existing box policy keeps every other field (daily and weekly caps,
      fixed tariff, token role, routing): a full PUT clears what it omits.
   4. one proxy key box_<box id>_key for that policy. The router reads a key
@@ -111,6 +114,7 @@ but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
   /etc/arcforge/secrets/platform/clawrouter/baseten-boxes-key the Baseten boxes key
+  /etc/arcforge/secrets/platform/clawrouter/meta-boxes-key the Meta boxes key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -163,6 +167,8 @@ UPSTREAMS = {
     "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-[A-Za-z0-9_-]{20,400}")),
     "baseten": ("Baseten", SECRETS + "/baseten-boxes-key", "Arc Forge boxes (Baseten)",
                 re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
+    "meta": ("Meta", SECRETS + "/meta-boxes-key", "Arc Forge boxes (Meta)",
+             re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
 }
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
@@ -262,7 +268,7 @@ def box_policy(template: dict, box: str, account: str, budget: int, old: dict | 
         "models": models,
         "tenantId": account,
         "monthlyBudgetMicros": budget,
-        "budgetMode": "reserve",
+        "budgetMode": "soft",
         "budgetScope": "policy",
         "retainRequestContent": False,
         "limitHint": f"Box {box}: the plan's monthly model allowance is used. It resets on the 1st (UTC).",

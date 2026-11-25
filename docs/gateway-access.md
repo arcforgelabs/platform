@@ -680,8 +680,10 @@ The go names no commit; each job checks itself when it runs. Steps:
    job. `--ask` binds his plain go to this record; without it the line must be
    `go queue <n> ...`.
 5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
-   with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
-   that main. A fix merged in the job's own files after the go still runs
+   with `--plan ADD,CHANGE,DESTROY` for a plan job. A job whose `wire` names a
+   commit takes `--head <that commit>` instead, even when main has moved: the go
+   and the device approval cover that exact wire. Exit 0: run the job at
+   that commit. A fix merged in the job's own files after the go still runs
    under the same go, because one go covers the scope
    ([decision framework](decision-framework.md), case D): exit 0 lists the
    changed files; write them on the Deploy record. A plan job with such a fix
@@ -791,8 +793,8 @@ included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs
 A job that stops at the limit exits nonzero and nothing ran; the operator
 route still reports any nonzero exit as "reconcile".
 
-`queue-check job` checks newest main and the window when a job is sent, and
-names that commit. The job runs that commit (it is pinned), so it runs the
+`queue-check job` checks newest main (or, for a job whose wire names a commit,
+that commit) and the window when a job is sent, and names that commit. The job runs that commit (it is pinned), so it runs the
 checked code even if main moves or the window ends while it waits in line.
 Send a queue job when its slot comes.
 
