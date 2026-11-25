@@ -11,6 +11,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
+import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { NewRequest } from './new-request'
@@ -54,9 +55,9 @@ function SupportView({
   return (
     <div className='space-y-6'>
       {open.length === 0 ? (
-        <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
-          No open requests. Use New request, or ask your agent to open one.
-        </div>
+        <EmptyState item='mug' title='No open requests'>
+          Use New request, or ask your agent to open one.
+        </EmptyState>
       ) : (
         <TicketTable tickets={open} onOpen={setShown} />
       )}

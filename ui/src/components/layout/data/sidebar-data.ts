@@ -8,6 +8,7 @@ import {
   Plug,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
   Wrench,
 } from 'lucide-react'
@@ -42,7 +43,7 @@ export const sidebarData: SidebarData = {
         // Opens the person's menu, as the Blacksmith console.
         {
           title: 'Settings',
-          url: '/settings/security',
+          url: '/settings/general',
           icon: Settings,
           match: ['/settings', '/team'],
           menu: 'settings',
@@ -61,13 +62,11 @@ export const sidebarData: SidebarData = {
       title: 'Settings',
       paths: ['/settings', '/usage', '/billing', '/team'],
       items: [
+        // General first: the settings about the person (Samuel, 25 Nov).
+        { title: 'General', url: '/settings/general', icon: SlidersHorizontal },
         { title: 'Usage', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },
-        {
-          title: 'Sign-in and security',
-          url: '/settings/security',
-          icon: ShieldCheck,
-        },
+        { title: 'Security', url: '/settings/security', icon: ShieldCheck },
         { title: 'Appearance', url: '/settings/appearance', icon: Palette },
         { title: 'Integrations', url: '/settings/integrations', icon: Plug },
         // Team sits in Settings, as the Blacksmith console (Samuel, 25 Nov).

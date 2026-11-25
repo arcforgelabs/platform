@@ -122,6 +122,15 @@ describe('the account page acts as the person', () => {
     expect(cookies).not.toContain(jwt(ME))
   })
 
+  it('comes back to General from a name change or a start there', async () => {
+    const name = await signIn(ME, '/api/me/account/action?add=name')
+    expect(name.back.headers.get('location')).toBe('/settings/general')
+    const general = await signIn(ME, '/api/me/account/connect?from=general')
+    expect(general.back.headers.get('location')).toBe('/settings/general')
+    const other = await signIn(ME, '/api/me/account/connect?from=elsewhere')
+    expect(other.back.headers.get('location')).toBe('/settings/security')
+  })
+
   it('refuses a token for another person and ends that Keycloak session', async () => {
     const { back, cookies, seen } = await signIn(OTHER)
     expect(back.headers.get('location')).toBe(

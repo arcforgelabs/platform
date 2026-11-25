@@ -69,6 +69,9 @@ export interface AccountsDirectory {
     on: boolean
   ): Promise<void>
   accountsOf(uid: string): Promise<Account[]>
+  // The person's name as they wrote it in Settings, General (Keycloak first
+  // and last name), or null when not known.
+  nameOf?(uid: string): Promise<{ first: string; last: string } | null>
   // The accounts a person is in, without roles and only read: for staff
   // looking at another person. accountsOf may heal an Owner and applies the
   // sign-in rule; this changes nothing.
@@ -474,6 +477,20 @@ export class KeycloakDirectory implements AccountsDirectory {
       .filter((org) => ACCOUNT_ID.test(org.alias))
       .map((org) => ({ id: org.alias, name: accountName(org) }))
       .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  // Read through one of the person's accounts: the admin route carries only
+  // the Organizations path family (tofu/keycloak-host admin-api.tf).
+  async nameOf(uid: string): Promise<{ first: string; last: string } | null> {
+    const org = (await this.orgsOf(uid))[0]
+    if (!org) return null
+    const res = await this.call(
+      'GET',
+      `/${org.id}/members/${encodeURIComponent(uid)}`
+    )
+    if (!res.ok) return null
+    const u = (await res.json()) as KcUser
+    return { first: u.firstName ?? '', last: u.lastName ?? '' }
   }
 
   async accountsOf(uid: string): Promise<Account[]> {

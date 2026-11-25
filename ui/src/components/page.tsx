@@ -23,7 +23,10 @@ export function Page({ title, description, actions, children }: PageProps) {
     <SoonContext value={{ soon, set: setSoon }}>
       {/* The account menu and theme live in the sidebar, once. */}
       <Header title={title} actionsRef={setSlot} />
-      <Main>
+      {/* A page that is not connected yet uses the whole panel: the title
+          at its left edge, the art in its middle (Samuel, 25 Nov 2026: the
+          rule for every Coming soon page). */}
+      <Main fluid={soon}>
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
             connected yet: the title stays at the top left and the art sits

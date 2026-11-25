@@ -1,62 +1,51 @@
-import { useContext, useEffect, useRef, useState } from 'react'
-import { MASCOTS } from '@/components/mascots'
-import { PixelRain, type Pointer } from '@/components/pixel-rain'
+import { useContext, useEffect } from 'react'
+import { PixelIcon } from '@/components/pixel-icon'
 import { SoonContext } from '@/components/soon-context'
 
-const names = Object.keys(MASCOTS)
+// An hourglass: the one generic mark for a page that lands soon.
+const HOURGLASS = [
+  '.##########.',
+  '..#......#..',
+  '..#++++++#..',
+  '...#++++#...',
+  '....#++#....',
+  '.....##.....',
+  '.....##.....',
+  '....#..#....',
+  '...#....#...',
+  '..#..++..#..',
+  '..#++++++#..',
+  '.##########.',
+]
 
-// The same mascot for the same page every time.
-function mascotFor(what: string) {
-  let h = 0
-  for (const c of what) h = (h * 31 + c.charCodeAt(0)) >>> 0
-  return names[h % names.length]
-}
-
-// "Coming soon" in the card's pixel style: a mascot on the 10% accent tint,
-// with the rain on hover, then one line of text (Samuel, 24 Nov 2026: not a
-// bland empty box).
+// The one generic "Coming soon" block, for a page that lands soon (Samuel,
+// 25 Nov 2026): no agent art and nothing to press. It sits in the middle of
+// the page, both ways, and the title stays at the top left (page.tsx). A
+// bigger feature later gets its own preview instead, with a "tell me when
+// it lands" form.
 export function ComingSoon({ what }: { what: string }) {
   const { set: setSoon } = useContext(SoonContext)
   useEffect(() => {
     setSoon(true)
     return () => setSoon(false)
   }, [setSoon])
-  const [hover, setHover] = useState(false)
-  const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   return (
-    <div
-      className='mx-auto mt-8 max-w-xl overflow-hidden rounded-lg border bg-card'
-      onPointerEnter={() => {
-        pointer.current.inside = true
-        setHover(true)
-      }}
-      onPointerLeave={() => {
-        pointer.current.inside = false
-        setHover(false)
-      }}
-      onPointerMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect()
-        pointer.current.x = (e.clientX - r.left) / r.width
-        pointer.current.y = (e.clientY - r.top) / r.height
-        pointer.current.at = performance.now()
-      }}
-    >
-      <div className='relative h-56 bg-primary/10 text-primary'>
-        <PixelRain
-          mascot={mascotFor(what)}
-          active={hover}
-          pointer={pointer}
-          className='absolute inset-0'
+    <div className='flex min-h-[calc(100svh-12rem)] items-center justify-center'>
+      <div className='flex w-full max-w-sm flex-col items-center gap-4 rounded-lg border bg-card px-6 py-8 text-center'>
+        <PixelIcon
+          name='coming-soon'
+          rows={HOURGLASS}
+          className='size-16 text-muted-foreground'
         />
-        <span className='absolute end-3 top-3 rounded-md border border-primary/40 bg-background/60 px-1.5 py-px text-[11px] font-medium text-primary'>
+        <span className='rounded-md border px-1.5 py-px text-[11px] font-medium text-muted-foreground'>
           Coming soon
         </span>
-      </div>
-      <div className='px-6 py-5 text-center'>
-        <p className='font-medium text-strong'>{what} is not connected yet.</p>
-        <p className='text-sm text-muted-foreground'>
-          It comes in a later release.
-        </p>
+        <div>
+          <p className='font-medium text-strong'>{what} is on the way.</p>
+          <p className='text-sm text-muted-foreground'>
+            It comes in a later release.
+          </p>
+        </div>
       </div>
     </div>
   )

@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 export type Me = {
   email: string
   name: string
+  // The first name from Settings, General, as written; null when none.
+  firstName?: string | null
   // The person's Keycloak ID; absent in the demo.
   uid?: string
   accountsUrl: string | null

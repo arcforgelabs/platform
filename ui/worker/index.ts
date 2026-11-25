@@ -249,9 +249,17 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
             Number(b.id === ctx.staffAccount) -
             Number(a.id === ctx.staffAccount)
         )
+      // The name the person wrote in Settings, General; the sign-in's name
+      // when there is none (Samuel, 25 Nov 2026). Shown as written.
+      const kc =
+        dir?.nameOf && identity.uid
+          ? await dir.nameOf(identity.uid).catch(() => null)
+          : null
+      const full = kc ? `${kc.first} ${kc.last}`.trim() : ''
       return json({
         email: identity.email,
-        name: identity.name,
+        name: full || identity.name,
+        firstName: kc?.first.trim() || null,
         uid: identity.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.

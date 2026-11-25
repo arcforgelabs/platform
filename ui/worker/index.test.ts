@@ -35,6 +35,7 @@ describe('handleApi', () => {
     expect(await res.json()).toEqual({
       email: 'sam@acme.example',
       name: 'sam',
+      firstName: null,
       uid: UID,
       secondStep: null,
       accountsUrl: null,
@@ -132,6 +133,21 @@ describe('handleApi', () => {
     expect(((await res.json()) as { accounts: unknown }).accounts).toEqual([
       { id: 'c7k2mq', name: 'Acme', role: 'owner' },
     ])
+  })
+
+  it('gives the name from Settings, General, exactly as written', async () => {
+    const directory = {
+      accountsOf: async () => [],
+      nameOf: async () => ({ first: 'SaMuel 3rd', last: "O'Neil" }),
+    } as unknown as AccountsDirectory
+    const res = await handleApi(get('/api/me'), env(), {
+      verify: signedIn,
+      directory,
+    })
+    expect(await res.json()).toMatchObject({
+      name: "SaMuel 3rd O'Neil",
+      firstName: 'SaMuel 3rd',
+    })
   })
 
   it('marks a member of the Arc Forge account as staff and puts it first', async () => {

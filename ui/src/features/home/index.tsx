@@ -19,7 +19,9 @@ import { ClawStatus } from '@/features/claws/claw-card'
 // 20 px padding, its own pixel glyph, and a hover state.
 export function Home() {
   const { data: me } = useMe()
-  const first = (me?.name ?? '').split(' ')[0]
+  // The first name from Settings, General, else the whole name, exactly as
+  // the person wrote it (Samuel, 25 Nov 2026).
+  const first = me?.firstName || me?.name || ''
   return (
     <>
       <Header title='Home' />
@@ -322,13 +324,25 @@ function Squares({
 // hover the columns build up again from the bottom, day by day.
 const BAR_ROWS = 8
 
+// A heartbeat trace, for the hover when there is no usage yet.
+const BEAT = [
+  1, 1, 2, 3, 2, 1, 1, 4, 8, 3, 1, 2, 1, 1, 1, 2, 3, 2, 1, 1, 5, 7, 2, 1, 1, 2,
+  3, 4, 2, 1,
+]
+
+// Grey and still at rest. On hover it comes alive (Samuel, 25 Nov 2026): the
+// days rise in the accent and a pulse runs across them, left to right,
+// again and again, like a heartbeat monitor. With no usage yet, the trace
+// is a heartbeat shape.
 function DailyBars({ usage }: { usage?: Usage }) {
   const days = usage ? periodDays(usage.periodStart, usage.periodEnd) : 30
   const costs = Array.from({ length: days }, (_, i) => usage?.daily[i]?.cost)
+  const any = costs.some((c) => (c ?? 0) > 0)
   const top = Math.max(0, ...costs.map((c) => c ?? 0)) || 1
-  const height = costs.map((c) =>
-    c === undefined ? 0 : Math.max(1, Math.round((c / top) * BAR_ROWS))
+  const rest = costs.map((c) =>
+    c === undefined ? 1 : Math.max(1, Math.round((c / top) * BAR_ROWS))
   )
+  const live = any ? rest : rest.map((_, i) => BEAT[i % BEAT.length])
   return (
     <span
       aria-hidden
@@ -338,18 +352,18 @@ function DailyBars({ usage }: { usage?: Usage }) {
       {Array.from({ length: days * BAR_ROWS }, (_, i) => {
         const col = i % days
         const level = BAR_ROWS - Math.floor(i / days)
-        const past = costs[col] !== undefined
-        const on = past && level <= height[col]
-        const base = !past && level === 1
+        const still = level <= rest[col]
+        const alive = level <= live[col]
         return (
           <span
             key={i}
-            style={{ animationDelay: `${col * 20 + level * 30}ms` }}
+            style={{ animationDelay: `${col * 45 + level * 15}ms` }}
             className={cn(
-              'aspect-square rounded-[1px]',
-              on &&
-                'bg-primary motion-safe:group-hover:animate-[pixel-in_300ms_steps(2)_both]',
-              base && 'bg-muted-foreground/25'
+              'aspect-square rounded-[1px] transition-colors',
+              still && 'bg-muted-foreground/25',
+              alive &&
+                'group-hover:bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-out_infinite]',
+              still && !alive && 'group-hover:bg-muted-foreground/15'
             )}
           />
         )

@@ -1,4 +1,5 @@
 import { Outlet } from '@tanstack/react-router'
+import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
@@ -17,11 +18,11 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   return (
     <SearchProvider>
       <LayoutProvider>
-        {/* Desktop: the main sidebar is always the icon rail, as the
-            Blacksmith console (Samuel, 24 Nov 2026). Names show on hover.
-            Only a section's second panel folds (section-sidebar.tsx). The
-            phone drawer opens on its own state. */}
-        <SidebarProvider open={false} onOpenChange={() => {}}>
+        {/* Desktop: the main sidebar starts as the icon rail, as the
+            Blacksmith console (Samuel, 24 Nov 2026). The Arc Forge mark
+            opens it (Samuel, 25 Nov 2026) and the choice is kept. The phone
+            drawer opens on its own state. */}
+        <SidebarProvider defaultOpen={getCookie('sidebar_state') === 'true'}>
           <SkipToMain />
           <AppSidebar />
           <SectionSidebar />
