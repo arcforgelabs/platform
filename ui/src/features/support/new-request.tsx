@@ -100,8 +100,18 @@ function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
       className='space-y-5'
       onSubmit={(e) => {
         e.preventDefault()
+        // A box with an account goes to that account, with the box set. A
+        // legacy box has no account: the ticket names it in the text.
+        const legacy = agent && !agent.account
         create.mutate(
-          { title: title.trim(), body: body.trim(), box: box || null },
+          {
+            title: title.trim(),
+            body: legacy
+              ? `${body.trim()}\n\nAgent: ${agent.name} (${new URL(agent.url).host})`
+              : body.trim(),
+            box: legacy ? null : box || null,
+            account: agent?.account,
+          },
           { onSuccess: done }
         )
       }}

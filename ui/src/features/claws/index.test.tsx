@@ -170,14 +170,18 @@ describe('Agents page', () => {
     const post = vi.fn(async (_url: string, _init?: RequestInit) =>
       Response.json({ ticket: { id: 's000000000' } })
     )
+    // The person is on two accounts; the ticket goes to the box's own one.
     const user = await renderRoute('/agents', {
-      claws,
+      claws: [{ ...claws[0], account: 'c7k2mq' }],
       backups: [],
       me: {
         email: 'jordan@acme.example',
         name: 'jordan',
         accountsUrl: null,
-        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'member' }],
+        accounts: [
+          { id: 'c9zzzz', name: 'Other', role: 'member' },
+          { id: 'c7k2mq', name: 'Acme', role: 'member' },
+        ],
       },
     })
     await expect

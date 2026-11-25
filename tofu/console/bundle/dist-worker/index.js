@@ -1307,7 +1307,7 @@ async function withAppearances(db, claws, records) {
       ...saved2?.label ? { label: saved2.label } : {},
       appearance: saved2?.appearance
     };
-  });
+  }).sort((a, b) => a.label.localeCompare(b.label));
 }
 __name(withAppearances, "withAppearances");
 
@@ -22719,6 +22719,7 @@ function clawsFor(email, records, on = []) {
     name: c.name,
     label: c.label || c.name,
     url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
     status: c.status,
     version: c.version
   })).sort((a, b) => a.label.localeCompare(b.label));
@@ -24606,7 +24607,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   if (m[2] === "label") {
     const given = one.label;
     const label = typeof given === "string" ? given.trim() : given;
-    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /\p{Cc}/u.test(label)))
+    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /[\p{Cc}\p{Cf}]/u.test(label)))
       return json(
         {
           error: `send {"label": <a name of at most ${LABEL_MAX} characters, or null>}`

@@ -202,7 +202,7 @@ describe('PUT /api/claws/:box/label', () => {
     expect(await label()).toBeNull()
   })
 
-  it('refuses a member, a long name and control characters', async () => {
+  it('refuses a member, a long name, and control or invisible characters', async () => {
     expect([403, 404]).toContain(
       (await put(USER, { label: 'Mine' }, 'cqrs00', 'label')).status
     )
@@ -212,6 +212,9 @@ describe('PUT /api/claws/:box/label', () => {
     expect(
       (await put(OWNER, { label: 'a\u0007b' }, 'cqrs00', 'label')).status
     ).toBe(400)
+    // Invisible format characters: a zero-width space, a right-to-left mark.
+    for (const label of ['\u200b', 'a\u202eb'])
+      expect((await put(OWNER, { label }, 'cqrs00', 'label')).status).toBe(400)
     expect((await put(OWNER, {}, 'cqrs00', 'label')).status).toBe(400)
     expect(await label()).toBeNull()
   })

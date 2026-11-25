@@ -50,15 +50,15 @@ export const handleAppearance: Route = async (request, ctx) => {
       : {}
   if (m[2] === 'label') {
     const given = one.label
-    // Shown as written: only spaces at the ends go, and no control
-    // characters (Samuel, 25 Nov 2026: names keep their case and symbols).
+    // Shown as written: only spaces at the ends go, and no control or
+    // invisible format characters (Samuel, 25 Nov 2026: names keep their case and symbols).
     const label = typeof given === 'string' ? given.trim() : given
     if (
       !('label' in one) ||
       (label !== null &&
         (typeof label !== 'string' ||
           label.length > LABEL_MAX ||
-          /\p{Cc}/u.test(label)))
+          /[\p{Cc}\p{Cf}]/u.test(label)))
     )
       return json(
         {

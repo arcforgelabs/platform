@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
 import { toast } from 'sonner'
@@ -45,7 +45,12 @@ export function AgentName({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(claw.label)
   const rename = useRename(claw)
+  // Enter, Escape and blur can all end one edit; only the first counts, so
+  // Escape never saves and Enter never saves twice.
+  const done = useRef(false)
   const save = () => {
+    if (done.current) return
+    done.current = true
     setEditing(false)
     if (draft.trim() !== claw.label) rename.mutate(draft)
   }
@@ -62,6 +67,7 @@ export function AgentName({
         onKeyDown={(e) => {
           if (e.key === 'Enter') save()
           if (e.key === 'Escape') {
+            done.current = true
             setDraft(claw.label)
             setEditing(false)
           }
@@ -88,10 +94,11 @@ export function AgentName({
           type='button'
           aria-label={`Rename ${claw.label}`}
           onClick={() => {
+            done.current = false
             setDraft(claw.label)
             setEditing(true)
           }}
-          className='relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-none group-hover/name:opacity-100 hover:bg-accent hover:text-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50'
+          className='relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-none group-hover/name:opacity-100 hover:bg-accent hover:text-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 [@media(hover:none)]:opacity-100'
         >
           <Pencil className='size-3.5' />
         </button>

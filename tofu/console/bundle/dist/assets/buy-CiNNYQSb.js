@@ -1,0 +1,1 @@
+import{E as e}from"./index-DIjH_pvm.js";var t=e;export{t as component};

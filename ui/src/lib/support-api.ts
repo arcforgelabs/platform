@@ -85,12 +85,15 @@ export function useCreateTicket() {
       title: string
       body: string
       box: string | null
+      // The box's own account (a card's Contact support); else the page's.
+      account?: string
     }) => {
       if (demo) throw new Error(demoNote)
+      const { account, ...body } = input
       return sendJson<{ ticket: Ticket }>(
         'POST',
-        `/api/accounts/${await accountId(client)}/tickets`,
-        input
+        `/api/accounts/${account ?? (await accountId(client))}/tickets`,
+        body
       )
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),

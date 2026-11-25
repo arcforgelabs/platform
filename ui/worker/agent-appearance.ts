@@ -81,12 +81,14 @@ export async function withAppearances(
       { appearance, label },
     ])
   )
-  return claws.map((claw) => {
-    const saved = appearances.get(claw.name)
-    return {
-      ...claw,
-      ...(saved?.label ? { label: saved.label } : {}),
-      appearance: saved?.appearance,
-    }
-  })
+  return claws
+    .map((claw) => {
+      const saved = appearances.get(claw.name)
+      return {
+        ...claw,
+        ...(saved?.label ? { label: saved.label } : {}),
+        appearance: saved?.appearance,
+      }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label))
 }
