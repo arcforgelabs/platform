@@ -8,7 +8,7 @@ body:
       value: |
         `scripts/gateway/queue-check` reads the TOML below. Steps: `docs/gateway-access.md`, "One go for a queue".
         Run `queue-check preflight` before you ask Samuel. Each job also has its own Deploy record.
-        Never write a go line for Samuel to type (no "Holds: a fresh `go queue <n>`"). Ask once for a plain yes; a record of only no-stop types uses `queue-check auto` and asks nothing.
+        Link the order that covers these jobs (Samuel's instruction that names the target). Never ask him for a new go for covered work or write a line for him to type. Ask only for the device approval a sitting needs, and for a new target, cost, supplier or delete.
   - type: textarea
     id: queue
     attributes:

@@ -669,13 +669,12 @@ The go names no commit; each job checks itself when it runs. Steps:
    failure first. Paste the output in the issue. The preflight refuses a key
    that misses a scope its resources need, for example `events:read_only`
    for a Linode box delete.
-3. First check whether Samuel's go already covers these jobs: a queue or
-   Deploy record that this one resumes or splits (for example, a queue made
-   for the jobs left after a stop) with the same targets, commands and
-   deletes. Then do not ask again. Link that go on the new queue issue, run
-   `go` with his original reply, and ask only for the device approval that
-   the sitting needs. Otherwise ask Samuel for his go, with the sign-in total
-   from the preflight. He does
+3. Find the order that covers these jobs: Samuel's instruction that names
+   the target (code, deploy and verify), or the queue or Deploy record that
+   this one resumes or splits. Link it on the queue issue and run `go` with
+   it. Do not ask him again for covered work. Ask only for the device
+   approval that the sitting needs. Ask for a go only for an effect outside
+   that order (a new target, cost, supplier or delete). Then he does
    not have to name or repeat the queue: a clear yes in reply to the one open
    ask ("lets do it. go", "yes") is enough, and you record the queue. Only a
    record with deletes needs the names in his line: `... with deletes <name> ...`
