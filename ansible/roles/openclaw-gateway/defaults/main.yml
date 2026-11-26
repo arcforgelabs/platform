@@ -113,6 +113,15 @@ openclaw_gateway_clawrouter_audio: true
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# The deploy lane (tasks/deploy-lane.yml): only a box whose customer file sets
+# deploy_lane: true joins the tailnet, with this one tag. Temporary (Samuel,
+# 26 November 2026), listed in docs/tag-exceptions.md.
+openclaw_gateway_deploy_lane: "{{ (openclaw_gateway_customer | default({})).deploy_lane | default(false) | bool }}"
+openclaw_gateway_deploy_lane_tag: "tag:deploy-lane"
+# Our tailnet (tofu/tailscale); a join into any other is logged out.
+openclaw_gateway_deploy_lane_tailnet: tail652898.ts.net
+# Tailscale's package signing key (same key as tofu/work-gateway tailscale_apt_key_fpr).
+openclaw_gateway_tailscale_key_fpr: 2596A99EAAB33821893C0A79458CA832957F5868 # gitleaks:allow (public key fingerprint)
 # Google's Linux package signing key (read from dl.google.com on 2026-11-23).
 openclaw_gateway_chrome_key_url: https://dl.google.com/linux/linux_signing_key.pub
 openclaw_gateway_chrome_key_fprs: # gitleaks:allow (public key fingerprint)

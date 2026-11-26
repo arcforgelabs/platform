@@ -1,6 +1,6 @@
 # RoboForge machine identity (#1585)
 
-**Source only; enrollment and live proof remain open.** No account activation,
+**Account on in source (26 Nov 2026); enrollment and live proof remain open.** No
 device join, Agent installation, Gateway restart or Aegis enablement is performed.
 Human support grants (#1534) remain separate.
 
@@ -27,12 +27,16 @@ openbao_agents, and has no invented deploy credential. The future token reader
 is the existing openclaw service user; the loopback proxy is off. Never copy,
 chmod or re-own Haven/Aegis credentials for this client.
 
-Independent default-off enable/revoke/public-CA settings control the locked
-roboforge-operator account. Its sole sudo grant is
-platform-customer-gateway health c0test SHA. Client and OS-account selector
-separately enforce it, including detached starts. It receives none of Arc's
-role/batch/mint/pickup/customer apply/check/restart/install menu. Account-private
-job reads/lists retain attribution, bounded capture and reconciliation rules.
+Enable/revoke/public-CA settings control the locked roboforge-operator account.
+**Samuel, 26 Nov 2026: RoboForge is the deploy operator, with Arc as the
+backup.** The account is on in inventory, with the same `ssh-operators/` CA
+as Arc. It has Arc's deploy menu (role run, batch, plans, bounded applies,
+customer jobs, the YubiKey sitting and the journal), less every job on its
+own box: the c235hc enrolment, repair, sandbox, support-SSH and Team gateway
+jobs stay with Arc. The client, the forced command and sudo each enforce this.
+It also keeps the read of the one support receipt (#1534). Nothing can sign
+its principal until the staff step makes the `roboforge` signer role, which
+needs the enrolment record below.
 
 ## Health, not lifecycle acceptance
 
@@ -93,8 +97,8 @@ its journal. Dependencies below are not permission to bypass a refusal.
 ## Fixed operations for the initial admitted operator
 
 All wires take a full reviewed main SHA and have no caller-supplied target,
-inventory or arbitrary command. They are Arc-only; the RoboForge account still
-has only the read-only c0test health wire.
+inventory or arbitrary command. They are Arc-only: RoboForge never runs a job
+on its own box.
 
 - `1585 roboforge-binding SHA` reads only `tofu/customers@box-c235hc` and
   reads the named gateways output using plan credentials, and returns only the
@@ -142,6 +146,15 @@ receipt, outstanding certs and accessors before any separately reviewed
 decision to restore enrollment. No receipt is cleared automatically.
 
 ## Remaining private connection
+
+**Chosen route (Samuel, 26 Nov 2026): the tailnet, locked by ACL.** The box
+joins with the one tag `tag:deploy-lane` from `deploy_lane: true` in its
+customer file (role task `deploy-lane.yml`); an Owner signs it in from the
+printed link, so no join key exists. `tofu/tailscale/policy.hujson` lets the
+tag reach only `tag:openbao:8200` and `tag:gateway:2222`, and nothing reaches
+the box. It is a dated exception to #986 in
+[tag exceptions](tag-exceptions.md), ending when a separate agent owns deploys.
+The Cloudflare candidate below is not built.
 
 The existing Team tunnel carries inbound build/support connections. Its
 connector does not carry new connections originating on the Team server.
@@ -235,8 +248,8 @@ later enrollment is a separate forward change, not rollback.
 `prod-forge-openbao-3`, `prod-forge-openbao-4`, and `prod-forge-openbao-5`
 on TCP 8200 only; `prod-forge-gateway` on TCP 2222 only. Compromise while
 enrolled exposes the listeners and any usable RoboForge credential on the
-box. The gateway still limits that credential to the fixed c0test read;
-there is no shell, deploy authority or customer fleet grant. Leave the allow
+box. Since 26 Nov 2026 that credential carries Arc's deploy menu (no shell,
+no job on c235hc). YubiKey jobs still need Samuel's touch in a sitting. Leave the allow
 off until registration exclusivity and independent cutoff are demonstrated.
 
 ## Withdrawal

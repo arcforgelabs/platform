@@ -26,6 +26,15 @@ pickup = load("pickup", ROOT / "ansible/roles/gateway-runner/files/platform-devi
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 
 
+def sudo_rows(account):
+    """The sudo rows the role writes for one operator account."""
+    import jinja2
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "ansible/roles/gateway-runner/templates")))
+    text = env.get_template("openclaw-operator-sudoers.j2").render(
+        ansible_managed="fixture", platform_cert_operator={"account": account})
+    return [line for line in text.splitlines() if " ALL=(root) " in line]
+
+
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
         identity = patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator"))
@@ -65,7 +74,7 @@ class IntegrationTests(unittest.TestCase):
         robot = {"machine_identity": "prod-gw-c235hc-01"}
         for wire in ("support-receipt-1534 c0test", "support-receipt-1534 run",
                      "support-receipt-1534 " + request_id + " --write",
-                     "job-start support-receipt-1534", "role-run " + "a" * 40):
+                     "job-start support-receipt-1534", "846 team-check " + "a" * 40):
             with self.subTest(wire=wire), self.assertRaises(client.Refused):
                 client.request(wire, robot)
         for wire in ("support-receipt-1534", "support-receipt-1534 " + request_id):
@@ -83,9 +92,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(forced.admitted(rows, "aegis-operator"))
         self.assertFalse(forced.needs_go(rows))
         rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$"
-        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
-        arc_rules = sudoers.split("{% if platform_cert_operator.account == 'arc-operator' %}", 1)[1].split("{% endif %}", 1)[0]
-        self.assertIn(rule, arc_rules.splitlines())
+        self.assertIn(rule, sudo_rows("arc-operator"))
+        self.assertIn(rule.replace("arc-operator", "roboforge-operator", 1), sudo_rows("roboforge-operator"))
+        self.assertNotIn(rule.replace("arc-operator", "aegis-operator", 1), sudo_rows("aegis-operator"))
         for form in (wire, "admit " + wire, "job-start-as arc " + wire):
             with self.assertRaisesRegex(client.Refused, "Arc/RoboForge only"):
                 client.request(form, {"machine_identity": "prod-arc-maint-01"})
@@ -97,24 +106,55 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
 
-    def test_roboforge_health_only_before_credentials(self):
+    def test_roboforge_runs_the_deploy_menu_but_never_a_job_on_its_own_box(self):
         sha = "a" * 40
         wire = "customer-health c0test " + sha
         config = {"machine_identity": "prod-gw-c235hc-01"}
-        for form in (wire, "admit " + wire, "job-start-as robo " + wire):
-            with self.assertRaisesRegex(KeyError, "gateway_host"):
+        # Samuel 26 Nov 2026: RoboForge is the deploy operator, Arc the backup.
+        allowed = (wire, "admit " + wire, "job-start-as robo " + wire, "wazuh-status", "role-run " + sha,
+                   "tools-run " + sha, "customer-check c0test " + sha, "customer-apply c0test " + sha,
+                   "sitting - - | customer-apply c0test " + sha, "job-journal-open install-x https://example.test/o",
+                   "job-start in install-x role-check " + sha, "batch-run install-x " + sha)
+        for form in allowed:
+            with self.subTest(form=form), self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, config)
-        for form in ("wazuh-status", "role-run " + sha, "tools-run " + sha,
-                     "846 team-check " + sha, "customer-check c0test " + sha,
-                     "sitting - - | customer-apply c0test " + sha):
-            with self.assertRaisesRegex(client.Refused, "RoboForge is limited to"):
+        own_box = ("846 team-check " + sha, "customer-apply c235hc " + sha, "customer-bubblewrap-only c235hc " + sha,
+                   "1585 roboforge-install " + sha, "1585 roboforge-repair-output-c235hc " + sha,
+                   "1534 support-ssh-apply-c235hc " + sha, "sitting - - | customer-apply c235hc " + sha,
+                   "job-start customer-apply c235hc " + sha)
+        for form in own_box:
+            with self.subTest(form=form), self.assertRaisesRegex(client.Refused, "never runs a job on its own box"):
                 client.request(form, config)
         rows = forced.commands(wire)
         self.assertTrue(forced.admitted(rows, "roboforge-operator"))
         self.assertFalse(forced.admitted(rows, "aegis-operator"))
         self.assertFalse(forced.needs_go(rows))
-        for form in ("wazuh-status", "role-run " + sha, "tools-run " + sha):
-            self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
+        for form in ("wazuh-status", "role-run " + sha, "tools-run " + sha, "customer-apply c0test " + sha):
+            self.assertTrue(forced.admitted(forced.commands(form), "roboforge-operator"))
+        for form in ("846 team-check " + sha, "customer-apply c235hc " + sha, "1585 roboforge-install " + sha,
+                     "1585 roboforge-repair-output-c235hc " + sha, "customer-bubblewrap-audit c235hc " + sha):
+            with self.subTest(form=form):
+                self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
+                self.assertTrue(forced.admitted(forced.commands(form), "arc-operator"))
+        robo = sudo_rows("roboforge-operator")
+        allow = [row for row in robo if " NOPASSWD: " in row]
+        self.assertFalse([row for row in allow if "c235hc" in row or "roboforge-" in row.split(" ALL=", 1)[1]
+                          or "platform-team-gateway" in row])
+        self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
+        arc = sudo_rows("arc-operator")
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1)  # less 5 own-box rows, plus the receipt, less the Team gateway
+        # The last row denies the generic box rows for c235hc (last match wins in sudo).
+        self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
+        self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])
+        # A sitting cannot list a job on its own box either: the forced command reads each wire.
+        for listed in ("1534 support-ssh-apply-c235hc " + sha, "1585 roboforge-repair-output-c235hc " + sha,
+                       "customer-bubblewrap-only c235hc " + sha, "1585 roboforge-install " + sha):
+            rows = forced.commands("sitting - - | " + listed)
+            with self.subTest(listed=listed):
+                self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+                self.assertTrue(forced.admitted(rows, "arc-operator"))
+        rows = forced.commands("sitting - - | 1266 stripe-cleanup-apply " + sha)
+        self.assertTrue(forced.admitted(rows, "roboforge-operator"))
         for bad in (wire.replace("c0test", "c235hc"), wire.replace(sha, "main"), wire + " --deep"):
             with self.assertRaises(ValueError):
                 forced.commands(bad)
@@ -148,7 +188,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(forced.admitted(rows, "arc-operator"))
             self.assertFalse(forced.admitted(rows, "aegis-operator"))
             self.assertFalse(forced.admitted(rows, "roboforge-operator"))
-            with self.assertRaisesRegex(client.Refused, "RoboForge is limited to"):
+            with self.assertRaisesRegex(client.Refused, "never runs a job on its own box"):
                 client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
             for invalid in (f"1585 {mode} main", f"1585 {mode} c0test {sha}"):
                 with self.assertRaises(ValueError):
@@ -166,8 +206,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
         self.assertTrue(forced.needs_go(rows))
         rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^" + mode + " c235hc [0-9a-f]{40}$"
-        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
-        self.assertIn(rule, sudoers.split("{% if platform_cert_operator.account == 'arc-operator' %}", 1)[1].split("{% endif %}", 1)[0].splitlines())
+        self.assertIn(rule, sudo_rows("arc-operator"))
+        self.assertNotIn(rule.replace("arc-operator", "roboforge-operator", 1), sudo_rows("roboforge-operator"))
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
                 patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 5)) as run:
             self.assertEqual(forced.main(), 5)
@@ -179,7 +219,7 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
         for form in (wire, "admit " + wire, "job-start-as arc " + wire):
-            with self.assertRaisesRegex(client.Refused, "Haven only"):
+            with self.assertRaisesRegex(client.Refused, "Arc and RoboForge only"):
                 client.request(form, {"machine_identity": "prod-arc-maint-01"})
             # Reaches trusted gateway configuration lookup, not credentials or transport.
             with self.assertRaisesRegex(KeyError, "gateway_host"):

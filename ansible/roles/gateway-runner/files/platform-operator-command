@@ -56,8 +56,8 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # no-stop or one-sitting row of scripts/gateway/lanes.toml is gated, a job type with no
 # row too. The pickup delivers approvals; 846 is the coordinator's protocol scope.
 # Routes with no row, so gated: 1266 stripe-cleanup-check|apply, 1184 widgets-state-key|
-# bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Only Arc opens a sitting,
-# so a gated job is Arc's: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
+# bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Arc and RoboForge open sittings
+# (RoboForge never for a job on its own box), so a gated job is theirs: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
 # The claim spends the turn before the tool runs: admit first, and a job that stops after
 # its claim needs a new sitting.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
@@ -350,13 +350,29 @@ def route(original):
     return rows[job]
 
 
+def own_box(rows):
+    """True when a row, or a wire that a sitting lists, is a job on RoboForge's own box c235hc."""
+    for row in rows:
+        if row[0] == "/usr/local/sbin/platform-team-gateway":
+            return True
+        if any("c235hc" in part or part.startswith("roboforge-") for part in row[1:]):
+            return True
+        if row[0] == "/usr/local/sbin/platform-key-window" and len(row) > 3:
+            for encoded in row[3:]:
+                wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+                if "c235hc" in wire or "roboforge" in wire or own_box(route(wire)):
+                    return True
+    return False
+
+
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
     if rows[0][0] == BACKUP_RUNNER:
         return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
     if account == "roboforge-operator":
-        return len(rows) == 1 and len(rows[0]) == 4 and rows[0][:3] == (
-            "/usr/local/sbin/platform-customer-gateway", "health", "c0test") and bool(re.fullmatch(r"[0-9a-f]{40}", rows[0][3]))
+        # RoboForge runs Arc's deploy menu, but never a job that changes its own box (c235hc):
+        # its enrolment, repair, sandbox and Team gateway jobs stay with Arc.
+        return not own_box(rows)
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
 

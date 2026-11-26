@@ -82,6 +82,22 @@ class PolicyTests(unittest.TestCase):
             ("tag:gateway", "tcp:2222"),
         })
 
+    def test_deploy_lane_egress_is_only_machine_api_and_operator_ssh(self) -> None:
+        # Samuel, 26 Nov 2026: the deploy-lane box reaches exactly these two.
+        outbound = {
+            (dst, port)
+            for grant in policy()["grants"]
+            if "tag:deploy-lane" in grant["src"] or "*" in grant["src"]
+            for dst in grant["dst"]
+            for port in grant.get("ip", [])
+        }
+        self.assertEqual(outbound, {("tag:openbao", "tcp:8200"), ("tag:gateway", "tcp:2222")})
+
+    def test_nothing_reaches_the_deploy_lane(self) -> None:
+        inbound = [grant for grant in policy()["grants"]
+                   if "tag:deploy-lane" in grant["dst"] or "*" in grant["dst"]]
+        self.assertEqual(inbound, [])
+
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
         # do not join the tailnet. operator-agent-1 was removed

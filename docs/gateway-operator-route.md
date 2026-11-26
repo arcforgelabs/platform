@@ -108,9 +108,10 @@ acceptance remain activation gates owned by the delivery coordinator.
 ## RoboForge current team-server source (#1585)
 
 See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
-CN/signer/account, c0test-only service-state operation, activation order and
-missing first-enrollment/installer routes. Everything defaults dormant; this is
-not Aegis enablement or a completed live access fix.
+CN/signer/account, activation order and the missing private route. Since
+26 Nov 2026 RoboForge is the deploy operator (Arc is the backup): the account
+has Arc's deploy menu, less every job on its own box c235hc. It works only after
+the private route, the enrolment record and the staff signer step.
 
 ## Stage A activation order
 
