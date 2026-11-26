@@ -190,12 +190,6 @@
 {#- Browser Relay auth v2 only (Samuel 26 Nov 2026): a first default. tasks/recommended-setup.yml
     keeps it off an existing box that never set it. -#}
 {%- set _ = setup.update({'browser': {'extensionRelay': {'allowLegacyAuth': false}}}) -%}
-{#- Browser proxy (defaults/main.yml): only the managed browser uses the
-    box's leased Australian address; the role checks the line first. -#}
-{%- set _bp = openclaw_gateway_browser_proxy | default('') | string -%}
-{%- if _bp not in ['', 'False', 'false'] -%}
-{%- set _ = setup.update({'browser': setup.browser | combine({'extraArgs': ['--proxy-server=' ~ _bp]})}) -%}
-{%- endif -%}
 {%- if openclaw_gateway_meeting_capture | default(false) | bool -%}
 {%- set _ = setup.update({'browser': setup.browser | combine({'executablePath': openclaw_gateway_chrome_path, 'headless': true})}) -%}
 {%- for p in openclaw_gateway_meeting_plugins -%}

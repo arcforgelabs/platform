@@ -126,7 +126,7 @@ class BoxSettings(unittest.TestCase):
     def test_every_item_has_a_reason(self):
         for item in ENFORCED + REMOVED:
             self.assertTrue(str(item.get('reason', '')).strip(), item['path'])
-            self.assertIn(item.get('when'), (None, 'limited_access', 'model_plan', 'internal', 'browser_proxy', 'browser_proxy_off'), item['path'])
+            self.assertIn(item.get('when'), (None, 'limited_access', 'model_plan', 'internal'), item['path'])
 
     def test_a_new_box_gets_the_whole_recommended_setup(self):
         out = self.merge({})

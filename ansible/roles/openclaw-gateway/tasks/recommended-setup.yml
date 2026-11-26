@@ -3,15 +3,6 @@
   ansible.builtin.set_fact:
     openclaw_gateway_recommended_setup: "{{ lookup('ansible.builtin.template', 'recommended-setup.json.j2') | from_json }}"
 
-# The browser proxy is one address with no login (defaults/main.yml).
-- name: Check the browser proxy line
-  ansible.builtin.assert:
-    that: >-
-      openclaw_gateway_browser_proxy | default('') | string in ['', 'False', 'false'] or
-      openclaw_gateway_browser_proxy is match('^(http|https|socks5)://[A-Za-z0-9.-]+:[0-9]{1,5}$')
-    fail_msg: "browser_proxy must be <http|https|socks5>://<host>:<port> with no user name or password, or false."
-    quiet: true
-
 - name: Read the current config
   ansible.builtin.slurp:
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
@@ -36,9 +27,7 @@
       {{ now | box_settings_merge(rec, openclaw_gateway_enforced_settings,
            {'limited_access': openclaw_gateway_limited_access | default(false) | bool,
             'model_plan': (openclaw_gateway_customer | default({})).model_default | default('own') == 'plan',
-            'internal': openclaw_gateway_profile != 'customer',
-            'browser_proxy': openclaw_gateway_browser_proxy | default('') | string not in ['', 'False', 'false'],
-            'browser_proxy_off': openclaw_gateway_browser_proxy | default('') | string in ['False', 'false']},
+            'internal': openclaw_gateway_profile != 'customer'},
            openclaw_gateway_seed_whole, openclaw_gateway_removed_settings) }}
 
 - name: Take the merged config
