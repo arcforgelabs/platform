@@ -118,7 +118,7 @@ class Wallpaper(unittest.TestCase):
         picked = self.pick('prod-gw-c235hc-01', {'id': 'c235hc'})
         self.assertIn(picked, photos)
         self.assertEqual(picked, self.pick('prod-gw-c235hc-01', {'id': 'c235hc'}))
-        self.assertEqual(self.pick('prod-gw-c235hc-01', {'id': 'c235hc', 'wallpaper': 'city'}), 'city')
+        self.assertEqual(self.pick('prod-gw-c235hc-01', {'id': 'c235hc', 'wallpaper': 'pines'}), 'pines')
 
 
 if __name__ == '__main__':

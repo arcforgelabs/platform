@@ -45,7 +45,7 @@
   when: not ansible_check_mode
 
 # A clean first layout (files/desktop/): one see-through dock centred at the
-# bottom with soft top corners (Chrome, Files, Terminal), one of five free
+# bottom with soft top corners (Chrome, Files, Terminal), one of four free
 # photos as the background, no desktop icons, no shadows or animations, and a
 # written panel config so XFCE asks no first-run question. Compositing is on
 # only for the see-through dock; vblank sync is off.
