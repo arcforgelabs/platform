@@ -1,8 +1,8 @@
 {
   "name": "@arcforgelabs/openclaw-connector",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Arc Forge box connector for OpenClaw: the box's line to the Arc Forge console. First part: support ticket tools for the agent.",
+  "description": "Arc Forge box connector for OpenClaw: the box's line to the Arc Forge console. Applies the console's box settings and gives the agent support ticket tools.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "plugin:build": "npm run build && openclaw plugins build --entry ./lib/index.js",

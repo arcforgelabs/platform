@@ -88,7 +88,7 @@ UNGATED = frozenset((
 # 1118 tofu-apply-<stack>: these stacks have a YubiKey row of their own (reviewed-apply.apply-<stack>).
 NAMED_GO_APPLY = frozenset(("chatwoot-host", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website"))
 SITTING_GOS = 16
-WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
+WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
 WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
 
 
@@ -114,6 +114,8 @@ def lane_key(rows):
             return "reviewed-apply.roboforge-repair-output"
         if args[0] == "hooks":
             return "reviewed-apply.hooks"
+        if args[0] == "warp":
+            return "reviewed-apply.warp"
         if "tofu/customers@box-c235hc" in args:
             return "reviewed-apply.support-plan" if args[0] == "support-plan" else "reviewed-apply.support-c235hc"
         return "reviewed-apply.count" if args[0] == "count" else (
@@ -165,6 +167,10 @@ def route(original):
     hooks = re.fullmatch(r"1722 hooks-apply ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
     if hooks:
         return [("/usr/local/sbin/platform-reviewed-apply", "hooks", f"tofu/customers@box-{hooks[1]}", hooks[2])]
+    # #1842: the WARP sign-in switch of one built box, in its own state, exactly 0 add and 1 change.
+    warp = re.fullmatch(r"1842 warp-apply ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
+    if warp:
+        return [("/usr/local/sbin/platform-reviewed-apply", "warp", f"tofu/customers@box-{warp[1]}", warp[2])]
     support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
     if support:
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
@@ -290,6 +296,10 @@ def route(original):
     host_keys = re.fullmatch(r"1212 (keycloak-host-key-scopes|bootstrap-apply-revoke) ([0-9a-f]{40})", original)
     if host_keys:
         return [("/usr/local/sbin/platform-order-setup", *host_keys.groups())]
+    # #1842: Zero Trust Read and Write on the two tofu/customers Cloudflare keys.
+    customer_keys = re.fullmatch(r"1842 customers-key-scopes ([0-9a-f]{40})", original)
+    if customer_keys:
+        return [("/usr/local/sbin/platform-order-setup", "customers-key-scopes", customer_keys[1])]
     handoff = re.fullmatch(r"1212 keycloak-console-handoff ([0-9a-f]{40})", original)
     if handoff:
         return [("/usr/local/sbin/platform-keycloak", "console-handoff", handoff[1])]

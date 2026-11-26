@@ -103,6 +103,10 @@ why = "tofu/bootstrap README step 6, which no run did: deletes the platform-boot
 lane = "yubikey"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
 
+[job."order-setup.customers-key-scopes"]
+lane = "yubikey"
+why = "replaces the two Cloudflare tokens of tofu/customers with copies that also hold Zero Trust Read (plan) and Zero Trust Write (apply), for the WARP device profile and Gateway log setting of Connect a computer (#1842), with one device approval; the old tokens are deleted"
+
 [job."keycloak.bootstrap-delivery"]
 lane = "yubikey"
 why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
@@ -534,6 +538,12 @@ why = "updates only the existing c235hc SSH app policy attachments in its own st
 [job."reviewed-apply.hooks"]
 lane = "yubikey"
 why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's order names the box on its journal"
+owner = "Samuel"
+control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
+
+[job."reviewed-apply.warp"]
+lane = "yubikey"
+why = "turns on the WARP sign-in of one built box's gateway Access app in its own state (#1842, Connect a computer): exactly 0 add/1 change, the field allow_authenticate_via_warp only; Samuel's order names the box on its journal (26 Nov 2026: WARP self-serve, priority 3)"
 owner = "Samuel"
 control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
 

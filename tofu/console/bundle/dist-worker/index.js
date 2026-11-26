@@ -23247,8 +23247,10 @@ var FIELDS = {
     owner: "user",
     check: /* @__PURE__ */ __name((v) => typeof v === "string" && v.trim() === v && NAME.test(v), "check")
   },
+  // The box's plan sets the release channel; the gateway role keeps it
+  // (openclaw_gateway_enforced_settings), so it is never the user's.
   "update.channel": {
-    owner: "user",
+    owner: "platform",
     check: /* @__PURE__ */ __name((v) => v === "stable" || v === "beta" || v === "dev", "check")
   },
   "update.auto": { owner: "user", check: /* @__PURE__ */ __name((v) => typeof v === "boolean", "check") },
