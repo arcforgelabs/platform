@@ -1,9 +1,9 @@
 // The production path, postgres.js on a real Postgres server (review M2):
 // set-up through hyperdriveAdmin, then the two scopes through
-// hyperdrivePool, as the Worker runs them behind Hyperdrive. It runs only
-// where CONSOLE_PG_TEST_URL names a disposable server's superuser, for
-// example postgres://postgres:pw@127.0.0.1:55432/postgres. PGlite covers the
-// SQL everywhere else; this covers the driver, the protocol and SCRAM.
+// hyperdrivePool, as the Worker runs them behind Hyperdrive. It runs where
+// CONSOLE_PG_TEST_URL names a disposable server's superuser: CI's checks-ui
+// starts one (.github/workflows/ci.yml). PGlite covers the SQL everywhere
+// else; this covers the driver, the protocol and SCRAM.
 import { createConnection, createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { pgDatabase } from '../db'

@@ -241,7 +241,7 @@ def route(original):
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]
     # #1166: the fixed jobs of the first team server order. No stack, path,
     # target or option; the commit must be a full main SHA (never "main").
-    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy) ([0-9a-f]{40})", original)
+    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
     order = re.fullmatch(r"1166 order-(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) ([0-9a-f]{40})", original)

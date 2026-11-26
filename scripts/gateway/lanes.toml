@@ -643,6 +643,10 @@ why = "the console Worker compares D1 and Postgres and writes nothing; prints ta
 lane = "yubikey"
 why = "the console Worker replaces the Postgres rows with D1's, only during the console write freeze, and rolls back unless every table matches; prints counts and match flags only"
 
+[job."console.pg-copy-back"]
+lane = "yubikey"
+why = "the console Worker copies the Postgres rows back to D1 for a rollback, only while it is on Postgres and frozen; prints counts and match flags only. Samuel, 26 Nov 2026: \"Allow both\" (the rollback gateway job and a real Postgres in CI)"
+
 [job."order-setup.vultr-keys"]
 lane = "yubikey"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"

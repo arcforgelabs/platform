@@ -1070,7 +1070,26 @@ jobs:
     - run: pnpm install --frozen-lockfile
     - run: pnpm lint
     - run: pnpm format:check
+    - name: A disposable Postgres for the real-driver test (ui/worker/pg/hyperdrive.test.ts)
+      working-directory: .
+      run: |
+        docker rm -f console-ci-pg >/dev/null 2>&1 || true
+        docker run -d --rm --name console-ci-pg -e POSTGRES_PASSWORD=ci-disposable-db \
+          -p 127.0.0.1:55432:5432 \
+          postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+        # The image's first start runs on a socket only; TCP answers when it is ready.
+        for _ in $(seq 1 60); do
+          docker exec console-ci-pg pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+          sleep 1
+        done
+        docker logs console-ci-pg | tail -20; exit 1
     - run: pnpm test:worker
+      env:
+        CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
+    - name: Stop the disposable Postgres
+      if: always()
+      working-directory: .
+      run: docker rm -f console-ci-pg >/dev/null 2>&1 || true
     - run: pnpm test:browser:install
     - run: pnpm test:ui
     - run: pnpm test:demo-state

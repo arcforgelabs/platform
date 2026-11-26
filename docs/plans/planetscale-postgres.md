@@ -84,8 +84,8 @@ migration; every table has forced RLS, a system rule, and an account rule
 wherever account pages have a right), `ui/worker/pg/system-paths.test.ts`
 (the system-scope reads on a person's path keep a second account out), and
 `ui/worker/pg/hyperdrive.test.ts` (postgres.js on a real server: SCRAM
-login, scopes, time limits, one retry on a dropped connection; runs where
-`CONSOLE_PG_TEST_URL` is set).
+login, scopes, time limits, one retry on a dropped connection; CI's
+`checks-ui` runs it against a disposable Postgres 16).
 
 ## Schema changes after the cutover
 
@@ -151,8 +151,7 @@ Everything after that is gateway jobs.
    ticket, Stripe test webhook. Then the runner halt ends.
 7. Rollback for 14 days (keep `console_pg_setup` on): the runner halts,
    apply with `console_write_freeze = true`, then `console-pg-copy-back`
-   (its gateway admission is a separate change, needed before the
-   cutover; Postgres rows back to D1 in one D1 batch; it writes only while on
+   (Postgres rows back to D1 in one D1 batch; it writes only while on
    Postgres and frozen; on a mismatch it prints "D1 changed, not
    verified" and fails, and the switch back waits). Then apply
    `console_pg = false` and `console_write_freeze = false`. A forward copy
