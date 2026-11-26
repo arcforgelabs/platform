@@ -121,10 +121,12 @@ class Gate(unittest.TestCase):
                                   "c235hc.arcforge.space": (302, "https://evil.example/cloudflareaccess.com")})
         self.assertEqual(rc, 1)
 
-    def test_a_refused_door_is_closed(self):
-        rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403, "arcforge-box-exports": 403,
-                                  "c235hc.arcforge.space": 403})
-        self.assertEqual(rc, 0)
+    def test_a_refusal_from_the_box_itself_is_not_access(self):
+        # The Gateway's own 401 when no Access app is in front: forged headers could get in.
+        for code in (401, 403):
+            rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403,
+                                      "arcforge-box-exports": 403, "c235hc.arcforge.space": code})
+            self.assertEqual(rc, 1)
 
     def test_no_other_bucket_proves_nothing(self):
         rc, line, opener = self.run_gate({}, others=("c0test-gw-backups",), hosts=())

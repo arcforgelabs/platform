@@ -10,7 +10,11 @@ sandbox-test. Read-only: it lists at most one object name and never prints it.
    given with --other-bucket.
 2. Web door: every other customer box's chat name, asked with no sign-in,
    answers with the Cloudflare Access sign-in page (a redirect to
-   *.cloudflareaccess.com) or a refusal, never with the box.
+   *.cloudflareaccess.com). Any other answer, a refusal too, fails: a refusal
+   may come from the box itself, with no Access app in front of it.
+
+Every box in customers/ must be built: a box with no bucket or name yet gives
+an unclear answer, and the gate fails safe.
 
 The last output line is one JSON object: {"result": "ok", ...} or
 {"result": "failed", "reason": ...}. It holds bucket and host names only, never
@@ -87,8 +91,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def door_closed(code: int, location: str) -> bool:
-    if code in DENIED:
-        return True
+    # Only the Access sign-in redirect counts. A 401 or 403 can be the box's
+    # own Gateway answering (trusted-proxy mode) with no Access app in front.
     host = urllib.parse.urlsplit(location).hostname or ""
     return code in (301, 302, 303, 307, 308) and host.endswith(".cloudflareaccess.com")
 
