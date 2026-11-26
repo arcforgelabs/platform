@@ -256,10 +256,10 @@ function validateCrit(Err, recognizedDefault, recognizedOption, protectedHeader,
 __name(validateCrit, "validateCrit");
 function validateB64(protectedHeader, extensions) {
   if (extensions.includes("b64")) {
-    const b64 = protectedHeader.b64;
-    if (typeof b64 != "boolean")
+    const b642 = protectedHeader.b64;
+    if (typeof b642 != "boolean")
       throw new JWSInvalid('The "b64" (base64url-encode payload) Header Parameter must be a boolean');
-    return b64;
+    return b642;
   }
   return true;
 }
@@ -514,17 +514,17 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   const { protected: encodedProtectedHeader, header, payload: inputPayload } = jws, protectedHeader = parsedProtected ?? parseProtectedHeader(encodedProtectedHeader);
   if (!isDisjoint(protectedHeader, header))
     throw new JWSInvalid("JWS Protected and JWS Unprotected Header Parameter names must be disjoint");
-  const joseHeader = { ...protectedHeader, ...header }, b64 = validateB64(protectedHeader, validateCrit(JWSInvalid, JWS_RECOGNIZED, shared[1], protectedHeader, joseHeader)), { alg } = joseHeader;
+  const joseHeader = { ...protectedHeader, ...header }, b642 = validateB64(protectedHeader, validateCrit(JWSInvalid, JWS_RECOGNIZED, shared[1], protectedHeader, joseHeader)), { alg } = joseHeader;
   if (typeof alg != "string" || !alg)
     throw new JWSInvalid('JWS "alg" (Algorithm) Header Parameter missing or invalid');
   if (shared[0] && !shared[0].has(alg))
     throw new JOSEAlgNotAllowed('"alg" (Algorithm) Header Parameter value not allowed');
-  if (b64) {
+  if (b642) {
     if (typeof inputPayload != "string")
       throw new JWSInvalid("JWS Payload must be a string");
   } else if (typeof inputPayload != "string" && !(inputPayload instanceof Uint8Array))
     throw new JWSInvalid("JWS Payload must be a string or an Uint8Array instance");
-  const signingPayload = b64 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
+  const signingPayload = b642 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
   let resolvedKey = false;
   typeof key == "function" && (key = await key(protectedHeader, jws), resolvedKey = true);
   const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
@@ -538,7 +538,7 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   if (!verified)
     throw new JWSSignatureVerificationFailed();
   const result = { payload: typeof signingPayload == "string" ? decodeBase64url(signingPayload, "payload", JWSInvalid) : signingPayload };
-  return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b64] : [result, b64];
+  return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b642] : [result, b642];
 }
 __name(verifySignature, "verifySignature");
 async function verifyCompact(jws, shared, key) {
@@ -646,8 +646,8 @@ __name(validateClaimsSet, "validateClaimsSet");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/jwt/verify.js
 async function jwtVerify(jwt, key, options) {
-  const [verified, b64] = await verifyCompact(jwt, prepareVerify(options), key);
-  if (!b64)
+  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key);
+  if (!b642)
     throw new JWTInvalid("JWTs MUST NOT use unencoded payload");
   const payload = validateClaimsSet(verified.protectedHeader, verified.payload, options);
   return { ...verified, payload };
@@ -1306,9 +1306,9 @@ async function withAppearances(db, claws, records) {
       const count = /* @__PURE__ */ __name((v) => m?.get(v) ?? 0, "count");
       const least = Math.min(...from.map(count));
       const options = from.filter((v) => count(v) === least);
-      const chosen = options[Math.floor(Math.random() * options.length)];
-      tally(acct, kind, chosen);
-      return chosen;
+      const chosen2 = options[Math.floor(Math.random() * options.length)];
+      tally(acct, kind, chosen2);
+      return chosen2;
     }, "pick");
     await db.batch([
       ...missing.map((claw) => {
@@ -21621,6 +21621,37 @@ function pgDatabase(pool, scope) {
   return new PgDatabase(pool, scope);
 }
 __name(pgDatabase, "pgDatabase");
+var WritesPaused = class extends Error {
+  static {
+    __name(this, "WritesPaused");
+  }
+  constructor() {
+    super("Saving is paused for a few minutes.");
+  }
+};
+function readsOnly(sql) {
+  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
+  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
+}
+__name(readsOnly, "readsOnly");
+function frozenDb(db) {
+  return {
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused();
+      return db.prepare(sql);
+    },
+    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
+  };
+}
+__name(frozenDb, "frozenDb");
+function frozenData(data) {
+  return {
+    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
+  };
+}
+__name(frozenData, "frozenData");
 function d1Data(db) {
   const shaped = db;
   return {
@@ -24187,6 +24218,11 @@ __name(hyperdriveAdmin, "hyperdriveAdmin");
 
 // worker/data.ts
 function consoleData(env) {
+  const data = chosen(env);
+  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
+}
+__name(consoleData, "consoleData");
+function chosen(env) {
   if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
     const claws = env.CLAWS;
     let list3;
@@ -24202,7 +24238,7 @@ function consoleData(env) {
   }
   return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
 }
-__name(consoleData, "consoleData");
+__name(chosen, "chosen");
 function pgSetupData(env) {
   if (!env.CONSOLE_PG_ADMIN) return void 0;
   return {
@@ -24212,7 +24248,8 @@ function pgSetupData(env) {
       app: env.PG_APP_PASSWORD ?? "",
       system: env.PG_SYSTEM_PASSWORD ?? ""
     },
-    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM)
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === "true"
   };
 }
 __name(pgSetupData, "pgSetupData");
@@ -31068,6 +31105,40 @@ RESET ROLE;
 
 // worker/pg/setup.ts
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
+var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
+async function hmac3(key, text6) {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    key,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text6));
+}
+__name(hmac3, "hmac");
+async function scram(password, iterations = 4096) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const salted = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256
+  );
+  const stored = await crypto.subtle.digest(
+    "SHA-256",
+    await hmac3(salted, "Client Key")
+  );
+  const server = await hmac3(salted, "Server Key");
+  return `SCRAM-SHA-256$${iterations}:${b64(salt)}$${b64(stored)}:${b64(server)}`;
+}
+__name(scram, "scram");
 async function setup(admin, passwords) {
   if (!PASSWORD.test(passwords.app) || !PASSWORD.test(passwords.system))
     throw new Error(
@@ -31082,8 +31153,8 @@ async function setup(admin, passwords) {
     const made = n === 0;
     if (made) await exec(schema_default);
     await exec(
-      `ALTER ROLE console_app_login PASSWORD '${passwords.app}';
-       ALTER ROLE console_system_login PASSWORD '${passwords.system}';`
+      `ALTER ROLE console_app_login PASSWORD '${await scram(passwords.app)}';
+       ALTER ROLE console_system_login PASSWORD '${await scram(passwords.system)}';`
     );
     return { roles: "ok", schema: made ? "made" : "present", passwords: "set" };
   });
@@ -31137,64 +31208,123 @@ var CopyRefused = class extends Error {
     __name(this, "CopyRefused");
   }
 };
+var Mismatch = class extends Error {
+  constructor(report2) {
+    super("copy did not match");
+    this.report = report2;
+  }
+  report;
+  static {
+    __name(this, "Mismatch");
+  }
+};
 var PART2 = 500;
+var STAMP = /^copy:[0-9a-f]{64}$/;
+async function sha2562(text6) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text6)
+  );
+  return [...new Uint8Array(digest)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(sha2562, "sha256");
+var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
 async function copy(admin, d1, options) {
   if (options.write && options.onPostgres)
     throw new CopyRefused(
       "the Worker is on Postgres (CONSOLE_PG bound): copy would overwrite newer rows"
     );
-  return admin.transaction(async ({ query: query2 }) => {
-    await query2(
-      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-      []
+  if (options.write && !options.frozen)
+    throw new CopyRefused(
+      "copy writes only during the write freeze (tofu/console console_write_freeze)"
     );
-    const order = await tables(query2);
-    const source = /* @__PURE__ */ new Map();
-    for (const t of order) {
-      if (!NAME4.test(t)) throw new Error("bad table name");
-      source.set(t, (await d1.prepare(`SELECT * FROM ${t}`).all()).results);
-    }
-    if (options.write) {
-      await query2(`TRUNCATE ${order.join(", ")}`, []);
-      for (const t of order) {
-        const rows2 = source.get(t);
-        for (let i = 0; i < rows2.length; i += PART2)
-          await query2(
-            `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::jsonb)`,
-            [JSON.stringify(rows2.slice(i, i + PART2))]
-          );
-      }
-      const identities = (await query2(
-        `SELECT table_name AS t, column_name AS c FROM information_schema.columns
-            WHERE table_schema = 'console' AND is_identity = 'YES'`,
+  try {
+    return await admin.transaction(async ({ query: query2 }) => {
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
         []
-      )).rows;
-      for (const { t, c } of identities) {
-        if (!NAME4.test(t) || !NAME4.test(c)) throw new Error("bad column name");
-        await query2(
-          `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
-                         coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
-          []
-        );
+      );
+      const order = await tables(query2);
+      const source = /* @__PURE__ */ new Map();
+      for (const t of order) {
+        if (!NAME4.test(t)) throw new Error("bad table name");
+        source.set(t, (await d1.prepare(`SELECT * FROM ${t}`).all()).results);
       }
-    }
-    const report2 = [];
-    for (const t of order) {
-      const from = source.get(t);
-      const to2 = await pgRows(query2, t);
-      report2.push({
-        table: t,
-        d1: from.length,
-        postgres: to2.length,
-        match: from.length === to2.length && await checksum(from) === await checksum(to2)
-      });
-    }
-    return {
-      written: options.write,
-      match: report2.every((r) => r.match),
-      tables: report2
-    };
-  });
+      if (options.write) {
+        const before = [];
+        let held2 = 0;
+        for (const t of order) {
+          const now = await pgRows(query2, t);
+          held2 += now.length;
+          before.push(await checksum(now));
+        }
+        const stamp = String(
+          (await query2(
+            `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
+            []
+          )).rows[0].c
+        );
+        if (held2 > 0 && stamp !== await stampOf(before))
+          throw new CopyRefused(
+            "Postgres has rows the last copy did not write: copy would overwrite them"
+          );
+        await query2(`TRUNCATE ${order.join(", ")}`, []);
+        for (const t of order) {
+          const rows2 = source.get(t);
+          try {
+            for (let i = 0; i < rows2.length; i += PART2)
+              await query2(
+                `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+                [JSON.stringify(rows2.slice(i, i + PART2))]
+              );
+          } catch {
+            throw new CopyRefused(
+              `a row of ${t} did not fit its Postgres table`
+            );
+          }
+        }
+        const identities = (await query2(
+          `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+              WHERE table_schema = 'console' AND is_identity = 'YES'`,
+          []
+        )).rows;
+        for (const { t, c } of identities) {
+          if (!NAME4.test(t) || !NAME4.test(c)) throw new Error("bad column name");
+          await query2(
+            `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
+                           coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
+            []
+          );
+        }
+      }
+      const report2 = [];
+      const after = [];
+      for (const t of order) {
+        const from = source.get(t);
+        const to2 = await pgRows(query2, t);
+        const sum = await checksum(to2);
+        after.push(sum);
+        report2.push({
+          table: t,
+          d1: from.length,
+          postgres: to2.length,
+          match: from.length === to2.length && await checksum(from) === sum
+        });
+      }
+      const match = report2.every((r) => r.match);
+      if (options.write) {
+        if (!match) throw new Mismatch(report2);
+        const stamp = await stampOf(after);
+        if (!STAMP.test(stamp)) throw new Error("bad stamp");
+        await query2(`COMMENT ON SCHEMA console IS '${stamp}'`, []);
+      }
+      return { written: options.write, match, tables: report2 };
+    });
+  } catch (e) {
+    if (e instanceof Mismatch)
+      return { written: false, match: false, tables: e.report };
+    throw e;
+  }
 }
 __name(copy, "copy");
 
@@ -31849,7 +31979,8 @@ async function pgRoute(env, isCopy, value) {
     return json(
       await copy(pg.admin, pg.d1, {
         write: value.write === true,
-        onPostgres: pg.onPostgres
+        onPostgres: pg.onPostgres,
+        frozen: pg.frozen
       })
     );
   } catch (e) {
@@ -31951,11 +32082,11 @@ async function supportChat(env, uid2) {
     url,
     websiteToken: token,
     identifier: uid2,
-    identifierHash: await hmac3(key, uid2)
+    identifierHash: await hmac4(key, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac3(key, text6) {
+async function hmac4(key, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -31967,7 +32098,7 @@ async function hmac3(key, text6) {
   const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
   return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
-__name(hmac3, "hmac");
+__name(hmac4, "hmac");
 function withDesk(csp, origin) {
   if (!origin) return csp;
   return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
@@ -31979,6 +32110,12 @@ function framedByDesk(csp, origin) {
 __name(framedByDesk, "framedByDesk");
 
 // worker/index.ts
+function paused() {
+  const res = json({ error: new WritesPaused().message, reason: "paused" }, 503);
+  res.headers.set("retry-after", "300");
+  return res;
+}
+__name(paused, "paused");
 var routes = [
   handleStepUp,
   handleAccounts,
@@ -32112,6 +32249,7 @@ async function routeApi(request, env, url, identity, deps) {
     return await builtIn(url, env, ctx);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof WritesPaused) return paused();
     if (e instanceof ConflictError) return json({ error: e.message }, 409);
     if (e instanceof KeycloakError)
       return json(
@@ -32217,10 +32355,13 @@ var index_default = {
         directoryFrom(env) ?? void 0
       ) : await env.ASSETS.fetch(request);
     } catch (e) {
-      const sent = reportWorkerError(e, url.pathname, env);
-      if (ctx) ctx.waitUntil(sent);
-      else await sent;
-      res = json({ error: "internal error" }, 500);
+      if (e instanceof WritesPaused) res = paused();
+      else {
+        const sent = reportWorkerError(e, url.pathname, env);
+        if (ctx) ctx.waitUntil(sent);
+        else await sent;
+        res = json({ error: "internal error" }, 500);
+      }
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);

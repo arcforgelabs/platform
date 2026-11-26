@@ -44,8 +44,8 @@ names, row counts and match flags, never a row or a password. The Worker
 holds the database credentials; this job holds none. pg-setup makes the
 roles, the schema and the two login passwords (it can run again). pg-count
 compares D1 and Postgres and writes nothing. pg-copy replaces the Postgres
-rows with D1's, and only while the console's halt latch is set (the change
-freeze of the cutover). All three answer "not found" unless tofu/console
+rows with D1's, only during the console's write freeze (tofu/console
+console_write_freeze), and rolls back unless every table matches. All three answer "not found" unless tofu/console
 has console_pg_setup on. Samuel moved this work into V0 on 26 November
 2026 ("move up the planet scale work to go in v0").
 Uses the root-owned main
@@ -138,22 +138,23 @@ def pg_job(mode, call=None, out=sys.stdout):
         print(f"platform-console: Postgres roles ok, schema {answer['schema']}, login passwords set", file=out, flush=True)
         return 0
     write = mode == "pg-copy"
-    if write:
-        latch = call("GET", "/api/runner/orders").get("halt")
-        if latch is None:
-            raise Refused("pg-copy writes only during the change freeze: set the runner halt latch first")
+    # The Worker refuses a write outside the write freeze, while it is on
+    # Postgres, and when Postgres has rows the last copy did not write (409,
+    # with its reason). A write that does not match is rolled back.
     answer = call("POST", "/api/runner/pg/copy", {"write": write})
     tables = answer.get("tables")
-    if not isinstance(tables, list) or answer.get("written") is not write or not isinstance(answer.get("match"), bool):
+    match = answer.get("match")
+    if not isinstance(tables, list) or not isinstance(match, bool) or answer.get("written") is not (write and match):
         raise Refused("the runner API gave an unexpected copy answer")
     for t in tables:
         name, d1, pg, match = t.get("table"), t.get("d1"), t.get("postgres"), t.get("match")
         if not (isinstance(name, str) and TABLE.fullmatch(name) and type(d1) is int and type(pg) is int and type(match) is bool):
             raise Refused("the runner API gave an unexpected table line")
         print(f"platform-console: {name} d1={d1} postgres={pg} {'match' if match else 'DIFFERENT'}", file=out, flush=True)
-    print(f"platform-console: {'copied' if write else 'counted'}, {len(tables)} tables, "
-          + ("all match" if answer["match"] else "NOT all match"), file=out, flush=True)
-    return 0 if answer["match"] or not write else 1
+    done = "copied" if answer["written"] else ("rolled back, nothing kept" if write else "counted")
+    print(f"platform-console: {done}, {len(tables)} tables, "
+          + ("all match" if match else "NOT all match"), file=out, flush=True)
+    return 0 if match or not write else 1
 
 
 def stripe_values(dest, env):

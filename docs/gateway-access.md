@@ -511,7 +511,7 @@ main SHA. Root copies a value from OpenTofu state (or, for
 a key with a person's device approval, and prints names only. The three
 `console-pg-*` jobs call the console runner API for the move to Postgres
 (#1909) and print table names, row counts and match flags only;
-`console-pg-copy` writes only while the runner halt latch is set. The state
+`console-pg-copy` writes only during the console write freeze. The state
 bucket job admits only creates of the `stripe` and `clawrouter-access`
 buckets, and its 1 hour token is revoked when it ends. The key input job
 (`1166 order-place-key-<slot>`, `order-replace-key-<slot>`) takes one

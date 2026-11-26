@@ -641,7 +641,7 @@ why = "the console Worker compares D1 and Postgres and writes nothing; prints ta
 
 [job."console.pg-copy"]
 lane = "yubikey"
-why = "the console Worker replaces the Postgres rows with D1's, only while the runner halt latch is set (cutover freeze); prints counts and match flags only"
+why = "the console Worker replaces the Postgres rows with D1's, only during the console write freeze, and rolls back unless every table matches; prints counts and match flags only"
 
 [job."order-setup.vultr-keys"]
 lane = "yubikey"

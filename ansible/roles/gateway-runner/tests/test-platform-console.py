@@ -516,17 +516,27 @@ class PostgresJobs(unittest.TestCase):
         self.assertEqual(calls, [("POST", "/api/runner/pg/copy", {"write": False})])
         self.assertIn("account_audit d1=3 postgres=0 DIFFERENT", out.getvalue())
 
-    def test_copy_only_during_the_freeze(self):
-        call, calls = self.fake({"/api/runner/orders": {"orders": [], "halt": None}})
-        with self.assertRaises(m.Refused):
+    def test_a_refused_copy_names_the_workers_reason(self):
+        def call(method, path, body=None):
+            raise m.Refused("the runner API answered 409 to /api/runner/pg/copy: copy writes only during the write freeze")
+        with self.assertRaises(m.Refused) as stop:
             m.pg_job("pg-copy", call, io.StringIO())
-        self.assertEqual([c[1] for c in calls], ["/api/runner/orders"])
+        self.assertIn("write freeze", str(stop.exception))
 
-    def test_copy_fails_when_a_table_differs(self):
-        done = {"written": True, "match": False, "tables": self.COPY["tables"]}
-        call, calls = self.fake({"/api/runner/orders": {"orders": [], "halt": "manual"}, "/api/runner/pg/copy": done})
-        self.assertEqual(m.pg_job("pg-copy", call, io.StringIO()), 1)
-        self.assertEqual(calls[-1], ("POST", "/api/runner/pg/copy", {"write": True}))
+    def test_a_copy_that_does_not_match_is_rolled_back_and_fails(self):
+        undone = {"written": False, "match": False, "tables": self.COPY["tables"]}
+        call, calls = self.fake({"/api/runner/pg/copy": undone})
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-copy", call, out), 1)
+        self.assertEqual(calls, [("POST", "/api/runner/pg/copy", {"write": True})])
+        self.assertIn("rolled back, nothing kept", out.getvalue())
+
+    def test_a_copy_that_matches_says_copied(self):
+        done = {"written": True, "match": True, "tables": [{"table": "t", "d1": 1, "postgres": 1, "match": True}]}
+        call, _ = self.fake({"/api/runner/pg/copy": done})
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-copy", call, out), 0)
+        self.assertIn("copied, 1 tables, all match", out.getvalue())
 
     def test_an_answer_with_rows_or_odd_names_is_refused(self):
         bad = {"written": False, "match": True, "tables": [{"table": "x; drop", "d1": 1, "postgres": 1, "match": True}]}

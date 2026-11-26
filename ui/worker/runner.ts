@@ -965,6 +965,7 @@ async function pgRoute(
       await copy(pg.admin, pg.d1, {
         write: value.write === true,
         onPostgres: pg.onPostgres,
+        frozen: pg.frozen,
       })
     )
   } catch (e) {

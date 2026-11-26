@@ -15,11 +15,16 @@
 #
 # Order (each one apply, by the gateway journal):
 #   1. console_pg_setup = true: the admin config, and the two login
-#      passwords as Worker secrets. Then the runner calls pg/setup, then
-#      pg/copy (counts only).
-#   2. console_pg = true: the two login configs. data.ts then uses Postgres.
-#   3. console_pg_setup = false: the admin config and the passwords go.
-# Rollback: console_pg = false. D1 stays bound and is not changed.
+#      passwords as Worker secrets. Then console-pg-setup, console-pg-count.
+#   2. console_write_freeze = true: the console reads only. Then
+#      console-pg-copy (it writes only during the freeze).
+#   3. console_pg = true and console_write_freeze = false: data.ts then
+#      uses Postgres, and writes go there.
+#   4. console_pg_setup = false: the admin config and the passwords go.
+# Rollback: console_pg = false. D1 stays bound and is not changed. A
+# forward copy then refuses: Postgres holds rows the last copy did not
+# write. Keep console_pg_setup on until the 14 days end: with both flags
+# off, the passwords are destroyed, and new ones need console-pg-setup.
 
 variable "planetscale_organization" {
   type        = string
@@ -64,6 +69,12 @@ variable "console_pg" {
     condition     = !var.console_pg || var.console_pg_host != ""
     error_message = "console_pg needs console_pg_host."
   }
+}
+
+variable "console_write_freeze" {
+  type        = bool
+  description = "The cutover's write freeze: the console reads but refuses every write (503, Retry-After), so D1 holds still for pg/copy. On only for the minutes of the cutover."
+  default     = false
 }
 
 locals {
@@ -115,6 +126,9 @@ resource "cloudflare_hyperdrive_config" "console_pg" {
 
 locals {
   pg_bindings = concat(
+    var.console_write_freeze ? [
+      { type = "plain_text", name = "CONSOLE_WRITE_FREEZE", text = "true" },
+    ] : [],
     var.console_pg ? [
       { type = "hyperdrive", name = "CONSOLE_PG", id = cloudflare_hyperdrive_config.console_pg["app"].id },
       { type = "hyperdrive", name = "CONSOLE_PG_SYSTEM", id = cloudflare_hyperdrive_config.console_pg["system"].id },

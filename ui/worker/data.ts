@@ -6,7 +6,13 @@
 // reads those bindings or CHECKOUT_DB; everything else asks it for
 // system() or forAccount().
 import { parseClaws } from './claws'
-import { d1Data, pgData, type ConsoleData, type ConsoleDb } from './db'
+import {
+  d1Data,
+  frozenData,
+  pgData,
+  type ConsoleData,
+  type ConsoleDb,
+} from './db'
 import { hyperdriveAdmin, hyperdrivePool } from './pg/hyperdrive'
 import type { AdminPool, Passwords } from './pg/setup'
 
@@ -19,10 +25,18 @@ export type DataEnv = {
   CONSOLE_PG_ADMIN?: Hyperdrive
   PG_APP_PASSWORD?: string
   PG_SYSTEM_PASSWORD?: string
+  // "true" during the cutover's write freeze (tofu/console
+  // console_write_freeze): reads only, on D1 or Postgres.
+  CONSOLE_WRITE_FREEZE?: string
 }
 
 // One per request: the box list is read once for it.
 export function consoleData(env: DataEnv): ConsoleData | undefined {
+  const data = chosen(env)
+  return data && env.CONSOLE_WRITE_FREEZE === 'true' ? frozenData(data) : data
+}
+
+function chosen(env: DataEnv): ConsoleData | undefined {
   if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
     const claws = env.CLAWS
     let list: Promise<ReturnType<typeof parseClaws>> | undefined
@@ -49,6 +63,7 @@ export function pgSetupData(env: DataEnv):
       d1?: ConsoleDb
       passwords: Passwords
       onPostgres: boolean
+      frozen: boolean
     }
   | undefined {
   if (!env.CONSOLE_PG_ADMIN) return undefined
@@ -60,5 +75,6 @@ export function pgSetupData(env: DataEnv):
       system: env.PG_SYSTEM_PASSWORD ?? '',
     },
     onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === 'true',
   }
 }

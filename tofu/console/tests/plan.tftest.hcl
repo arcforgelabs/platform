@@ -868,7 +868,7 @@ run "no_postgres_when_off" {
   }
 
   assert {
-    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"]))) == 0
+    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD", "CONSOLE_WRITE_FREEZE"]))) == 0
     error_message = "The Worker gets no Postgres binding while both flags are off: it stays on D1."
   }
 }
@@ -931,5 +931,18 @@ run "postgres_on_binds_the_two_logins" {
   assert {
     condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "hyperdrive"]) == toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM"]) && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "PG_APP_PASSWORD")
     error_message = "console_pg binds CONSOLE_PG and CONSOLE_PG_SYSTEM; the passwords and admin config go with setup."
+  }
+}
+
+run "write_freeze_binds_one_plain_flag" {
+  command = plan
+  variables {
+    console_bundle_dir   = "tests/fixtures/bundle"
+    console_write_freeze = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_WRITE_FREEZE"]) == "true" && length(cloudflare_hyperdrive_config.console_pg) == 0
+    error_message = "console_write_freeze gives the Worker CONSOLE_WRITE_FREEZE = true and nothing else."
   }
 }

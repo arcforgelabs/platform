@@ -30,6 +30,7 @@ import { clawsFor, parseClaws } from './claws'
 import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
 import { consoleData } from './data'
+import { WritesPaused } from './db'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
   ConflictError,
@@ -76,6 +77,13 @@ import {
   withDesk,
   type SupportDeskEnv,
 } from './support-desk'
+
+// The cutover's write freeze (db.ts): try again in a few minutes.
+function paused(): Response {
+  const res = json({ error: new WritesPaused().message, reason: 'paused' }, 503)
+  res.headers.set('retry-after', '300')
+  return res
+}
 
 export interface Env
   extends
@@ -275,6 +283,7 @@ async function routeApi(
     return await builtIn(url, env, ctx)
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
+    if (e instanceof WritesPaused) return paused()
     if (e instanceof ConflictError) return json({ error: e.message }, 409)
     if (e instanceof KeycloakError)
       return json(
@@ -425,11 +434,15 @@ export default {
                   )
                 : await env.ASSETS.fetch(request)
     } catch (e) {
-      // An error no route handled: report it (path only), then answer 500.
-      const sent = reportWorkerError(e, url.pathname, env)
-      if (ctx) ctx.waitUntil(sent)
-      else await sent
-      res = json({ error: 'internal error' }, 500)
+      // The cutover's write freeze is not an error: ask to send again later.
+      if (e instanceof WritesPaused) res = paused()
+      else {
+        // An error no route handled: report it (path only), then answer 500.
+        const sent = reportWorkerError(e, url.pathname, env)
+        if (ctx) ctx.waitUntil(sent)
+        else await sent
+        res = json({ error: 'internal error' }, 500)
+      }
     }
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)

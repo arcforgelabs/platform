@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pgDatabase, toPostgres } from './db'
+import { pgDatabase, readsOnly, toPostgres } from './db'
 
 describe('toPostgres', () => {
   it('numbers bare placeholders in order', () => {
@@ -34,5 +34,28 @@ describe('pgDatabase', () => {
     expect(() =>
       pgDatabase(pool, { role: 'app', account: 'abc123', boxes: ['b,c'] })
     ).toThrow()
+  })
+})
+
+describe('readsOnly (the cutover write freeze)', () => {
+  it('lets reads through and stops every write', () => {
+    for (const sql of [
+      'SELECT 1',
+      '  select * from t',
+      '-- note\nSELECT 1',
+      'WITH x AS (SELECT 1) SELECT * FROM x',
+      'PRAGMA table_info(t)',
+    ])
+      expect(readsOnly(sql), sql).toBe(true)
+    for (const sql of [
+      'INSERT INTO t VALUES (1)',
+      'UPDATE t SET a = 1',
+      'DELETE FROM t',
+      'REPLACE INTO t VALUES (1)',
+      'WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x',
+      '/* SELECT */ DELETE FROM t',
+      'CREATE TABLE t (a int)',
+    ])
+      expect(readsOnly(sql), sql).toBe(false)
   })
 })

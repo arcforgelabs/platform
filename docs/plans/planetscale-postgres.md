@@ -81,7 +81,7 @@ YubiKey approval link.
 | --- | --- | --- |
 | 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
 | 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
-| 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy` (copy only while the runner halt latch is set). Register rows. | None until applied |
+| 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy`. A third flag, `console_write_freeze`, makes the console read-only for the copy (writes answer 503). Login passwords reach Postgres only as SCRAM verifiers. Register rows. | None until applied |
 | 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
 | 5 | Done in step 3: `pg/copy` replaces the Postgres rows with D1's in one transaction, compares row counts and a checksum per table, and sets the identity sequences past the highest copied id. | — |
 | 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the Linode private network (JGroups mTLS, firewall peer only), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
@@ -107,18 +107,25 @@ Everything after that is gateway jobs.
 1. Apply with `console_pg_setup = true` (and `planetscale_organization`).
    Then `console-pg-setup`, `console-pg-count`, restore test. Each prints
    counts only.
-2. Console change freeze: the runner halts (`runner_halt`), console writes
-   show "Saving is paused for a few minutes".
-3. `console-pg-copy`: counts and checksums match.
-4. Apply with `console_pg = true` (and `console_pg_host`): the Worker uses
-   Postgres. D1 stays bound and is not changed. `console-pg-copy` now
-   refuses, so it cannot overwrite newer rows.
+2. Change freeze: the runner halts (`runner_halt`), then apply with
+   `console_write_freeze = true`. The console still reads; every write
+   answers 503 "Saving is paused for a few minutes" with Retry-After, so
+   Stripe sends its webhooks again later. D1 holds still.
+3. `console-pg-copy`: it writes only during the freeze, and rolls back
+   unless every table's count and checksum match.
+4. Apply with `console_pg = true` (and `console_pg_host`) and
+   `console_write_freeze = false`: the Worker uses Postgres. D1 stays
+   bound and is not changed. `console-pg-copy` now refuses, so it cannot
+   overwrite newer rows.
 5. Checks: sign-in, Agents, Billing, Activity, a backup request, a support
    ticket, Stripe test webhook. Then the runner halt ends.
-6. Apply with `console_pg_setup = false`: the admin config and the
-   password secrets go.
-7. Rollback for 14 days: `console_pg = false`, the Worker uses D1 again. A row written to
-   Postgres after cutover is copied back by `pg-copy --reverse` first.
+6. Rollback for 14 days: `console_pg = false`, the Worker uses D1 again. A
+   forward copy then refuses, because Postgres holds rows the last copy did
+   not write. Rows written to Postgres after the cutover are not copied
+   back to D1: a reverse copy is not built (open check below). Keep
+   `console_pg_setup` on for these 14 days, so the passwords stay.
+7. After the 14 days: apply with `console_pg_setup = false`. The admin
+   config and the password secrets go.
 
 Keycloak cutover follows the move-data-safety checks in
 `/mnt/project-files/keycloak-zero-downtime/move-data-safety.md` (113 of 114
@@ -142,4 +149,6 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
   transaction).
 - Hyperdrive caches reads. Roles, billing and job pages need fresh rows, so
   the console's Hyperdrive config turns the cache off (V0 load is small).
+- A reverse copy (Postgres back to D1) for a rollback after real writes is
+  not built. Decide before the cutover whether the 14-day rollback needs it.
 - PlanetScale has no pgaudit. The console activity log stays the audit trail.

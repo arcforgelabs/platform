@@ -182,7 +182,8 @@ Worker stays on D1.
 | Variable | Effect |
 | --- | --- |
 | `console_pg_setup` | The admin config (Cloudflare-managed PlanetScale credentials, needs `planetscale_organization`) and the two login passwords as Worker secrets `PG_APP_PASSWORD`, `PG_SYSTEM_PASSWORD`. Then the jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy` work. Turn it off after the cutover. |
-| `console_pg` | The two login configs (needs `console_pg_host`). `ui/worker/data.ts` then uses Postgres. Off again is the rollback: D1 stays bound and unchanged. |
+| `console_write_freeze` | The cutover's write freeze: plain var `CONSOLE_WRITE_FREEZE = true`. The console reads only, every write answers 503 with Retry-After, and `console-pg-copy` may write. On only for the minutes of the cutover. |
+| `console_pg` | The two login configs (needs `console_pg_host`). `ui/worker/data.ts` then uses Postgres. Off again is the rollback: D1 stays bound and unchanged. Keep `console_pg_setup` on during the 14-day rollback: with both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
 
 The passwords are `random_password` in this stack's encrypted state
 (register rows `console-pg-app-login`, `console-pg-system-login`). The

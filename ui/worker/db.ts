@@ -172,6 +172,43 @@ export function pgDatabase(pool: Pool, scope: Scope): ConsoleDb {
   return new PgDatabase(pool, scope)
 }
 
+// The write freeze of the cutover (docs/plans/planetscale-postgres.md): the
+// console still reads, and every statement that would change a row is
+// refused before it runs. index.ts answers 503 with Retry-After, so a page
+// says saving is paused and Stripe sends a webhook again later.
+export class WritesPaused extends Error {
+  constructor() {
+    super('Saving is paused for a few minutes.')
+  }
+}
+
+// A statement that only reads: SELECT, or WITH ... SELECT with no write.
+export function readsOnly(sql: string): boolean {
+  const text = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').trim()
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text)) return true
+  return (
+    /^WITH\b/i.test(text) &&
+    !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text)
+  )
+}
+
+function frozenDb(db: ConsoleDb): ConsoleDb {
+  return {
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused()
+      return db.prepare(sql)
+    },
+    batch: (statements) => db.batch(statements),
+  }
+}
+
+export function frozenData(data: ConsoleData): ConsoleData {
+  return {
+    system: () => frozenDb(data.system()),
+    forAccount: async (account) => frozenDb(await data.forAccount(account)),
+  }
+}
+
 // What a route asks for: the rows of one account (after it has authorised
 // the person for that account), or every row (the runner, webhooks, staff).
 // On D1 both are the same database; on Postgres row-level security holds
