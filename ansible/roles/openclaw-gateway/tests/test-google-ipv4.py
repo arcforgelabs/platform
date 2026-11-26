@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Every box reaches Google over IPv4: the nft rule covers Google's ranges and is on unless the customer file says no."""
 import ipaddress
+import os
 import re
 import shutil
 import subprocess
@@ -43,7 +44,8 @@ class GoogleIPv4(unittest.TestCase):
         self.assertIn('reject with tcp reset', RULES)
         self.assertNotIn(' drop', RULES)
 
-    @unittest.skipUnless(shutil.which('nft'), 'nft not installed')
+    # nft -c needs netlink (root); the box checks it again on copy (validate).
+    @unittest.skipUnless(shutil.which('nft') and os.geteuid() == 0, 'needs nft as root')
     def test_rules_parse(self):
         subprocess.run(['nft', '-c', '-f', str(ROLE / 'files/google-ipv4.nft')], check=True)
 
