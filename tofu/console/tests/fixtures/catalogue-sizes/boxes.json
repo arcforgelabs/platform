@@ -1,0 +1,46 @@
+{
+  "personal": {
+    "label": "Personal claw",
+    "build": "standard",
+    "price_state": "draft",
+    "draft_price_aud_month": 865,
+    "router_budget_aud_month": 20
+  },
+  "team-server": {
+    "label": "Ultra",
+    "build": "team-server",
+    "price_state": "locked",
+    "draft_price_aud_month": 13940,
+    "router_budget_aud_month": 2010
+  },
+  "team": {
+    "label": "Team",
+    "build": "team-cloud",
+    "price_state": "locked",
+    "draft_price_aud_month": 451.82,
+    "router_budget_aud_month": 100
+  },
+  "team-plus": {
+    "label": "Team Plus",
+    "build": "team-cloud",
+    "plan": "vx1-g-4c-16g-240s",
+    "grows_from": [
+      "team"
+    ],
+    "price_state": "locked",
+    "draft_price_aud_month": 586.36,
+    "router_budget_aud_month": 100
+  },
+  "team-max": {
+    "label": "Team Max",
+    "build": "team-cloud",
+    "plan": "vx1-m-4c-32g-240s",
+    "grows_from": [
+      "team",
+      "team-plus"
+    ],
+    "price_state": "draft",
+    "draft_price_aud_month": 680.91,
+    "router_budget_aud_month": 100
+  }
+}

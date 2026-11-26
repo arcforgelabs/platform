@@ -2681,5 +2681,256 @@ class TofuAdmitsTheBucketStateRemove(unittest.TestCase):
                 self.assertFalse(self.allowed(stack, "state", "rm", address))
         self.assertFalse(self.allowed("tofu/customers@box-b4x9tz", "state", "mv", ok, ok))
 
+
+RESIZE = "88888888-8888-4888-8888-888888888888"
+SIZES = {
+    "team": {"label": "Team", "build": "team-cloud", "price_state": "locked"},
+    "team-plus": {"label": "Team Plus", "build": "team-cloud", "plan": "vx1-g-4c-16g-240s",
+                  "grows_from": ["team"], "price_state": "locked"},
+    "team-max": {"label": "Team Max", "build": "team-cloud", "plan": "vx1-m-4c-32g-240s",
+                 "grows_from": ["team", "team-plus"], "price_state": "draft"},
+}
+
+
+def resize_row(**kw):
+    row = {"resize_id": RESIZE, "account_id": "c7k2mq", "box_id": "c7k2mq", "order_id": ORDER_A,
+           "to_sku": "team-plus", "subscription_id": "sub_12345678", "requested_by": OWNER_UID,
+           "requested_at": 1, "state": "requested", "stage": 0}
+    row.update(kw)
+    return row
+
+
+def team_sub(sku="team", **kw):
+    sub = {"status": "active", "livemode": True, "metadata": {"order_id": ORDER_A}, "discounts": [],
+           "items": {"data": [{"id": "si_12345678", "quantity": 1,
+                               "price": {"id": "price_team0001", "lookup_key": sku, "metadata": {"sku": sku}}}]}}
+    sub.update(kw)
+    return sub
+
+
+def plus_price(**kw):
+    price = {"id": "price_plus0001", "lookup_key": "team-plus", "metadata": {"sku": "team-plus"},
+             "livemode": True, "recurring": {"interval": "month"}}
+    price.update(kw)
+    return {"data": [price]}
+
+
+def resize_plan(box="c7k2mq", before="vx1-m-2c-16g-120s", after="vx1-g-4c-16g-240s", extra=(), **more):
+    host = {"plan": before, "region": "syd", "label": f"prod-gw-{box}-01", "ram": "16384 MB"}
+    moved = dict(host, plan=after, **more)
+    del moved["ram"]
+    c = change(f'module.team_cloud["{box}"].vultr_instance.gateway', ["update"], "vultr_instance", host, moved)
+    c["change"]["after_unknown"] = {"ram": True}
+    return {"resource_changes": [c, *extra]}
+
+
+class CatalogueSizes(unittest.TestCase):
+    def test_the_catalogue_on_main_has_two_draft_team_sizes(self):
+        catalogue = json.loads((REPO / r.CATALOGUE).read_text())
+        for sku in ("team-plus", "team-max"):
+            self.assertEqual(catalogue[sku]["price_state"], "draft")
+            self.assertEqual(r.build_of(sku, catalogue), "team-cloud")
+        self.assertEqual(r.plan_of("team", catalogue), "vx1-m-2c-16g-120s")
+        self.assertEqual(r.plan_of("team-max", catalogue), "vx1-m-4c-32g-240s")
+        with tempfile.TemporaryDirectory() as d:
+            checkout(d, catalogue)
+            r.load_catalogue(d)
+
+    def test_a_size_grows_only_from_a_smaller_size_of_its_build(self):
+        bad = {
+            "down": dict(SIZES, team={**SIZES["team"], "grows_from": ["team-plus"]}),
+            "other build": dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "grows_from": ["personal"]}},
+                                personal={"price_state": "locked"}),
+            "unknown plan": dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "plan": "vx1-huge"}}),
+            "plan on a build with none": dict(SIZES, personal={"price_state": "locked", "plan": "vx1-g-4c-16g-240s"}),
+        }
+        for name, catalogue in bad.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                checkout(d, catalogue)
+                with self.assertRaises(Refused):
+                    r.load_catalogue(d)
+
+    def test_a_new_order_of_a_bigger_size_writes_its_plan_line(self):
+        _, text, _ = r.render_file(order(sku="team-plus"), None, set(), lambda: "aaaaa", "team-cloud",
+                                   r.plan_of("team-plus", SIZES))
+        self.assertIn('    build: "team-cloud"\n    plan: "vx1-g-4c-16g-240s"\n', text)
+        self.assertEqual(r.parse(text, "c7k2mq")["c7k2mq"]["plan"], "vx1-g-4c-16g-240s")
+        # The first size has no plan line: its file is byte for byte as before.
+        _, small, _ = r.render_file(order(sku="team"), None, set(), lambda: "aaaaa", "team-cloud",
+                                    r.plan_of("team", SIZES))
+        self.assertNotIn("plan:", small)
+
+    def test_the_parser_refuses_a_plan_line_the_build_does_not_have(self):
+        good = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud",
+                                     "plan": "vx1-m-4c-32g-240s"}})
+        for bad in (good.replace("vx1-m-4c-32g-240s", "vx1-m-2c-16g-120s"),
+                    good.replace("vx1-m-4c-32g-240s", "vx1-huge"),
+                    team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "plan": "vx1-g-4c-16g-240s"}})):
+            with self.subTest(bad=bad), self.assertRaises(Refused):
+                r.parse(bad, "c7k2mq")
+
+
+class ResizePlans(unittest.TestCase):
+    def test_one_in_place_update_of_the_host_plan(self):
+        self.assertEqual(r.check_resize_plan(resize_plan(), "c7k2mq", "team-cloud", "vx1-g-4c-16g-240s"),
+                         'module.team_cloud["c7k2mq"].vultr_instance.gateway')
+
+    def test_refuses_down_another_value_or_another_change(self):
+        cases = {
+            "down": resize_plan(before="vx1-m-4c-32g-240s", after="vx1-g-4c-16g-240s"),
+            "another value": resize_plan(region="ewr"),
+            "a replace": {"resource_changes": [dict(resize_plan()["resource_changes"][0],
+                                                    change={**resize_plan()["resource_changes"][0]["change"],
+                                                            "actions": ["delete", "create"]})]},
+            "another change": resize_plan(extra=[change('module.team_cloud["c7k2mq"].vultr_block_storage.worktrees',
+                                                        ["update"], "vultr_block_storage", {}, {})]),
+            "another box": resize_plan(box="bzzzzz"),
+        }
+        for name, plan in cases.items():
+            with self.subTest(name), self.assertRaises(Refused):
+                r.check_resize_plan(plan, "c7k2mq", "team-cloud", "vx1-g-4c-16g-240s")
+
+
+class ResizeAPI(FakeAPI):
+    def __init__(self, resizes=()):
+        super().__init__()
+        self.rows_resize = list(resizes)
+        self.resize_reports = []
+
+    def removals(self):
+        return []
+
+    def resizes(self):
+        return self.rows_resize
+
+    def report_resize(self, rid, state, stage):
+        self.resize_reports.append((state, stage))
+
+
+class ResizeBox(unittest.TestCase):
+    def deps(self, gh, tofu, api, sub=None, owner=True, price=None, catalogue=None):
+        self.changed, self.asked = [], []
+        sub = sub or team_sub()
+        root = tempfile.mkdtemp()
+        checkout(root, catalogue or SIZES)
+
+        def stripe(path):
+            self.asked.append(path)
+            return price or plus_price() if path.startswith("/v1/prices") else sub
+
+        def tree(sha):
+            import contextlib
+
+            @contextlib.contextmanager
+            def at():
+                yield f"/tree/{sha}"
+            return at()
+
+        return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(), "stripe": stripe,
+                "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
+                "resize": lambda *a: self.changed.append(a), "checkout": tree, "root": lambda: root}
+
+    def run_resize(self, row, deps):
+        r.resize_box(row, deps, MAIN, deps["root"])
+
+    def test_the_whole_resize(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [resize_plan()]})
+        api = ResizeAPI()
+        self.run_resize(resize_row(), self.deps(gh, tofu, api))
+        self.assertEqual(self.changed, [("sub_12345678", "si_12345678", "price_plus0001", RESIZE)])
+        self.assertEqual(gh.pr["branch"], f"order-runner/resize-{RESIZE}")
+        merged = gh.files[(MERGE, "customers/c7k2mq.yaml")]
+        self.assertEqual(r.parse(merged, "c7k2mq")["c7k2mq"]["plan"], "vx1-g-4c-16g-240s")
+        self.assertEqual(r.parse(merged, "c7k2mq")["b4x9tz"], {"agent_name": "Sales", "order": ORDER_B})
+        self.assertEqual(sum(1 for c in tofu.calls if c[1] == "apply"), 1)
+        self.assertNotIn("tofu/console", [c[0] for c in tofu.calls])
+        self.assertEqual(api.resize_reports[-1], ("resized", 6))
+
+    def test_a_replay_after_the_merge_charges_and_merges_nothing_again(self):
+        grown = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud",
+                                      "plan": "vx1-g-4c-16g-240s"}})
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = grown
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": []})
+        api = ResizeAPI()
+        self.run_resize(resize_row(stage=5), self.deps(gh, tofu, api, sub=team_sub("team-plus")))
+        self.assertEqual((self.changed, gh.pr), ([], None))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+        self.assertEqual(api.resize_reports[-1], ("resized", 6))
+
+    def test_refuses_before_any_change(self):
+        cases = {
+            "not an Owner now": dict(owner=False),
+            "another order in Stripe": dict(sub=team_sub(metadata={"order_id": ORDER_B})),
+            "ends at the month end": dict(sub=team_sub(cancel_at_period_end=True)),
+            "a staff grant's coupon": dict(sub=team_sub(discounts=[{"coupon": "free"}])),
+            "a draft price in live mode": dict(catalogue=dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "price_state": "draft"}})),
+            "no one price of the size": dict(price={"data": []}),
+            "a test price for a live box": dict(price=plus_price(livemode=False)),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), ResizeAPI()
+                with self.assertRaises(Refused):
+                    self.run_resize(resize_row(), self.deps(gh, tofu, api, **kw))
+                self.assertEqual((self.changed, tofu.calls, gh.pr), ([], [], None))
+        rows = {"down": (resize_row(to_sku="team"), team_sub()),
+                "a standard box": (resize_row(box_id="b4x9tz", order_id=ORDER_B), team_sub()),
+                "a size the paid product does not grow to": (resize_row(to_sku="team-plus"), team_sub("team-max"))}
+        for name, (row, sub) in rows.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), ResizeAPI()
+                with self.assertRaises(Refused):
+                    self.run_resize(row, self.deps(gh, tofu, api, sub=sub))
+                self.assertEqual((self.changed, tofu.calls), ([], []))
+
+    def test_a_plan_that_is_not_the_resize_stops_after_the_merge(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [resize_plan(region="ewr")]})
+        with self.assertRaises(Refused):
+            self.run_resize(resize_row(), self.deps(gh, tofu, ResizeAPI()))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+
+    def test_a_stop_is_reported_halted_and_resume_lifts_it(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        api = ResizeAPI([resize_row(requested_by="66666666-6666-4666-8666-666666666666")])
+        deps = self.deps(gh, FakeTofu({}), api)
+        self.assertEqual(r.resize_tick(deps, MAIN, deps["root"]), 1)
+        self.assertEqual(api.resize_reports, [("halted", 1)])
+        api.rows_resize = [resize_row(state="halted", stage=3)]
+
+        def missing(order_id):
+            raise r.HTTPError(404)
+        api.order = missing
+        self.assertIn("goes on", r.resume(deps, RESIZE))
+        self.assertEqual(api.resize_reports[-1], ("resizing", 3))
+
+
+class StripeResizer(unittest.TestCase):
+    def test_one_item_moves_with_the_prorated_part_charged_now(self):
+        calls = []
+        change = r.stripe_resizer("rk_x", call=lambda *a, **k: calls.append((a, k)) or {})
+        change("sub_12345678", "si_12345678", "price_plus0001", RESIZE)
+        (method, url, headers, body), kw = calls[0]
+        self.assertEqual((method, url, kw), ("POST", f"{r.STRIPE}/v1/subscriptions/sub_12345678", {"form": True}))
+        self.assertEqual(body["proration_behavior"], "always_invoice")
+        self.assertEqual(body["payment_behavior"], "error_if_incomplete")
+        self.assertEqual(headers["Idempotency-Key"], f"order-runner-resize-{RESIZE}")
+
+    def test_a_read_only_key_or_a_declined_card_stops_with_a_reason(self):
+        for status, words in ((403, "Subscriptions write"), (402, "could not charge")):
+            def refuse(*a, **k):
+                raise r.HTTPError(status)
+            with self.subTest(status), self.assertRaisesRegex(Refused, words):
+                r.stripe_resizer("rk_x", call=refuse)("sub_12345678", "si_12345678", "price_plus0001", RESIZE)
+
 if __name__ == "__main__":
     unittest.main()

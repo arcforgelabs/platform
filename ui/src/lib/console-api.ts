@@ -228,6 +228,38 @@ export const useBoxRemoval = (box: string, enabled: boolean) =>
           ).removal,
   })
 
+// A box's size and the bigger sizes on sale (worker/routes/resizes.ts).
+// Null: no size is on sale (the route answers 404), so the menu has no
+// Resize box.
+export type BoxSize = { sku: string; label: string; price_aud_month: number }
+export type BoxResizes = {
+  sku: string | null
+  sizes: BoxSize[]
+  resize: {
+    to_sku: string
+    state: 'requested' | 'resizing' | 'resized' | 'halted'
+    stage: number
+    requested_at: number
+  } | null
+}
+export const useBoxResizes = (box: string, enabled: boolean) =>
+  useQuery<BoxResizes | null>({
+    queryKey: ['resize', box],
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      if (demo) return null
+      try {
+        return await getJson<BoxResizes>(
+          `/api/claws/${encodeURIComponent(box)}/resize`
+        )
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null
+        throw e
+      }
+    },
+  })
+
 // The Stripe customer portal of one paid box (worker/routes/billing.ts): the
 // card, the invoices and a cancel with a reason step. With more than one
 // paid box the Worker answers with the boxes to pick from.

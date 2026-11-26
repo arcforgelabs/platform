@@ -227,6 +227,25 @@ The backups, the backup passphrase in OpenBao and the box's Keycloak groups
 stay. Its journal is marked `order-runner:removal-<id>`; a stop marks the ask
 halted, and `platform_order_runner_resume` with the ask's ID lets it go on.
 
+**An Owner's box resize** (platform#814; Samuel's card, 26 November 2026:
+two bigger Team sizes, draft until he locks their prices). The account Owner
+picks a bigger size of the box's build in the console
+(`ui/worker/routes/resizes.ts`); only sizes in `tofu/console` `box_resizes`
+are offered, and that list takes only catalogue sizes with a locked price.
+The runner pulls the ask (`GET /api/runner/resizes`) after the box deletes,
+and checks it again: Keycloak has the asker as an Owner now, the customer
+file on main holds the box with the ask's order, the size is bigger (the
+catalogue's `grows_from` and the build's plan list: up only), the
+subscription is active with no discount, and in live mode the size's price is
+locked. Then: Stripe moves the subscription's one item to the size's price
+(`always_invoice`: the prorated part is charged now; a card that fails stops
+the ask before the box changes), a one-file pull request from
+`order-runner/resize-<id>` that gives the box its `plan` line, and a plan of
+the box's own state that may only update the host's plan in place, applied,
+then an empty plan. Vultr restarts the box once. The runner's Stripe key needs
+Subscriptions write and Products read. Its journal is marked
+`order-runner:resize-<id>`; a stop and a resume work as for a delete.
+
 The gateway keeps no order state that a rebuild loses. The progress of each
 order, its stop and the halt latch live in the console order record
 (`runner_orders.progress` and `runner_halt`, `ui/worker/runner.ts`). The

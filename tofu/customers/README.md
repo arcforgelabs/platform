@@ -57,6 +57,11 @@ runner (docs/gateway-access.md, The order runner): the box moves to
 `removed` in its file, and the box's backup bucket leaves its state first
 (`state rm`), so the delete plan never deletes the bucket or its copies.
 
+A `team-cloud` box on a bigger size has a `plan` line in its customer file
+(platform#814), which is the host's Vultr plan. An Owner's resize from the
+console changes it through the order runner: one in-place update of the
+host's plan, up only (Vultr restarts the box once).
+
 ## State and class
 
 Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare) and the build service token (customer hosts have no tailnet join key). So
