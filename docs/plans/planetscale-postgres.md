@@ -150,7 +150,8 @@ Everything after that is gateway jobs.
    ticket, Stripe test webhook. Then the runner halt ends.
 7. Rollback for 14 days (keep `console_pg_setup` on): the runner halts,
    apply with `console_write_freeze = true`, then `console-pg-copy-back`
-   (Postgres rows back to D1 in one D1 batch; it writes only while on
+   (its gateway admission is a separate change, needed before the
+   cutover; Postgres rows back to D1 in one D1 batch; it writes only while on
    Postgres and frozen, and fails unless every table matches). Then apply
    `console_pg = false` and `console_write_freeze = false`. A forward copy
    is allowed again later, because the copy-back stamps Postgres.
