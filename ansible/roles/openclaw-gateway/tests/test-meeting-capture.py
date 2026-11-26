@@ -15,7 +15,8 @@ def render(customer):
     values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load(
         (ROLE / 'tests/recommended-setup-vars.yml').read_text()) | {'openclaw_gateway_customer': customer}
     # The real switch reads the customer file, as Ansible templates the role default.
-    values['openclaw_gateway_meeting_capture'] = trust_as_template(values['openclaw_gateway_meeting_capture'])
+    for name in ('openclaw_gateway_meeting_capture', 'openclaw_gateway_browser_proxy'):
+        values[name] = trust_as_template(values[name])
     text = (ROLE / 'templates/recommended-setup.json.j2').read_text()
     return json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template(text)))
 

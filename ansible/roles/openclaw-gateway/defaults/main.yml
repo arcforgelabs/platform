@@ -128,6 +128,16 @@ openclaw_gateway_chrome_key_fprs: # gitleaks:allow (public key fingerprint)
   - EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
 openclaw_gateway_chrome_path: /usr/bin/google-chrome-stable
 
+# Browser proxy (Samuel 24 Nov 2026: sites such as Google Search refuse a
+# hosting-company address; budget US$2 to 5 a box a month). Off unless the
+# box's customer file says `browser_proxy: <scheme>://<host>:<port>`, one fixed
+# Australian internet-provider address leased for this box only. Only the
+# managed browser uses it (browser.extraArgs --proxy-server); chat, models and
+# the tunnel keep their direct route. The supplier must allow the box's own
+# address, so the line has no user name or password: a value with one is
+# refused. `browser_proxy: false` takes the proxy off again.
+openclaw_gateway_browser_proxy: "{{ (openclaw_gateway_customer | default({})).browser_proxy | default('') }}"
+
 # HubSpot (Samuel 23 Nov 2026, first Team customer). Off unless the box's
 # customer file says `hubspot: true`. On, the box builds HubSpot by Arc Forge
 # from this commit's reviewed source (extensions/hubspot) and installs the
@@ -219,6 +229,9 @@ openclaw_gateway_enforced_settings:
     reason: The sandbox image this role builds on the box (activate.yml).
   - path: browser.executablePath
     reason: The Chrome this role installs for meeting capture.
+  - path: browser.extraArgs
+    reason: The browser proxy leased for this box (customer file browser_proxy).
+    when: browser_proxy
   # Key references and supplier addresses. Each key belongs to this box only.
   - path: secrets.providers.main
     reason: The box keys file outside the state folder, so no backup takes it.
@@ -273,6 +286,9 @@ openclaw_gateway_enforced_settings:
 openclaw_gateway_removed_settings:
   - path: plugins.entries.voice-call.config.skipSignatureVerification
     reason: Twilio signatures are always checked.
+  - path: browser.extraArgs
+    reason: The customer file says browser_proxy false, so the proxy comes off.
+    when: browser_proxy_off
 # Seeded only as a whole group: a box that has any value keeps all of it.
 openclaw_gateway_seed_whole:
   - tools.media

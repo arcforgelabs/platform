@@ -1256,6 +1256,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-meeting-capture.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-browser-proxy.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-deploy-lane.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-hubspot.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-audit-repair.py
