@@ -89,13 +89,36 @@ class Desktop(unittest.TestCase):
         self.assertLess(names.index('Give the desktop its first layout'), names.index('Start the desktop now and at boot'))
         for item in layout['loop']:
             self.assertTrue((ROLE / 'files/desktop' / f'{item}.xml').is_file(), item)
-        self.assertIn('name="use_compositing" type="bool" value="false"', (ROLE / 'files/desktop/xfwm4.xml').read_text())
+        background = next(t for t in tasks if t['name'] == 'Give the desktop its first background')
+        self.assertIs(background['ansible.builtin.template']['force'], False)
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        for photo in defaults['openclaw_gateway_desktop_wallpapers']:
+            self.assertTrue((ROLE / 'files/desktop/wallpapers' / f'{photo}.jpg').is_file(), photo)
+            self.assertIn(f'`{photo}.jpg`', (ROLE / 'files/desktop/wallpapers/SOURCES.md').read_text())
+        # Compositing only for the see-through dock: no shadows, no vblank wait.
+        xfwm = (ROLE / 'files/desktop/xfwm4.xml').read_text()
+        for line in ('name="show_frame_shadow" type="bool" value="false"', 'name="sync_to_vblank" type="bool" value="false"'):
+            self.assertIn(line, xfwm)
         # Each dock button the panel names has its application in the role's dock list.
         panel = (ROLE / 'files/desktop/xfce4-panel.xml').read_text()
         dock = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_desktop_dock']
         for entry in dock:
             self.assertIn(f'<property name="plugin-{entry["id"]}" type="string" value="launcher">', panel)
             self.assertIn(f'<value type="string" value="{entry["app"]}.desktop"/>', panel)
+
+
+class Wallpaper(unittest.TestCase):
+    def pick(self, host, customer):
+        v = values(customer) | {'inventory_hostname': host}
+        v['openclaw_gateway_desktop_wallpaper'] = trust_as_template(v['openclaw_gateway_desktop_wallpaper'])
+        return Templar(loader=DataLoader(), variables=v).template(trust_as_template('{{ openclaw_gateway_desktop_wallpaper }}'))
+
+    def test_box_id_picks_one_and_the_file_can_choose(self):
+        photos = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_desktop_wallpapers']
+        picked = self.pick('prod-gw-c235hc-01', {'id': 'c235hc'})
+        self.assertIn(picked, photos)
+        self.assertEqual(picked, self.pick('prod-gw-c235hc-01', {'id': 'c235hc'}))
+        self.assertEqual(self.pick('prod-gw-c235hc-01', {'id': 'c235hc', 'wallpaper': 'city'}), 'city')
 
 
 if __name__ == '__main__':
