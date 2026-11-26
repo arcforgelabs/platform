@@ -2,10 +2,13 @@
 """The agent-wide sandbox mode is a first default (Samuel's user config rule, 25 Nov 2026).
 
 Runs the real first tasks of tasks/recommended-setup.yml up to "Keep the box's own
-sandbox mode" on synthetic saved configurations:
+sandbox tool additions" on synthetic saved configurations:
 1. a box with no sandbox mode gets the recommended mode (all);
 2. a box whose person turned the sandbox off keeps off, and the other
    recommended sandbox settings still apply;
+3. a box that added a sandbox tool (cw42km: skill_library) keeps it, and every
+   recommended entry is still there, once; the gateway tool never stays, and
+   an odd saved shape (null, a string) changes nothing.
 No Gateway, network or credentials. Run: python3 -I tests/test-sandbox-choice.py (Ansible on PATH).
 """
 import json
@@ -19,7 +22,7 @@ import unittest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-LAST = "Keep the box's own sandbox mode"
+LAST = "Keep the box's own sandbox tool additions"
 
 
 class SandboxChoice(unittest.TestCase):
@@ -64,6 +67,21 @@ class SandboxChoice(unittest.TestCase):
         self.assertEqual(sandbox['mode'], 'off')
         self.assertEqual(sandbox['scope'], 'session')
         self.assertEqual(sandbox['backend'], 'docker')
+
+    def test_a_box_keeps_its_own_sandbox_tool_and_gets_every_recommended_one(self):
+        floor = self.want({'gateway': {'auth': {}}})['tools']['sandbox']['tools']['alsoAllow']
+        saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': ['group:web', 'skill_library']}}}}
+        allow = self.want(saved)['tools']['sandbox']['tools']['alsoAllow']
+        self.assertEqual(allow, floor + ['skill_library'])
+
+    def test_the_gateway_tool_never_stays_and_odd_shapes_change_nothing(self):
+        floor = self.want({'gateway': {'auth': {}}})['tools']['sandbox']['tools']['alsoAllow']
+        saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': [
+            'gateway', 'group:automation', 'skill_library', 'skill_library', 7]}}}}
+        self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['alsoAllow'], floor + ['skill_library'])
+        for odd in [None, 'skill_library', {'skill_library': True}]:
+            saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': odd}}}}
+            self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['alsoAllow'], floor)
 
 
 if __name__ == '__main__':

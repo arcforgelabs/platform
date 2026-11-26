@@ -58,6 +58,25 @@
     - not (openclaw_gateway_limited_access | default(false) | bool)
     - (((openclaw_gateway_config_now.agents | default({})).defaults | default({})).sandbox | default({})).mode | default(none) is not none
 
+# The sandbox also-allow list is a floor, not the whole list: the recommended
+# entries always apply, and an entry the box added itself stays (Samuel's user
+# config rule; cw42km added skill_library, journal #1862). list_merge='replace'
+# above would drop it. The gateway tool never stays: it changes and restarts
+# the Gateway itself, so sandboxed chats must not get it (template note), and
+# 'group:automation' would carry it in.
+- name: Keep the box's own sandbox tool additions
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: >-
+      {%- set floor = openclaw_gateway_config_want.tools.sandbox.tools.alsoAllow -%}
+      {%- set extra = openclaw_gateway_sandbox_also_allow_now | select('string') | reject('in', floor + ['gateway', 'group:automation']) | unique | list -%}
+      {{ openclaw_gateway_config_want | combine({'tools': {'sandbox': {'tools': {'alsoAllow': floor + extra}}}}, recursive=True) }}
+  vars:
+    openclaw_gateway_sandbox_also_allow_now: "{{ ((((openclaw_gateway_config_now.tools | default({}, true)).sandbox | default({}, true)).tools | default({}, true)).alsoAllow | default([], true)) }}"
+  when:
+    - openclaw_gateway_sandbox_also_allow_now is sequence
+    - openclaw_gateway_sandbox_also_allow_now is not string
+    - openclaw_gateway_sandbox_also_allow_now is not mapping
+
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.
 - name: Replace internal role policy without retaining legacy grants
