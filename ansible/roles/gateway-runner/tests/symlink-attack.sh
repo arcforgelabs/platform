@@ -68,7 +68,18 @@ install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
 python3 -I - <<'PY2' >/etc/sudoers.d/platform-operators
 import jinja2
 t = jinja2.Template(open("/role/templates/sudoers-operators.j2").read())
-print(t.render(ansible_managed="test", platform_operators=[{"name": "op"}],
+# The YubiKey gate is in the rule: only an account whose every key is a
+# verify-required security key may write; any other plans and reads outputs.
+yubikey = "verify-required sk-ssh-ed25519@openssh.com AAAA op-yk"
+plain = t.render(ansible_managed="test", platform_operators=[
+    {"name": "nokey", "ssh_public_key": "ssh-ed25519 AAAA nokey"},
+    {"name": "mixed", "ssh_public_key": yubikey, "ssh_backup_keys": ["ssh-ed25519 AAAA plain"]}],
+    platform_mint_scripts=[{"dest": "mint-token"}])
+for name in ("nokey", "mixed"):
+    rule = [line for line in plain.splitlines() if line.startswith(name + " ALL=")]
+    assert rule == [name + " ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, "
+                    "/usr/local/sbin/platform-tofu list-outputs tofu/*"], rule
+print(t.render(ansible_managed="test", platform_operators=[{"name": "op", "ssh_public_key": yubikey}],
                platform_mint_scripts=[{"dest": "mint-token"}]))
 PY2
 chmod 0440 /etc/sudoers.d/platform-operators
