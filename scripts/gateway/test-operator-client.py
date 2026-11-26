@@ -137,11 +137,24 @@ class IntegrationTests(unittest.TestCase):
                 self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
                 self.assertTrue(forced.admitted(forced.commands(form), "arc-operator"))
         robo = sudo_rows("roboforge-operator")
-        self.assertFalse([row for row in robo if "c235hc" in row or "roboforge-" in row.split(" ALL=", 1)[1]
+        allow = [row for row in robo if " NOPASSWD: " in row]
+        self.assertFalse([row for row in allow if "c235hc" in row or "roboforge-" in row.split(" ALL=", 1)[1]
                           or "platform-team-gateway" in row])
         self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
         arc = sudo_rows("arc-operator")
-        self.assertEqual(len(robo), len(arc) - 5 + 1 - 1)  # less 5 own-box rows, plus the receipt, less the Team gateway
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1)  # less 5 own-box rows, plus the receipt, less the Team gateway
+        # The last row denies the generic box rows for c235hc (last match wins in sudo).
+        self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
+        self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])
+        # A sitting cannot list a job on its own box either: the forced command reads each wire.
+        for listed in ("1534 support-ssh-apply-c235hc " + sha, "1585 roboforge-repair-output-c235hc " + sha,
+                       "customer-bubblewrap-only c235hc " + sha, "1585 roboforge-install " + sha):
+            rows = forced.commands("sitting - - | " + listed)
+            with self.subTest(listed=listed):
+                self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+                self.assertTrue(forced.admitted(rows, "arc-operator"))
+        rows = forced.commands("sitting - - | 1266 stripe-cleanup-apply " + sha)
+        self.assertTrue(forced.admitted(rows, "roboforge-operator"))
         for bad in (wire.replace("c0test", "c235hc"), wire.replace(sha, "main"), wire + " --deep"):
             with self.assertRaises(ValueError):
                 forced.commands(bad)

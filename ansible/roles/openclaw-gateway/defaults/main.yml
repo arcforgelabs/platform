@@ -105,6 +105,8 @@ openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
 # 26 November 2026), listed in docs/tag-exceptions.md.
 openclaw_gateway_deploy_lane: "{{ (openclaw_gateway_customer | default({})).deploy_lane | default(false) | bool }}"
 openclaw_gateway_deploy_lane_tag: "tag:deploy-lane"
+# Our tailnet (tofu/tailscale); a join into any other is logged out.
+openclaw_gateway_deploy_lane_tailnet: tail652898.ts.net
 # Tailscale's package signing key (same key as tofu/work-gateway tailscale_apt_key_fpr).
 openclaw_gateway_tailscale_key_fpr: 2596A99EAAB33821893C0A79458CA832957F5868 # gitleaks:allow (public key fingerprint)
 # Google's Linux package signing key (read from dl.google.com on 2026-11-23).

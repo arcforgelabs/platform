@@ -66,14 +66,23 @@
     - not ansible_check_mode
     - (openclaw_gateway_tailnet.stdout | default('{}') | from_json).BackendState | default('') != 'Running'
   block:
-    # tailscale up waits for the sign-in, so it runs as its own unit; this run
-    # reads the link from the status and waits for the Owner.
+    # A sign-in that timed out on an earlier run leaves nothing behind to block this one.
+    - name: Stop an earlier sign-in
+      ansible.builtin.command:
+        argv: [systemctl, stop, deploy-lane-tailnet-join.service]
+      changed_when: false
+      failed_when: false
+
+    # tailscale up waits for the sign-in, so it runs as its own unit for at most
+    # 10 minutes; this run reads the link from the status and waits for the Owner.
+    # The box takes no DNS from the tailnet: a wrong tailnet cannot steer it.
     - name: Start the sign-in
       ansible.builtin.command:
         argv:
           - systemd-run
           - --unit=deploy-lane-tailnet-join
           - --collect
+          - --property=RuntimeMaxSec=660
           - tailscale
           - up
           - "--advertise-tags={{ openclaw_gateway_deploy_lane_tag }}"
@@ -81,7 +90,8 @@
           - --ssh=false
           - --shields-up
           - --accept-routes=false
-          - --accept-dns=true
+          - --accept-dns=false
+          - --timeout=10m
           - --reset
       changed_when: true
 
@@ -91,16 +101,19 @@
       register: openclaw_gateway_tailnet_link
       changed_when: false
       until: >-
-        (openclaw_gateway_tailnet_link.stdout | from_json).AuthURL | default('') is match('^https://login\.tailscale\.com/a/[0-9a-z]+$')
+        (openclaw_gateway_tailnet_link.stdout | from_json).AuthURL | default('') is match('^https://login[.]tailscale[.]com/a/[0-9a-z]+$')
         or (openclaw_gateway_tailnet_link.stdout | from_json).BackendState | default('') == 'Running'
       retries: 30
       delay: 2
 
+    # The link is single-use and dies at the join or after 10 minutes. Whoever
+    # completes it picks the tailnet, so the checks below log the box out of
+    # any tailnet but ours.
     - name: Show the sign-in link for the Owner
       ansible.builtin.debug:
         msg: >-
-          Tailnet sign-in link for the deploy lane (an Owner opens it, signs in and
-          approves the device; 10 minutes):
+          Tailnet sign-in link for the deploy lane (an Owner opens it, signs in to
+          the Arc Forge tailnet and approves the device; 10 minutes):
           {{ (openclaw_gateway_tailnet_link.stdout | from_json).AuthURL }}
       when: (openclaw_gateway_tailnet_link.stdout | from_json).BackendState | default('') != 'Running'
 
@@ -113,7 +126,7 @@
       retries: 60
       delay: 10
 
-- name: Read the joined tags
+- name: Read the joined tailnet
   ansible.builtin.command:
     argv: [tailscale, status, --json]
   register: openclaw_gateway_tailnet_self
@@ -121,19 +134,45 @@
   check_mode: false
   when: not ansible_check_mode
 
-# Each run puts the safe settings back, even if someone changed them by hand.
-- name: Keep inbound shut and Tailscale SSH and routes off
+- name: Leave any tailnet but ours, or any tag but the deploy-lane tag
   ansible.builtin.command:
-    argv: [tailscale, set, --ssh=false, --shields-up=true, --accept-routes=false, --advertise-exit-node=false, --advertise-routes=]
+    argv: [tailscale, logout]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - ((openclaw_gateway_tailnet_self.stdout | from_json).MagicDNSSuffix | default('') != openclaw_gateway_deploy_lane_tailnet
+       or (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) != [openclaw_gateway_deploy_lane_tag])
+
+- name: Stop unless the box is in our tailnet with the deploy-lane tag and nothing else
+  ansible.builtin.assert:
+    that:
+      - (openclaw_gateway_tailnet_self.stdout | from_json).MagicDNSSuffix | default('') == openclaw_gateway_deploy_lane_tailnet
+      - (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) == [openclaw_gateway_deploy_lane_tag]
+    fail_msg: >-
+      Logged out: tailnet {{ (openclaw_gateway_tailnet_self.stdout | from_json).MagicDNSSuffix | default('') }},
+      tags {{ (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) }}
+    quiet: true
+  when: not ansible_check_mode
+
+# Each run puts the safe settings back, even if someone changed them by hand.
+- name: Keep inbound shut, tailnet DNS off, and Tailscale SSH and routes off
+  ansible.builtin.command:
+    argv: [tailscale, set, --ssh=false, --shields-up=true, --accept-routes=false, --accept-dns=false, --advertise-exit-node=false, --advertise-routes=]
   changed_when: false
   when: not ansible_check_mode
 
-- name: Stop unless the box holds the deploy-lane tag and nothing else
-  ansible.builtin.assert:
-    that:
-      - (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) == [openclaw_gateway_deploy_lane_tag]
-    fail_msg: "Tailnet tags: {{ (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) }}"
-    quiet: true
+# The box takes no tailnet DNS, so the six names that RoboForge's operator
+# client uses come from the verified tailnet's own peer list.
+- name: Name the OpenBao voters and the gateway from our tailnet
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} deploy lane tailnet names (openclaw-gateway role)"
+    block: |
+      {% for peer in ((openclaw_gateway_tailnet_self.stdout | from_json).Peer | default({})).values()
+         if peer.DNSName | default('') is match('^(prod-forge-openbao(-[2-5])?|prod-forge-gateway)[.]' ~ (openclaw_gateway_deploy_lane_tailnet | regex_escape) ~ '[.]$')
+         and peer.TailscaleIPs | default([]) | select('match', '^100[.]') | list | length > 0 %}
+      {{ peer.TailscaleIPs | select('match', '^100[.]') | first }} {{ peer.DNSName | regex_replace('[.]$', '') }}
+      {% endfor %}
   when: not ansible_check_mode
 
 - name: Report the join a check run skips

@@ -376,7 +376,10 @@ class CommandTests(unittest.TestCase):
                             grants.append((path, args))
                     if row["account"] == "roboforge-operator":
                         # The deploy menu (Samuel 26 Nov 2026), never a row that names its own box.
-                        self.assertFalse([args for path, args in grants if "c235hc" in args or "roboforge-" in args])
+                        self.assertFalse([args for path, args in grants if not path.startswith("!")
+                                          and ("c235hc" in args or "roboforge-" in args)])
+                        self.assertIn("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc",
+                                      sudoers.read_text())
                         gateway = [args for path, args in grants if path == "/usr/local/sbin/platform-customer-gateway"]
                         for mode in ("health", "check", "apply", "model-login"):
                             self.assertEqual(any(re.fullmatch(args, mode + " c0test " + "a" * 40) for args in gateway),
