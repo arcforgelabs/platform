@@ -323,6 +323,22 @@ class QueueCheckTests(unittest.TestCase):
         with self.assertRaises(qc.Refused):  # without --ask the exact form is still required
             qc.go(rec, "lets do it. go", MAIN, NOW)
 
+    def test_case_and_punctuation_are_not_part_of_the_go(self):
+        # Deploy #1847: "Go queue 1847" was refused for its capital G, so Samuel sent the line three times.
+        rec = record()
+        for line in ("Go queue 700 with deletes prod-monitoring-93464052",
+                     "GO QUEUE 700. With deletes prod-monitoring-93464052",
+                     "This is the deploy chat. Go queue 700 with deletes prod-monitoring-93464052"):
+            self.assertEqual(qc.go(rec, line, MAIN, NOW)["queue"], 700, msg=line)
+        for line in ("Go queue 701 with deletes prod-monitoring-93464052",
+                     "Don't go queue 700 with deletes prod-monitoring-93464052",
+                     "go queue 700?",
+                     "Go queue 700 with deletes"):
+            with self.assertRaises(qc.Refused, msg=line):
+                qc.go(rec, line, MAIN, NOW)
+        with self.assertRaisesRegex(qc.Refused, "every delete"):
+            qc.go(rec, "Go queue 700", MAIN, NOW)
+
     def test_a_plain_go_still_names_each_delete(self):
         rec = record()
         with self.assertRaisesRegex(qc.Refused, "every delete"):

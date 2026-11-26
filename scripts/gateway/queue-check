@@ -202,16 +202,20 @@ def go(rec: dict, line: str, main: str, now: datetime.datetime, ask: bool = Fals
             raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
         return signed({"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
                        "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}, "bound": "ask"})
-    words = line.split()
-    named = []
+    # Case and punctuation are not part of the go: "Go queue 1847." is the same line (Deploy #1847
+    # refused a capital G and Samuel had to send the line three times).
+    split = re.search(r"\s+with\s+deletes(\s+|$)", line, re.I)
+    named = line[split.end():].split() if split else []
+    if split and not named:
+        raise Refused("write `with deletes <name> ...` at the end of the line")
+    words = re.findall(r"[a-z0-9]+", (line[:split.start()] if split else line).lower())
     if "with" in words:
-        i = words.index("with")
-        if words[i + 1:i + 2] != ["deletes"] or len(words) < i + 3:
-            raise Refused("write `with deletes <name> ...` at the end of the line")
-        words, named = words[:i], words[i + 2:]
+        raise Refused("write `with deletes <name> ...` at the end of the line")
     q = str(rec["queue"])
     if rec["mode"] == "queue":
-        if words != ["go", "queue", q]:
+        said = [words[i:i + 3] for i in range(len(words))]
+        # The line alone, or a clear go that also says it ("This is the deploy chat. Go queue 1847").
+        if words != ["go", "queue", q] and not (["go", "queue", q] in said and plain_go(rec, line[:split.start()] if split else line)):
             raise Refused(f"this record is in queue mode: the line is `go queue {q} ...`")
         until = None
     else:
