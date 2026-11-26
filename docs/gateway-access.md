@@ -393,9 +393,11 @@ state, through `1118 tofu-apply-customers`.
 one account setting that a WARP sign-in on any Access app needs, the Cloudflare
 One Client Authentication session duration (24h). Cloudflare refuses
 `allow_authenticate_via_warp` until it is set (HTTP 400, code 12130). The job
-reads the account's Zero Trust organization, writes back the same writable
-fields with only `warp_auth_session_duration` set, and reads it again; any
-other field that moved stops it. A duration already set is left alone. It uses
+reads the account's Zero Trust organization, writes back every field it read
+(not the times or the computed `trusted_accounts`) with only
+`warp_auth_session_duration` set, and reads it again; any other field that
+moved stops it. If Cloudflare refuses that body (nothing written), it retries
+once with the fields the provider writes. A duration already set is left alone. It uses
 the tofu/customers apply key (Zero Trust Write). Run it once, before the first
 WARP app change. Lane YubiKey.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
