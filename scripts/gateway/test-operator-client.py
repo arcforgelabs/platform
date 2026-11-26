@@ -250,13 +250,13 @@ class IntegrationTests(unittest.TestCase):
                 client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
                                         expected_path="kv-admin/data/cloudflare/master", covers=covers)
             self.assertIn("This one approval covers: " + "; ".join(covers) + ". Approve only if the page shows code SYNTHETIC", sent[1]["message"])
-            # A sitting of named-go jobs only: no key is read, and the message names the queue go.
+            # A sitting of YubiKey jobs only: no key is read, and the message names the order.
             gos = ["job 1 of 2: go 1212 keycloak-console-handoff " + "a" * 40, "job 2 of 2: go 1118 tofu-apply-keycloak " + "a" * 40 + " 1 0"]
             with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
                                         expected_path="kv-admin/data/cloudflare/master", covers=gos, digest="d" * 64)
-            self.assertIn("approve a sitting of named-go jobs. It reads no key", sent[2]["message"])
-            self.assertIn("It is for the queue go with digest " + "d" * 12 + ".", sent[2]["message"])
+            self.assertIn("approve a sitting of YubiKey jobs. It reads no key", sent[2]["message"])
+            self.assertIn("It is for the order with digest " + "d" * 12 + ".", sent[2]["message"])
             self.assertNotIn("asks to read", sent[2]["message"])
             self.assertNotIn("reads no key", sent[1]["message"])  # a key job is not a go-only sitting
 
@@ -766,6 +766,12 @@ class IntegrationTests(unittest.TestCase):
         cases = [("1196 stack-" + mode + "-clawrouter-access " + sha, ("/usr/local/sbin/platform-stack-setup", mode, "clawrouter-access", sha), False)
                  for mode in ("state-key", "keys")]
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
+        # A role run, its check and a tools run take a main commit or a release tag (docs/releasing.md).
+        cases.append(("role-check " + sha, ("/usr/local/sbin/platform-role-self", "check", sha), True))
+        for tag in ("v2026.11.1", "v2026.12.3-beta.2"):
+            cases.append(("role-run " + tag, ("/usr/local/sbin/platform-role-self", tag), True))
+            cases.append(("role-check " + tag, ("/usr/local/sbin/platform-role-self", "check", tag), True))
+            cases.append(("tools-run " + tag, ("/usr/local/sbin/platform-role-self", "tools", tag), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
         for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
@@ -775,7 +781,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         cases.append(("keycloak-playbook " + sha, ("/usr/local/sbin/platform-keycloak", "playbook", sha), False))
         cases.append(("keycloak-staff-status " + sha, ("/usr/local/sbin/platform-keycloak", "staff-status", sha), False))
-        # The go gate (#1306 step 1): a sitting of key entries and named-go wires, Arc only.
+        # The YubiKey gate (#1306 step 1): a sitting of key entries and YubiKey wires, Arc only.
         import base64
         enc = lambda wire: base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=")
         wires = ["1287 clawrouter-rotate-admin-token", "1212 keycloak-host-key-scopes " + sha]
@@ -817,6 +823,8 @@ class IntegrationTests(unittest.TestCase):
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
+                     "role-check main", "role-check beta", "role-run stable", "role-run v2026.11", "role-run v2026.11.1-rc.1",
+                     "role-check v2026.11.1-beta.0", "role-run 2026.11.1", "role-check " + sha + " --diff",
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
                      "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
                      "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-grafana " + sha, "1191 tofu-count-keycloak main",
@@ -850,10 +858,11 @@ class IntegrationTests(unittest.TestCase):
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
         self.assertEqual(lanes["stack-setup.state-key"]["lane"], "no-stop")
         self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
-        self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
+        self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "yubikey")
         for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
-            self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
+            self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "yubikey")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
+        self.assertEqual(lanes["role-self.check"]["lane"], "no-stop")
         self.assertEqual(lanes["keycloak.mail-delivery"]["lane"], "one-sitting")  # it places a key copy
         # The wire's step is a step of the owner.
         owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")
@@ -863,14 +872,14 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["keycloak.staff-status"]["lane"], "no-stop")
         self.assertIn("staff-status", owner.STEPS)
         self.assertEqual(lanes["reviewed-apply.count"]["lane"], "one-sitting")  # it reads apply keys
-        self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
-        self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
+        self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "yubikey")
+        self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "yubikey")
         self.assertIn("console-handoff", owner.STEPS)
         for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
             self.assertIn(step, owner.STEPS)
-            self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
+            self.assertEqual(lanes["keycloak." + step]["lane"], "yubikey")
         self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
-        self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "named-go")  # changes the live Worker secret
+        self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "yubikey")  # changes the live Worker secret
         for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
                     ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c235hc", "c235hc", "team-server"),
                     ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha)):
@@ -948,7 +957,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-invite [0-9a-f]{40}$", sudoers)
         self.assertTrue(forced.needs_go(forced.commands(wire)))
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
-        self.assertEqual(lanes["keycloak.staff-invite"]["lane"], "named-go")
+        self.assertEqual(lanes["keycloak.staff-invite"]["lane"], "yubikey")
         # Never detached: a job has no session input.
         with self.assertRaises(ValueError), patch.object(forced, "job_root", side_effect=AssertionError("job folder reached")):
             forced.start_job(wire, "arc-operator")
@@ -1072,7 +1081,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_a_sitting_names_its_queue_go_once(self):
         rows = ["job 1 of 2: keycloak-host-key-scopes", "job 2 of 2: go 1212 keycloak-host-key-scopes " + "a" * 40]
-        lines = (["mint-token: approval process 4321", "mint-token: this one approval is for the queue go with digest " + "d" * 64]
+        lines = (["mint-token: approval process 4321", "mint-token: this one approval is for the order with digest " + "d" * 64]
                  + ["mint-token: this one approval covers " + row for row in rows])
         self.assertEqual(client.approval_steps("\n".join(lines) + "\n"), {"pid": 4321, "covers": rows, "digest": "d" * 64})
         for bad in (lines + lines[1:2], [lines[0], lines[1].replace("mint-token:", "platform-order-setup:")] + lines[2:]):
@@ -1249,7 +1258,7 @@ class IntegrationTests(unittest.TestCase):
                    "openbao." + name[len("openbao-"):])
             self.assertEqual(lanes[key]["lane"], "no-stop", key)
         # A job that changes a live key is never a no-stop row.
-        self.assertEqual(lanes["order-setup.console-key-scopes"]["lane"], "named-go")
+        self.assertEqual(lanes["order-setup.console-key-scopes"]["lane"], "yubikey")
         plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
         stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", "bootstrap"))
         self.assertEqual(sorted(plan.STACKS), stacks)
@@ -1259,7 +1268,7 @@ class IntegrationTests(unittest.TestCase):
 
 
 class GoGate(unittest.TestCase):
-    """#1306 step 1: a named-go job runs only when the open window lists its exact wire."""
+    """#1306 step 1: a YubiKey job runs only when the open window lists its exact wire."""
     SHA = "a" * 40
 
     def wires(self):
@@ -1290,16 +1299,16 @@ class GoGate(unittest.TestCase):
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
-            "batch-plan " + sha: False, "batch-run 12 " + sha: False, "batch-status": False, "batch-timer-off": False,
-            "batch-timer-on 12": True, "781 device-pickup 4321": False,
+            "batch-plan " + sha: False, "batch-run hubspot-cw42km " + sha: False, "batch-status": False, "batch-timer-off": False,
+            "batch-timer-on hubspot-cw42km": True, "781 device-pickup 4321": False,
         }
 
     def test_the_gate_follows_the_lane_rows(self):
         import tomllib
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
-        self.assertEqual(forced.UNGATED, {k for k, v in lanes.items() if v["lane"] != "named-go"})
+        self.assertEqual(forced.UNGATED, {k for k, v in lanes.items() if v["lane"] != "yubikey"})
         self.assertEqual(forced.NAMED_GO_APPLY, {k[len("reviewed-apply.apply-"):] for k, v in lanes.items()
-                                                 if k.startswith("reviewed-apply.apply-") and v["lane"] == "named-go"})
+                                                 if k.startswith("reviewed-apply.apply-") and v["lane"] == "yubikey"})
         # The routes with no lanes row, all gated: the list in the forced command's comment.
         unlisted = {"stripe-cleanup.check", "stripe-cleanup.apply", "wazuh.alloy-pause"} | {
             "gateway-widgets." + mode for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")}
@@ -1389,7 +1398,7 @@ class GoGate(unittest.TestCase):
             code, calls, err = self.run_main("admit " + wire, codes)
             with self.subTest(codes=codes):
                 self.assertEqual(code, 0)
-                self.assertIn("admit: named-go: " + said, err)
+                self.assertIn("admit: YubiKey: " + said, err)
                 self.assertEqual(calls[-1], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, "--check", name])
                 self.assertEqual(calls[1], ["/usr/bin/sudo", "-n", "-l", forced.GO_CLAIM, name])
         code, calls, err = self.run_main("admit " + wire, [0, 1])

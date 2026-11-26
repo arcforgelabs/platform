@@ -1,8 +1,8 @@
 # Draft Deploy: ClawRouter router upgrade to v0.5.0 (#1279, tofu/clawrouter-router)
 
-Not an active Deploy record or approval. Copy it into its own issue with
-.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
-Replace every uppercase placeholder with observed values before preflight/go.
+Not an active record or approval. Run it in the order's journal on the gateway
+(docs/gateway-access.md, "The order and the journal") at reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight.
 
 ### Target
 prod-forge-gateway; tofu/bootstrap (one state bucket); tofu/clawrouter-router;
@@ -57,14 +57,14 @@ NOT RUN. Run the steps in this order; each step needs the one before it:
    `clawrouter-edge` updated in place (content hash, assets), no binding
    removed, 0 add, 0 destroy. Any other changed field: stop (README, Plan
    proof).
-5. Arc: `1287 clawrouter-rotate-admin-token` (named-go: Samuel's go names
+5. Arc: `1287 clawrouter-rotate-admin-token` (lane yubikey: Samuel's order names
    it), the gateway's admin token with only its hash on the Worker. YUBIKEY:
    one approval for its 1 hour key's mint and revoke. Then Arc:
    `1287 clawrouter-snapshot`, the record of policies, tenants and grants.
    Copy the counts (not the rows) into this record.
 6. Read the `clawrouter-usage` queue and its dead-letter queue: backlog 0.
 7. Arc: `1118 tofu-apply-clawrouter-router SHA 0 1` (the import with its
-   update counts as 1 change; lane named-go: Samuel's go on this record
+   update counts as 1 change; lane yubikey: Samuel's order on this journal
    names it).
 
 ### Proof

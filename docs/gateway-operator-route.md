@@ -78,7 +78,7 @@ account attribution from the OS UID, rejects other accounts and emits only the
 account name; no environment-selected identity is trusted. Commands/jobs are
 unchanged. Revocation removes only that identity's trust/sudo, retaining shared
 root-owned inert helpers so it cannot break an enabled sibling. It never kills
-active jobs. Ordinary batch approval, consent and queue/go gates are unchanged.
+active jobs. Ordinary batch approval, consent and the YubiKey gate are unchanged.
 
 **Source only: neither account nor private route is activated by this slice.**
 Do not point Aegis at Haven's token or grant it arc-read as a shortcut.
@@ -115,7 +115,7 @@ not Aegis enablement or a completed live access fix.
 ## Stage A activation order
 
 Stage A gives Arc on Haven a working route to the fixed commands below. Each
-live step has its own Deploy record and runs from reviewed main.
+live step has its own journal and runs from reviewed main.
 
 1. **Tailnet grant.** `tag:openclaw-gateway` to `tag:gateway` TCP 2222 only
    ([policy](../tofu/tailscale/policy.hujson)). Operator apply of `tofu/tailscale`.
@@ -137,7 +137,7 @@ credentials). That waits for Samuel's decision on the residual risk on #781.
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
 SHA-bound execution only when SSH_ORIGINAL_COMMAND matches exactly two space-separated identifiers:
 one job below, then a full lowercase 40-character reviewed main SHA. The job is not tied to a queue
-number; its gate is the Deploy record and reviewed main (decision framework case C). No main alias,
+number; its gate is reviewed main. No main alias,
 options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
 
 | Job | Installed owner invoked with the validated literal SHA |
@@ -157,7 +157,7 @@ locks as below), and `1066 customer-check-c0test SHA`, which runs only
 `platform-customer-gateway check c0test SHA`: the test box, check mode, a full
 SHA. Haven/Arc only; Aegis is refused. No apply, `users`, `restore-test`,
 other box, `main` alias or option is admitted. Activation is the checklist
-below: a Deploy record, `role-run SHA`, then the three read-only requests.
+below: a journal, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
@@ -173,7 +173,7 @@ invalid. The receipt contains a UTC observation timestamp, source SHA and the
 enumerated load, active, substate and result fields. It proves service state,
 not application readiness, CLI/plugin health, shell isolation or restore.
 
-After review, required CI and merge, open a separate Deploy record to install
+After review, required CI and merge, open a separate journal to install
 the reviewed gateway role on prod-forge-gateway. The admitted Arc operator runs
 `role-run SHA` because both the forced selector and its sudo rule change
 (`tools-run` cannot install them). With the matching client on Haven, run
@@ -194,7 +194,7 @@ The tool reads main itself.
   grants through Access and the admin token, and writes them root-only under
   `/var/lib/platform-clawrouter/snapshots/`. It prints counts only. Run it
   before a router upgrade.
-- `rotate-admin-token` (named-go) makes a new admin token and sends only its
+- `rotate-admin-token` (YubiKey) makes a new admin token and sends only its
   SHA-256 to the Worker secret `CLAWROUTER_ADMIN_TOKEN_SHA256`. It writes
   the token to `clawrouter/admin-token`, and then an admin read through
   Access must answer. One approval on Samuel's device covers the listed steps:
@@ -226,7 +226,7 @@ token name, file or option; they are fixed in the tool.
 
 The order for a new stack is: state bucket, `state-key`, the ciphertext pull
 request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
-apply at the Deploy record's exact counts. To add a stack, add it to the
+apply at the journal's exact counts. To add a stack, add it to the
 table, the sudo row and both wire checks in one pull request.
 
 ### Tools-only run (#1193)
@@ -234,12 +234,16 @@ table, the sudo row and both wire checks in one pull request.
 `tools-run SHA` runs `platform-role-self tools SHA` for both certificate
 accounts. It fills the tool shelf of that commit beside other jobs, and
 refuses with nothing done if the rest of the role would change; that commit
-then needs a full `role-run SHA`.
+then needs a full `role-run SHA`. `role-check SHA` runs
+`platform-role-self check SHA`: the whole role in check mode with its diff.
+It changes nothing. Read its diff, then run `role-run SHA`. Each of the
+three takes a release tag (`vYYYY.M.N` or `vYYYY.M.N-beta.K`) in place of
+the commit.
 
 ### c235hc read-only Bubblewrap diagnostic
 
 The proposed Haven/Arc job `customer-bubblewrap-audit c235hc SHA` requires a
-one-time named-go admission for the exact reviewed wire. It uses the same
+one-time YubiKey admission for the exact reviewed wire. It uses the same
 box lock, pinned SSH host and reviewed-worker comparison as the package job
 below, but never calls APT or changes sandbox settings. The worker itself
 first runs the read-only Codex sandbox probe as the ordinary gateway user
@@ -251,7 +255,7 @@ to fail. No local runner or policy change is authorized by the result.
 
 ### c235hc bubblewrap package repair (Deploy #1574)
 
-`customer-bubblewrap-only c235hc SHA` is a named-go job on Haven/Arc only.
+`customer-bubblewrap-only c235hc SHA` is a YubiKey job on Haven/Arc only.
 `SHA` is a full reviewed main commit. There are no caller-selected packages,
 flags, shell commands or inputs. The owner takes `customer-c235hc` exclusively,
 then `gateway-role` shared, validates the reviewed manifest and built account,
@@ -303,9 +307,9 @@ SSH, the live box's APT lists, or sandbox startup.
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
 `tofu/console`, `tofu/clawrouter-access`, `tofu/clawrouter-router` (#1279, the router upgrade), `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
-sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
-while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
-Samuel's go on that record is the approval. Aegis and ordinary requests are
+sign-in and its box, lane YubiKey) or `tofu/vultr-identities` (#1166; it has an apply key only
+while the one-time Vultr owner key is placed, its README steps 2 and 6). The journal names the stack, the SHA and the counts, and
+Samuel's order on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
 `platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
@@ -328,10 +332,10 @@ prints its address. In the same way, a delete, forget or move passes only when
 its exact address and action are on the fixed `RETIRED` or `MOVES` list of that
 stack (today none: the six tofu/keycloak rows of #1191 were listed for one
 apply, Deploy #1301, and taken off after it). They do not count in `<add>` or
-`<change>`; the Deploy record names them and the job prints each one. A replace never passes. Other deletes
+`<change>`; the journal names them and the job prints each one. A replace never passes. Other deletes
 stay with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
-main is accepted, so an older SHA is a rollback: the Deploy record must name
+main is accepted, so an older SHA is a rollback: the journal must name
 each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
 
 To add a stack: one pull request changes the four lists together
@@ -466,7 +470,7 @@ shows: an approval that waits 300 seconds times out and the job fails.
   job's own process ends, mint-token keeps the job's locks until it ends.
   A token whose copy did not pass its check keeps its old token and is
   named. Samuel approved this job on
-  14 November 2026 ("Yes, add the job (named go)"); it is a named-go row.
+  14 November 2026 ("Yes, add the job (named go)"); it is a YubiKey row.
 - `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
   a file, and mint-token never makes a second token with a name in use, so a
   job that stopped can run again.
@@ -500,8 +504,8 @@ sitting.
 | `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
 | `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
 | `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
-| `baseten-boxes` | `clawrouter/baseten-boxes-key` (Arc Forge's Baseten API key, for DeepSeek V4.1 Flash with zero data retention; `place-key` in the Baseten Deploy record, `replace-key` at a rotation; same class as `openai-boxes`, Samuel 24 Nov 2026) |
-| `meta-boxes` | `clawrouter/meta-boxes-key` (Arc Forge's Meta Model API key from the organization account, Standard mode, for Muse Ember; `place-key` in the ClawRouter models Deploy record, `replace-key` at a rotation; same class as `baseten-boxes`, Samuel 24 Nov 2026) |
+| `baseten-boxes` | `clawrouter/baseten-boxes-key` (Arc Forge's Baseten API key, for DeepSeek V4.1 Flash with zero data retention; `place-key` in the Baseten journal, `replace-key` at a rotation; same class as `openai-boxes`, Samuel 24 Nov 2026) |
+| `meta-boxes` | `clawrouter/meta-boxes-key` (Arc Forge's Meta Model API key from the organization account, Standard mode, for Muse Ember; `place-key` in the ClawRouter models journal, `replace-key` at a rotation; same class as `baseten-boxes`, Samuel 24 Nov 2026) |
 | `website-sendgrid-plan` | `plan/website.env` `TF_VAR_sendgrid_api_key` (the Twilio SendGrid key `arcforge-website-contacts`, #1385; Arc makes it in the SendGrid console and places it in the same sitting; never in Bitwarden) |
 | `website-sendgrid-apply` | `apply/website.env` `TF_VAR_sendgrid_api_key` (the same key) |
 
@@ -552,12 +556,12 @@ No fetched script executes as root. Existing DynamicUser isolation, network
 denials, plan-only credentials, per-stack encrypted state passphrase custody and
 `-lock=false` read-only backend behavior remain unchanged. There is no apply,
 output, mint, new-state-key or secret-grant route. Main ancestry is not proof of
-review or approval: the coordinator still owns those gates and the Deploy record.
+review or approval: the coordinator still owns those gates and the journal.
 
 **Activation checklist (not executed by this source change):**
 
 1. Independently review the exact source and pass required CI, then merge.
-   Select the reviewed main SHA and open a Deploy record for the bounded role
+   Select the reviewed main SHA and open a journal for the bounded role
    installation on prod-forge-gateway. Preserve current queue/admission gates.
 2. Through the existing Arc certificate route, request `role-run SHA`
    (existing owner: `platform-role-self SHA`). Record the installed helper,
@@ -602,7 +606,7 @@ Samuel, 14 November 2026: Arc can start child sessions or subagents that work
 in parallel. So a thread gives Arc one prompt for a whole package of work,
 not one line for each job. The bundle has this shape:
 
-1. **Go.** One line: the Deploy record or records, each with its full commit.
+1. **Go.** One line: the journal or records, each with its full commit.
    Samuel's paste of the bundle is his go for exactly the parts it names.
 2. **Parts.** Each part is small and has one scope, so one child session can
    do it in its own context: the record, the commit, the exact wires in
@@ -616,7 +620,7 @@ not one line for each job. The bundle has this shape:
 5. **Stop rule.** A part that fails stops only the parts that are `after` it.
    The parent session posts one summary with the result of each part.
 
-A bundle gives no new authority. Each part still needs its Deploy record, its
+A bundle gives no new authority. Each part still needs its journal, its
 lane and the code locks, and a part that the bundle does not name does not run.
 
 #### Sign-in and browser steps go through `/desktop`
@@ -632,8 +636,8 @@ own machine, where Samuel can sign in and touch his YubiKey.
   provider account.
 - Arc does the browser work. Samuel only signs in and touches his YubiKey
   when the page asks. He does not do the clicks by hand.
-- The rule changes no gate. The step still needs its Deploy record, its lane
-  and Samuel's go. A key that a page shows still goes to its vault or key
+- The rule changes no gate. The step still needs its journal, its lane
+  and Samuel's order. A key that a page shows still goes to its vault or key
   input job only, never to chat, a log or model input.
 - The gateway jobs on this route (the SSH wires) are not browser work. They
   do not change.
@@ -661,12 +665,12 @@ that OpenClaw starts with its own data folder.
   node sets `nodeHost.browserProxy.allowProfiles`, the managed profile must
   be on that list, or the node refuses with `browser profile not allowed`.
   A change to that list or to the node's `browser.profiles` is a seat config
-  change: it needs a Deploy record and Samuel's go.
+  change: it needs a journal and Samuel's order.
 - Sources: upstream `docs/tools/browser/profiles.md`,
   `docs/tools/browser/remote.md` ("Node browser proxy") and
   `docs/nodes/computer-use.md` ("Browser profiles").
 
-Three more wire forms on the same certificate route. None adds a sudo rule:
+More wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
 |---|---|
@@ -674,6 +678,11 @@ Three more wire forms on the same certificate route. None adds a sudo rule:
 | `job-read <id> <offset>` | Answers the job's state (`starting`, `running`, `done` or `lost`), its exit code when done, and up to 64 KiB of new output from `offset`, in whole lines. `next` is the offset for the next read. |
 | `job-start-as <caller> <fixed command>` | The same as `job-start`, and the job record keeps `<caller>`: a short name (`[a-z0-9][a-z0-9._-]`, at most 40) that the agent or sub-agent gives itself. |
 | `job-list` | The newest 50 jobs of this account: id, command, who started it, state, exit code. |
+| `job-journal-open <name> <https link>` | Opens a deploy journal on disk (`/var/lib/platform-operator-journal/<account>/journal.jsonl`, `0600`, owned by the account) with the link to Samuel's order and the certificate's key id. A name (`[a-z0-9][a-z0-9-]`, 3 to 64) is used once. It replaces the GitHub deploy issue. |
+| `job-start[-as <caller>] in <name> <fixed command>` | The same as `job-start`, in an open journal. The journal gets the job's start (command and who), then its exit code and the last 40 lines of its output (the receipt). A closed or unknown journal is refused. |
+| `job-journal-read <name>` | The journal's state and its entries (at most the last 500). |
+| `job-journal-list` | The newest 50 journals: name, order, state, jobs, failed jobs. |
+| `job-journal-close <name> done\|stopped` | Closes it. A closed journal takes no more jobs. |
 
 Rules:
 
@@ -727,7 +736,7 @@ Rules:
   file holds only what the plain form already sent to Arc over SSH.
 - Many sessions of one machine can start and read jobs at the same time. The
   code locks still decide which jobs run together (gateway-access.md, Locks and
-  merges). A job id is not an approval: the Deploy record and Samuel's go still
+  merges). A job id is not an approval: the journal and Samuel's order still
   come first.
 
 The client library has `start(command, config)`, `read(job, offset, config)`,
@@ -755,13 +764,15 @@ aegis-operator) have them; none is Haven only.
 | `batch-run RECORD SHA` | `platform-batch run RECORD SHA`: the role run, the security manager check and the security manager, as the batch map asks | no-stop |
 | `batch-status` | `platform-batch status`: last good run, timer, what a run at main would do | no-stop |
 | `batch-timer-off` | `platform-batch timer off` | no-stop |
-| `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | named-go |
+| `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | YubiKey |
 
-- `RECORD` is the Deploy record number (1 to 7 digits); the receipt keeps it.
+- `RECORD` is the name of the order's journal on the gateway
+  (`[a-z0-9][a-z0-9-]`, 3 to 64); the receipt keeps it.
   `SHA` is a full commit on main. No `main`, no option.
-- `batch-timer-on` is named-go: Samuel's go must be on the Deploy record it
-  names. The code cannot check a go; it checks only that a record number is
-  given, and every timer run names that record in its receipt.
+- `batch-timer-on` is in the YubiKey lane: Samuel's order must be on the journal it
+  names. The code checks only that a journal name is given, and every timer
+  run names that journal in its receipt. A timer that was on before this
+  change still names an old issue number: turn it off and on again.
 - Start a run as a job, so it outlives the connection:
   `job-start-as <caller> batch-run RECORD SHA`, then `job-read`.
 - A run refuses with nothing done when a changed file has no rule in
@@ -783,7 +794,7 @@ The literal request `wazuh-alloy-pause` invokes only
 for a fixed 20 minutes, and wazuh-1's own timer starts it again (gate test 6,
 [tofu/grafana README](../tofu/grafana/README.md#gate-test)). It accepts no SHA,
 time, host or option. It pages Samuel ("No Wazuh alerts in Loki"), so run it
-only on the Deploy record of the gate test.
+only on the journal of the gate test.
 
 This reads installed code, not a caller-selected source commit.
 Record the installed helper fingerprints with the shared role installation.

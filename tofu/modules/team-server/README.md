@@ -28,6 +28,6 @@ move: `platform-tofu destroy-target` and the order runner name it.
   whole disks, it makes the approved 400 GiB worktree image on root; any
   other layout is refused with no change.
 - `tofu/customers` has no Vultr key placed. The first team server order needs
-  that placement and its Deploy record.
+  that placement and its journal.
 - The tests use fake providers. Only a live plan proves that Vultr accepts
   the values.

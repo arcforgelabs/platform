@@ -49,7 +49,7 @@ repository holds them. Archive happens only after the edges below are cleared
 and Samuel's typed go; no repository is hard-deleted.
 
 Live edges still on tools: the `connect.arcforge.au` Cloudflare Worker deploys
-from it (its delete needs a Deploy record), the
+from it (its delete needs a journal), the
 arcforge-private Claude plugin is built from it, and Arc reads its
 `arcforge-pr-maintainer` skill by pointer. The `hooks.arcforge.au` Worker
 (Sentry to ClickUp) was deleted on 11 November 2026; its token revokes are
@@ -113,7 +113,7 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 Merge publishes source; it does not deploy. CI runs checks
 only; plans are hand steps on the gateway. Cut each deployment explicitly through the existing
 [manual gateway route](../gateway-access.md#manual-deployment-cuts), with selected
-reviewed main source, a named target and a Deploy record. Preserve required
+reviewed main source, a named target and a journal. Preserve required
 checks, runtime admission and existing holds. Verify each actual deployment
 result; source publication alone proves no production activation.
 

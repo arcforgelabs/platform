@@ -49,7 +49,7 @@ restriction and make these negative cases fail at the intended boundary.
 3. Haven integration holds its ephemeral private key locally and signs only its public key. Verify
    strict gateway host trust, exact principal/account, certificate expiry, plain/wrong/expired/host-cert
    denial, no shell/PTY/forwarding, and the narrowly allowed direct network path.
-4. Queue/go/source/lock checks precede execution. A successful login/zero exit is not a verified Deploy;
+4. Order/source/lock checks precede execution. A successful login/zero exit is not a verified Deploy;
    reconcile role/Wazuh task-specific receipts and any UNKNOWN interrupted result before retrying.
 5. The integrated device flow still needs real phone Keycloak reachability plus NFC WebAuthn/YubiKey
    acceptance. Private link delivery, pending/slow-down/denial/expiry/cancellation and token cleanup must

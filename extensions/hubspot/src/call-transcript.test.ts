@@ -6,7 +6,7 @@ describe("hs_call_transcript", () => {
   it("names HubSpot's refusal so a scope or plan limit can be told from a missing transcript", async () => {
     const client: any = {
       request: async (_m: string, path: string) => {
-        if (path.startsWith("/crm/v3/objects/calls/")) return { properties: { hs_call_transcription_id: "123", hs_call_summary: "Summary" } };
+        if (path.startsWith("/crm/objects/2026-09/calls/")) return { properties: { hs_call_transcription_id: "123", hs_call_summary: "Summary" } };
         throw new HubSpotError(403, path, { category: "MISSING_SCOPES", message: "This app hasn't been granted all required scopes" });
       },
     };
@@ -20,7 +20,7 @@ describe("hs_call_transcript", () => {
     const client: any = {
       request: async (_m: string, path: string) => {
         paths.push(path);
-        if (path.startsWith("/crm/v3/objects/calls/")) return { properties: { hs_call_transcription_id: "123" } };
+        if (path.startsWith("/crm/objects/2026-09/calls/")) return { properties: { hs_call_transcription_id: "123" } };
         if (path.startsWith("/notetaker/")) return { summary: { value: "Retaining walls in Eden Hills" }, actionItems: { items: [] } };
         throw new HubSpotError(403, path, {});
       },
@@ -35,7 +35,7 @@ describe("hs_call_transcript", () => {
     const client: any = {
       request: async (_m: string, path: string) => {
         paths.push(path);
-        if (path.startsWith("/crm/v3/objects/calls/")) return { properties: { hs_call_transcription_id: "123" } };
+        if (path.startsWith("/crm/objects/2026-09/calls/")) return { properties: { hs_call_transcription_id: "123" } };
         if (path === "/crm/extensions/calling/2026-09/transcripts/123") return { transcriptSource: "HUBSPOT_GENERATED", transcriptUtterances: [{ text: "Hi" }] };
         throw new HubSpotError(404, path, {});
       },

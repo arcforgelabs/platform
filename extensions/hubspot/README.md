@@ -90,11 +90,25 @@ use the contacts scopes), `crm.objects.owners.read`, and
 The tools perform live writes when invoked. Reads retry bounded 429/5xx responses; writes do not auto-retry.
 No customer write is used as a release test. Requires OpenClaw 2026.9.3 or newer; no upper bound.
 
+## HubSpot API version
+
+The tools call HubSpot's dated API version `2026-09` (`V` in `src/operations.ts`).
+HubSpot ends support for numbered v4 paths on 30 March 2027 and for v1 to v3 in
+September 2027. Workflows (`hs_workflows`) stay on `/automation/v4/flows` until
+HubSpot ships a stable dated flows path (2027-03 is beta). A test fails on any
+other numbered path. Lists use the dated search (`POST /crm/lists/2026-09/search`)
+for `list`, with `after` as the numeric offset. Version `2026-09` applies the
+portal's own field rules on writes, so a write can return HTTP 400 with
+`MISSING_CONDITIONAL_REQUIRED_PROPERTY`.
+
 ## Development
 
 ```sh
 npm install
 npm test
 npm run build
-npm run plugin:validate
 ```
+
+`openclaw.plugin.json` is written by hand. `src/index.test.ts` fails when its tool list,
+id or config keys differ from the entry. The entry uses `openclaw/plugin-sdk/plugin-entry`,
+not the deprecated `openclaw/plugin-sdk/tool-plugin`, because it also serves the webhook route.

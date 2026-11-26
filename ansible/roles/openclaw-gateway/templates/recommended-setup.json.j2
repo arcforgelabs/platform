@@ -187,8 +187,11 @@
     joins a link as a guest and reads the platform's captions; no audio bridge
     and no speech-to-text provider. tasks/plugins.yml installs the plugins and
     tasks/meeting-capture.yml installs Chrome. -#}
+{#- Browser Relay auth v2 only (Samuel 26 Nov 2026): a first default. tasks/recommended-setup.yml
+    keeps it off an existing box that never set it. -#}
+{%- set _ = setup.update({'browser': {'extensionRelay': {'allowLegacyAuth': false}}}) -%}
 {%- if openclaw_gateway_meeting_capture | default(false) | bool -%}
-{%- set _ = setup.update({'browser': {'executablePath': openclaw_gateway_chrome_path, 'headless': true}}) -%}
+{%- set _ = setup.update({'browser': setup.browser | combine({'executablePath': openclaw_gateway_chrome_path, 'headless': true})}) -%}
 {%- for p in openclaw_gateway_meeting_plugins -%}
 {%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
 {%- endfor -%}

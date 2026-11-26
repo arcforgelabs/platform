@@ -53,7 +53,7 @@ Logs and traces cost US$0 because they are off. The model sets no volume discoun
    - `ansible/roles/security-agent/files/alloy`: an OpenTelemetry receiver on 127.0.0.1 only, the allowlist, the `box` label and the 150-series limit.
    - `tofu/grafana`: the six rules (section 5), email only.
 3. **Samuel's step 10 yes.** Customer hosts join `security_agents_customers` only with `security_agent_customer_approved: true` (`ansible/inventory/hosts.yml`). Ask with a decision card, then wait for his typed line.
-4. **Go live.** Do the Grafana apply and the role runs with a Deploy record ([tracking.md](../tracking.md)). Prove the box silent rule by stopping the agent on a test box.
+4. **Go live.** Do the Grafana apply and the role runs with a journal ([tracking.md](../tracking.md)). Prove the box silent rule by stopping the agent on a test box.
 5. **Version 2:** the console health page, then the Enterprise collector.
 
 ## 5. Support alerts

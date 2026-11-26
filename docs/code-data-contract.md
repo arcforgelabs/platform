@@ -9,7 +9,7 @@ The gateway tools do not write a repo name into each tool. They read three setti
 | Setting | Role variable | What it holds | Today |
 |---|---|---|---|
 | `repo` | `platform_runner_repo` | The code that the gateway runs | this repo |
-| `tracker_repo` | `platform_tracker_repo` | Deploy records and Deploy queues, as issues | this repo |
+| `tracker_repo` | `platform_tracker_repo` | order-runner journals, as issues (deploy journals are on the gateway) | this repo |
 | `data_repo` | `platform_data_repo` | `customers/`, the customer files | this repo |
 
 `platform-github-token repos()` reads them. A missing key is the code repo, so a `runner.json` from before this contract still works. All three repos have one owner, because one GitHub App installation serves them. A bad name or another owner is refused.
@@ -18,7 +18,7 @@ The data repo must be the code repo until the gateway fetches the data commit ap
 
 Who uses which setting today:
 
-- `platform-order-runner` writes its Deploy record to the tracker repo and its one-file pull request to the data repo. Each repo gets its own token, with only the permissions of its roles: the code repo is read, the tracker gets `issues`, the data repo gets `contents`, `pull_requests` and `checks`. One repo with more than one role gets the permissions of each role.
+- `platform-order-runner` writes its journal to the tracker repo and its one-file pull request to the data repo. Each repo gets its own token, with only the permissions of its roles: the code repo is read, the tracker gets `issues`, the data repo gets `contents`, `pull_requests` and `checks`. One repo with more than one role gets the permissions of each role.
 - `scripts/status-board.py --tracker owner/name` reads the issues of another tracker repo.
 
 ## Form versions
@@ -53,13 +53,13 @@ A pair is one code commit and one data commit. Each tool that reads a customer f
 
 The refusal says `unsupported code and data pair`. The tools that check are `platform-customer-gateway` (every box run that reads a customer file) and `platform-order-runner` (stage 1, before it writes the file).
 
-Each Deploy record keeps the pair. The order runner writes one line at stage 3 and at stage 9:
+Each journal keeps the pair. The order runner writes one line at stage 3 and at stage 9:
 
 ```text
 Commit pair: code `arcforgelabs/platform@<sha>`, data `arcforgelabs/platform@<sha>`, customer file form 1.
 ```
 
-A Deploy record made from the form has a **Data commit** field for the same purpose. Until step 9, the code commit and the data commit are one commit of one repo.
+A journal made from the form has a **Data commit** field for the same purpose. Until step 9, the code commit and the data commit are one commit of one repo.
 
 ## Trusted checks of the data
 

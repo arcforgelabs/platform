@@ -37,7 +37,7 @@ database, `/root/platform-main-*`. Each is retired (docs/plans/hand-built-migrat
 
 ## Swap
 
-Each live step has a Deploy record. Agents run them; Samuel approves.
+Each live step has a journal. Agents run them; Samuel approves.
 
 | # | Who | Step |
 |---|---|---|
@@ -49,10 +49,10 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 5 | Agent + **Samuel** | Make every key new on the new host, never copied: a new SOPS age key (new recipient PR), new state passphrases, Cloudflare keys by the mint script, new Linode and Vultr tokens. Samuel makes the two Tailscale clients and the GitHub App key in the consoles |
 | 6 | Agent | Prove one plan (a pull request) and one apply (a merge) on the new runner. Stop the old runner |
 | 6a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | Prove a token call from the new host. Then **remove** the old host's addresses from the `arc-forge-master` filter (and `arc-forge-admin`'s, if it has one), before step 7 |
-| 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. Remove the old gateway's deploy key (`gateway-next-deploy`) from root's `authorized_keys` on the new host: from then on the role runs there with `sudo platform-role-self <main commit>`. This cannot be undone |
+| 7 | **Samuel's order** | Destroy the old host and its disk. Revoke every old key. Remove the old gateway's deploy key (`gateway-next-deploy`) from root's `authorized_keys` on the new host: from then on the role runs there with `sudo platform-role-self <main commit>`. This cannot be undone |
 | 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries. Remove the temporary rules: the `tag:gateway` to `tag:gateway` tcp:2222 grant (#228) and the workstation's temporary gateway allow rules (#150) |
 
-Done (27 Oct 2026, #215): all eight steps. Deploy records #223, #225, #236,
+Done (27 Oct 2026, #215): all eight steps. journals #223, #225, #236,
 #247 and #292. The old host (Linode 95292482) was deleted on 27 Oct 2026 under
 #292, and this host now has the plain name `prod-forge-gateway`
 (`tofu/estate/register.yaml`). The table above is the record of the swap, not

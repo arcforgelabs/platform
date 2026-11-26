@@ -4,7 +4,7 @@
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
-    platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc named-go)
+    platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc YubiKey)
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
@@ -20,7 +20,7 @@ in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
 It adds the existing support policy to the existing SSH application, preserving
 the build attachment and every other field. No Control UI or host change passes.
 
-The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
+The journal names the stack, the SHA and the counts; Samuel's order on it is
 the approval. This job does not decide anything: it refuses unless the plan is
 exactly that many creates and updates, with no replace, no delete, forget,
 move or import outside the stack's fixed lists (RETIRED, MOVES, IMPORTS), no
@@ -43,7 +43,7 @@ count (#1191) runs steps 1 to 3 only, with the same apply keys, and prints
 the counts and the address and action of each change: never a value, never
 the plan text, and never an apply. It is for a stack whose read-only plan key
 is not there yet (tofu/keycloak: register row keycloak-provider-plan), so
-that the Deploy record can name exact counts.
+that the journal can name exact counts.
 
 Values are never printed. Errors print only their type.
 """
@@ -80,7 +80,7 @@ PLAN = "reviewed.tfplan"
 # tofu/vultr-identities (#1166) has an apply key only while Samuel's Vultr
 # owner key is placed for one apply (its README, steps 2 and 6).
 # tofu/keycloak and tofu/keycloak-host (#1191) are the customer sign-in and
-# its box: their lane is named-go, and the record names each update.
+# its box: their lane is in the YubiKey lane, and the record names each update.
 # tofu/ci-runner (#1316) is the own CI runner box: its first apply makes 3
 # (firewall group, instance, build marker); a rebuild is a replace, which
 # this job refuses, so it goes through destroy-target and a new apply.
@@ -131,7 +131,7 @@ IMPORTS = {
 
 # The only deletes, forgets and moves an apply may carry: a fixed list for each
 # stack, each address with its one action, reviewed in the pull request that
-# adds it. The Deploy record names them beside the counts. Anything else of that
+# adds it. The journal names them beside the counts. Anything else of that
 # kind still stops the run, and a delete never comes with a create (replace).
 # Once applied, the rows leave the plan, so the list does not block a later plan.
 # The only resource types a stack's apply may create, change or move, where a
@@ -166,7 +166,7 @@ MOVES: dict = {
 # address. Each update is one vultr_user.service row whose only change is its
 # ACL list, by exactly the listed ACL names added and removed. A listed update
 # whose user already holds that ACL (a console grant, Deploy #1701) is absent
-# from the plan: the Deploy record then names one change fewer. Nothing off
+# from the plan: the journal then names one change fewer. Nothing off
 # the list passes. Once applied, the rows leave the plan; the next change to
 # the stack empties or replaces the list in its own pull request and release.
 EXACT: dict = {
@@ -492,7 +492,7 @@ def exact_counts(plan: dict, stack: str, got: tuple[int, int, bool]) -> tuple[in
     """Print each reviewed line before any write, and count a listed ACL update
     that the plan does not hold (the user already has it) as done.
 
-    So the Deploy record names the full list (here 8 add, 1 change), and the
+    So the journal names the full list (here 8 add, 1 change), and the
     apply passes whether or not a console grant came first. Every listed
     create must be in the plan: a partial plan stops the run.
     """
@@ -764,14 +764,14 @@ def main(argv: list[str]) -> int:
                 return repair_roboforge_output(dest)
             return count(stack, dest) if counting else run(stack, want, dest)
     except Applied as applied:
-        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the Deploy record", file=sys.stderr)
+        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the journal", file=sys.stderr)
         return 1
     except Refused as refused:
         print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
         # Provider and transport errors can carry credentials. Type only.
-        print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the Deploy record before retry", file=sys.stderr)
+        print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1
     finally:
         if lock is not None:

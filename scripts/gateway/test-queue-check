@@ -17,10 +17,7 @@ loader.exec_module(qc)
 
 MAIN, NEW = "a" * 40, "b" * 40
 NOW = datetime.datetime(2026, 11, 4, 1, 0, tzinfo=datetime.timezone.utc)
-RECORD = """Queue body text from the issue form.
-
-```toml
-queue = 700
+RECORD = """queue = "hubspot-cw42km"
 mode = "%s"
 
 [[job]]
@@ -39,17 +36,13 @@ hand_steps = ["YubiKey sign-in"]
 id = "unseal-playbook"
 commands = ["sudo -n platform-openbao unseal-playbook <commit>"]
 files = ["ansible/playbooks/openbao-unseal.yml", "ansible/roles/openbao-unseal/"]
-```
 """
 
 
 ORDER = "https://team.arcforge.au/chat/arc/deploy-for-clawrouter-f757113c#m1"
-DEL = ["prod-monitoring-93464052"]
-
-
-def bind(rec, base=MAIN, named=DEL, hours=None):
+def bind(rec, base=MAIN, hours=None):
     """queue-check order: the record bound to Samuel's order. No line is typed."""
-    return qc.order(rec, ORDER, base, NOW, named, hours)
+    return qc.order(rec, ORDER, base, NOW, hours)
 
 
 def job(*args, **kw):
@@ -60,7 +53,7 @@ def job(*args, **kw):
 
 def record(mode="queue"):
     text = RECORD % mode
-    f = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False)
+    f = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
     f.write(text)
     f.close()
     return qc.load(f.name)
@@ -78,13 +71,11 @@ class QueueCheckTests(unittest.TestCase):
 
     def test_the_order_runs_at_newer_main_and_an_in_scope_fix_needs_no_ask(self):
         rec = record()
-        with self.assertRaisesRegex(qc.Refused, "every delete"):
-            bind(rec, named=[])
         approval = bind(rec)
         other = lambda base, head, paths: []  # main moved, but only in other files
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
-        # A fix in the job's own files runs under the same order (decision framework, case D).
+        # A fix in the job's own files runs under the same order .
         code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)
         self.assertEqual(code, qc.RUN)
         self.assertIn("ansible/roles/openbao-unseal/tasks/main.yml", reason)
@@ -235,14 +226,14 @@ class QueueCheckTests(unittest.TestCase):
     def test_lanes_file_is_valid_and_every_lane_is_known(self):
         lanes = qc.load_lanes()
         self.assertIn("customer-gateway.users", lanes)
-        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "named-go")
+        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "yubikey")
         self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
 
     def test_an_exempt_lane_names_its_owner_and_control(self):
         # #1306 step 1e: a row with no sitting is an exemption with an owner and a control.
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "lanes.toml")
-            for row, ok in (('lane = "named-go"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
+            for row, ok in (('lane = "yubikey"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
                             ('lane = "no-stop"\nowner = "Samuel"', False), ('lane = "one-sitting"\ncontrol = "x"', False),
                             ('lane = "no-stop"\nowner = " "\ncontrol = "x"', False)):
                 with open(path, "w") as f:
@@ -262,7 +253,7 @@ class QueueCheckTests(unittest.TestCase):
             del rec["job"][0]
             if t:
                 rec["job"][0]["type"] = t
-            approval = bind(rec, named=[])
+            approval = bind(rec)
             self.assertEqual(approval["order"], ORDER)
             self.assertNotIn("line", approval)
             self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
@@ -276,19 +267,19 @@ class QueueCheckTests(unittest.TestCase):
         rec = record()
         for link in ("go queue 700", "", "yes", "http://example.invalid/x"):
             with self.assertRaisesRegex(qc.Refused, "https link", msg=link):
-                qc.order(rec, link, MAIN, NOW, DEL)
+                qc.order(rec, link, MAIN, NOW)
         with self.assertRaisesRegex(qc.Refused, "40-character"):
-            qc.order(rec, ORDER, "main", NOW, DEL)
-        with self.assertRaisesRegex(qc.Refused, "every delete"):
-            bind(rec, named=["prod-monitoring-93464052", "another-box"])
+            qc.order(rec, ORDER, "main", NOW)
+        # A delete needs no line: the job is in the YubiKey lane, so the gateway holds it for the YubiKey.
+        self.assertEqual(qc.lane(rec["job"][0], {}), "yubikey")
 
     def test_cli_binds_the_order(self):
         with tempfile.TemporaryDirectory() as d:
             rp = os.path.join(d, "rec.md")
             with open(rp, "w") as f:
                 f.write(RECORD % "queue")
-            self.assertEqual(qc.main(["order", rp, "--order", ORDER, "--main", MAIN, "--deletes", *DEL], NOW), 0)
-            self.assertEqual(qc.main(["order", rp, "--order", ORDER, "--main", MAIN], NOW), 1)
+            self.assertEqual(qc.main(["order", rp, "--order", ORDER, "--main", MAIN], NOW), 0)
+            self.assertEqual(qc.main(["order", rp, "--order", "go queue 700", "--main", MAIN], NOW), 1)
             self.assertEqual(qc.main(["go", rp, "go queue 700", "--main", MAIN], NOW), 2)
 
     def test_reads_lists_the_approved_key_reads_for_staff_approve(self):

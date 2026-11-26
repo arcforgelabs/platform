@@ -22,6 +22,12 @@ There is no sudo password on the gateway, and there is no root shell.
   both sign-ins before the old `samuel` session closes.
 - `forge-agent` has its own home on the gateway. `platform-tofu` runs the
   caller's checkout, so make a clean checkout there before the first plan.
+- The YubiKey gate is in the operator sudo rule (`sudoers-operators.j2`). An
+  account writes (`apply`, `destroy-target`, `new-state-key` and the mint and
+  job scripts) only when every key it signs in with is a verify-required
+  security key, so each sign-in needs the PIN and a touch. `forge-agent`
+  signs in with a plain key, so it runs `plan` and `list-outputs` only. No
+  agent has to ask for the gate: an account without a YubiKey cannot write.
 - `samuel` is Samuel's own account. Its key is held on his YubiKey, and each
   new sign-in needs his PIN and a touch (#1106). The key is resident and
   made with `-O verify-required`, as `scripts/yubikey-setup.sh` makes it;
@@ -55,10 +61,10 @@ of waiting at a prompt.
 
 Merge is source publication, not a deployment trigger (Platform #960).
 CI (`.github/workflows/ci.yml`) runs checks only. No workflow plans, applies
-or writes a Deploy record (see **No runner route** below).
+or writes a journal (see **No runner route** below).
 
 For each cut, the operator must name the reviewed main commit, target and
-Deploy record before running an existing gateway command. Keep independent
+journal before running an existing gateway command. Keep independent
 review, required checks, queue admission, the code locks and secret custody.
 Record the actual source and result; verify the post-apply plan. A revert also requires its own explicit cut.
 
@@ -69,7 +75,7 @@ Record the actual source and result; verify the post-apply plan. A revert also r
 - **OpenTofu:** the ordinary operator form is
   `sudo -n platform-tofu apply tofu/<stack> <main commit>`. `<main commit>`
   is the full 40-character commit, and it must be on main. Give main's
-  newest commit (the one given to `queue-check --head`) unless the Deploy record
+  newest commit (the one given to `queue-check --head`) unless the journal
   names another. An older commit on main runs too, but it puts older
   settings back and can plan the delete of what main added since (for
   example a customer whose file that commit does not have yet); read the
@@ -82,7 +88,7 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   PR #484). They never
   run the operator's checkout. A branch name, `main`, a short commit or a
   commit that is not on main stops the run with nothing read. `apply` shows
-  the plan and asks for confirmation. Write the commit on the Deploy record.
+  the plan and asks for confirmation. Write the commit on the journal.
   Known hold: a file that is only in the checkout is not used. So a recipe
   with a hand-made override file or a local `.tfvars` file no longer works
   through `apply`; today that is only the first apply of `tofu/bootstrap`
@@ -140,7 +146,7 @@ A merge deploys nothing by itself. An agent or a person starts the run.
 - `sudo platform-batch plan <commit>` is the dry run. It changes nothing.
   It lists the files changed from the last good run to the commit, and the
   steps that a run would start.
-- `sudo platform-batch run <Deploy record> <commit>` runs those steps at the
+- `sudo platform-batch run <journal> <commit>` runs those steps at the
   commit, in a fixed order: the role run first, then each dry run
   (`wazuh-manager-check`), then the security manager. It stops at the first
   step that fails.
@@ -170,10 +176,10 @@ The batch timer copies upstream's `update-team-server` cadence: every
 6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
 random delay. It is off by default.
 
-- `sudo platform-batch timer on <journal issue>` and
+- `sudo platform-batch timer on <journal>` and
   `sudo platform-batch timer off` make or remove
   `/var/lib/platform-batch/timer-on`. No role run is necessary. Turning it
-  on is named-go: it needs Samuel's order and a sitting. Turning it off needs neither.
+  on is in the YubiKey lane: it needs Samuel's order and a sitting. Turning it off needs neither.
 - While that file is missing, the timer runs nothing. The role never makes
   it, so a rebuilt gateway comes back with the timer off.
 - A timer run deploys main's newest commit under the record that
@@ -196,7 +202,7 @@ the order's box is one of them), and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
 standard box may not make bare metal, and a team server may
-not make a Linode. It opens and closes its own Deploy record per order. A
+not make a Linode. It opens and closes its own journal per order. A
 surprise leaves the record open and stops that order; other orders go on. The
 third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
@@ -232,7 +238,7 @@ goes on at a later pass; a worker never waits for it under the role lock).
 Nothing runs it: the timers stay
 stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
-activation Deploy record sets both with one reviewed pull request
+activation journal sets both with one reviewed pull request
 (`platform_order_runner_enabled: true` in `ansible/inventory/hosts.yml`,
 group `gateway`): its role run starts the timers and
 writes the marker. No person writes the marker by hand, and `false` removes
@@ -244,7 +250,7 @@ key). Both key files are placed as code, with no root shell:
 `sudo -n platform-console runner-token main` copies the console API token
 from the `tofu/console` outputs, and `place-key
 order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists, stage 7 of
-each order waits: the runner asks once on the order's Deploy record for one
+each order waits: the runner asks once on the order's journal for one
 attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
 on the closing comment of the record.
@@ -257,12 +263,12 @@ At the time of writing (check the owner files above):
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
 | `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
-| `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a Deploy record and independent review of the saved plan shown by the command. |
+| `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a journal and independent review of the saved plan shown by the command. |
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
-| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
+| `sudo -n platform-testbox plan main` / `sweep <journal> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
@@ -327,11 +333,11 @@ read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 `openbao_agents`). Run `openbao-agent-check` at the same SHA first. If the
 agent apply stops Arc's own certificate, a staff operator repairs it on the
 attended route. The other real OpenBao playbooks and every key step stay
-with a person. A Deploy record and the code locks still apply.
+with a person. A journal and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 `tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host`, `tofu/vultr-identities` or `tofu/website` only. It applies the saved plan
-only when it is exactly the Deploy record's creates and updates, with no
+only when it is exactly the journal's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
 `1196 stack-state-key-<stack> SHA` and
@@ -341,7 +347,10 @@ website) run the first set-up of that stack
 key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
-(`platform-role-self tools`).
+(`platform-role-self tools`). `role-check SHA` runs the whole role in check
+mode with its diff and changes nothing (`platform-role-self check`); run it
+before `role-run SHA`. All three take a release tag in place of the commit
+(`v2026.12.1`, `v2026.12.1-beta.2`; see [release channels](releasing.md#release-channels)).
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
@@ -351,7 +360,7 @@ it shows each managed application staff person in realm `arcforge` (enabled,
 email verified, required actions). It sends no email. Lane no-stop.
 `1166 keycloak-staff-invite SHA` runs `platform-keycloak staff-invite` with one
 managed staff email on this session's input (plain form only). It sends the
-stock set-up email once and is never retried. Lane named-go.
+stock set-up email once and is never retried. Lane YubiKey.
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
 copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
@@ -375,7 +384,7 @@ client, output of `tofu/keycloak`, and the admin route's Access service token,
 output of `tofu/keycloak-host`) into OpenBao `secret/keycloak-customer/
 console-accounts-client` and `admin-api-token`, each `client_id` and
 `client_secret`, with check-and-set 0. A second run keeps the same values and
-stops on other values. Lane named-go.
+stops on other values. Lane YubiKey.
 `1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
 count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
 apply keys, show -json), then it prints each change's address and action and
@@ -395,13 +404,13 @@ secret approvals; bootstrap's broad one-hour token is revoked after every run.
 device approval for the eight listed steps (the batch protocol of
 `1166 order-state-setup`); its revokes use `--missing-ok`. When the only
 pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
-approval) and runs nothing else. Lane named-go.
+approval) and runs nothing else. Lane YubiKey.
 `1184 widgets-remint SHA` (the bridge, 15 Nov 2026) gives the plan and apply
 Cloudflare keys the account's tunnel right (Read for plan, Write for apply):
 under one device approval it ends each old key by its fixed name
 (`revoke --missing-ok`) and mints the new one, then writes each env file again
 with its kept R2 state fields. It runs only when both env files are there and
-no pending file is; `remint.pending` stays if it stops part way. Lane named-go.
+no pending file is; `remint.pending` stays if it stops part way. Lane YubiKey.
 Cloudflare cannot scope Tunnel Write to one tunnel, so the apply key could change
 every tunnel in the account; the 90 day expiry and the gateway address limit are
 its guard. Samuel's order for remint must name that.
@@ -414,7 +423,7 @@ four known piece files. Under one device approval it keeps each piece that is
 there (a whole key: mint-token writes it only after Cloudflare made it), and
 for each missing piece ends any token of its fixed name (`revoke --missing-ok`)
 and mints it again. Then it writes the two env files and removes `mint.pending`.
-An env file that is there already keeps its kind. Lane named-go.
+An env file that is there already keeps its kind. Lane YubiKey.
 A stopped batch prints `mint-token`'s last plain line (the same safe reason
 as the token list).
 `1184 widgets-reconcile SHA` is the one mode that runs while a pending file
@@ -568,7 +577,7 @@ Put the change in code. Do not ask for a password.
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
-   `sudo -n platform-role-self main` (a live change, with a Deploy record).
+   `sudo -n platform-role-self main` (a live change, with a journal).
 3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
    for a value that is not sensitive. A sensitive value (a key) never comes to
    an operator: a mint script reads it with `platform-tofu output` as root.
@@ -619,8 +628,7 @@ legacy inventory and protects all eleven #1238 objects. See the
 
 Samuel's hand steps are the tool gates below. Ask for them all in one
 message, with a direct link and the click steps. Never ask for a go line or a
-typed yes when the task authority already covers the step: the
-[decision framework](decision-framework.md) (draft) says when to ask.
+typed yes.
 
 | Step | When |
 |---|---|
@@ -631,8 +639,9 @@ typed yes when the task authority already covers the step: the
 
 ### Rehearsal before the run
 
-Run each job's rehearsal before the run and before any device approval, and post
-the results in the journal (the queue issue). A fault then shows before the run.
+Run each job's rehearsal before the run and before any device approval. Run
+each one as a job in the order's journal (`job-start in <journal> ...`), so the
+gateway keeps its result. A fault then shows before the run.
 
 1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
    its add, change and destroy counts.
@@ -656,27 +665,29 @@ A fix found here goes into the job's own files and runs under the same order
 
 There is no go line, and Samuel never types one (Samuel, 26 Nov 2026). His
 instruction that names a target is the order: it covers code, deploy and verify
-for that target ([decision framework](decision-framework.md)). The only thing he
-does at run time is the device approval that a sitting needs. The records are a
-journal and receipts, as upstream `update-team-server` keeps them; there is no
-separate Deploy record per job. Steps:
+for that target. At run time the gateway itself holds a YubiKey job, a big
+delete or a key read until Samuel's YubiKey approval; no agent chooses to
+invoke it or can skip it. The records are a
+journal and receipts, and like upstream `update-team-server` the gateway keeps
+them itself, on disk. There is no GitHub deploy issue (Samuel, 26 Nov 2026).
+Steps:
 
-1. Open a **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`)
-   and link the order on it. Its TOML lists each job: commands, own files,
+1. Write the order's **record**: a TOML file in your own scratch, not in git.
+   `queue = "<journal name>"` (lowercase words and dashes, such as
+   `2026-11-26-hubspot-cw42km`). Each `[[job]]` lists its commands, own files,
    expected plan counts, deletes (one word each), resources, key scopes,
    sign-ins and hand steps.
-2. Run `scripts/gateway/queue-check preflight <record>` and each job's own
+2. Open the journal on the gateway: `job-journal-open <journal name> <link>`,
+   where the link is Samuel's instruction (or the journal this one resumes or
+   splits). Never write a line for him to type. The gateway writes the link,
+   the time and your certificate's key id. A name is used once.
+3. Run `scripts/gateway/queue-check preflight <record>` and each job's own
    preflight (`--preflight` on a mint, a plan, a check run). Fix every
-   failure first. Post the output in the journal. The preflight refuses a key
-   that misses a scope its resources need, for example `events:read_only`
-   for a Linode box delete.
-3. Bind the order: `queue-check order <record> --order <link> --main <main now>
-   [--deletes <name> ...]`, and post its JSON in the journal. The link is
-   Samuel's instruction (or the journal this one resumes or splits). The
-   order must name each delete on the record; pass the names it gives. A
-   delete, target, cost or supplier the order does not name is outside it:
-   ask Samuel about that effect only, and keep doing the covered work. Never
-   write a line for him to type.
+   failure first. The preflight refuses a key that misses a scope its
+   resources need, for example `events:read_only` for a Linode box delete.
+   Then bind the order: `queue-check order <record> --order <link> --main
+   <main now>`. Keep its JSON for `queue-check job`; the sitting takes its
+   digest.
 4. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. A job whose `wire` names a
    commit takes `--head <that commit>` instead, even when main has moved: the
@@ -684,9 +695,8 @@ separate Deploy record per job. Steps:
    A fix merged in the job's own files still runs under the same order: exit 0
    lists the changed files; write them in the journal. A plan job with such a
    fix must pass `--plan`; it may add no more than its `plan` adds and destroy
-   no more than its named deletes. Exit 3: the fix adds a resource, or the
-   job's table changed. Check it is inside the order; if so, bind again (no
-   ask); if not, ask Samuel about that effect only. Exit 4: stop; nothing runs.
+   no more than the deletes it lists. Exit 3: the fix adds a resource, or the
+   job's table changed: bind again. Exit 4: stop; nothing runs.
    Run queue-check in a full clone with `origin/main` fetched (`git fetch
    origin main`): `--head` must be the approval's base or later, and on main,
    or the job stops (exit 4). For a `platform-tofu` plan job, check out the
@@ -706,13 +716,34 @@ separate Deploy record per job. Steps:
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
    signs in with his YubiKey; there is no typed `yes`. The script approves
    only when the waiting reads are exactly those reads.
-6. Post each runner receipt in the journal (job, commit, result, check), and
-   close the journal when every job is verified.
+6. Start each job in the journal: `job-start in <journal name> <command>`.
+   The gateway writes the job's command and who started it, then its exit code
+   and the last 40 lines of its output: that is the receipt. Read it with
+   `job-journal-read <journal name>`; `job-journal-list` lists the newest 50.
+   Close the journal with `job-journal-close <journal name> done` when every
+   job is verified, or `stopped` when the order ends early.
+7. When a job stops, fails or shows an unexpected change, find the cause
+   before you report. "Stopped" or "did not work" is not a report. Use only
+   read-only steps that your account admits: the job output (`job-read <id> 0`
+   on a certificate operator route, or the run's own output), the plan, the
+   check or `--diff` output (a role job: `role-check <commit>` for Arc,
+   `sudo -n platform-role-self check <commit>` for staff), and the source at
+   the job's commit. Do not hand-patch, and do
+   not run the job again. Post this in the journal, and give it to Samuel:
+   - **Step:** the job id, its commit, and the task or command that stopped.
+   - **Error:** the first error lines, as printed (names and ids only, never a
+     secret value).
+   - **Evidence:** the diff lines, the file, the key name or the count that
+     caused it. Names and ids only: a diff can print a templated secret, so
+     cut any value.
+   - **Cause:** the likely cause, with the source file and line. Say
+     "not known" when the evidence does not show it, and say what read would.
+   - **Next:** the smallest fix (a pull request) or the next order.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record. A job then runs at any checked main commit from the approval's base
-on, with no files check, until the journal issue closes. The window has no
-clock by default; `--hours <N>` (1 to 12) adds one. Deletes are still named. A
+on, with no files check, until the journal closes. The window has no
+clock by default; `--hours <N>` (1 to 12) adds one. A
 plan job always passes `--plan`: the plan may not add more than its `plan`
 adds, nor destroy more than its job names. Because there is no files check,
 merges wait for the queue owner while a window is open ("Locks and merges").
@@ -725,7 +756,7 @@ needs a typed line.
 
 - **no-stop:** runs under the order with no sitting.
 - **one-sitting:** Samuel at his hardware key, once for the queue.
-- **named-go:** the job's exact wire must be listed in a sitting, so it runs
+- **YubiKey:** the job's exact wire must be listed in a sitting, so it runs
   only after Samuel's one device approval: a delete, a new cost, a new
   supplier, customer data or a first run. A job with no `type`, or with a
   delete, is in this lane. (The lane keeps its old name until the gateway
@@ -800,10 +831,10 @@ inventory, stack). Tell the queue owner before you merge a change to a queued
 job's `files`; the owner checks it against the approved scope.
 
 In window mode there is no files check, so merges still wait: merge to
-platform `main` only what the queue owner allows until the queue issue closes.
+platform `main` only what the queue owner allows until the journal closes.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
-manual deployment is a gateway job with its own Deploy record.
+manual deployment is a gateway job with its own journal.
 
 ### Tool shelves
 
@@ -833,13 +864,13 @@ Ansible), it stops with nothing done and says the commit needs a full role
 run. Otherwise it runs only the shelf tasks (`--tags shelf`): it fills the
 shelf, moves `current` and moves the box user sync to that commit. Jobs that
 already run keep their shelf; jobs that start later get the new one. It is a
-role run like any other: it needs its own Deploy record.
+role run like any other: it needs its own journal.
 
 ### One sign-in for a batch of mints
 
 Plan every mint of a step together, so that Samuel signs in once:
 
-1. List each mint command in the Deploy record.
+1. List each mint command in the journal.
 2. Run each command with `--preflight` on the gateway. It checks every input
    that needs no API call and reads no key. Fix every failure before step 3.
 3. On workstation-01, start `scripts/openbao/staff-approve.sh --count <N>`.
@@ -879,8 +910,8 @@ approval for each job.
 
 1. Arc opens the window with a `sitting` line (see the device approval gate below), with
    1 to 8 different entries. The plain `key-window <ENTRY>,...` line is gone:
-   a window without the sitting's named-go wires would spend the approval and
-   still leave each named-go job unable to run. The forced command runs
+   a window without the sitting's YubiKey wires would spend the approval and
+   still leave each YubiKey job unable to run. The forced command runs
    `platform-key-window`. It checks the list and becomes its shelf's
    `mint-token --job-approval window <list>` (same process id). It prints `mint-token: approval process <pid>` and
    `mint-token: this one approval covers job N of M: <entry>`, so the approval
@@ -888,7 +919,7 @@ approval for each job.
 2. Samuel approves once. The window reads the Cloudflare master once and holds
    it in memory only. It opens the root-only socket
    `/run/platform-key-window/socket` and prints `{"window_ready": ...}`.
-3. Arc starts each listed job with its own route and its own lane. A named-go
+3. Arc starts each listed job with its own route and its own lane. A YubiKey
    job also needs its wire in the sitting.
    The job's `mint-token --job-approval` child asks the window first. The
    window gives the master only to a root caller (`SO_PEERCRED`) that is a
@@ -908,7 +939,7 @@ The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
 `bootstrap-apply-revoke`, `widgets-setup`, `widgets-finish-mint`, `widgets-remint`, `stack-keys-clawrouter-access`,
 `stack-keys-clawrouter-router`, `stack-keys-website`, `stack-keys-chatwoot-host` and `clawrouter-rotate-admin-token`. The window
 mints and changes nothing itself. It adds no job and no scope: each job keeps
-its own fixed steps and its Deploy record. Only one window can be open: it holds
+its own fixed steps and its journal. Only one window can be open: it holds
 `/run/platform-key-window/lock` from before its approval to its close. A new
 window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
 the window.
@@ -940,27 +971,37 @@ open window gives no more turns. A job that already had its turn runs on. The
 window exits with code 6 and prints `{"window_closed": ..., "reason":
 "cancelled"}`.
 
+### Posting the approval link
+
+A sitting prints a device link and a code (`ABCD-EFGH`). Post both to Samuel
+the moment they appear: a code lasts about 7 minutes (two expired on 17 Nov
+2026 because the link reached him late). He checks the code and that the client
+says **vendor-parent approval**. A tool that holds its output until it exits
+hides the link: run it in the background, write its output to a private file,
+and read the file every few seconds. Do not expect a YubiKey step before the
+gateway asks for one. After the approval, check that the job went on.
+
 ### The device approval gate (#1306 step 1)
 
 Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed sentence is not a check that
-code can verify, so there is no typed go. The gateway runs a **named-go** job only when the open window lists that
+code can verify, so there is no typed go. The gateway runs a **yubikey** job only when the open window lists that
 job's exact wire command. The window opens after Samuel's one device approval for the
 sitting. A sitting that has key jobs too still has one touch.
 
 1. The order. `queue-check order` adds `digest` to the approval JSON. The digest is
    SHA-256 over the queue, mode, order link, base, until and job fingerprints. In the record, each
-   named-go job names its exact gateway command (`wire`), and a key job can name its
+   YubiKey job names its exact gateway command (`wire`), and a key job can name its
    `key_window` entry. `queue-check sitting <record> --approval <order output>` prints the one
    gateway line that opens the sitting:
    `sitting <entries>|- <digest>|- | <wire> | <wire> ...` (at most 8 entries and 16 wires).
-2. The sitting. The forced command checks that each wire is a named-go route, and that no
+2. The sitting. The forced command checks that each wire is a YubiKey route, and that no
    wire is listed twice. `platform-key-window` passes them to
    `mint-token --job-approval window`. The window prints the digest line and every job as
    "this one approval covers job N of M: ...". Arc's approval message lists all of them and
    names the first 12 characters of the digest. With key entries, the approval is the
    master read. With none (`-`), it is the device approval alone, and no key is read; the
    message then says so. Lane one-sitting.
-3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a named-go
+3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a YubiKey
    job, the forced command first runs `platform-go-claim <hash>` (sudo). The hash is
    SHA-256 of `go:` and the wire. The window gives each listed wire one turn. It gives a
    turn only to a root `platform-go-claim` with exactly that hash, which sudo started for
@@ -974,7 +1015,7 @@ sitting. A sitting that has key jobs too still has one touch.
    and `-apply`, `1184 widgets-state-key`, `-bootstrap-plan`, `-bootstrap`, `-mint`,
    `-plan` and `-apply`, and `wazuh-alloy-pause`. Aegis's gated jobs (`batch-timer-on`,
    `wazuh-alloy-pause`) wait for a sitting of their own: an Aegis claim is refused.
-5. `admit <job>` reports "named-go: the open window lists this job" or "no open window
+5. `admit <job>` reports "yubikey: the open window lists this job" or "no open window
    lists this job". It does not refuse on that: an agent admits a job before it asks for
    the sitting.
 6. Admit first, one try. The claim uses the wire's turn before the tool starts. A job that
@@ -1030,6 +1071,6 @@ keys are, how `platform-tofu` reads a switched stack (root's
 `platform-stack-keys`, never the old key file after the switch), the reader's
 own Agent identity, `place-key --openbao`, `place-key --migrate-openbao`,
 the mint writer and the steps of one stack's switch.
-[Draft Deploy record and queue](deploy-drafts/stack-keys-756.md) is not an
+[Draft journal and queue](deploy-drafts/stack-keys-756.md) is not an
 approval. No key file or provider key is removed by any of this. Commands
 still take main; saved allow rules do not change.

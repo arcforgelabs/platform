@@ -10,16 +10,12 @@
 # content. A role run whose tools are the same as before finds its shelf
 # already there and changes nothing, so the file watch (rule 100312) sees a
 # new shelf only when a tool changes.
-- name: Name the ordinary tool shelf (selected releases are prepared before the role)
+- name: Name the tool shelf
   ansible.builtin.include_tasks: name-shelf.yml
-  when: platform_runner_release is undefined
 
 # Root-owned all the way down: platform-tofu refuses to run a tool from a
 # folder that another user can write.
 - name: Make the shelf folders, owned by root
-  when: >-
-    platform_runner_release is undefined or
-    (not platform_existing_shelf.stat.exists and (item == platform_shelf or item.startswith(platform_shelf ~ '/')))
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -36,9 +32,8 @@
     - "{{ platform_libexec_dir }}"
 
 - name: Put each gateway tool on this run's shelf
-  when: platform_runner_release is undefined or not platform_existing_shelf.stat.exists
   ansible.builtin.copy:
-    src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
+    src: "{{ platform_repo_root ~ '/' ~ item.src }}"
     dest: "{{ platform_shelf }}/{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
     owner: root
     group: root
@@ -60,7 +55,6 @@
     group: root
 
 - name: Link each fixed tool path through current
-  when: platform_runner_release is undefined
   ansible.builtin.file:
     src: "{{ platform_tools_dir }}/current/{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
     dest: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"
@@ -74,22 +68,23 @@
 
 # The box user sync (box-users-sync.yml) runs this role run's commit, so a
 # tools-only role run moves it too. platform-role-self unpacks main at
-# /var/lib/platform-role/<commit>; anything else (a test checkout) writes an
-# empty file, and the sync then runs nothing (a merge deploys
-# nothing).
+# /var/lib/platform-role/<commit>, and a role-check at check-<commit>, so a
+# check compares the same commit and proposes no change. Anything else (a
+# test checkout) writes an empty file, and the sync then runs nothing (a
+# merge deploys nothing).
 - name: Pin the box user sync to this role run's commit
+  vars:
+    platform_role_commit: "{{ platform_repo_root | realpath | basename | regex_replace('^check-', '') }}"
   ansible.builtin.copy:
-    content: "{{ (platform_repo_root | realpath | basename) if (platform_repo_root | realpath | basename) is match('^[0-9a-f]{40}$') else '' }}\n"
+    content: "{{ platform_role_commit if platform_role_commit is match('^[0-9a-f]{40}$') else '' }}\n"
     dest: "{{ platform_config_dir }}/box-users-sync.ref"
     owner: root
     group: root
     mode: "0644"
-  when: platform_runner_release is undefined  # Selected releases verify the existing pin before the role.
 
 - name: Keep the role run's own tools as plain files at their fixed paths
-  when: platform_runner_release is undefined
   ansible.builtin.copy:
-    src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
+    src: "{{ platform_repo_root ~ '/' ~ item.src }}"
     dest: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"
     owner: root
     group: root

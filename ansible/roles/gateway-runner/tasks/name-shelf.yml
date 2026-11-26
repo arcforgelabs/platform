@@ -13,6 +13,6 @@
       {% set ns = namespace(list='') -%}
       {% for t in platform_shelf_all -%}
       {% set ns.list = ns.list ~ t.dir ~ '/' ~ t.dest ~ ' ' ~ t.mode ~ ' '
-         ~ (lookup('ansible.builtin.file', platform_runner_sources.get(t.dest, platform_repo_root ~ '/' ~ t.src), rstrip=False) | hash('sha256')) ~ ';' -%}
+         ~ (lookup('ansible.builtin.file', platform_repo_root ~ '/' ~ t.src, rstrip=False) | hash('sha256')) ~ ';' -%}
       {% endfor -%}
       {{ ns.list | hash('sha256') }}

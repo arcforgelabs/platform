@@ -86,7 +86,7 @@ person's profile are not in that list: Samuel checks them in the dashboard
 2. Apply `tofu/bootstrap` for the state bucket.
 3. Mint the stack token: Zone Settings Write, DNS Write and Zone Read on
    `arcforge.au` only, `--allow-ip` the forge server.
-4. Samuel's yes, by Deploy record.
+4. Samuel's yes, by journal.
 
 ## Test
 

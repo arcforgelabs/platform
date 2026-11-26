@@ -23,7 +23,7 @@ A step is done when its gate passes and the evidence is in the issue. Close it t
 | `blocked` | It cannot move. The first comment says what blocks it. |
 | `needs-samuel` | Only Samuel can move it: an approval, a key touch, a supplier call, a secret only he holds. |
 | `supplier-gate` | It waits on a `Supplier change:` issue in arcforgelabs/business. Link the issue. |
-| `deploy` | A deploy record (see below). |
+| `deploy` | A journal (see below). |
 | `break-glass` | A manual change to production is about to happen. Open it first. |
 | `drift` | Git and the real system differ. |
 
@@ -35,7 +35,7 @@ Comment on the step issue when something real changes: started, a PR opened, a g
 
 The Platform Build board (a private page) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
 
-Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and deploy records the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
+Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and journals the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
 
 "Blocked by" comes only from what is written: "Blocked by #N", "Depends on #N", "After #N" or "Waits for #N" (or a step name, such as "After Secrets 0") in the issue body, a `### Depends on` or `### Blocked by` section, GitHub's own Blocked by link, or, for a `blocked` step, the comment that says what blocks it. Write it there when a step waits on another.
 
@@ -48,10 +48,11 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 ## Deploys
 
-The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify ([decision framework](decision-framework.md)). Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate Deploy record per change.
+The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify. Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate journal per change.
 
-- **Journal:** one **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`) for each run of jobs. It links the order and lists the jobs in TOML (`docs/gateway-access.md`, "The order and the journal").
-- **Receipts:** the runner's output for each job (job, commit, result, check), posted in the journal as it runs. Close the journal when every job is verified.
+- **Journal:** on the gateway, one per order (`job-journal-open <name> <order link>`), as upstream's updater keeps its own. There is no GitHub deploy issue. The job list is a TOML record in the operator's scratch (`docs/gateway-access.md`, "The order and the journal").
+- **Receipts:** the gateway writes each job's start, exit code and last output lines in the journal (`job-start in <name> ...`). Read them with `job-journal-read <name>`, and give Samuel the result in the chat. Close the journal when every job is verified.
+- **A stop or a failure:** the receipt also gives the cause: step, error, evidence, cause and next fix, found with read-only steps ([gateway-access.md](gateway-access.md), "The order and the journal", step 7).
 
 Merge never deploys. Open the journal before each explicit operator cut. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its queue, lock and admission gates. Failed or uncertain effects keep the journal open for reconciliation, not an automatic retry on the next merge. No workflow creates or closes journals.
 

@@ -102,7 +102,7 @@ class Plan(unittest.TestCase):
             self.plan([], status="diverged")
 
     def test_a_step_outside_no_stop_or_that_deletes_is_held(self):
-        p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "named-go"}}))
+        p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "yubikey"}}))
         self.assertEqual(p["held"], ["wazuh-manager"])
         p = self.plan(["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop", "deletes": True}}))
         self.assertEqual(p["held"], ["role-run"])
@@ -154,7 +154,7 @@ class Run(unittest.TestCase):
             return subprocess.CompletedProcess(row, 7 if fail and fail in row else 0)
         with mock.patch.object(batch.subprocess, "run", side_effect=owner), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
-            code = batch.run("1203", SHA, "arc-operator", gh)
+            code = batch.run("hubspot-cw42km", SHA, "arc-operator", gh)
         return code, out.getvalue()
 
     def test_a_good_run_runs_each_step_once_in_order_and_moves_the_last_good_run(self):
@@ -165,7 +165,7 @@ class Run(unittest.TestCase):
             ["platform-role-self", SHA], ["platform-wazuh", "manager", SHA, "--check"],
             ["platform-wazuh", "manager", SHA], ["platform-wazuh", "status"]])
         good = json.loads((self.state / "last-good").read_text())
-        self.assertEqual((good["commit"], good["record"]), (SHA, 1203))
+        self.assertEqual((good["commit"], good["record"]), (SHA, "hubspot-cw42km"))
         receipt = json.loads((self.state / "receipts" / good["receipt"]).read_text())
         self.assertEqual((receipt["from"], receipt["to"], receipt["result"], receipt["started_by"]), (BASE, SHA, "good", "arc-operator"))
         self.assertEqual(json.loads(out)["steps"][0]["step"], "role-run")
@@ -225,16 +225,16 @@ class Run(unittest.TestCase):
     def test_the_timer_runs_nothing_while_off_or_with_no_record(self):
         with mock.patch.object(batch, "run") as run, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(batch.timer_run(), 0)
-            for bad in ("", "0", "12x"):
-                with self.assertRaisesRegex(batch.Refused, "needs the Deploy record"):
+            for bad in ("", "0", "Big", "-x"):
+                with self.assertRaisesRegex(batch.Refused, "needs the journal"):
                     batch.timer("on", "arc-operator", bad)
             self.assertFalse((self.state / "timer-on").exists())
             (self.state / "timer-on").write_text('{"by": "x"}')
-            with self.assertRaisesRegex(batch.Refused, "names no Deploy record"):
+            with self.assertRaisesRegex(batch.Refused, "names no journal"):
                 batch.timer_run()
-            self.assertEqual(batch.timer("on", "arc-operator", "1203")["timer"]["record"], 1203)
+            self.assertEqual(batch.timer("on", "arc-operator", "hubspot-cw42km")["timer"]["record"], "hubspot-cw42km")
             batch.timer_run()
-            run.assert_called_once_with("1203", "main", "timer")
+            run.assert_called_once_with("hubspot-cw42km", "main", "timer")
             self.assertEqual(batch.timer("off", "arc-operator"), {"timer": "off"})
             self.assertEqual(batch.timer_run(), 0)
             run.assert_called_once()
@@ -315,10 +315,10 @@ class Repo(unittest.TestCase):
 
 class Menu(unittest.TestCase):
     """The fixed menu rows (Samuel, 14 November 2026, 02:53 UTC)."""
-    GOOD = {"batch-status": ["status"], "batch-timer-on 1203": ["timer", "on", "1203"], "batch-timer-off": ["timer", "off"],
-            f"batch-plan {SHA}": ["plan", SHA], f"batch-run 1203 {SHA}": ["run", "1203", SHA]}
-    BAD = ["batch-plan main", f"batch-run 0 {SHA}", f"batch-run 1203 main", f"batch-run 1203 {SHA} --x",
-           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on 0", "batch-timer-off 1203", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
+    GOOD = {"batch-status": ["status"], "batch-timer-on hubspot-cw42km": ["timer", "on", "hubspot-cw42km"], "batch-timer-off": ["timer", "off"],
+            f"batch-plan {SHA}": ["plan", SHA], f"batch-run hubspot-cw42km {SHA}": ["run", "hubspot-cw42km", SHA]}
+    BAD = ["batch-plan main", f"batch-run Big {SHA}", f"batch-run hubspot-cw42km main", f"batch-run hubspot-cw42km {SHA} --x",
+           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on ab", "batch-timer-off hubspot-cw42km", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
 
     def sudo_rules(self, account):
         from jinja2 import Template
@@ -342,7 +342,7 @@ class Menu(unittest.TestCase):
                     self.assertEqual(rows, [("/usr/local/sbin/platform-batch", *args)])
                     self.assertTrue(forced.admitted(rows, account))
                     self.assertTrue(allowed(" ".join(args)))
-            for args in ("timer-run", "plan main", f"run 1203 main", "timer on", "timer on 0", "timer off 1", f"run 01 {SHA}", "status --x"):
+            for args in ("timer-run", "plan main", f"run hubspot-cw42km main", "timer on", "timer on ab", "timer off x-one", f"run -x {SHA}", "status --x"):
                 self.assertFalse(allowed(args), args)
 
     def test_bad_wires_are_refused_by_the_selector_and_the_client(self):
@@ -363,7 +363,7 @@ class Menu(unittest.TestCase):
         lanes = tomllib.loads(LANES_TEXT)["job"]
         self.assertEqual({k: v["lane"] for k, v in lanes.items() if k.startswith("batch.")},
                          {"batch.plan": "no-stop", "batch.status": "no-stop", "batch.run": "no-stop",
-                          "batch.timer-off": "no-stop", "batch.timer-on": "named-go"})
+                          "batch.timer-off": "no-stop", "batch.timer-on": "yubikey"})
 
 
 if __name__ == "__main__":

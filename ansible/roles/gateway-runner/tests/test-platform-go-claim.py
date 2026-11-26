@@ -62,7 +62,7 @@ class GoClaim(unittest.TestCase):
         path, asked = self.window({"go_granted": NAME})
         code, err = self.run_main([NAME], path)
         self.assertEqual((code, asked), (0, [{"go": NAME}]))
-        self.assertIn("covers this named-go job", err)
+        self.assertIn("covers this YubiKey job", err)
 
     def test_any_other_answer_runs_nothing(self):
         for answer in ({"refused": "x"}, {"go_granted": "0" * 64}, {}, {"listed": True}):

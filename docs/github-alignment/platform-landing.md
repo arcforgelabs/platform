@@ -121,7 +121,7 @@ inspect the actual workflow and confirm it retains required validation and
 read-only plans without automatic apply, publish or installation effects.
 Do not add or restore such effects as part of ordinary source delivery.
 Every deployment is a separate explicit [manual gateway cut](../gateway-access.md#manual-deployment-cuts)
-from selected reviewed main source, with a named target and Deploy record.
+from selected reviewed main source, with a named target and journal.
 Preserve runtime admission, locks and existing holds;
 source review, CI or merge authority alone does not authorize that cut.
 

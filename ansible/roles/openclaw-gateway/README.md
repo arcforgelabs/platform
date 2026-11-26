@@ -28,7 +28,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `brew.yml` | Homebrew for skill installers (bundled skills such as summarize offer only a brew install): the build packages, then the official Homebrew installer, pinned to a commit and sha256 (`openclaw_gateway_brew_installer_*`), as `openclaw` with no sudo, at the upstream prefix `/home/linuxbrew/.linuxbrew` that `openclaw` owns. OpenClaw finds brew there itself. Analytics off. First time only; short jobs never run it |
 | `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
 | `config-repair.yml` | Before the first CLI call that reads the config: a config the installed OpenClaw rejects only for the old `skills.workshop` key (a newer release moved it to the skill-workshop plugin) loses that key and gets the same mode through `config set plugins.entries.skill-workshop.config.autonomous.mode`. Any other rejection is left for the run to report. A repair also starts the Gateway in `recommended-setup.yml` |
-| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config. The installed OpenClaw validates the merged candidate first (a check run too); a config it rejects stops the run before the Gateway stops. The Workshop policy is written as `plugins.entries.skill-workshop.config` (2026.11.10 rejects `skills.workshop`); a legacy key a saved config holds moves there when the release rejects it, and a release with no skill-workshop plugin (2026.11.5, 2026.11.7: it warns "plugin removed") gets the same policy at `skills.workshop`. A first setup (onboarded in this run, or our trusted-proxy setup never written) also gets `browser.extensionRelay.allowLegacyAuth: false`; an existing box keeps its own setting. Then one write with the Gateway stopped, `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
+| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config by the box settings rule (see Box settings below): only the enforced list is set on every run, every other setting only when the box does not have it. The installed OpenClaw validates the merged candidate first (a check run too); a config it rejects stops the run before the Gateway stops. The Workshop policy is written as `plugins.entries.skill-workshop.config` (2026.11.10 rejects `skills.workshop`); a legacy key a saved config holds moves there when the release rejects it, and a release with no skill-workshop plugin (2026.11.5, 2026.11.7: it warns "plugin removed") gets the same policy at `skills.workshop`. A first setup (onboarded in this run, or our trusted-proxy setup never written) also gets `browser.extensionRelay.allowLegacyAuth: false`; an existing box keeps its own setting. Then one write with the Gateway stopped, `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
 | `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
@@ -36,7 +36,31 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `box-roles.yml` | Customer profile with `login: arcforge`: writes `/etc/openclaw-box-roles.json` from the console's box lists and runs `openclaw-box-roles.timer` every minute. Each signed-in person gets the durable role `administrator` (administer group or support address) or `member` (operate group); a profile on neither list gets `observer`. `identityScopes` alone cannot make an administrator, because connection scopes are cut to the durable role |
 | `update.yml` | Only in `platform-customer-gateway update` (tags `update`, `never`; the console's "Update OpenClaw" through the box job runner): stock `openclaw update --yes` as the service user, on the box's own update channel, before the config and checks tags. A full set-up never runs it |
 | `metadata-guard.yml` | Customer profile only, before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
-| `checks.yml` | `gateway status --deep --require-rpc`; the unit's boot-start policy and the stock `Proactive check (<agent>)` (a first setup must be enabled and have the check enabled; an existing box gets a note and the run carries on); `security audit --json` with no critical finding; more than three warnings are noted with each finding's detail and do not stop the run (Samuel, 25 Nov 2026: drift is observed, not forced; the two Lossless findings are accepted only while Lossless is the one extension in the legacy `extensions/` folder; a check run also discounts what `audit-repair.yml` would repair); `sandbox explain` for the main chat, a new chat and a scheduled job's run, checked only while the box keeps the recommended mode `all` (a box whose person turned the sandbox off keeps that mode, and the run notes it); no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate: `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+| `checks.yml` | `gateway status --deep --require-rpc`; the unit's boot-start policy and the stock `Proactive check (<agent>)` (a first setup must be enabled and have the check enabled; an existing box gets a note and the run carries on); `security audit --json` with no critical finding; more than three warnings are noted with each finding's detail and do not stop the run (Samuel, 25 Nov 2026: drift is observed, not forced; the two Lossless findings are accepted only while Lossless is the one extension in the legacy `extensions/` folder; a check run also discounts what `audit-repair.yml` would repair); `sandbox explain` for the main chat, a new chat and a scheduled job's run, compared with the recommended sandbox while the box keeps the mode `all`; on a customer box a difference is the owner's choice and the run notes it, internal boxes refuse it (a box whose person turned the sandbox off keeps that mode, and the run notes it); no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate: `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+
+## Box settings
+
+The rule (Samuel, 26 November 2026): lock only what keeps people away from
+Arc Forge infrastructure and what the box needs to run. Never prescribe how a
+person sets up their agent.
+
+- `openclaw_gateway_enforced_settings` in `defaults/main.yml` is the one
+  list of settings the role sets on every run. Each item has a reason. An
+  item with `when` applies only on Limited Access boxes, boxes whose file says
+  `model_default: plan`, or the internal team and maintenance boxes.
+- Every other setting in the recommended setup is written once, when the box
+  does not have it. After that it is the box's own. Examples: the sandbox
+  mode and its tools, elevated tools, the default model, dictation and memory.
+- `openclaw_gateway_removed_settings` is deleted on every run.
+- The run prints "Enforced settings put back" with each enforced setting it
+  changed. Other settings are not touched and not listed.
+- `filter_plugins/box_settings.py` does the merge.
+  `tests/test-box-settings.py` changes every setting of a synthetic box and
+  fails if the role changes one that is not on the list.
+
+Members cannot change any setting: a config write needs `operator.admin`,
+which only owners and administrators have. An owner or administrator may
+change a safe default and takes that risk.
 
 ## Memory: Knowledge and Lossless on every box
 
@@ -46,14 +70,16 @@ the stock `openclaw plugins install` and refuses version drift. The
 recommended setup gives the stock slots `memory: knowledge` (bundled
 Knowledge, its maintenance on the box's time zone) and
 `contextEngine: lossless-claw`, turns `memory-core` off and keeps memory
-search to saved notes. Knowledge needs no embedding key. A role run moves an
-existing box to this setup; memory-core notes stay on disk.
+search to saved notes. Knowledge needs no embedding key. A role run gives an
+existing box the parts of this setup it does not have; memory-core notes stay
+on disk. On a customer box these are safe defaults the owner may change (Box
+settings below); internal boxes keep memory fixed.
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
 
-The role rejects explicit or cross-conversation-implied session sources with cold
-storage, including per-agent/default recall and binding isolation.
+On internal boxes the role rejects explicit or cross-conversation-implied session sources with cold
+storage (a customer box gets a note, not a stop), including per-agent/default recall and binding isolation.
 Retired agents.list rosters fail closed for migration. It checks the merged target before
 any setup stop/write, then reads the saved config in checks.yml. The focused
 memory-scope tag is read-only and makes no Gateway call. Session-memory defaults

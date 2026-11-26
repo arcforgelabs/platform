@@ -14,7 +14,7 @@ owner named before a colon (tofu/docs-site sets arcforgelabs/docs's secrets).
 The App must be installed on that repo. It goes to stdout only, never to argv or a
 file.
 
-runner.json also names the tracker repo (Deploy records) and the customer-file
+runner.json also names the tracker repo (journals) and the customer-file
 repo (data), tracker_repo and data_repo (#1306 step 7a). repos() reads them.
 """
 import base64
@@ -99,7 +99,7 @@ def repos(config: dict | None = None) -> dict:
     """{"code", "tracker", "data"}: the three repos of runner.json, as owner/name.
 
     code is repo: the code the gateway runs. tracker is tracker_repo: where
-    Deploy records are issues. data is data_repo: where customers/ lives. A
+    journals are issues. data is data_repo: where customers/ lives. A
     missing key is the code repo (a runner.json from before #1306 step 7a).
     All three have one owner, because one App installation serves them.
 

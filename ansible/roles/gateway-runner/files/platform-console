@@ -38,7 +38,7 @@ unless the catalogue rate moved: then it adds the new rate from this hour.
 Samuel chose this on 16 November 2026 ("From code, before first sale").
 Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
-credential, shell or provider operation is admitted. A Deploy record remains
+credential, shell or provider operation is admitted. A journal remains
 an operational prerequisite.
 """
 import datetime

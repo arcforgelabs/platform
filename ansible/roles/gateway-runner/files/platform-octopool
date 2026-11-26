@@ -3,7 +3,7 @@
 
 Uses the existing root-owned main resolver, source unpacker and gateway locks.
 No caller SQL, path, account, credential, shell or provider operation is admitted.
-A Deploy record and coordinator slot remain operational prerequisites.
+A journal and coordinator slot remain operational prerequisites.
 """
 import importlib.machinery
 import importlib.util

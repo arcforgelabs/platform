@@ -22,7 +22,10 @@ import unittest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-RELAY = 'A new box takes Browser Relay auth v2 only'
+RELAY = 'An existing box keeps its own Browser Relay auth setting'
+DEFAULTS = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+BOX_SETTINGS = ('openclaw_gateway_enforced_settings', 'openclaw_gateway_seed_whole', 'openclaw_gateway_removed_settings',
+                'openclaw_gateway_profile')
 TOKEN = {'gateway': {'auth': {'mode': 'token'}}}
 PROXY = {'gateway': {'auth': {'mode': 'trusted-proxy'}}}
 
@@ -32,8 +35,9 @@ def play(work, tasks, extra_vars, env=None):
     path.write_text(yaml.safe_dump([{
         'hosts': 'localhost', 'gather_facts': False,
         'vars_files': [str(ROLE / 'tests/recommended-setup-vars.yml')],
-        'vars': extra_vars, 'tasks': tasks}]))
-    run_env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1', **(env or {})}
+        'vars': {**{k: DEFAULTS[k] for k in BOX_SETTINGS}, **extra_vars}, 'tasks': tasks}]))
+    run_env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1',
+               'ANSIBLE_FILTER_PLUGINS': str(ROLE / 'filter_plugins'), **(env or {})}
     return subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(path)],
                           env=run_env, text=True, capture_output=True, timeout=120)
 

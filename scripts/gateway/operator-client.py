@@ -157,6 +157,8 @@ STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
 # The staff Keycloak realm that signs every YubiKey approval link (tofu/staff-keycloak
 # output issuer). A config's staff_issuer wins; without one the client uses this.
 STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+JOURNAL_NAME = r"[a-z0-9][a-z0-9-]{2,63}"  # platform-operator-command JOURNAL_NAME
+ORDER_LINK = r"https://[!-~]{1,500}"
 STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
 
@@ -168,8 +170,11 @@ def request(command, config, data=None):
         raise Refused("only the key input job and the staff set-up email take input, and they need it")
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
-    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
+    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})?(?: in " + JOURNAL_NAME + r")? (\S.*)", command)
     reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
+    # The deploy journal on the gateway: read it from any machine; open and close it from Arc or Aegis.
+    reads = reads or bool(re.fullmatch(r"job-journal-read " + JOURNAL_NAME, command)) or command == "job-journal-list"
+    journal = re.fullmatch(r"job-journal-open " + JOURNAL_NAME + r" " + ORDER_LINK + r"|job-journal-close " + JOURNAL_NAME + r" (done|stopped)", command)
     if started and started[1].startswith("781 "):
         raise Refused("the private pickup cannot run as a job")
     # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
@@ -177,7 +182,7 @@ def request(command, config, data=None):
     if not started and command_checked.startswith("admit "):
         command_checked = command_checked[len("admit "):]
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    job = re.fullmatch(r"(wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
@@ -186,11 +191,12 @@ def request(command, config, data=None):
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
-    tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    # role-run, tools-run and role-check take a main commit or a release tag (docs/releasing.md).
+    tools = re.fullmatch(r"(tools-run|role-check|role-run) (?:[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?)", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
     setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test)", command_checked)
-    # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
-    # The gateway checks that each wire is a named-go route; here only its form.
+    # The YubiKey gate (#1306 step 1): one approval for key entries and YubiKey wires, Haven only.
+    # The gateway checks that each wire is a YubiKey route; here only its form.
     head, *wires = command_checked.split(" | ")
     entry = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
     sitting = re.fullmatch(r"sitting (?P<keys>-|" + entry + r"(," + entry + r"){0,7}) (-|[0-9a-f]{64})", head)
@@ -209,7 +215,7 @@ def request(command, config, data=None):
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
-    # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
+    # #1118: the bounded apply at the journal's exact counts, Haven only.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
@@ -236,12 +242,12 @@ def request(command, config, data=None):
     order = order or keyed or invite or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
-    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
+    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on " + JOURNAL_NAME + r"|batch-plan [0-9a-f]{40}|batch-run " + JOURNAL_NAME + r" [0-9a-f]{40}", command_checked)
     # #1676: the key window's phase, and a close of the one window of a process; Haven only.
     window = re.fullmatch(r"key-window-(status|close [1-9][0-9]{0,6})", command_checked)
     if window and started:
         raise Refused("the key window status and close run in the foreground only")
-    if not window and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not window and not journal and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -354,14 +360,19 @@ def staff_invite(sha, email, config):
     return {"job": "keycloak-staff-invite", "sent": "once"}
 
 
-def start(command, config, caller=None):
+def start(command, config, caller=None, journal=None):
     """Start one fixed command as a detached gateway job. Returns its job id at once.
 
     caller: a short name for the agent or sub-agent that starts it, kept on the
-    job record with the certificate's key id. It is a label, not a permission."""
+    job record with the certificate's key id. It is a label, not a permission.
+    journal: an open journal on the gateway (journal_open); the gateway then
+    writes the job's start, exit code and last output lines in it."""
     if caller is not None and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,39}", caller):
         raise Refused("invalid caller label")
-    answer = json.loads(request(("job-start " if caller is None else "job-start-as " + caller + " ") + command, config))
+    if journal is not None and not re.fullmatch(JOURNAL_NAME, journal):
+        raise Refused("invalid journal name")
+    head = "job-start" if caller is None else "job-start-as " + caller
+    answer = json.loads(request(head + ("" if journal is None else " in " + journal) + " " + command, config))
     if not re.fullmatch(JOB_ID, answer.get("job", "")):
         raise Refused("unexpected job-start answer")
     return answer["job"]
@@ -370,7 +381,7 @@ def start(command, config, caller=None):
 def read_again(command, config, *, tries=3, wait=(5, 15), sleep=time.sleep):
     """A read that changes nothing, tried again after a lost line (#1676).
 
-    Only the job read, the job list and the window status come here: each one
+    Only the job read, the job list, the journal reads and the window status come here: each one
     only reads, so a second try cannot run anything twice. A refusal from the
     gateway itself is not tried again."""
     for attempt in range(tries):
@@ -401,6 +412,41 @@ def read(job, offset, config, *, sleep=time.sleep):
 def jobs(config, *, sleep=time.sleep):
     """The newest 50 jobs of this machine's account, any session."""
     return json.loads(read_again("job-list", config, sleep=sleep))["jobs"]
+
+
+def journal_open(name, order, config):
+    """Open a deploy journal on the gateway, bound to the link of Samuel's order."""
+    if not re.fullmatch(JOURNAL_NAME, name) or not re.fullmatch(ORDER_LINK, order):
+        raise Refused("invalid journal name or order link")
+    answer = json.loads(request("job-journal-open " + name + " " + order, config))
+    if answer != {"journal": name, "state": "open", "order": order}:
+        raise Refused("unexpected journal-open answer")
+    return answer
+
+
+def journal_close(name, result, config):
+    """Close a journal: done (every job verified) or stopped."""
+    if not re.fullmatch(JOURNAL_NAME, name) or result not in ("done", "stopped"):
+        raise Refused("invalid journal close")
+    answer = json.loads(request("job-journal-close " + name + " " + result, config))
+    if answer != {"journal": name, "state": "closed", "result": result}:
+        raise Refused("unexpected journal-close answer")
+    return answer
+
+
+def journal_read(name, config, *, sleep=time.sleep):
+    """One journal: its order, each job's start, and each job's exit and last lines."""
+    if not re.fullmatch(JOURNAL_NAME, name):
+        raise Refused("invalid journal name")
+    answer = json.loads(read_again("job-journal-read " + name, config, sleep=sleep))
+    if answer.get("journal") != name or answer.get("state") not in ("open", "closed"):
+        raise Refused("unexpected journal-read answer")
+    return answer
+
+
+def journals(config, *, sleep=time.sleep):
+    """The newest 50 journals of this machine's account."""
+    return json.loads(read_again("job-journal-list", config, sleep=sleep))["journals"]
 
 
 WINDOW_STATES = ("none", "waiting", "open", "closed", "gone")
@@ -479,10 +525,10 @@ def approval_steps(output):
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    # A sitting names the bound order it is for (queue-check's digest; the gateway still prints "queue go"): at most one line, from the same job.
-    digests = re.findall(r"^" + job + r": this one approval is for the queue go with digest ([0-9a-f]{64})$", text, re.M)
+    # A sitting names the bound order it is for (queue-check's digest): at most one line, from the same job.
+    digests = re.findall(r"^" + job + r": this one approval is for the order with digest ([0-9a-f]{64})$", text, re.M)
     if len(digests) > 1 or {row[0] for row in digests} - {pids[0][0]}:
-        raise Refused("the job output names more than one queue go")
+        raise Refused("the job output names more than one order")
     return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows], "digest": digests[0][1] if digests else None}
 
 
@@ -498,11 +544,11 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     lists every step. The list must be steps 1 to m in order. It is the job's output as
     the caller read it: the gateway does not check the message, and what one approval
     can do is fixed by the job's code.
-    digest: the queue go's digest that approval_steps read, or None.
+    digest: the order's digest that approval_steps read, or None.
     """
     covers = list(covers)
     if digest is not None and not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
-        raise Refused("unverified queue go digest")
+        raise Refused("unverified order digest")
     if len(covers) > 24 or not all(isinstance(line, str) and re.fullmatch(
             "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199})", line)
             for number, line in enumerate(covers, 1)):
@@ -529,13 +575,13 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
             or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
         raise Refused("pickup does not match expected parent and comparable code")
     try:
-        # A sitting of named-go jobs only reads no key: the sign-in names the parent path only as its flow.
+        # A sitting of YubiKey jobs only reads no key: the sign-in names the parent path only as its flow.
         go_only = bool(covers) and all(line.split(": ", 1)[1].startswith("go ") for line in covers)
-        asks = (" asks you to approve a sitting of named-go jobs. It reads no key (the sign-in names " + expected_path +
+        asks = (" asks you to approve a sitting of YubiKey jobs. It reads no key (the sign-in names " + expected_path +
                 " only as its flow)." if go_only else
                 " asks to read " + expected_path + " (for your record; the Keycloak page does not show it).")
         receipt = send_private(audience=audience, message="Gateway job " + str(pid) + asks +
-                               (" It is for the queue go with digest " + digest[:12] + "." if digest else "") +
+                               (" It is for the order with digest " + digest[:12] + "." if digest else "") +
                                (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
                                " Approve only if the page shows code " +
                                code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)

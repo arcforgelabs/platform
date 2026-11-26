@@ -35,7 +35,7 @@
 # Every mode but new-state-key takes it: the stack has one state passphrase.
 #
 # <main commit> is a full 40-character commit that is on main. Give main's
-# newest commit unless the Deploy record names another: an older commit runs
+# newest commit unless the journal names another: an older commit runs
 # too, but it puts older settings back and can plan deletes. apply and
 # destroy-target never run the caller's checkout (#1306 step 1b; the idea is
 # from PR #484). Before they read any credential they fetch that commit from

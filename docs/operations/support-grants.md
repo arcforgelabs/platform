@@ -76,7 +76,7 @@ session events are in the box journal/Wazuh path, not falsely one unified log.
 1. Independent review, required CI, reviewed merge. Build the checked-in console
    bundle and apply migration 0013 through the console owner before the new UI.
 2. Install the reviewed gateway tool shelf so the existing enabled box-job
-   runner knows support; retain activation switches, Deploy records and locks.
+   runner knows support; retain activation switches, journals and locks.
 3. Cut the selected SSH policy source through the **correct per-box customer
    state** for c235hc, with an admitted deployment route. Shared customers
    state is not a substitute. Coordinate the existing #1546/#1547 repair owner;
@@ -98,7 +98,7 @@ fixed certificate wires after the reviewed tools are installed:
 
 - `1534 support-ssh-plan-c235hc SHA`: plan with the existing apply keys; prints
   addresses/counts only, no apply. This is not the read-only-key plan route.
-- `1534 support-ssh-apply-c235hc SHA`: named-go, fixed 0 add / 1 update.
+- `1534 support-ssh-apply-c235hc SHA`: YubiKey, fixed 0 add / 1 update.
 
 Both use `tofu/customers@box-c235hc`, the canonical per-state lock across the
 whole saved-plan transaction, reviewed main source, installed-tool floor and
