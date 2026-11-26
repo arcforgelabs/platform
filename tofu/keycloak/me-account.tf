@@ -45,8 +45,12 @@ resource "keycloak_openid_client_optional_scopes" "me_account" {
   optional_scopes = []
 }
 
+# Read the realm through the management client, not the realm resource, as
+# management.tf does. A realm update (for example a timeout) then does not
+# defer these reads to apply, so the role ids stay known and the three role
+# mappers are not replaced (Deploy #1867 stop, 26 Nov 2026).
 data "keycloak_openid_client" "account" {
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = "account"
 }
 
@@ -60,7 +64,7 @@ locals {
 data "keycloak_role" "account" {
   for_each = toset(local.me_account_roles)
 
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = data.keycloak_openid_client.account.id
   name      = each.key
 }
