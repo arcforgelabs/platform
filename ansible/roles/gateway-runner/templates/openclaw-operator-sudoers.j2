@@ -11,7 +11,7 @@ roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platf
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
 # The YubiKey gate (#1306 step 1): a YubiKey job runs only after the open window gives its exact wire one turn.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-go-claim ^(--check )?[0-9a-f]{64}$
-# Piece E batch run: dry run, run at a full SHA under a record number, status, timer switch.
+# Piece E batch run: dry run, run at a full SHA under a journal name, status, timer switch.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [a-z0-9][a-z0-9-]{2,63}|plan [0-9a-f]{40}|run [a-z0-9][a-z0-9-]{2,63} [0-9a-f]{40})$
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.

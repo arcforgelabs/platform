@@ -766,11 +766,13 @@ aegis-operator) have them; none is Haven only.
 | `batch-timer-off` | `platform-batch timer off` | no-stop |
 | `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | YubiKey |
 
-- `RECORD` is the journal number (1 to 7 digits); the receipt keeps it.
+- `RECORD` is the name of the order's journal on the gateway
+  (`[a-z0-9][a-z0-9-]`, 3 to 64); the receipt keeps it.
   `SHA` is a full commit on main. No `main`, no option.
 - `batch-timer-on` is in the YubiKey lane: Samuel's order must be on the journal it
-  names. The code cannot check a go; it checks only that a record number is
-  given, and every timer run names that record in its receipt.
+  names. The code checks only that a journal name is given, and every timer
+  run names that journal in its receipt. A timer that was on before this
+  change still names an old issue number: turn it off and on again.
 - Start a run as a job, so it outlives the connection:
   `job-start-as <caller> batch-run RECORD SHA`, then `job-read`.
 - A run refuses with nothing done when a changed file has no rule in
