@@ -1,5 +1,5 @@
 # SOURCE DRAFT ONLY: zero IDs and uppercase placeholders must be replaced.
-queue = 0
+queue = "openbao-raft"  # the journal name on the gateway
 mode = "queue"
 
 [[job]]

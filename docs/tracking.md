@@ -23,9 +23,26 @@ A step is done when its gate passes and the evidence is in the issue. Close it t
 | `blocked` | It cannot move. The first comment says what blocks it. |
 | `needs-samuel` | Only Samuel can move it: an approval, a key touch, a supplier call, a secret only he holds. |
 | `supplier-gate` | It waits on a `Supplier change:` issue in arcforgelabs/business. Link the issue. |
-| `deploy` | A deploy record (see below). |
+| `deploy` | A journal (see below). |
 | `break-glass` | A manual change to production is about to happen. Open it first. |
 | `drift` | Git and the real system differ. |
+| `P0`, `P1`, `P2` | The priority of a feature or fix. See [Priorities and release gates](#priorities-and-release-gates). |
+
+## Priorities and release gates
+
+We plan the same way as upstream OpenClaw: priority labels on issues, and releases on a train. We add one thing: a release gate, a loose bundle of the items that must be done before Samuel calls a product step reached.
+
+A priority and a gate are separate choices. The priority says how urgent an item is. The gate says which release it belongs to.
+
+| Priority | Meaning |
+|---|---|
+| `P0` | Urgent. Do it first. |
+| `P1` | Important. Do it next. |
+| `P2` | Later. |
+
+A gate is a GitHub milestone named for an outcome: **V0 go-live**, **V1 release** and **V2 release**. Any priority can go in any gate. A gate is reached when every item in its milestone is closed. An in-between step (such as "V0.5") gets its own gate milestone when Samuel names one. The train does not wait for a gate: merged work ships at the next cut.
+
+**The rule:** when a feature or a fix is deferred, in a thread, a PR, a design page or a chat, open an issue for it (feature form) the same day. Give it a priority label and a gate milestone. Do not keep deferred work only in a thread, memory, a page or a PR comment. When Samuel moves an item ("that is v1"), change its milestone. Change its priority only when he says so.
 
 ## Progress
 
@@ -35,7 +52,7 @@ Comment on the step issue when something real changes: started, a PR opened, a g
 
 The Platform Build board (a private page) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
 
-Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and deploy records the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
+Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and journals the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
 
 "Blocked by" comes only from what is written: "Blocked by #N", "Depends on #N", "After #N" or "Waits for #N" (or a step name, such as "After Secrets 0") in the issue body, a `### Depends on` or `### Blocked by` section, GitHub's own Blocked by link, or, for a `blocked` step, the comment that says what blocks it. Write it there when a step waits on another.
 
@@ -48,9 +65,13 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 ## Deploys
 
-Every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. Jobs that one go approves are also listed on a **Deploy queue** issue (`docs/gateway-access.md`, "One go for a queue"). No workflow creates or closes Deploy records.
+The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify. Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate journal per change.
 
-Merge never deploys. Open a Deploy record before each explicit operator cut, naming the reviewed main commit, target, commands, expected changes and undo route. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its authority, queue, lock and admission gates. Record the actual source and result, including the post-apply plan; close only after verification. Failed or uncertain effects stay open for reconciliation, not an automatic retry on the next merge.
+- **Journal:** on the gateway, one per order (`job-journal-open <name> <order link>`), as upstream's updater keeps its own. There is no GitHub deploy issue. The job list is a TOML record in the operator's scratch (`docs/gateway-access.md`, "The order and the journal").
+- **Receipts:** the gateway writes each job's start, exit code and last output lines in the journal (`job-start in <name> ...`). Read them with `job-journal-read <name>`, and give Samuel the result in the chat. Close the journal when every job is verified.
+- **A stop or a failure:** the receipt also gives the cause: step, error, evidence, cause and next fix, found with read-only steps ([gateway-access.md](gateway-access.md), "The order and the journal", step 7).
+
+Merge never deploys. Open the journal before each explicit operator cut. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its queue, lock and admission gates. Failed or uncertain effects keep the journal open for reconciliation, not an automatic retry on the next merge. No workflow creates or closes journals.
 
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 

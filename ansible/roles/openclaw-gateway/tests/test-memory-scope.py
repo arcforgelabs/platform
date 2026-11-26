@@ -46,7 +46,7 @@ class MemoryScope(unittest.TestCase):
             playbook = home / 'check.json'
             playbook.write_text(json.dumps([{
                 'hosts': 'localhost', 'gather_facts': False,
-                'vars': {'openclaw_gateway_home': str(home),
+                'vars': {'openclaw_gateway_home': str(home), 'openclaw_gateway_profile': 'maintenance',
                          'openclaw_gateway_user': 'synthetic', 'ansible_become': False},
                 'tasks': [{'ansible.builtin.import_tasks': str(ROLE / 'tasks/checks.yml')}],
             }]))
@@ -79,8 +79,20 @@ class MemoryScope(unittest.TestCase):
                         self.assertEqual(run.returncode, 0, run.stdout)
                     else:
                         self.assertNotEqual(run.returncode, 0, 'Unsafe combination was accepted: ' + name)
-                        self.assertIn('Reject session memory with transcript cold storage', run.stdout,
-                                      'Must fail at the policy assertion, not setup')
+                        guard = ('Reject a retired agents.list roster' if legacy
+                                 else 'Reject session memory with transcript cold storage')
+                        self.assertIn(guard, run.stdout, 'Must fail at the policy assertion, not setup')
+                        self.assertIn('failed=1', run.stdout)
+                    if not legacy:
+                        # A customer box: the memory scope is the owner's choice
+                        # (box settings, Samuel 26 Nov 2026). Noted, never refused.
+                        customer = subprocess.run(
+                            [ansible, '-i', 'localhost,', '-c', 'local', str(playbook), '--tags', 'memory-scope',
+                             '-e', 'openclaw_gateway_profile=customer'], env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+                        self.assertEqual(customer.returncode, 0, customer.stdout)
+                        self.assertNotIn('SYNTHETIC-MUST-NOT-APPEAR', customer.stdout)
+                        self.assertEqual('Note: this box indexes' in customer.stdout, not accepted, name)
 
 
 if __name__ == '__main__':

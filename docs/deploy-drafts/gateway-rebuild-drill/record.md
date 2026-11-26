@@ -1,8 +1,8 @@
 # Draft Deploy: gateway rebuild drill (prod-forge-gateway-next)
 
-Not an active Deploy record or approval. Copy it into its own issue with
-.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
-Replace every uppercase placeholder with observed values before preflight/go.
+Not an active record or approval. Run it in the order's journal on the gateway
+(docs/gateway-access.md, "The order and the journal") at reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight.
 
 ### Target
 A second, short-lived Linode in Sydney with the label
@@ -37,7 +37,7 @@ Gaps this drill must answer:
 - [ ] Fixes 1 to 3 merged (Gateway silent page, Linode ticket watch, meter
   start marker).
 - [ ] No other privileged apply open on `tofu/prod-forge-gateway`.
-- [ ] Samuel's go line for the drill window.
+- [ ] Samuel's order that names the drill window.
 
 ### How it will be applied
 Start a clock at step 1. Write the time of each step in Result.

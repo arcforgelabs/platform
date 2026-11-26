@@ -1,0 +1,92 @@
+"""Box settings merge (defaults/main.yml, openclaw_gateway_enforced_settings).
+
+The role sets only the enforced settings on every run. Every other
+recommended setting is written once, when the box does not have it, and is
+the box's own after that (Samuel, 26 November 2026).
+"""
+import copy
+
+MISSING = object()
+
+
+def _get(tree, path):
+    for key in path.split('.'):
+        if not isinstance(tree, dict) or key not in tree:
+            return MISSING
+        tree = tree[key]
+    return tree
+
+
+def _set(tree, path, value):
+    keys = path.split('.')
+    for key in keys[:-1]:
+        if not isinstance(tree.get(key), dict):
+            tree[key] = {}
+        tree = tree[key]
+    tree[keys[-1]] = copy.deepcopy(value)
+
+
+def _drop(tree, path):
+    keys = path.split('.')
+    for key in keys[:-1]:
+        tree = tree.get(key) if isinstance(tree, dict) else None
+        if not isinstance(tree, dict):
+            return
+    if isinstance(tree, dict):
+        tree.pop(keys[-1], None)
+
+
+def _seed(have, recommended, path, whole):
+    """The box's value wins; a missing (or null) key gets the recommended value."""
+    if not isinstance(have, dict) or not isinstance(recommended, dict):
+        return copy.deepcopy(have)
+    out = copy.deepcopy(have)
+    for key, value in recommended.items():
+        sub = key if not path else path + '.' + key
+        if out.get(key) is None:
+            out[key] = copy.deepcopy(value)
+        elif sub not in whole:
+            out[key] = _seed(out[key], value, sub, whole)
+    return out
+
+
+def _on(item, switches):
+    name = item.get('when')
+    return not name or bool(switches.get(name))
+
+
+def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=None, removed=None):
+    """Return {'config': the config to write, 'reset': enforced paths put back}.
+
+    now: the box's config. recommended: the rendered recommended setup.
+    enforced: [{path, reason, when?}]; set to the recommended value, whole,
+    when the recommended setup has that path. removed: [{path, reason}];
+    deleted on every run. seed_whole: paths seeded only as a whole group.
+    """
+    switches = switches or {}
+    now = now if isinstance(now, dict) else {}
+    want = _seed(now, recommended, '', set(seed_whole or []))
+    reset = []
+    for item in enforced or []:
+        if not _on(item, switches):
+            continue
+        value = _get(recommended, item['path'])
+        if value is MISSING:
+            continue
+        before = _get(now, item['path'])
+        if before is not MISSING and before != value:
+            reset.append(item['path'])
+        _set(want, item['path'], value)
+    for item in removed or []:
+        if not _on(item, switches):
+            continue
+        if _get(want, item['path']) is not MISSING:
+            if _get(now, item['path']) is not MISSING:
+                reset.append(item['path'])
+            _drop(want, item['path'])
+    return {'config': want, 'reset': reset}
+
+
+class FilterModule:
+    def filters(self):
+        return {'box_settings_merge': box_settings_merge}

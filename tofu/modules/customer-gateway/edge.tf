@@ -7,7 +7,9 @@ locals {
   widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
   voice_hostname  = var.voice ? "${local.box_id}-voice.${var.zone_name}" : ""
-  hooks_hostname  = var.hubspot ? "${local.box_id}-hooks.${var.zone_name}" : ""
+  hooks_hostname  = var.hooks_host || var.hubspot ? "${local.box_id}-hooks.${var.zone_name}" : ""
+  # One webhook path for each supplier plugin that is on (gateway-edge hook_routes).
+  hook_routes = var.hubspot ? ["hubspot"] : []
 }
 # The tunnel secret, made here so the token is built in code and a read-only
 # plan never reads it from Cloudflare. It is in the encrypted
@@ -25,13 +27,17 @@ module "edge" {
   ssh_hostname    = local.ssh_hostname
   voice_hostname  = local.voice_hostname
   hooks_hostname  = local.hooks_hostname
+  hook_routes     = local.hook_routes
   # The token is built from this secret, never read.
   token_from_secret = true
   tunnel_secret     = random_bytes.tunnel_secret.base64
   # The gateway's build runs reach sshd through the tunnel.
   build_service_token_id = var.build_service_token_id
   # Only the customer's grant opens support access.
-  support_until      = var.support_until
+  support_until = var.support_until
+  # Connect a computer: the OpenClaw desktop app passes Access with the
+  # person's WARP sign-in (tofu/keycloak warp.tf).
+  allow_warp         = true
   tunnel_name        = "${local.box_id}-gw"
   backup_bucket      = "${local.box_id}-gw-backups"
   dns_comment        = "${local.box_id} OpenClaw, tofu/customers"

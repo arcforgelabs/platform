@@ -3,7 +3,7 @@
 
 A systemd timer runs this every few minutes (platform-billing-watch.timer).
 It takes no argument and no input from any person. Off until the go-live
-Deploy record: a reviewed pull request sets platform_billing_watch_enabled
+journal: a reviewed pull request sets platform_billing_watch_enabled
 for the gateway, and the role run writes the enabled marker.
 
 The design (Samuel, 6 November 2026; keep times 23 November 2026): day 0,
@@ -39,7 +39,7 @@ Stripe is the truth. Each pass:
    too much every five minutes.) When ClawRouter is off, the flag clears;
 7. a box locked for REMOVE_AFTER or more is reported as removal due. This job
    never removes a box: the removal (last copy, then destroy) runs under a
-   Deploy record with Samuel's go.
+   journal with Samuel's order.
 
 Fail safe: an empty or wrong Stripe answer locks nothing. A box with no
 matching subscription is only reported, and a pass where no subscription
@@ -216,7 +216,7 @@ def act(actions: list, box_lock, locks: str, now: float) -> int:
     skipped = 0
     for action, box in actions:
         if action == "removal-due":
-            say(f"{box}: locked {REMOVE_AFTER // 86400} days or more; removal due (Deploy record, Samuel's go)")
+            say(f"{box}: locked {REMOVE_AFTER // 86400} days or more; removal due (journal, Samuel's order)")
             continue
         if action == "staff":
             say(f"{box}: a box of the staff account; not billed here, nothing changed")
@@ -317,7 +317,7 @@ def main(argv: list) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     if not os.path.exists(ENABLED):
-        say("not enabled (no go-live Deploy record)")
+        say("not enabled (no go-live journal)")
         return 3
     rs = load("platform_role_self", ROLE_SELF)
     try:

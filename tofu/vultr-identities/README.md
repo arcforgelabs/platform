@@ -59,7 +59,7 @@ identities share an env file. `tests/plan.tftest.hcl` proves each refusal.
 
 On the gateway that will use the keys: **prod-forge-gateway**, at step 5
 of its swap (`tofu/prod-forge-gateway/README.md`), so every key is made on
-the new host and none is copied. Each live step has a Deploy record.
+the new host and none is copied. Each live step has a journal.
 
 | # | Who | Step |
 |---|---|---|
@@ -69,7 +69,7 @@ the new host and none is copied. Each live step has a Deploy record.
 | 4 | Agent | `sudo vultr-place-keys --commit <main commit>`, the commit of step 3. It reads the outputs in a fetched tree of that commit, never the checkout, and prints names, user ids, ACLs and files only |
 | 5 | **Samuel** | Vultr console, Users: for each `svc-*` user, API access = the same two addresses. (Or the agent does it in Samuel's signed-in browser, with his yes.) Check each shows as a service user |
 | 6 | **Samuel**, then agent | Samuel deletes the owner API key (or turns owner API off) in the Vultr console. Then `1166 order-remove-key-vultr-owner`: it asks Vultr with the key first, and removes the `VULTR_API_KEY` line only when Vultr refuses it (401 or 403). If Vultr still takes the key, the line stays and the job stops: turn the key off, run the line again. So a live owner key is never left behind unseen |
-| 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Deploy record with user ids, never keys |
+| 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Journal with user ids, never keys |
 
 Between applies this stack has no key at all, so it has no plan keys.
 

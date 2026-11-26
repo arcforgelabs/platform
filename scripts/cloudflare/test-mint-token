@@ -1496,7 +1496,7 @@ class KeyWindowTest(unittest.TestCase):
         self.assertEqual((reads, approvals), ([], [1]))  # one approval, no master read
         self.assertEqual(given, [{"go_granted": name}])
         self.assertEqual(asked, [{"listed": True}, {"listed": False}])
-        self.assertIn("this one approval is for the queue go with digest " + "d" * 64, err)
+        self.assertIn("this one approval is for the order with digest " + "d" * 64, err)
         self.assertIn("this one approval covers job 1 of 1: go " + self.WIRE, err)
         lines = [json.loads(line) for line in out.splitlines()]
         self.assertEqual(lines[0]["window_ready"], 1)

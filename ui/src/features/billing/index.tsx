@@ -1,23 +1,24 @@
 import { useState } from 'react'
-import { ExternalLink, FileText } from 'lucide-react'
+import {
+  Building2,
+  CreditCard,
+  ExternalLink,
+  FileText,
+  Mail,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import { demo } from '@/lib/api'
+import { ApiError, demo, useMe } from '@/lib/api'
 import {
   type Billing as BillingData,
   type PortalBox,
   openBillingPortal,
   useBilling,
+  useUsage,
 } from '@/lib/console-api'
-import { day } from '@/lib/format'
+import { day, money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { ModelSettings } from './model-settings'
@@ -25,23 +26,43 @@ import { ModelSettings } from './model-settings'
 const soon = () =>
   toast('Billing opens the Stripe customer portal when it is connected.')
 
+// Before billing is connected: the same layout, with dashes and no
+// invoices (Samuel, 25 Nov 2026: the layout is always there, never a
+// Coming soon card).
+const notConnected: BillingData = {
+  plan: '–',
+  renews: '',
+  items: [],
+  invoices: [],
+}
+
 export function Billing() {
   const query = useBilling()
+  const missing = query.error instanceof ApiError && query.error.status === 404
   return (
-    <Page title='Billing' description='One bill for everything.'>
-      <QueryView query={query} what='Billing'>
-        {(billing) => <BillingView billing={billing} />}
-      </QueryView>
+    <Page title='Billing'>
+      {missing ? (
+        <BillingView billing={notConnected} />
+      ) : (
+        <QueryView query={query} what='Billing'>
+          {(billing) => <BillingView billing={billing} />}
+        </QueryView>
+      )}
     </Page>
   )
 }
 
-// The plan and one button. Invoices and model settings stay closed.
-// The button opens the Stripe customer portal: card, invoices and cancel
-// (with a reason step). Only an Owner may open it; the Worker checks.
+// As the Blacksmith console's Usage & Billing (Samuel, 24 Nov 2026): a
+// total card, a details card with Update buttons, then the invoice
+// history. Every Update and the portal button open the Stripe customer
+// portal: card, email, invoices and cancel (with a reason step). Only an
+// Owner may open it; the Worker checks.
 function BillingView({ billing }: { billing: BillingData }) {
   const [boxes, setBoxes] = useState<PortalBox[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const { data: usage } = useUsage()
+  const { data: me } = useMe()
+  const org = me?.accounts?.[0]?.name
   const manage = async (orderId?: string) => {
     if (demo) return soon()
     setBusy(true)
@@ -55,57 +76,154 @@ function BillingView({ billing }: { billing: BillingData }) {
       setBusy(false)
     }
   }
+  const update = (
+    <Button
+      variant='outline'
+      size='sm'
+      className='h-7 rounded-full px-2.5 text-xs'
+      disabled={busy}
+      onClick={() => manage()}
+    >
+      <ExternalLink className='size-3' /> Update
+    </Button>
+  )
   return (
-    <Card className='max-w-xl'>
-      <CardHeader>
-        <CardTitle className='text-xl'>{billing.plan}</CardTitle>
-        <CardDescription>
-          Renews {day(billing.renews)} ·{' '}
-          {billing.items.map((it) => it.name).join(', ')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className='space-y-4'>
-        <More label='Invoices'>
-          <ul className='divide-y text-sm'>
+    <div className='space-y-4'>
+      <div className='grid gap-4 md:grid-cols-2'>
+        <Card className='gap-0 p-6'>
+          <div className='font-number text-4xl font-semibold text-strong tabular-nums'>
+            {usage ? money(usage.included.used, usage.currency) : '–'}
+          </div>
+          <p className='mt-1 text-sm text-muted-foreground'>
+            {usage
+              ? `${day(usage.periodStart)} – ${day(usage.periodEnd)}`
+              : 'This period'}
+          </p>
+          <dl className='mt-5 divide-y border-t text-sm'>
+            <Line label='Plan' value={billing.plan} />
+            <Line
+              label='AI included'
+              value={
+                usage
+                  ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)}`
+                  : '–'
+              }
+            />
+            <Line
+              label='Renews'
+              value={billing.renews ? day(billing.renews) : '–'}
+            />
+          </dl>
+        </Card>
+        <Card className='gap-5 p-6'>
+          <Detail icon={Building2} label='Organisation' value={org ?? '–'} />
+          <Detail
+            icon={Mail}
+            label='Billing email'
+            value={billing.email ?? 'In the billing portal'}
+          >
+            {update}
+          </Detail>
+          <Detail
+            icon={CreditCard}
+            label='Payment method'
+            value={billing.card ?? 'In the billing portal'}
+          >
+            {update}
+          </Detail>
+        </Card>
+      </div>
+      <Card className='gap-4 p-6'>
+        <div className='flex items-center justify-between gap-3'>
+          <h2 className='text-sm font-semibold text-strong'>Invoice history</h2>
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-7 rounded-full px-2.5 text-xs'
+            disabled={busy}
+            onClick={() => manage()}
+          >
+            <ExternalLink className='size-3' /> Open billing portal
+          </Button>
+        </div>
+        {boxes && (
+          <div className='flex flex-wrap gap-2'>
+            <span className='text-sm text-muted-foreground'>
+              Pick the agent to open:
+            </span>
+            {boxes.map((b) => (
+              <Button
+                key={b.order_id}
+                variant='outline'
+                size='sm'
+                disabled={busy}
+                onClick={() => manage(b.order_id)}
+              >
+                {b.name ?? b.sku} <ExternalLink />
+              </Button>
+            ))}
+          </div>
+        )}
+        {billing.invoices.length === 0 ? (
+          <EmptyState item='gem' title='No invoice history yet'>
+            Each invoice shows here, with its PDF.
+          </EmptyState>
+        ) : (
+          <ul className='divide-y rounded-lg border text-sm'>
             {billing.invoices.map((inv) => (
               <li
                 key={inv.id}
-                className='flex items-center justify-between gap-3 py-1.5'
+                className='flex items-center justify-between gap-3 px-4 py-2.5'
               >
                 <span className='whitespace-nowrap'>{day(inv.date)}</span>
                 <span className='min-w-0 flex-1 truncate text-muted-foreground'>
                   {inv.items}
                 </span>
-                <Button variant='ghost' size='sm' onClick={soon}>
+                <Button variant='ghost' size='sm' onClick={() => manage()}>
                   <FileText /> PDF
                 </Button>
               </li>
             ))}
           </ul>
-        </More>
-        <More label='Model settings'>
-          <ModelSettings />
-        </More>
-      </CardContent>
-      <CardFooter className='flex-col gap-2'>
-        {boxes ? (
-          boxes.map((b) => (
-            <Button
-              key={b.order_id}
-              className='w-full'
-              variant='outline'
-              disabled={busy}
-              onClick={() => manage(b.order_id)}
-            >
-              {b.name ?? b.sku} <ExternalLink />
-            </Button>
-          ))
-        ) : (
-          <Button className='w-full' disabled={busy} onClick={() => manage()}>
-            Manage billing or cancel <ExternalLink />
-          </Button>
         )}
-      </CardFooter>
-    </Card>
+      </Card>
+      <More label='Model settings'>
+        <ModelSettings />
+      </More>
+    </div>
+  )
+}
+
+function Line({ label, value }: { label: string; value: string }) {
+  return (
+    <div className='flex items-center justify-between gap-3 py-3'>
+      <dt className='text-[11px] tracking-[0.08em] text-muted-foreground uppercase'>
+        {label}
+      </dt>
+      <dd className='text-strong tabular-nums'>{value}</dd>
+    </div>
+  )
+}
+
+function Detail({
+  icon: Icon,
+  label,
+  value,
+  children,
+}: {
+  icon: React.ElementType
+  label: string
+  value: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className='flex items-start gap-3'>
+      <Icon className='mt-0.5 size-4 shrink-0 text-muted-foreground' />
+      <div className='min-w-0 flex-1'>
+        <p className='text-sm text-muted-foreground'>{label}</p>
+        <p className='truncate text-sm text-strong'>{value}</p>
+      </div>
+      {children}
+    </div>
   )
 }

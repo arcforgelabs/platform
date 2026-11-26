@@ -69,6 +69,11 @@ export interface AccountsDirectory {
     on: boolean
   ): Promise<void>
   accountsOf(uid: string): Promise<Account[]>
+  // A new name for the organisation (routes/account-name.ts).
+  renameAccount?(accountId: string, name: string): Promise<void>
+  // The person's name as they wrote it in Settings, General (Keycloak first
+  // and last name), or null when not known.
+  nameOf?(uid: string): Promise<{ first: string; last: string } | null>
   // The accounts a person is in, without roles and only read: for staff
   // looking at another person. accountsOf may heal an Owner and applies the
   // sign-in rule; this changes nothing.
@@ -179,6 +184,7 @@ type KcUser = {
   lastName?: string
   username?: string
   emailVerified?: boolean
+  enabled?: boolean
 }
 
 // Null when a binding is missing: the account routes then answer 404, and
@@ -202,6 +208,10 @@ export function directoryFrom(
   if (need.some((v) => !v)) return null
   return new KeycloakDirectory(env as Required<KeycloakEnv>, fetcher)
 }
+
+// Arc Forge's own account (platform-customer-gateway STAFF_ACCOUNT): its
+// boxes admit only the people on their lists, never every member.
+const ARC_FORGE_ACCOUNT = 'c235hc'
 
 export class KeycloakDirectory implements AccountsDirectory {
   private token: { value: string; until: number } | null = null
@@ -471,6 +481,20 @@ export class KeycloakDirectory implements AccountsDirectory {
       .sort((a, b) => a.name.localeCompare(b.name))
   }
 
+  // Read through one of the person's accounts: the admin route carries only
+  // the Organizations path family (tofu/keycloak-host admin-api.tf).
+  async nameOf(uid: string): Promise<{ first: string; last: string } | null> {
+    const org = (await this.orgsOf(uid))[0]
+    if (!org) return null
+    const res = await this.call(
+      'GET',
+      `/${org.id}/members/${encodeURIComponent(uid)}`
+    )
+    if (!res.ok) return null
+    const u = (await res.json()) as KcUser
+    return { first: u.firstName ?? '', last: u.lastName ?? '' }
+  }
+
   async accountsOf(uid: string): Promise<Account[]> {
     const orgs = await this.orgsOf(uid)
     const out: Account[] = []
@@ -616,6 +640,16 @@ export class KeycloakDirectory implements AccountsDirectory {
         ),
         'take rule'
       )
+  }
+
+  // The name the customer sees; the stored name keeps its " (<ID>)" tail.
+  async renameAccount(accountId: string, name: string): Promise<void> {
+    const org = await this.mustOrg(accountId)
+    const stored = `${name} (${org.alias})`
+    if (org.name === stored) return
+    const res = await this.call('PUT', `/${org.id}`, { ...org, name: stored })
+    if (res.status === 409) throw new ConflictError('that name is taken')
+    await this.ok(res, 'rename account')
   }
 
   async createAccount(uid: string, name: string) {
@@ -934,16 +968,49 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
   }
 
+  // The people who can open a box. Every member opens every box of their
+  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // it, Users operate it. The box groups /operate and /administer add to
+  // that, and the box's no-access list (/blocked) takes a person off.
+  // platform-customer-gateway reads the same lists in the same way.
   async boxUsers(accountId: string, boxId: string): Promise<BoxUser[]> {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
     const org = await this.mustOrg(accountId)
     const out = new Map<string, BoxUser>()
+    // As the gateway reader: only enabled people with a verified email. Arc
+    // Forge's own boxes keep their explicit staff lists (no default).
+    const all =
+      accountId === ARC_FORGE_ACCOUNT
+        ? []
+        : await this.json<KcUser[]>(
+            await this.call(
+              'GET',
+              `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+            ),
+            'members'
+          )
+    const managers = new Set<string>()
+    for (const path of ['owners', 'admins']) {
+      const g = await this.group(org, path)
+      if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id)
+    }
+    for (const u of all)
+      if (u.enabled === true && u.emailVerified === true && u.email)
+        out.set(u.id, {
+          uid: u.id,
+          email: u.email,
+          level: managers.has(u.id) ? 'administer' : 'operate',
+        })
     for (const level of ['operate', 'administer'] as const) {
       const g = await this.group(org, `boxes/${boxId}/${level}`)
       if (!g) continue
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? '', level })
+        if (level === 'administer' || out.get(u.id)?.level !== 'administer')
+          out.set(u.id, { uid: u.id, email: u.email ?? '', level })
     }
+    const blocked = await this.group(org, `boxes/${boxId}/blocked`)
+    if (blocked)
+      for (const u of await this.groupMembers(org, blocked)) out.delete(u.id)
     return [...out.values()]
   }
 

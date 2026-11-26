@@ -1,0 +1,1 @@
+import{E as e}from"./index-CVS46PmZ.js";var t=e;export{t as component};

@@ -1,8 +1,11 @@
 import { Search } from 'lucide-react'
 import { createPortal } from 'react-dom'
+import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/empty-state'
 import { useHeaderActionsSlot } from '@/components/layout/header-actions'
+import { soonProps, useSoon } from '@/components/soon-context'
 
 type CollectionToolbarProps = {
   search: string
@@ -27,8 +30,14 @@ export function CollectionToolbar({
   const slot = useHeaderActionsSlot()
   const phone = useIsMobile()
   const inHeader = phone && slot !== null
+  // Nothing to search or add while the page is not connected yet.
+  const soon = soonProps(useSoon())
+  if (action && soon.className) action = <span {...soon}>{action}</span>
   return (
-    <div className='mb-4 flex items-center gap-2 md:gap-3'>
+    <div
+      {...soon}
+      className={cn('mb-4 flex items-center gap-2 md:gap-3', soon.className)}
+    >
       <div className='relative min-w-0 flex-1 sm:max-w-sm'>
         <Search
           aria-hidden
@@ -57,8 +66,8 @@ export function CollectionToolbar({
 // One message for a search with no results.
 export function NoMatch({ search }: { search: string }) {
   return (
-    <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
-      Nothing matches “{search.trim()}”.
-    </div>
+    <EmptyState item='ghost' title={`Nothing matches “${search.trim()}”`}>
+      Try another word.
+    </EmptyState>
   )
 }

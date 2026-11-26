@@ -52,6 +52,18 @@ class Migrations(unittest.TestCase):
         self.db.execute("UPDATE checkout_orders SET account_id='c7k2mq',session_id='cs_existing',paid_at=3 WHERE id='new'")
         self.assertEqual(self.db.execute("SELECT request_params FROM checkout_orders WHERE id='new'").fetchone()[0], '{}')
 
+    def test_live_history_after_deploy_1813_takes_only_the_connector(self):
+        # Deploy #1813 applied 0020 and 0021 while the connector tables were
+        # still numbered 0019. Live history is every migration up to 0021
+        # with no 0019: it must be a prefix, and only 0022 is new.
+        live = [e for e in self.entries if e[0] <= "0021"]
+        self.assertNotIn("0019", " ".join(n for n, _ in live))
+        m.apply(self.query, live)
+        m.apply(self.query, self.entries)
+        names = [r[0] for r in self.db.execute("SELECT name FROM d1_migrations ORDER BY id")]
+        self.assertEqual(names[names.index("0021_ticket_agent_access.sql") + 1], "0022_box_connector.sql")
+        self.assertEqual(names, [n for n, _ in self.entries])
+
     def test_the_manifest_lists_every_migration_file(self):
         on_disk = sorted(p.name for p in (ROOT / m.FOLDER).glob("*.sql"))
         self.assertEqual([n for n, _ in self.entries], on_disk)

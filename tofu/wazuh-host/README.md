@@ -31,8 +31,8 @@ This stack does not automate deletion or add credentials.
 
 The task handover says Samuel removed the old `wazuh-1` device.
 Before the approved rebuild, confirm that no device still owns that name.
-If a stale device exists, record its identifier and tag in the Deploy record.
-Get Samuel's go for that named deletion.
+If a stale device exists, record its identifier and tag in the journal.
+Get Samuel's order for that named deletion.
 Use the existing approved access path to remove it before replacement.
 Do not delete a device by hostname alone.
 

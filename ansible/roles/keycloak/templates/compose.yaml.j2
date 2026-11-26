@@ -19,14 +19,29 @@ services:
       retries: 6
 
   keycloak:
-    image: {{ keycloak_image }}
+    # Built on the box by the role (Containerfile), never pulled.
+    image: {{ keycloak_built_image }}
+    pull_policy: never
     restart: unless-stopped
-    command: ["start"]
+    command: ["start", "--optimized"]
+    # Ready means sign-in works: HTTP 200 from /health/ready. The image has
+    # no curl, so bash asks the management port ($$ is a literal $ in
+    # compose). `docker compose up --wait` waits for it.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && read -r s <&3 && [[ $$s == *' 200 '* ]]"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
+      start_interval: 1s
     depends_on:
       db:
         condition: service_healthy
     environment:
-      KC_DB: postgres
+      # The build options, as baked into the image (keycloak_build_env).
+{% for k, v in keycloak_build_env.items() %}
+      {{ k }}: "{{ v }}"
+{% endfor %}
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
       KC_DB_USERNAME: keycloak
       # The public front end and the tailnet-only admin console.
@@ -39,17 +54,10 @@ services:
       # Monitoring (platform#185): health and metrics on the management port
       # 9000 (loopback only), sign-in event counts by realm and client (never
       # by user), the 250 ms sign-in objective, and success events in the log.
-      KC_HEALTH_ENABLED: "true"
-      KC_METRICS_ENABLED: "true"
-      KC_FEATURES: user-event-metrics,recovery-codes
-      KC_EVENT_METRICS_USER_ENABLED: "true"
       KC_EVENT_METRICS_USER_TAGS: realm,clientId
       KC_HTTP_METRICS_SLOS: "250"
       KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL: info
     env_file: [{{ keycloak_secrets_dir }}/keycloak.env]
-    volumes:
-      # The Arc Forge login theme (console release, SHA-256 checked).
-      - {{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro
     # To the journal, where the Wazuh agent reads the event lines.
     logging:
       driver: journald

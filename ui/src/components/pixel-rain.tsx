@@ -11,7 +11,6 @@ import { MASCOTS } from './mascots'
 
 const TICK = 90 // ms per step
 const RAIN = 4.5 // px per rain pixel
-const SPRITE = 7 // px per mascot pixel
 // Far is dim, slow and short; near is bright, fast and long.
 const LAYERS = [
   { a: 0.14, every: 4, trail: 3, share: 0.5 },
@@ -28,6 +27,7 @@ export function PixelRain({
   mascot,
   active,
   pointer,
+  sprite: SPRITE = 7,
   className,
 }: {
   // The agent's mascot: a key of MASCOTS.
@@ -36,6 +36,9 @@ export function PixelRain({
   active: boolean
   // Where the pointer is on the picture, from 0 to 1, and when it last moved.
   pointer: React.RefObject<Pointer>
+  // CSS px per mascot pixel: 7 on the cards, 5 in the list rows (Samuel,
+  // 24 Nov 2026: smaller there, for the row's shorter picture).
+  sprite?: number
   className?: string
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -243,7 +246,7 @@ export function PixelRain({
       resize.disconnect()
       theme.disconnect()
     }
-  }, [mascot, pointer])
+  }, [mascot, pointer, SPRITE])
 
   useEffect(() => {
     activeRef.current = active

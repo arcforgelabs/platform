@@ -25,7 +25,7 @@ Review these together before activation:
   Do not commit plan output or credentials.
 
 An unresolved reservation blocks another apply. Reconcile provider and box
-state against the Deploy record; do not clear or delete the ledger to retry.
+state against the journal; do not clear or delete the ledger to retry.
 Expiry prevents new provisioning. It does not destroy running infrastructure.
 
 For a selected pair, inspect `systemctl status platform-fixed-grant@UUID-BOX.timer`

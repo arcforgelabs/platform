@@ -85,7 +85,7 @@ pull request that changes ui/
      tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
   -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
      runner and requires the same files
-  -> merge, then a separate Deploy record: the gateway applies the commit
+  -> merge, then a separate journal: the gateway applies the commit
      (console_bundle_dir = "bundle" is the default)
 ```
 
@@ -253,7 +253,7 @@ November 2026: AI use is shown as a percentage of the allowance).
 `TF_VAR_metronome_api_key` (register row `metronome-sandbox-console-key`) is
 in the apply env only, placed with `place-key`, so a hand plan shows that
 binding removed, as with the Stripe values. Without it the credits routes
-answer 503. Sandbox only: live needs Samuel's go and its own change.
+answer 503. Sandbox only: live needs Samuel's order and its own change.
 
 ## Stripe Tax
 
@@ -291,7 +291,7 @@ The key comes from the inbox's settings in Chatwoot:
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
-exists), by Deploy record from the gateway: apply `tofu/bootstrap` for the
+exists), by journal from the gateway: apply `tofu/bootstrap` for the
 `console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
 two tokens, then
 `platform-tofu apply tofu/console <main commit>`.
@@ -316,3 +316,20 @@ Stripe account, read next to the restricted key `platform console checkout`
 (Deploy #1294); Samuel chose live with no sandbox step (13 Nov 2026). See
 [the authenticated checkout contract](../../ui/docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280)
 for recovery, legacy reconciliation and the remaining activation gates.
+
+## Box online light
+
+The console shows a box as online, offline or unknown from that box's own
+status series in Grafana (`ui/worker/box-status.ts`). Every managed box
+(unless its customer file sets `box_status: false`) runs Alloy with
+`ansible/roles/security-agent/files/alloy/status.alloy`: two series a minute,
+`up` and the Gateway's `/healthz` probe, label `box`, `collector="alloy-status"`.
+The Worker reads them with `BOX_STATUS_READ`, a tofu/grafana token that can
+read only those series (register row `box-status-read`).
+
+Order: the grafana apply makes the token and the boxes' push tokens; then
+`sudo -n platform-console box-status-values <main SHA>` places
+`TF_VAR_box_status_read` in `apply/console.env`; then a console apply binds
+it. Then a role run on each box (`platform-customer-gateway users <box id>`,
+the `config` tag) installs Alloy. Without the token, or for a box with no
+series, the console shows status unknown, never a false offline.

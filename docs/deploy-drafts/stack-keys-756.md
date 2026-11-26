@@ -68,11 +68,11 @@ Not made yet: `clawrouter-access` and `oce-canary` join group 1, and `stripe`
 joins group 3, when their key files exist. `apply/testbox.env` is not a
 `platform-tofu` stack: its tool needs its own reader (group 3).
 
-## Deploy queue draft
+## Record draft
 
-Copy into the Deploy queue form as TOML and replace each placeholder:
+Save as the order's TOML record and replace each placeholder:
 
-    queue = 0 # the real queue issue; not ready for preflight
+    queue = "stack-keys-756" # the journal name on the gateway
     mode = "queue"
     [[job]]
     id = "stack-keys-install"

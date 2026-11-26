@@ -4,7 +4,7 @@ The hosted arcforge.au tailnet: its policy file, DNS and settings, with
 Tailscale's official provider. Moved here from arcforgelabs/infrastructure
 `terraform/tailscale` (GitOps 3). Merge does not deploy. Each
 policy cut is an explicit operator operation through the existing gateway
-route with selected reviewed main source and a Deploy record.
+route with selected reviewed main source and a journal.
 
 | Resource | What it holds |
 |---|---|
@@ -25,7 +25,7 @@ overwrites a console edit.
    `check-shard` lane also runs `test-policy.py`: one SSH
    door per box (`docs/ssh-exceptions.md`), one role tag per box
    (`docs/tag-exceptions.md`), and no agent tag on the tailnet.
-3. After review, required checks and merge, open a Deploy record for the
+3. After review, required checks and merge, open a journal for the
    selected main source and target. Use the existing [manual gateway
    cut](../../docs/gateway-access.md#manual-deployment-cuts), read and confirm
    its plan, then verify a no-change plan and close the record. Merging
@@ -34,7 +34,7 @@ overwrites a console edit.
 Tailscale checks the policy and runs its `tests` section when the apply sets
 the policy, not during the plan: provider 0.29.2 checks only the HuJSON
 syntax at plan time. A failing test fails the apply, and the tailnet
-keeps its old policy. The deploy record stays open. Fix the policy in a new
+keeps its old policy. The journal stays open. Fix the policy in a new
 pull request.
 
 The network rules in infrastructure `docs/network.md` still apply: customer
@@ -145,7 +145,7 @@ again: `No changes.`
 Platform #18, PR #143 and Deploy #144 recorded a comment-only policy
 change applied on merge, followed by a no-change plan. That automatic
 apply/record procedure is retired by #960 and must not be repeated.
-Current acceptance uses the explicit cut and Deploy record described above;
+Current acceptance uses the explicit cut and journal described above;
 a later PR plan does not prove that selected main source is live.
 
 ## Way back
@@ -157,7 +157,7 @@ shredded. Do not run infrastructure `tf.sh` for the tailnet again: its
 client is revoked.
 
 To undo one change, revert its pull request, then explicitly cut the revert
-through the same gateway route with its own Deploy record. Merge alone
+through the same gateway route with its own journal. Merge alone
 does not apply the revert.
 
 ## Proven at the cutover

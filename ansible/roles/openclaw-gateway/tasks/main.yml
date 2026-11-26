@@ -109,7 +109,12 @@
 
 - name: Customer hosts leave the tailnet
   ansible.builtin.import_tasks: no-tailnet.yml
-  when: openclaw_gateway_profile == 'customer'
+  when: openclaw_gateway_profile == 'customer' and not openclaw_gateway_deploy_lane
+  tags: [tunnel]
+
+- name: The deploy-lane box joins the tailnet with its one tag
+  ansible.builtin.import_tasks: deploy-lane.yml
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_deploy_lane
   tags: [tunnel]
 
 - name: Support sessions with Access short-lived certificates

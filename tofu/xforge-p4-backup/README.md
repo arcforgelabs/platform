@@ -6,7 +6,7 @@ This source is not proof of a completed backup migration. See
 [B2 retirement](../../docs/operations/b2-retirement.md). Merge does not deploy.
 Each deployment is an explicit
 [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
-from selected reviewed main source, with a named target and a Deploy record.
+from selected reviewed main source, with a named target and a journal.
 
 | Resource | What it holds |
 |---|---|
@@ -65,7 +65,7 @@ runbook.
    plan it on the gateway (`sudo -n platform-tofu plan tofu/xforge-p4-backup`).
    Separately cut
    `sudo -n platform-tofu apply tofu/xforge-p4-backup <main commit>` (the
-   selected reviewed main commit) with a Deploy record, plan confirmation and post-apply
+   selected reviewed main commit) with a journal, plan confirmation and post-apply
    verification. Neither the merge nor the plan applies the bucket or token.
 
 ## Hand the key to the workstation

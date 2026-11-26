@@ -171,6 +171,35 @@ class Customers(unittest.TestCase):
             with self.subTest(row=bad["address"]), self.assertRaisesRegex(ra.Refused, "changes only"):
                 ra.counts(plan(bad), "tofu/customers")
 
+    def test_the_golden_test_hooks_name_is_the_one_dns_row_allowed(self):
+        # #1783: c0test was built before every box had a hooks host.
+        host = "c0test-hooks.arcforge.space"
+        address = GOLDEN + f'module.edge.cloudflare_dns_record.gateway["{host}"]'
+        record = {"name": host, "type": "CNAME", "proxied": True, "content": "t.cfargotunnel.com"}
+        def dns(addr=address, after=record, unknown=None):
+            r = row(addr, ["create"], type="cloudflare_dns_record")
+            r["change"].update({"before": None, "after": after, "after_unknown": unknown or {"id": True}})
+            return r
+        self.assertEqual(ra.counts(plan(dns()), "tofu/customers"), (1, 0))
+        self.assertEqual(ra.counts(plan(dns(), *self.GOLDEN_TEST["resource_changes"]), "tofu/customers"), (1, 4))
+        bad = {
+            "other box": dns(address.replace("c0test", "cacme0").replace("cacme0-hooks", "c0test-hooks")),
+            "other name": dns(address.replace("-hooks", "-voice")),
+            "not proxied": dns(after=dict(record, proxied=False)),
+            "elsewhere": dns(after=dict(record, content="evil.example")),
+            "name unknown": dns(unknown={"name": True}),
+        }
+        for name, r in bad.items():
+            with self.subTest(name), self.assertRaises(ra.Refused):
+                ra.counts(plan(r), "tofu/customers")
+        update = row(address, ["update"], type="cloudflare_dns_record")
+        with self.assertRaisesRegex(ra.Refused, "changes only"):
+            ra.counts(plan(update), "tofu/customers")
+        with self.assertRaisesRegex(ra.Refused, "changes only"):
+            ra.counts(plan(typed(GOLDEN + "module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway", ["update"]), dns()),
+                      "tofu/customers")
+        self.assertEqual(ra.SHARED_HOOKS, ("c0test",))
+
     def test_access_rows_still_never_delete_or_replace(self):
         for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
             with self.subTest(actions=actions), self.assertRaises(ra.Refused):
@@ -464,7 +493,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
     def test_refuses_before_apply_or_floor_on_unreviewed_effect(self):
         cases = {
             "errored": lambda p: p.update(errored=True),
-            "drift": lambda p: p.update(resource_drift=p["resource_changes"]),
+            "drift": lambda p: p.update(resource_drift=[row("cloudflare_dns_record.other", ["update"], mode="managed")]),
             "incomplete": lambda p: p.update(complete=False),
             "deferred": lambda p: p.update(deferred_changes=[{}]),
             "action": lambda p: p.update(action_invocations=[{}]),
@@ -490,29 +519,39 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
-    def support_drift(self, shown, actions=("no-op",)):
-        policy = row(ra.SUPPORT_POLICY, list(actions), mode="managed",
-                     type="cloudflare_zero_trust_access_policy")
-        policy["change"].update(before={}, after={})
-        shown["resource_changes"].append(policy)
-        shown["resource_drift"] = [copy.deepcopy(policy)]
+    POLICY = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support'
+    TUNNEL = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
+
+    def drifted(self, shown, address, actions=("no-op",)):
+        resource = row(address, list(actions), mode="managed")
+        resource["change"].update(before={}, after={})
+        shown["resource_changes"].append(resource)
+        shown.setdefault("resource_drift", []).append(copy.deepcopy(resource))
         return shown
 
-    def test_catches_up_support_policy_state_when_the_plan_changes_nothing(self):
-        result, calls, recorded = self.run_fixture(
-            [self.support_drift(self.shown()), self.shown(repaired=True)])
+    def test_catches_up_state_for_drift_the_plan_does_not_change(self):
+        shown = self.drifted(self.drifted(self.shown(), self.POLICY), self.TUNNEL)
+        result, calls, recorded = self.run_fixture([shown, self.shown(repaired=True)])
         self.assertEqual(result, 0)
         self.assertTrue(recorded)
         self.assertEqual([call[0] for call in calls], ["init", "plan", "show", "apply", "plan", "show"])
 
-    def test_refuses_support_policy_drift_with_a_change_or_other_drift(self):
+    def test_refuses_drift_with_a_change_or_without_a_no_op_row(self):
+        def no_row():
+            shown = self.drifted(self.shown(), self.TUNNEL)
+            shown["resource_changes"].pop()
+            return shown
+
+        def data_drift():
+            shown = self.drifted(self.shown(), self.TUNNEL)
+            shown["resource_drift"][0]["mode"] = "data"
+            return shown
+
         cases = {
-            "policy update": lambda: self.support_drift(self.shown(), actions=("update",)),
-            "other drift too": lambda: (lambda p: p.update(
-                resource_drift=p["resource_drift"] + [copy.deepcopy(p["resource_changes"][0])]) or p)(
-                    self.support_drift(self.shown())),
-            "drift with no plan row": lambda: (lambda p: p.update(
-                resource_changes=p["resource_changes"][:1]) or p)(self.support_drift(self.shown())),
+            "policy update": lambda: self.drifted(self.shown(), self.POLICY, actions=("update",)),
+            "drift with no plan row": no_row,
+            "drift that is not managed": data_drift,
+            "malformed drift": lambda: (lambda p: p.update(resource_drift=["x"]) or p)(self.shown()),
         }
         for label, make in cases.items():
             with self.subTest(label=label):
@@ -521,9 +560,63 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
+    def with_after_field(self, name, value, *, repaired=False):
+        shown = self.shown(repaired=repaired)
+        if repaired:
+            shown["prior_state"]["values"]["outputs"]["gateways"]["value"]["c235hc"][name] = value
+        else:
+            shown["output_changes"]["gateways"]["after"]["c235hc"][name] = value
+        return shown
+
+    def test_accepts_a_new_output_field_only_when_it_is_empty(self):
+        for value in ("", None):
+            with self.subTest(value=value):
+                result, calls, recorded = self.run_fixture([
+                    self.with_after_field("hooks_hostname", value),
+                    self.with_after_field("hooks_hostname", value, repaired=True)])
+                self.assertEqual(result, 0)
+                self.assertTrue(recorded)
+
+    def test_restores_server_id_when_the_saved_output_has_no_such_field(self):
+        # Job 20261124T211810Z-ce6177e8: the saved c235hc output had no server_id key at all.
+        shown = self.with_after_field("hooks_hostname", "")
+        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
+        result, calls, recorded = self.run_fixture(
+            [shown, self.with_after_field("hooks_hostname", "", repaired=True)])
+        self.assertEqual(result, 0)
+        self.assertTrue(recorded)
+
+    def test_refuses_a_wrong_server_id_when_the_saved_output_has_no_such_field(self):
+        shown = self.shown()
+        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
+        shown["output_changes"]["gateways"]["after"]["c235hc"]["server_id"] = "wrong"
+        result, calls, recorded = self.run_fixture([shown])
+        self.assertIsInstance(result, ra.Refused)
+        self.assertIn("server_id differs", str(result))
+        self.assertFalse(recorded)
+
+    def test_names_the_output_field_that_breaks_the_repair(self):
+        removed = self.shown()
+        del removed["output_changes"]["gateways"]["after"]["c235hc"]["linode_id"]
+        cases = {
+            "new non-empty hooks_hostname": self.with_after_field("hooks_hostname", "c235hc-hooks.arcforge.space"),
+            "removed linode_id": removed,
+            "changed account": self.with_after_field("account", "other"),
+        }
+        for label, shown in cases.items():
+            with self.subTest(label=label):
+                result, calls, recorded = self.run_fixture([shown])
+                self.assertIsInstance(result, ra.Refused)
+                self.assertIn(label.split(" ", 1)[0] if label.startswith("new") else label.split()[0], str(result))
+                self.assertIn(label.rsplit(" ", 1)[1], str(result))
+                self.assertNotIn("arcforge.space", str(result))
+                self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
+                self.assertFalse(recorded)
+
     def test_names_every_failed_guard_without_plan_values(self):
         shown = self.shown()
         drift = copy.deepcopy(shown["resource_changes"][0])
+        drift["address"] = "cloudflare_dns_record.other"
         drift["change"]["before"]["other"] = "private-before"
         shown.update(errored=True, complete=False, resource_drift=[drift],
                      deferred_changes=[{"detail": "private-deferred"}],
@@ -539,7 +632,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
         self.assertFalse(recorded)
         self.assertEqual(str(result), (
             "RoboForge output plan refused: errored; incomplete; "
-            'resource_drift (module.team_server["c235hc"].vultr_bare_metal_server.gateway); '
+            "resource_drift (cloudflare_dns_record.other); "
             "deferred_changes; action_invocations; check (check.box_ids: unknown)"
         ))
 
@@ -787,7 +880,7 @@ INGRESS = [
 HOOK = {"hostname": HOST, "path": "^/hubspot/webhook$", "service": "http://localhost:18789", "origin_request": None}
 
 
-def hooks_plan(ingress=None, dns=None, extra=()):
+def hooks_plan(ingress=None, dns=None, extra=(), dns_unknown=None):
     tunnel = {"account_id": "a", "tunnel_id": "t", "config": {"ingress": INGRESS, "warp_routing": None}}
     after = copy.deepcopy(tunnel)
     after["config"]["ingress"] = ingress if ingress is not None else INGRESS[:2] + [HOOK] + INGRESS[2:]
@@ -798,7 +891,7 @@ def hooks_plan(ingress=None, dns=None, extra=()):
         row(EDGE + "cloudflare_zero_trust_tunnel_cloudflared.gateway", ["no-op"]),
         *extra,
     ]
-    rows[0]["change"].update({"before": None, "after": record, "after_unknown": {}})
+    rows[0]["change"].update({"before": None, "after": record, "after_unknown": dns_unknown or {}})
     rows[1]["change"].update({"before": tunnel, "after": after, "after_unknown": {}})
     return plan(*rows)
 
@@ -815,6 +908,30 @@ class HooksApply(unittest.TestCase):
         for r in server["resource_changes"]:
             r["address"] = r["address"].replace("team_cloud", "team_server")
         self.assertEqual(ra.hooks_counts(server, self.stack), (1, 1))
+
+    def test_an_old_box_gets_the_hooks_name_only(self):
+        # #1783: a box built before every box had a hooks host; no webhook plugin on,
+        # so the tunnel config does not change and the name has no route.
+        old = plan(*hooks_plan(dns_unknown={"id": True, "created_on": True})["resource_changes"][:1],
+                   row(TUNNEL, ["no-op"], type="cloudflare_zero_trust_tunnel_cloudflared_config"))
+        for r in old["resource_changes"]:
+            r["address"] = r["address"].replace("team_cloud", "team_server")
+        self.assertEqual(ra.hooks_counts(old, self.stack), (1, 0))
+
+    def test_the_tunnel_update_may_have_computed_fields(self):
+        # 24 Nov, Deploy #1722: a real update plan has created_at, source and version
+        # unknown until apply, and leaves them out of "after".
+        shown = hooks_plan()
+        change = shown["resource_changes"][1]["change"]
+        change["before"].update({"id": "t", "created_at": "2026-11-01T00:00:00Z", "source": "cloudflare", "version": 7})
+        change["after"].update({"id": "t"})
+        change["after_unknown"] = {"created_at": True, "source": True, "version": True, "config": {"ingress": [{}, {}, {}, {}, {}]}}
+        self.assertEqual(ra.hooks_counts(shown, self.stack), (1, 1))
+
+    def test_a_new_dns_record_may_have_computed_fields(self):
+        # 24 Nov: a real create plan has id, created_on and modified_on unknown until apply.
+        computed = {"id": True, "created_on": True, "modified_on": True, "meta": True, "settings": {}}
+        self.assertEqual(ra.hooks_counts(hooks_plan(dns_unknown=computed), self.stack), (1, 1))
 
     def test_another_box_row_or_change_is_refused(self):
         other = hooks_plan()
@@ -838,7 +955,8 @@ class HooksApply(unittest.TestCase):
             "extra create": hooks_plan(extra=[row(EDGE + "cloudflare_zero_trust_access_application.ssh[0]", ["update"])]),
             "delete": hooks_plan(extra=[row(EDGE + 'cloudflare_dns_record.gateway["x"]', ["delete"])]),
             "replace": plan(row(DNS, ["delete", "create"])),
-            "dns only": plan(*hooks_plan()["resource_changes"][:1]),
+            "route only": plan(*hooks_plan()["resource_changes"][1:]),
+            "dns only, other name": plan(*hooks_plan(dns={"name": "x-hooks.arcforge.space", "type": "CNAME", "proxied": True, "content": "t.cfargotunnel.com"})["resource_changes"][:1]),
         }
         tunnel_field = hooks_plan()
         tunnel_field["resource_changes"][1]["change"]["after"]["tunnel_id"] = "other"
@@ -846,6 +964,16 @@ class HooksApply(unittest.TestCase):
         unknown = hooks_plan()
         unknown["resource_changes"][1]["change"]["after_unknown"] = {"config": {"ingress": [True]}}
         cases["unknown"] = unknown
+        for field, value in (("config", True), ("config", {"ingress": [True]}), ("tunnel_id", True), ("account_id", True)):
+            shown = hooks_plan()
+            shown["resource_changes"][1]["change"]["after_unknown"] = {"version": True, field: value}
+            cases[f"tunnel {field} unknown {value}"] = shown
+        moved = hooks_plan()
+        moved["resource_changes"][1]["change"]["before"]["source"] = "cloudflare"
+        moved["resource_changes"][1]["change"]["after"]["source"] = "local"
+        cases["tunnel source changed"] = moved
+        for field in ("name", "type", "proxied", "content"):
+            cases[f"dns {field} unknown"] = hooks_plan(dns_unknown={"id": True, field: True})
         for name, shown in cases.items():
             with self.subTest(name), self.assertRaises(ra.Refused):
                 ra.hooks_counts(shown, self.stack)
@@ -857,6 +985,50 @@ class HooksApply(unittest.TestCase):
         self.assertFalse(ra.own_state("tofu/customers@box-aw42km"))
         with patch.object(ra, "HOOKS_MODE", False), self.assertRaises(ra.Refused):
             ra.counts(hooks_plan(), ra.STACKS[-1])
+
+    def apply_hooks(self, stack, first):
+        # Deploy #1790: the hooks job names no counts; the plan decides 1/1 or 1/0.
+        calls, shown = [], [first, plan()]
+        ra.SOURCE_SHA, ra.STATE_LOCK = SHA, 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", path)))
+        def boundary(argv, **kwargs):
+            self.assertEqual(argv[2], stack)
+            calls.append((argv[3],))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
+        with patch.object(ra, "HOOKS_MODE", True), patch.object(ra.subprocess, "run", side_effect=boundary):
+            code = ra.run(stack, None, "/unused")
+        return code, calls
+
+    def name_only(self, box):
+        old = plan(*hooks_plan()["resource_changes"][:1],
+                   row(TUNNEL, ["no-op"], type="cloudflare_zero_trust_tunnel_cloudflared_config"))
+        for r in old["resource_changes"]:
+            r["address"] = r["address"].replace(f'team_cloud["{BOX}"]', f'team_server["{box}"]').replace(BOX, box)
+            if r["change"].get("after"):
+                r["change"]["after"]["name"] = f"{box}-hooks.arcforge.space"
+        return old
+
+    def test_the_hooks_job_applies_one_one_or_the_name_only(self):
+        self.assertEqual(self.apply_hooks(self.stack, hooks_plan())[0], 0)
+        code, calls = self.apply_hooks(ra.SUPPORT_STACK, self.name_only("c235hc"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", ra.APPLIED_DIR + "/customers@box-c235hc"),
+                                 ("apply",), ("plan",), ("show",)])
+
+    def test_the_hooks_job_refuses_an_empty_plan(self):
+        with self.assertRaisesRegex(ra.Refused, "nothing to apply"):
+            self.apply_hooks(self.stack, plan(row(TUNNEL, ["no-op"])))
+
+    def test_the_c235hc_hooks_job_is_not_held_to_the_support_counts(self):
+        # Job 20261125T012909Z-63403ecf stopped on "support activation requires
+        # exactly 0 add, 1 change" before any source checkout. Now it reaches the
+        # next gate (root) and the support activation keeps its 0/1 rule.
+        self.addCleanup(setattr, ra, "HOOKS_MODE", False)
+        with patch.object(ra.os, "geteuid", return_value=1000):
+            with self.assertRaisesRegex(SystemExit, "run as root"):
+                ra.main(["hooks", ra.SUPPORT_STACK, SHA])
+            with self.assertRaisesRegex(SystemExit, "0 add, 1 change"):
+                ra.main([ra.SUPPORT_STACK, SHA, "1", "0"])
 
     def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())

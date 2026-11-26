@@ -64,7 +64,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 | # | Who | What |
 |---|---|---|
 | 1 | Agent | Merge-ready PR: `tofu/tailscale` (tag, grants, HTTPS), `tofu/bootstrap` (two state buckets) |
-| 2 | **Samuel** and Agent | Merge reviewed source after required checks, then explicitly cut the tailnet change through the [manual gateway route](../../docs/gateway-access.md#manual-deployment-cuts), with selected main source and a Deploy record. Merge alone does not apply it |
+| 2 | **Samuel** and Agent | Merge reviewed source after required checks, then explicitly cut the tailnet change through the [manual gateway route](../../docs/gateway-access.md#manual-deployment-cuts), with selected main source and a journal. Merge alone does not apply it |
 | 3 | Agent | `platform-tofu new-state-key` for both stacks; mint R2 keys (done 27 Oct, Deploy #385) |
 | 4 | **Samuel** | Sign in to Google Cloud as identity@ (YubiKey) and pick the billing account. On workstation-01, `gcloud auth login` as identity@ (YubiKey), in its own folder (`CLOUDSDK_CONFIG=~/.config/gcloud-identity`). The agent runs `scripts/gcp/staff-keycloak-project` there: the project, the Compute API, and two service accounts (`staff-keycloak-tofu` builds, `staff-keycloak-plan` only reads) that only identity@ may impersonate |
 | 5 | Agent and **Samuel** | A role run makes `/root/.ssh/staff-keycloak-deploy` and sets `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`). Samuel places separate Tailscale clients in plan and apply, as below. The apply client `platform-gateway-joinkeys-20261027` (scope `auth_keys`) is already recorded in `apply/staff-keycloak-host.env` (#231) |
@@ -132,7 +132,7 @@ On workstation-01, from the repository root with this fix:
    ```
 
 Record the result in the rebuild issue.
-Stop after plan. A rebuild needs separate approval and a Deploy record.
+Stop after plan. A rebuild needs separate approval and a journal.
 
 Credentials (names only, root 0600 on prod-forge-gateway in
 `/etc/arcforge/secrets/platform/plan/` and `apply/`): each `staff-keycloak-host.env` holds
@@ -172,7 +172,7 @@ metadata value `door-key` into `/etc/ssh/door/root` once a minute, and removes
 the file when the value is empty. sshd reads that file as a second
 `authorized_keys`. nftables still allows port 22 on the tailnet only.
 
-With Samuel's go and a Deploy record, after `scripts/gcp/place-token apply`
+With Samuel's order and a journal, after `scripts/gcp/place-token apply`
 (identity@, YubiKey):
 
 1. Open: a pull request sets `door_until` (UTC, at most 6 hours after the
@@ -201,7 +201,7 @@ YubiKeys only (his choice, 3 Nov 2026) and uploads it to the R2 bucket
 `arcforge-staff-keycloak-backups` (tofu/bootstrap, Oceania, 35-day lock). The
 gateway and agents cannot open a copy; each restore needs a YubiKey tap. The
 `staff-keycloak` role (ansible/roles/staff-keycloak) installs it, run over the
-door. With Samuel's go and a Deploy record:
+door. With Samuel's order and a journal:
 
 1. `platform-tofu apply tofu/bootstrap <main commit>` makes the bucket and its lock.
 2. After the role run (step 3 makes its root-only folder), the writer key,
@@ -237,7 +237,7 @@ metric. The host also still writes `/var/lib/staff-keycloak-upload.last`.
 ### Restore drill from R2
 
 Proves a sealed copy in R2 brings back every passkey and signing key.
-No door. With Samuel's go and a Deploy record:
+No door. With Samuel's order and a journal:
 
 1. On prod-forge-gateway, a read key for one hour, for this bucket and the
    gateway's IPv4 only (one staff-approve YubiKey approval):
@@ -271,7 +271,7 @@ signing key. Keycloak migrates the database itself at the first start.
    here, for a later first boot) to the new digest. Read the Keycloak upgrade
    notes for every version in between. For a major version, run the restore
    drill on the new image first.
-2. With Samuel's go and a Deploy record: open the door, then
+2. With Samuel's order and a journal: open the door, then
    `sudo -n platform-staff-keycloak apply <commit>`. The role pulls the
    image, makes a fresh dump, seals and uploads it, then restarts Keycloak on
    the new image (about a minute without staff sign-in). Close the door.
@@ -287,7 +287,7 @@ restore the dump from before the update (sealed copy in R2, YubiKey tap).
 ## Restore drill
 
 `drill.tf` (step 1) proves the database comes back from a disk
-snapshot, with no door into the live host. With Samuel's go and a Deploy record,
+snapshot, with no door into the live host. With Samuel's order and a journal,
 after `scripts/gcp/place-token apply` (identity@, YubiKey):
 
 1. A pull request sets `restore_drill` to `true`. After the merge,
@@ -309,7 +309,7 @@ after `scripts/gcp/place-token apply` (identity@, YubiKey):
 ## Way back
 
 For the rebuild after #425, no realm data is on the failed host.
-With Samuel's go and a Deploy record:
+With Samuel's order and a journal:
 
 1. Delete the old `prod-staff-keycloak` device in the [Tailscale console](https://login.tailscale.com/admin/machines).
    Otherwise, first boot stops: the name must be `prod-staff-keycloak.tail652898.ts.net`.
@@ -340,7 +340,7 @@ identity@ (YubiKey) opens the door, the only way onto the host.
 To get a new admin when no master admin can sign in: open the door, run
 Keycloak's `kc.sh bootstrap-admin user` (same database settings as the
 service), enrol a passkey, delete the temporary admin and close the door. A
-Deploy record names each step.
+journal names each step.
 
 ## Paper recovery (later)
 

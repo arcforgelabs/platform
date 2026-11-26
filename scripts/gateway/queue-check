@@ -1,65 +1,64 @@
 #!/usr/bin/python3 -I
-"""Check a queue record of gateway jobs: one typed go for the whole queue (platform#696).
+"""Check a queue record of gateway jobs under Samuel's order. Nobody types a go (Samuel, 26 Nov 2026).
 
     queue-check preflight <record>
-    queue-check go <record> "<typed line>" --main <40-character main commit> [--ask]
-    queue-check auto <record> --main <40-character main commit>
-    queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
-    queue-check reads <record> <job id> [<job id> ...] --approval <go output>
-    queue-check sitting <record> --approval <go output>
+    queue-check order <record> --order <https link to Samuel's instruction> --main <40-character main commit> [--hours N]
+    queue-check job <record> <job id> --approval <order output> --head <newest main, or the job's wire pin> [--plan ADD,CHANGE,DESTROY]
+    queue-check reads <record> <job id> [<job id> ...] --approval <order output>
+    queue-check sitting <record> --approval <order output>
 
-<record> is a TOML file, or the body of a "Deploy queue" issue with one ```toml block
-(.github/ISSUE_TEMPLATE/deploy_queue.yml). It runs on a workstation or in a session,
-in a checkout of this repo; it reads no key and changes nothing.
+<record> is a TOML file: the job list of one order. Its `queue` is the name of the
+journal on the gateway (job-journal-open), which holds the order link, each job and
+its receipt, as upstream's updater keeps its own journal (Samuel, 26 Nov 2026: no
+GitHub deploy issue). It runs on a workstation or in a session, in a checkout of
+this repo; it reads no key and changes nothing.
+
+The authority is Samuel's instruction that names the target: it covers code, deploy
+and verify for that target. `order` binds the record to
+the link of that instruction. It never asks Samuel for a line. The only thing Samuel
+does is the device approval that a sitting needs (`sitting`).
 
 The record's `mode` is the switch:
-  queue   (default) go line `go queue <n> [with deletes <name> ...]`. A job runs at
-          the main commit checked for it (--head). When `git diff` from the go's base commit to that main
-          touches none of the job's `files`, its plan counts must equal `plan`. When
-          it touches them (a fix in the job's own files), the job still runs under
-          the same go: the fix is in scope (docs/decision-framework.md). A plan job
-          then needs --plan, and the plan may add no more than `plan` adds (no new
-          cost) and destroy no more than the deletes the job names.
-  window  go line `go window <n> [for <hours>h] [with deletes <name> ...]`. A job runs
-          at any checked main commit, with no files check, until the queue issue closes, or until
-          the hours end when the line names them. A plan may not destroy more than
+  queue   (default) A job runs at the main commit checked for it (--head). When
+          `git diff` from the approval's base commit to that main touches none of the
+          job's `files`, its plan counts must equal `plan`. When it touches them (a fix
+          in the job's own files), the job still runs under the same order: the fix is
+          in scope. A plan job then needs --plan, and the plan may add no more than
+          `plan` adds (no new cost) and destroy no more than the deletes the job names.
+  window  A job runs at any checked main commit, with no files check, until the
+          journal closes, or until --hours end. A plan may not destroy more than
           the deletes the job names.
---ask: the line is Samuel's reply to the one open ask for this record (Samuel, 23 Nov
-2026: he never has to name or repeat the queue). Then any clear yes counts ("lets do it.
-go", "yes", "approved"), and the agent records the queue itself. It is refused if the line
-hedges, asks a question or names another number. The agent passes --ask only when exactly
-one ask is open; with two or more open asks it asks which one. A plain go has no window clock.
-In both modes every delete on the record must be named in the line. A job whose
-table changed after the go (a new target, command, delete or plan) needs a new go.
+A delete is held by the gateway's YubiKey gate (a job with deletes is in the YubiKey lane).
+A job whose table changed after binding pauses: bind again.
 
-Each job may name its `type`, a row of scripts/gateway/lanes.toml (deploy gate step 3).
-preflight prints each job's lane; a job with no type counts as named-go, and an unknown
-type is refused. auto is the approval for a record whose jobs are all in the no-stop lane,
-with no deletes: it needs no typed line. A record with any one-sitting or named-go job
-still needs `go`.
+Each job may name its `type`, a row of scripts/gateway/lanes.toml. preflight prints
+each job's lane; a job with no type counts as YubiKey, and an unknown type is
+refused. The lane says only whether a job needs the device approval of a sitting
+(YubiKey: its exact wire must be in the sitting). No lane needs a typed line.
 
 preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
-scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
-go prints the approval as JSON: post it on the queue issue and keep it for `job`.
-job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
-In both modes --head is the 40-character main commit checked now: the go's base or
-later, and on origin/main (git fetch origin main first). Exit 0 names it, and the job
-runs exactly that commit: each gateway script takes it in place of "main", and
-platform-tofu apply and destroy-target take it as their last argument (they fetch
-it themselves and never run the checkout). A platform-tofu plan still runs the
-operator's checkout, so that must be a clean checkout at it. So a merge cannot
-change a checked or running job.
-A run under the go after a fix prints the changed files: write them on the Deploy record.
+scopes miss a scope that its resources need (SCOPE_NEEDS). Run it first.
+order prints the approval as JSON: keep it for `job`, and give its digest to the sitting.
+job exits 0 to run, 3 to pause (check the scope), 4 to stop (nothing runs).
+In both modes --head is the 40-character main commit checked now: the approval's
+base or later, and on origin/main (git fetch origin main first). A job whose wire
+names a commit runs at that commit: --head must be it, even after main moves. Exit 0
+names it, and the job runs exactly that commit: each gateway script takes it in
+place of "main", and platform-tofu apply and destroy-target take it as their last
+argument (they fetch it themselves and never run the checkout). A platform-tofu plan
+still runs the operator's checkout, so that must be a clean checkout at it. So a
+merge cannot change a checked or running job.
+A run after a fix prints the changed files: write them in the journal.
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
-scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
-typed yes. It refuses a job that changed on the record after the go.
+scripts/openbao/staff-approve.sh --expect. It refuses a job that changed on the
+record after binding.
 
-The go gate (#1306 step 1). go and auto add `digest`: SHA-256 over the queue,
-mode, line, base, until and job fingerprints. A job may name its exact gateway
-wire command (`wire`) and its key window entry (`key_window`). sitting prints
-the one gateway line that opens the sitting: `sitting <entries>|- <digest> | <wire> | ...`,
-with the wires of the named-go jobs. The gateway's window prints the digest beside
-every job it covers, and runs each named-go wire once after Samuel's one approval.
+The digest (#1306 step 1): SHA-256 over the queue, mode, order link, base, until and
+job fingerprints. A job may name its exact gateway wire command (`wire`) and its key
+window entry (`key_window`). sitting prints the one gateway line that opens the
+sitting: `sitting <entries>|- <digest> | <wire> | ...`, with the wires of the
+YubiKey jobs. The gateway's window prints the digest beside every job it covers,
+and runs each YubiKey wire once after Samuel's one device approval.
 """
 import datetime
 import hashlib
@@ -84,7 +83,7 @@ SCOPE_NEEDS = {
 
 
 LANES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanes.toml")
-LANES = ("no-stop", "one-sitting", "named-go")
+LANES = ("no-stop", "one-sitting", "yubikey")
 
 
 class Refused(Exception):
@@ -97,32 +96,31 @@ def load_lanes(path: str = LANES_FILE) -> dict:
     for name, row in rows.items():
         if not isinstance(row, dict) or row.get("lane") not in LANES:
             raise Refused(f"lanes.toml: {name} needs lane = one of {', '.join(LANES)}")
-        if row["lane"] != "named-go" and not all(isinstance(row.get(k), str) and row[k].strip() for k in ("owner", "control")):
-            # #1306 step 1e: a job with no typed go is an exemption from the go gate.
-            raise Refused(f"lanes.toml: {name} runs with no typed go, so it needs an owner and a control")
+        if row["lane"] != "yubikey" and not all(isinstance(row.get(k), str) and row[k].strip() for k in ("owner", "control")):
+            # #1306 step 1e: a job with no sitting is an exemption from the device approval.
+            raise Refused(f"lanes.toml: {name} runs with no sitting, so it needs an owner and a control")
     return rows
 
 
 def lane(job: dict, lanes: dict) -> str:
-    """The job's lane. No type: named-go. A delete always makes it named-go."""
+    """The job's lane. No type: YubiKey. A delete always puts it in the YubiKey lane."""
     t = job.get("type")
     if t is None:
-        return "named-go"
+        return "yubikey"
     if t not in lanes:
         raise Refused(f"job {job['id']}: type {t!r} is not in lanes.toml")
-    return "named-go" if job.get("deletes") else lanes[t]["lane"]
+    return "yubikey" if job.get("deletes") else lanes[t]["lane"]
 
 
 def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    block = re.search(r"```toml\n(.*?)```", text, re.S)
     try:
-        rec = tomllib.loads(block.group(1) if block else text)
+        rec = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise Refused(f"the record is not valid TOML: {e}")
-    if not isinstance(rec.get("queue"), int):
-        raise Refused("the record needs queue = <issue number>")
+    if not isinstance(rec.get("queue"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", rec["queue"]):
+        raise Refused('the record needs queue = "<journal name>" (job-journal-open)')
     if rec.setdefault("mode", "queue") not in ("queue", "window"):
         raise Refused('mode is "queue" or "window"')
     jobs = rec.get("job") or []
@@ -134,8 +132,8 @@ def load(path: str) -> dict:
         if not isinstance(jid, str) or jid in seen:
             raise Refused(f"each job needs a unique id (got {jid!r})")
         seen.add(jid)
-        if not isinstance(j.get("record"), int) or not j.get("commands"):
-            raise Refused(f"job {jid}: needs record = <Deploy record> and commands")
+        if not j.get("commands"):
+            raise Refused(f"job {jid}: needs commands")
         if rec["mode"] == "queue" and not j.get("files"):
             raise Refused(f"job {jid}: queue mode needs files (the paths the job runs)")
         for d in j.get("deletes", []):
@@ -166,74 +164,45 @@ def preflight(rec: dict, lanes=None) -> list:
     lines, gaps = [f"queue {rec['queue']}, mode {rec['mode']}, {len(rec['job'])} jobs"], []
     for j in rec["job"]:
         steps = ", ".join(j.get("hand_steps", [])) or "none"
-        lines.append(f"  {j['id']} (#{j['record']}): lane {lane(j, lanes)}; {j.get('sign_ins', 0)} sign-ins; hand steps: {steps}")
+        lines.append(f"  {j['id']}: lane {lane(j, lanes)}; {j.get('sign_ins', 0)} sign-ins; hand steps: {steps}")
         if missing_scopes(j):
             gaps.append(f"job {j['id']}: key scopes miss {', '.join(missing_scopes(j))} for {', '.join(j['resources'])}")
     lines.append(f"total sign-ins: {sum(j.get('sign_ins', 0) for j in rec['job'])}")
     if d := deletes(rec):
-        lines.append(f"deletes the go line must name: {' '.join(d)}")
+        lines.append(f"deletes (held for the YubiKey approval): {' '.join(d)}")
     if gaps:
         raise Refused("; ".join(gaps))
     return lines
 
 
-YES = re.compile(r"\b(go|yes|yep|approved?|proceed|ok(ay)?|do it|go ahead|ship it|lgtm)\b")
-NOT_YES = re.compile(r"\b(no|not|don'?t|wait|hold|stop|cancel|later|unless|but|if)\b|\?")
+URL = re.compile(r"https://\S+")
 
 
-def plain_go(rec: dict, line: str) -> bool:
-    """A clear yes from Samuel in reply to the one open ask for this record (Samuel, 23 Nov 2026).
+def order(rec: dict, link: str, main: str, now: datetime.datetime, hours=None) -> dict:
+    """The approval for a record: Samuel's order, by its link. There is no typed go (Samuel, 26 Nov 2026).
 
-    He need not name the queue: the agent binds his reply to the ask it answers. A line that
-    names another number, hedges, or asks a question is not a clear go."""
-    text = line.lower().strip()
-    numbers = set(re.findall(r"\d+", text))
-    return bool(YES.search(text)) and not NOT_YES.search(text) and numbers <= {str(rec["queue"])}
-
-
-def go(rec: dict, line: str, main: str, now: datetime.datetime, ask: bool = False) -> dict:
+    His instruction that names the target covers code, deploy and verify for that target
+    The agent links that instruction; nobody types a line.
+    A delete needs no line either: a job with deletes is in the YubiKey lane, so the gateway holds it
+    for Samuel's YubiKey approval."""
     if not SHA.fullmatch(main):
         raise Refused("--main is the 40-character main commit now")
-    head, _, named_part = line.partition(" with deletes ")
-    if ask and plain_go(rec, head):
-        # A delete cannot be undone: the line still names each one (firm rule).
-        if sorted(named_part.split()) != deletes(rec):
-            raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
-        return signed({"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
-                       "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}, "bound": "ask"})
-    words = line.split()
-    named = []
-    if "with" in words:
-        i = words.index("with")
-        if words[i + 1:i + 2] != ["deletes"] or len(words) < i + 3:
-            raise Refused("write `with deletes <name> ...` at the end of the line")
-        words, named = words[:i], words[i + 2:]
-    q = str(rec["queue"])
-    if rec["mode"] == "queue":
-        if words != ["go", "queue", q]:
-            raise Refused(f"this record is in queue mode: the line is `go queue {q} ...`")
-        until = None
-    else:
-        m = re.fullmatch(r"(\d{1,2})h", words[4]) if len(words) == 5 and words[3] == "for" else None
-        if words[:3] != ["go", "window", q] or len(words) not in (3, 5) or len(words) == 5 and not m:
-            raise Refused(f"this record is in window mode: the line is `go window {q} [for <hours>h] ...`")
-        until = None
-        if m:
-            hours = int(m.group(1))
-            if not 1 <= hours <= MAX_WINDOW_HOURS:
-                raise Refused(f"a window is 1 to {MAX_WINDOW_HOURS} hours")
-            until = (now + datetime.timedelta(hours=hours)).isoformat()
-    if sorted(named) != deletes(rec):
-        raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
-    return signed({"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
+    if not URL.fullmatch(link or ""):
+        raise Refused("--order is the https link to Samuel's instruction that names this target")
+    until = None
+    if hours is not None:
+        if rec["mode"] != "window":
+            raise Refused("--hours is for a record in window mode")
+        if not 1 <= hours <= MAX_WINDOW_HOURS:
+            raise Refused(f"a window is 1 to {MAX_WINDOW_HOURS} hours")
+        until = (now + datetime.timedelta(hours=hours)).isoformat()
+    return signed({"queue": rec["queue"], "mode": rec["mode"], "order": link, "base": main, "at": now.isoformat(),
                    "until": until, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}})
 
 
 def digest(approval: dict) -> str:
-    """The go's digest: what Samuel approved, in the order of the approval JSON."""
-    body = {k: approval[k] for k in ("queue", "mode", "line", "base", "until", "jobs")}
-    if "bound" in approval:
-        body["bound"] = approval["bound"]
+    """The approval's digest: the order and the record as they were, in the order of the approval JSON."""
+    body = {k: approval[k] for k in ("queue", "mode", "order", "base", "until", "jobs")}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
@@ -245,39 +214,25 @@ WIRE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
 
 
 def sitting(rec: dict, approval: dict, lanes=None) -> str:
-    """The gateway line that opens this go's sitting: key entries, the digest and the named-go wires."""
+    """The gateway line that opens the sitting: key entries, the digest and the YubiKey wires."""
     lanes = load_lanes() if lanes is None else lanes
     if approval.get("queue") != rec["queue"] or approval.get("digest") != digest(approval):
-        raise Refused("the approval is for another queue, or it changed after the go")
+        raise Refused("the approval is for another queue, or it changed after the order was bound")
     entries, wires = [], []
     for j in rec["job"]:
         if approval["jobs"].get(j["id"]) != fingerprint(j):
-            raise Refused(f"job {j['id']} is not on the approved record as it was at the go")
+            raise Refused(f"job {j['id']} is not on the record as it was when the order was bound")
         if j.get("key_window"):
             entries.append(j["key_window"])
-        if lane(j, lanes) == "named-go":
+        if lane(j, lanes) == "yubikey":
             if not isinstance(j.get("wire"), str) or not WIRE.fullmatch(j["wire"]):
-                raise Refused(f"job {j['id']}: a named-go job needs wire = its exact gateway command")
+                raise Refused(f"job {j['id']}: a YubiKey job needs wire = its exact gateway command")
             wires.append(j["wire"])
     if len(entries) > 8 or len(set(entries)) != len(entries) or len(wires) > 16 or len(set(wires)) != len(wires):
-        raise Refused("a sitting takes at most 8 different key entries and 16 different named-go wires")
+        raise Refused("a sitting takes at most 8 different key entries and 16 different YubiKey wires")
     if not entries and not wires:
-        raise Refused("this go has no key entry and no named-go job: it needs no sitting")
+        raise Refused("this record has no key entry and no YubiKey job: it needs no sitting")
     return " | ".join(["sitting " + (",".join(entries) or "-") + " " + approval["digest"], *wires])
-
-
-def auto(rec: dict, main: str, now: datetime.datetime, lanes=None) -> dict:
-    """The approval for a record of no-stop jobs only: no typed line."""
-    lanes = load_lanes() if lanes is None else lanes
-    if not SHA.fullmatch(main):
-        raise Refused("--main is the 40-character main commit now")
-    held = [f"{j['id']} ({lane(j, lanes)})" for j in rec["job"] if lane(j, lanes) != "no-stop"]
-    if held:
-        raise Refused("these jobs need Samuel's go: " + ", ".join(held))
-    if rec["mode"] != "queue":
-        raise Refused("a no-stop record uses queue mode, so each job has its files check")
-    return signed({"queue": rec["queue"], "mode": rec["mode"], "line": "no-stop lane (lanes.toml)", "base": main,
-                   "at": now.isoformat(), "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}})
 
 
 def changed_files(base: str, head: str, paths: list) -> list:
@@ -326,14 +281,24 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     if approval.get("queue") != rec["queue"] or approval.get("mode") != rec["mode"]:
         return STOP, "the approval is for another queue or mode"
     if approval["jobs"].get(jid) != fingerprint(j):
-        return PAUSE, f"job {jid} changed on the record after the go: ask a new go for it"
+        return PAUSE, f"job {jid} changed on the record: check it is inside the order, then bind the order again (no ask)"
     # The job runs exactly this commit (it is pinned), so a later merge never changes a
-    # job that is checked or running. It must be the go's base or later, and on main:
-    # an older commit would undo reviewed fixes under the same go.
+    # job that is checked or running. It must be the approval's base or later, and on main:
+    # an older commit would undo reviewed fixes under the same order.
     if not SHA.fullmatch(head):
         return STOP, "--head is the 40-character newest main"
-    if not ancestor(approval["base"], head):
-        return STOP, f"--head {head[:12]} is not the go's base {approval['base'][:12]} or later"
+    # A YubiKey job whose wire names its commit runs exactly that commit: the sitting
+    # and Samuel's device approval cover that wire only (#1676, 24 Nov 2026: a newer
+    # main as --head stopped an approved run). Check the job at its pin, not at main.
+    # The approval names that exact wire, so its base does not apply: the pin may be
+    # older than main was when the order was bound. It must still be on main.
+    pinned = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", j["wire"]) if isinstance(j.get("wire"), str) else []
+    pinned = pinned[0] if len(set(pinned)) == 1 else None
+    if pinned and head != pinned:
+        return STOP, (f"job {jid} is pinned to {pinned[:12]} by its wire: "
+                      f"pass --head {pinned} (a newer main does not change a pinned job)")
+    if not pinned and not ancestor(approval["base"], head):
+        return STOP, f"--head {head[:12]} is not the approval's base {approval['base'][:12]} or later"
     if not ancestor(head, main_ref):
         return STOP, f"--head {head[:12]} is not on {main_ref} (git fetch origin main, then check again)"
     files = []
@@ -343,7 +308,7 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     else:
         files = diff(approval["base"], head, j["files"])
         if files and "plan" in j and plan is None:
-            return PAUSE, f"job {jid}'s files changed since the go: run its plan and pass --plan"
+            return PAUSE, f"job {jid}'s files changed since the approval: run its plan and pass --plan"
     if rec["mode"] == "window" and "plan" in j and plan is None:
         # A window has no files check, so its plan counts are the only check on new cost.
         return PAUSE, f"job {jid} is a plan job in a window: run its plan at {head[:12]} and pass --plan"
@@ -351,12 +316,12 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
         if rec["mode"] == "queue" and "plan" in j and not files and list(plan) != j["plan"]:
             return STOP, f"plan is {plan}, the record says {j['plan']}"
         if "plan" in j and (files or rec["mode"] == "window") and plan[0] > j["plan"][0]:
-            return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource needs a new go"
+            return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource; bind again"
         if plan[2] > len(j.get("deletes", [])):
-            return STOP, f"plan destroys {plan[2]}, the go names {len(j.get('deletes', []))} deletes"
+            return STOP, f"plan destroys {plan[2]}, the journal lists {len(j.get('deletes', []))} deletes"
     pin = pin_note(j, head)
     if files:
-        return RUN, f"job {jid} may run at {head} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}{pin}"
+        return RUN, f"job {jid} may run at {head} under the same order; in-scope fix, write in the journal: {' '.join(files)}{pin}"
     return RUN, f"job {jid} may run at {head}{pin}"
 
 
@@ -367,7 +332,7 @@ def reads(rec: dict, ids: list, approval: dict) -> list:
     for jid in ids:
         j = next((x for x in rec["job"] if x["id"] == jid), None)
         if j is None or approval["jobs"].get(jid) != fingerprint(j):
-            raise Refused(f"job {jid} is not on the approved record as it was at the go")
+            raise Refused(f"job {jid} is not on the record as it was when the order was bound")
         out += j.get("key_reads", [])
     if not out:
         raise Refused("the listed jobs have no key_reads")
@@ -380,12 +345,13 @@ def main(argv: list, now=None) -> int:
         if len(argv) == 2 and argv[0] == "preflight":
             print("\n".join(preflight(load(argv[1]))))
             return 0
-        if len(argv) in (5, 6) and argv[0] == "go" and argv[3] == "--main" and argv[5:] in ([], ["--ask"]):
-            print(json.dumps(go(load(argv[1]), argv[2], argv[4], now, ask=argv[5:] == ["--ask"]), indent=2))
-            return 0
-        if len(argv) == 4 and argv[0] == "auto" and argv[2] == "--main":
-            print(json.dumps(auto(load(argv[1]), argv[3], now), indent=2))
-            return 0
+        if len(argv) >= 6 and argv[0] == "order" and argv[2] == "--order" and argv[4] == "--main":
+            rest, hours = argv[6:], None
+            if rest[:1] == ["--hours"] and len(rest) == 2 and rest[1].isdigit():
+                hours, rest = int(rest[1]), []
+            if not rest:
+                print(json.dumps(order(load(argv[1]), argv[3], argv[5], now, hours), indent=2))
+                return 0
         if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
             with open(argv[-1], encoding="utf-8") as f:
                 print("\n".join(reads(load(argv[1]), argv[2:-2], json.load(f))))

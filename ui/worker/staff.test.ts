@@ -41,6 +41,7 @@ describe('staff roles', () => {
     for (const big of [
       'staff.remove',
       'staff.accounts.create',
+      'staff.accounts.rename',
       'staff.boxes.build',
       'staff.grants',
       'staff.grants.read',
@@ -55,6 +56,7 @@ describe('staff roles', () => {
       'staff.roles',
       'staff.remove',
       'staff.accounts.create',
+      'staff.accounts.rename',
       'staff.boxes.build',
       'staff.grants',
       'staff.support.manage',

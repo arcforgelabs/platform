@@ -2,11 +2,12 @@
 """The plan's routing default model (catalogue/router.json, Samuel 17 Nov 2026).
 
 Runs the real first tasks of tasks/recommended-setup.yml (build, read, merge,
-keep the box's own model) on synthetic saved configurations:
+Luna decisions) on synthetic saved configurations:
 1. a box with its router key and no default model gets the plan's default;
 2. a default model the box already has stays;
 3. a box with no router key gets no default model;
-4. a box whose file says model_default: plan takes the plan's default over its own.
+4. a box whose file says model_default: plan takes the plan's default over its own;
+5. router dictation (tools.media) is a first default: the box's own settings stay.
 No Gateway, network or credentials. Run: python3 -I tests/test-default-model.py (Ansible on PATH).
 """
 import json
@@ -20,7 +21,7 @@ import unittest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-LAST = "Keep the box's own default model"
+LAST = "Default decisions to Luna on boxes with ClawRouter access"
 
 
 class DefaultModel(unittest.TestCase):
@@ -44,10 +45,14 @@ class DefaultModel(unittest.TestCase):
             'hosts': 'localhost', 'gather_facts': False,
             'vars_files': [str(ROLE / 'tests/recommended-setup-vars.yml')],
             'vars': {'openclaw_gateway_home': str(work), 'openclaw_gateway_has_clawrouter_key': has_key,
+                     **{k: defaults[k] for k in ('openclaw_gateway_enforced_settings', 'openclaw_gateway_seed_whole',
+                                                 'openclaw_gateway_removed_settings', 'openclaw_gateway_profile')},
                      'openclaw_gateway_clawrouter_model': defaults['openclaw_gateway_clawrouter_model'],
+                     'openclaw_gateway_clawrouter_audio': defaults['openclaw_gateway_clawrouter_audio'],
                      **({'openclaw_gateway_customer': customer} if customer is not None else {})},
             'tasks': tasks}]))
-        env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1'}
+        env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1',
+               'ANSIBLE_FILTER_PLUGINS': str(ROLE / 'filter_plugins')}
         run = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)],
                              env=env, text=True, capture_output=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -82,6 +87,18 @@ class DefaultModel(unittest.TestCase):
         want = self.want({'gateway': {'auth': {}}}, has_key=False)
         self.assertNotIn('decisionModel', want['agents']['defaults'])
         self.assertNotIn('model', want['agents']['defaults'])
+        self.assertNotIn('media', want['tools'])
+
+    def test_router_dictation_is_a_first_default(self):
+        # Samuel 24 Nov 2026: dictation through the router with gpt-4o-transcribe.
+        want = self.want({'gateway': {'auth': {}}})
+        self.assertEqual(want['tools']['media'], {
+            'models': [{'provider': 'clawrouter', 'model': 'gpt-4o-transcribe', 'capabilities': ['audio']}],
+            'audio': {'enabled': True}})
+        # A box's own transcription settings stay whole (the user config rule).
+        mine = {'models': [{'provider': 'openai', 'model': 'gpt-4o-mini-transcribe', 'capabilities': ['audio']}]}
+        want = self.want({'gateway': {'auth': {}}, 'tools': {'media': mine, 'profile': 'full'}})
+        self.assertEqual(want['tools']['media'], mine)
 
 
 if __name__ == '__main__':

@@ -33,6 +33,115 @@
   check_mode: false
   tags: [checks]
 
+# Boot start: linger starts the service user's manager at boot, and the
+# manager starts the Gateway only when its unit is enabled. Stock onboarding
+# enables it; an onboarding that failed and rolled back leaves it disabled,
+# and a later run that skips onboarding did not see that (cw42km, 26 Nov
+# 2026: active but disabled). A first setup must be enabled. On an existing
+# box the run notes it and carries on (the deploy drift rule); enabling it
+# there is the box owner's choice.
+- name: Read the Gateway's boot-start policy
+  ansible.builtin.command:
+    argv: [systemctl, --user, is-enabled, openclaw-gateway.service]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_autostart
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: A new box's Gateway starts at boot
+  ansible.builtin.assert:
+    that: openclaw_gateway_autostart.stdout | trim == 'enabled'
+    fail_msg: >-
+      The Gateway unit is '{{ openclaw_gateway_autostart.stdout | trim }}', not enabled, so it does
+      not start after a reboot. Stock onboarding enables it; check its log before you build again.
+    quiet: true
+  when:
+    - openclaw_gateway_first_setup | default(false) | bool
+    - not ansible_check_mode
+  tags: [checks]
+
+- name: Note a Gateway that does not start at boot (does not stop the run)
+  ansible.builtin.debug:
+    msg: >-
+      Noted, not blocking: the Gateway unit is '{{ openclaw_gateway_autostart.stdout | trim }}', so it
+      does not start after a reboot. Ask the box owner before you run
+      `systemctl --user enable openclaw-gateway.service` as {{ openclaw_gateway_user }}.
+  when:
+    - not (openclaw_gateway_first_setup | default(false) | bool)
+    - openclaw_gateway_autostart.stdout | trim != 'enabled'
+  tags: [checks]
+
+# The Proactive check is stock OpenClaw's standard scheduled check (upstream
+# docs/gateway/heartbeat.md, v2026.11.10). Onboarding makes it once for the
+# owner agent, enabled, every 30 minutes, with no model of its own: it runs on
+# the agent's default model. With the plan's router model that is a
+# configured key, which a scheduled run may use. A personal sign-in needs the
+# owner to choose that account for the job (Settings, Automation), and the
+# box cannot choose it for them. After ten failures stock OpenClaw turns the
+# job off. So a first setup must have it, enabled. On an existing box the run
+# notes a missing, disabled or failing check and carries on: deleting or
+# turning it off is a lasting choice there (the user config rule).
+- name: Read the Proactive check
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['automations', 'list', '--all', '--agent', openclaw_gateway_agent_id, '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_automations
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: Find the Proactive check
+  vars:
+    out: "{{ openclaw_gateway_automations.stdout | default('') }}"
+    listed: "{{ out[out.find('{') :] | from_json if openclaw_gateway_automations.rc == 0 and '{' in out else {} }}"
+  ansible.builtin.set_fact:
+    openclaw_gateway_proactive_read: "{{ listed.jobs is defined }}"
+    openclaw_gateway_proactive: >-
+      {{ listed.jobs | default([]) | selectattr('name', 'defined')
+         | selectattr('name', 'equalto', 'Proactive check (' ~ openclaw_gateway_agent_id ~ ')') | list }}
+  tags: [checks]
+
+- name: A new box has its Proactive check, enabled
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_proactive | length == 1
+      - openclaw_gateway_proactive[0].enabled | default(false) | bool
+    fail_msg: >-
+      Stock onboarding makes one enabled 'Proactive check ({{ openclaw_gateway_agent_id }})';
+      found {{ openclaw_gateway_proactive | length }}, enabled {{ openclaw_gateway_proactive | map(attribute='enabled', default='?') | list }}.
+    quiet: true
+  # A list this run could not read is noted below, not held against the box.
+  when:
+    - openclaw_gateway_first_setup | default(false) | bool
+    - openclaw_gateway_proactive_read | bool
+    - not ansible_check_mode
+  tags: [checks]
+
+- name: Note a Proactive check that is missing, off or failing (does not stop the run)
+  vars:
+    job: "{{ openclaw_gateway_proactive | first | default({}) }}"
+  ansible.builtin.debug:
+    msg: >-
+      Noted, not blocking: Proactive check ({{ openclaw_gateway_agent_id }}):
+      {{ 'could not be read (automations list rc ' ~ openclaw_gateway_automations.rc ~ ')' if not openclaw_gateway_proactive_read | bool
+         else 'none' if openclaw_gateway_proactive | length == 0
+         else 'status ' ~ (job.status | default('unknown')) ~ ', last error: ' ~ ((job.state | default({})).lastError | default('none')) }}.
+      Ask the box owner before you change it; a personal model sign-in needs the owner to pick
+      that account for the job in Settings, Automation.
+  when: >-
+    not openclaw_gateway_proactive_read | bool
+    or (not (openclaw_gateway_first_setup | default(false) | bool and not ansible_check_mode)
+        and (openclaw_gateway_proactive | length == 0
+             or (openclaw_gateway_proactive | first).status | default('') in ['disabled', 'error']))
+  tags: [checks]
+
 - name: Security audit
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['security', 'audit', '--json'] }}"
@@ -44,8 +153,12 @@
   check_mode: false
   tags: [checks]
 
+# Samuel's rule (25 Nov 2026): a setting that differs from the recommended
+# setup is observed and noted, and the run carries on. A check blocks only
+# when the finding stops what the run installs from working. So a critical
+# finding blocks; warnings (drift a person may have chosen) are noted.
 - name: Only the expected trusted-proxy warnings remain
-  vars:
+  vars: &audit_vars
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
     reachable: "{{ findings | selectattr('checkId', 'equalto', 'plugins.tools_reachable_permissive_policy') | map(attribute='detail') | join('\n') }}"
     no_allowlist: "{{ findings | selectattr('checkId', 'equalto', 'plugins.extensions_no_allowlist') | map(attribute='detail') | join('\n') }}"
@@ -78,7 +191,6 @@
     that:
       - findings | selectattr('severity', 'equalto', 'critical')
           | rejectattr('checkId', 'equalto', 'gateway.trusted_proxy_auth') | list | length == 0
-      - warnings | length <= openclaw_gateway_audit_max_warnings
     # Name each finding with its severity and detail (config paths, plugin ids,
     # install specs; the audit writes no secret values) so an operator can fix
     # it from the job result without a second read of the box.
@@ -89,6 +201,18 @@
       [{{ f.severity }}] {{ f.checkId }}: {{ f.detail | default('') | replace('\n', ' | ') }};
       {% endfor %}
     quiet: true
+  tags: [checks]
+
+- name: Note audit warnings over the limit (they do not stop the run)
+  vars: *audit_vars
+  ansible.builtin.debug:
+    msg: >-
+      Noted, not blocking: audit ({{ warnings | length }} counted warnings, limit {{ openclaw_gateway_audit_max_warnings }};
+      accepted {{ accepted }}):
+      {% for f in warnings %}
+      [{{ f.severity }}] {{ f.checkId }}: {{ f.detail | default('') | replace('\n', ' | ') }};
+      {% endfor %}
+  when: warnings | length > openclaw_gateway_audit_max_warnings
   tags: [checks]
 
 # Check the configured image, not an upstream default that can change.
@@ -126,26 +250,54 @@
 # The recommended sandbox (option B): even the main chat runs its
 # shell in a Docker sandbox, one per session, with the agent folder mounted,
 # no elevated escape, and the also-allow list's Gateway-side tools, but not
-# the gateway tool, which changes and restarts the Gateway itself.
-- name: The main chat is sandboxed as the recommended setup says
+# the gateway tool, which changes and restarts the Gateway itself. On a
+# customer box these are safe defaults the owner may change (box settings,
+# defaults/main.yml), so a difference is a note; internal boxes refuse it.
+- name: Compare the main chat's sandbox with the recommended setup
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
     box: "{{ explain.sandbox }}"
+  ansible.builtin.set_fact:
+    openclaw_gateway_sandbox_differs: >-
+      {{ not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session'
+              and box.backend == 'docker' and box.workspaceAccess == 'rw'
+              and not explain.elevated.enabled and 'exec' in box.tools.allow
+              and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
+              and 'gateway' not in box.tools.allow and 'browser' in box.tools.deny) }}
+    openclaw_gateway_sandbox_summary: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, elevated {{ explain.elevated.enabled }}, allow {{ box.tools.allow }}, deny {{ box.tools.deny }}"
+  when:
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+  tags: [checks]
+
+- name: The main chat is sandboxed as the recommended setup says
   ansible.builtin.assert:
-    that:
-      - box.sessionIsSandboxed
-      - box.mode == 'all'
-      - box.scope == 'session'
-      - box.backend == 'docker'
-      - box.workspaceAccess == 'rw'
-      - not explain.elevated.enabled
-      - "'exec' in box.tools.allow"
-      - "['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0"
-      - "'gateway' not in box.tools.allow"
-      - "'browser' in box.tools.deny"
-    fail_msg: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, allow {{ box.tools.allow }}"
+    that: not (openclaw_gateway_sandbox_differs | bool)
+    fail_msg: "{{ openclaw_gateway_sandbox_summary }}"
     quiet: true
-  when: not (openclaw_gateway_limited_access | bool)
+  when:
+    - openclaw_gateway_profile != 'customer'
+    - openclaw_gateway_sandbox_differs is defined
+  tags: [checks]
+
+- name: Note the box's own sandbox settings (it does not stop the run)
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: the box's own choice differs from the recommended sandbox. {{ openclaw_gateway_sandbox_summary }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_sandbox_differs | default(false) | bool
+  tags: [checks]
+
+# A box whose person turned the sandbox off keeps that choice (Samuel, 25 Nov
+# 2026): the role keeps the mode (recommended-setup.yml) and notes it here.
+- name: Note the box's own sandbox choice (it does not stop the run)
+  vars:
+    box: "{{ (openclaw_gateway_sandbox.stdout | from_json).sandbox }}"
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: the main chat's sandbox mode is {{ box.mode }}, the box's own choice; the recommended setup is all."
+  when:
+    - not (openclaw_gateway_limited_access | bool)
+    - box.mode != 'all'
   tags: [checks]
 
 # Limited Access: an operator CLI session (an administrator) is on the host,
@@ -169,13 +321,33 @@
   ansible.builtin.assert:
     that:
       - explain.sandbox.mode == 'off'
-      - not explain.elevated.enabled
       - roles.member.sandbox | default('') == 'required'
       - roles.observer.sandbox | default('') == 'required'
       - roles.administrator.sandbox | default('inherit') != 'required'
     fail_msg: "Limited Access: mode {{ explain.sandbox.mode }}, member {{ roles.member.sandbox | default('inherit') }}, observer {{ roles.observer.sandbox | default('inherit') }}"
     quiet: true
   when: openclaw_gateway_limited_access | bool
+  tags: [checks]
+
+# Elevated tools are a safe default (box settings): the owner may turn them
+# on and take the risk, so a customer box gets a note; internal boxes refuse.
+- name: Elevated tools stay off (Limited Access, internal)
+  ansible.builtin.assert:
+    that: not (openclaw_gateway_sandbox.stdout | from_json).elevated.enabled
+    fail_msg: Limited Access with elevated tools on.
+    quiet: true
+  when:
+    - openclaw_gateway_limited_access | bool
+    - openclaw_gateway_profile != 'customer'
+  tags: [checks]
+
+- name: Note elevated tools the owner turned on (it does not stop the run)
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: elevated tools are on, the box's own choice; the recommended setup is off."
+  when:
+    - openclaw_gateway_limited_access | bool
+    - openclaw_gateway_profile == 'customer'
+    - (openclaw_gateway_sandbox.stdout | from_json).elevated.enabled
   tags: [checks]
 
 # A new chat and a scheduled job get their own session keys. They must get
@@ -208,7 +380,25 @@
   loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: not (openclaw_gateway_limited_access | bool)
+  when:
+    - openclaw_gateway_profile != 'customer'
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+  tags: [checks]
+
+- name: Note new chats and scheduled jobs that differ (it does not stop the run)
+  vars:
+    box: "{{ (item.stdout | from_json).sandbox }}"
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: {{ item.item }}: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, gateway tool {{ 'gateway' in box.tools.allow }} (the box's own choice)."
+  loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session' and 'gateway' not in box.tools.allow)
   tags: [checks]
 
 # A real chat turn through the signed-in model.
@@ -277,7 +467,7 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
-# Customer hosts have no tailscaled; internal hosts keep it.
+# Customer hosts have no tailscaled; internal hosts and the deploy-lane box keep it.
 # A check run changes nothing, so a customer host built before that change
 # still has tailscaled until its first apply (no-tailnet.yml). A short job
 # (--tags without tunnel, such as users) does not run no-tailnet.yml either.
@@ -287,7 +477,7 @@
       set -o pipefail;
       ss -Htlnp
       | awk '$4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/'
-      {% if openclaw_gateway_profile != 'customer' or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) or ('all' not in ansible_run_tags and 'tunnel' not in ansible_run_tags) %}| grep -v '"tailscaled"'{% endif %}
+      {% if openclaw_gateway_profile != 'customer' or openclaw_gateway_deploy_lane or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) or ('all' not in ansible_run_tags and 'tunnel' not in ansible_run_tags) %}| grep -v '"tailscaled"'{% endif %}
       | grep -v -E ':{{ openclaw_gateway_ssh_port }} .*"(sshd|systemd)"' || true
     executable: /bin/bash
   register: openclaw_gateway_listeners

@@ -33,4 +33,5 @@ problem needs any more. Remove the row in the pull request that ends it.
 | `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
 | `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |
 | `BOX-SSH-1` | `tofu/retire` | The same: no first boot runs from this code. | The same. | 2026-11-30 | #199 |
+| `BOX-OS-1` | `tofu/box-images` | The probe starts from this stack's own snapshot of the builder, which is Ubuntu 26.04 (`os_id` 2760), so the probe has `snapshot_id`, not `os_id`. | Teach `box-policy.py` to follow a Vultr snapshot made in the same stack from a 26.04 instance. | 2027-05-24 | #1776 |
 | `BOX-OS-1` | `tofu/staff-keycloak-host` | The restore drill machine boots a disk made from a snapshot of the live 26.04 host, so its image is not in code. | Teach `box-policy.py` to follow a disk made from this stack's own instance snapshot. | 2027-05-01 | #599 |

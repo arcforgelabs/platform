@@ -3,7 +3,7 @@
 arcforge.au ([arcforgelabs/website](https://github.com/arcforgelabs/website))
 on Cloudflare Workers, the same way [`tofu/docs-site`](../docs-site/README.md)
 serves docs.arcforge.au. It replaces the Replit app (website `prod_server.py`
-and `form_intake.py`). Samuel chose this on 16 Nov 2026; Deploy record
+and `form_intake.py`). Samuel chose this on 16 Nov 2026; journal
 #1365.
 
 ```text
@@ -131,7 +131,7 @@ The gateway's GitHub App must be installed on arcforgelabs/website.
 
 ## Apply
 
-By Deploy record #1365,
+By journal #1365,
 at the reviewed main SHA, with the existing Arc routes:
 
 1. Role run at main (installs the `website` wires and tables).

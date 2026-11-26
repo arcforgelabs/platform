@@ -88,12 +88,12 @@ Before an operator can plan it:
 4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/customers`.
    A plan never deploys. Each apply is a separate explicit
    [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
-   for selected reviewed main source, a named target and a Deploy record.
+   for selected reviewed main source, a named target and a journal.
    One exception (#1439): a change to the shared state that touches only
    Cloudflare Access rows (applications, groups and policies, and the two
    listed address moves of the support group and the build token) can go
    through Arc's bounded apply, `1118 tofu-apply-customers <SHA> <add>
-   <change>`. It is named-go: Samuel's go names it on the Deploy record. It
+   <change>`. It is in the YubiKey lane: Samuel's order names it on the journal. It
    plans with the apply keys, and it stops on any other resource type, the
    own state of a box, a delete or a replace, or counts that differ from the
    record (`platform-reviewed-apply`, `ONLY_TYPES`).
@@ -134,6 +134,25 @@ stays a Linode, and the bare metal first boot has no tailnet, no inbound
 rule and the tunnel token as a root-only file. The other runs use the real
 Vultr provider with the placeholder key and no Vultr resource, so they also
 show that a plan with no team server needs no Vultr key.
+
+## Connect a computer (WARP)
+
+The OpenClaw desktop apps have no Cloudflare Access sign-in, so `warp.tf`
+lets a computer pass Access with its person's own WARP sign-in (Samuel,
+25 November 2026). It is set once for the account, not per box:
+
+- `warp_enrol` (Access app of type `warp`, and its policy): anyone with an
+  Arc Forge login may enrol a computer. Enrolment opens no box.
+- `cloudflare_zero_trust_device_default_profile.warp`: Include mode. Only
+  `*.arcforge.space`, the sign-in host and the Access team domain go through
+  WARP. Edited in place.
+- `cloudflare_zero_trust_gateway_logging.warp`: no DNS log for enrolled
+  computers, personal data redacted.
+
+Each box Access app accepts the WARP sign-in (`allow_warp` in
+`modules/customer-gateway`), and its own Allow policies still decide. The
+customer follows the steps in the console (Connect a computer). The keys need
+Zero Trust Read (plan) and Write (apply): `docs/secrets/cloudflare-rotation.toml`.
 
 ## Host key
 

@@ -11,7 +11,7 @@ The rebuild remains #117.
 
 Use [the cut runbook](../../docs/plans/gandalf-widgets-1164.md).
 The rules are made before the CNAME (depends_on). Otherwise the widget name could reach chat.
-Use reviewed merged source, a Deploy record and the admitted gateway commands.
+Use reviewed merged source, a journal and the admitted gateway commands.
 
 ## First setup
 
@@ -34,7 +34,7 @@ widgets-remint gives the plan and apply keys the tunnel right
 
 No path, stack, target, count, flags, Wit or Aegis variant is admitted. Merge
 installs or activates nothing. Independent review/CI, an admitted role run,
-the existing certificate/device-flow acceptance gates, Deploy record and
+the existing certificate/device-flow acceptance gates, journal and
 Samuel's live go remain prerequisites. The selected source is fetched through
 the existing main-ancestry owner into a fresh root-private tree under the
 shared role lock; one job lock serializes this route. Each Tofu call also
@@ -94,7 +94,7 @@ uses the existing stack lock and saved-plan state serial check.
    pending file is `bootstrap.pending` in its one shape, setup instead ends
    the two tokens it names (one approval for the two revokes), removes the
    marker and runs nothing else; run setup again. Every other pending file
-   still blocks the route. Lane named-go: it is a first run that makes a
+   still blocks the route. Lane YubiKey: it is a first run that makes a
    bucket and four long-lived keys.
 
 | File | DNS token | Separate S3 token |
@@ -133,7 +133,7 @@ They are reconciliation evidence, not retry tickets: no automatic removal or
 recovery route is granted to Arc. Preserve unknown files, encrypted state and
 existing keys. If the bucket or DNS record already exists, this create-only
 route refuses; reconcile/adopt through a separately reviewed owner rather than
-blind retry/import. Each later cut still needs a Deploy record and live go.
+blind retry/import. Each later cut still needs a journal and live go.
 
 ## Offline proof
 

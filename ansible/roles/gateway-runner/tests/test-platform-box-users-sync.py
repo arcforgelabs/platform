@@ -182,6 +182,16 @@ class Built(unittest.TestCase):
             self.assertEqual(s.built_boxes(d), {"b4x9tz": ("c7k2mq", self.A)})
         self.assertEqual(s.built_boxes("/nonexistent/orders"), {})
 
+    def test_reads_the_runners_built_notes(self):
+        # The rebuildable gateway: the runner keeps order progress in the
+        # console and writes only a note of each built box here.
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "built").mkdir()
+            note = {"box": "b4x9tz", "done": [9], "order": {"account_id": "c7k2mq"}, "gateway_sha": self.A}
+            self.write(d, "built/b4x9tz.json", note)
+            self.write(d, "built/bzzzz2.json", {**note, "box": "bzzzz2", "done": [8]})
+            self.assertEqual(s.built_boxes(d), {"b4x9tz": ("c7k2mq", self.A)})
+
     def test_a_box_new_since_the_role_run_runs_at_its_build_commit(self):
         import base64
         files = {self.A: V2, self.B: V2.replace("login: arcforge", "login: email_code")}

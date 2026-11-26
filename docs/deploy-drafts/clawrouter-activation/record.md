@@ -1,8 +1,8 @@
 # Draft Deploy: ClawRouter activation for every account (first box: the team server)
 
-Not an active Deploy record or approval. Copy it into its own issue with
-.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
-Replace every uppercase placeholder with observed values before preflight/go.
+Not an active record or approval. Run it in the order's journal on the gateway
+(docs/gateway-access.md, "The order and the journal") at reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight.
 
 ### Target
 prod-forge-gateway (role switches, two placed keys); the live router
@@ -15,7 +15,7 @@ Turn on the shared router for every account (Samuel, 11 and 14 Nov 2026: one
 router that Arc Forge runs; each account, our own team console included, is one
 tenant on the router and one customer in Metronome; each box spends inside the
 budget of its plan). Transcription is one use, not the goal. The order runner's stage 8 then makes the box's policy, budget
-(catalogue `router_budget_aud_month`, reserve mode) and key, and the box's role
+(catalogue `router_budget_aud_month`, soft mode) and key, and the box's role
 run binds the stock `clawrouter` plugin to that key (models.providers.clawrouter,
 SecretRef `/clawrouter/apiKey`). Chat keeps the box's own default model; the
 router's granted models are there to pick. Audio transcription uses the stock

@@ -75,16 +75,33 @@ variable "voice_hostname" {
     error_message = "The voice route needs its own hostname."
   }
 }
-# Signed app webhooks (HubSpot, customer file `hubspot: true`). Empty: no
-# webhook route. HubSpot cannot pass Access, so this host has no Access app:
-# only the exact path /hubspot/webhook reaches the Gateway, and the HubSpot
-# plugin checks each request's HubSpot v3 signature before it acts.
+# The host for signed supplier webhooks (<box id>-hooks). Every box gets it at
+# build time, also with no webhook plugin on. Empty: no hooks host. Suppliers
+# cannot pass Access, so this host has no Access app. The host alone adds only
+# its DNS record: a request reaches the Gateway only on a path that
+# hook_routes adds, and every other request ends at the tunnel's 404 rule.
 variable "hooks_hostname" {
   type    = string
   default = ""
   validation {
     condition     = var.hooks_hostname == "" || !contains([var.hostname, var.widget_hostname, var.ssh_hostname, var.voice_hostname], var.hooks_hostname)
     error_message = "The webhook route needs its own hostname."
+  }
+}
+# One exact path on the hooks host for each supplier whose plugin is on, for
+# example ["hubspot"] adds ^/hubspot/webhook$ to the Gateway. The plugin
+# checks each request's supplier signature before it acts. Empty: the hooks
+# host has no route to the box.
+variable "hook_routes" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = alltrue([for s in var.hook_routes : can(regex("^[a-z][a-z0-9-]{0,30}$", s))]) && length(distinct(var.hook_routes)) == length(var.hook_routes)
+    error_message = "Each hook route is one lowercase supplier name, once."
+  }
+  validation {
+    condition     = length(var.hook_routes) == 0 || var.hooks_hostname != ""
+    error_message = "A hook route needs the hooks host."
   }
 }
 # The shared Access service token that lets the gateway's build runs in.
@@ -123,4 +140,12 @@ variable "tunnel_secret" {
     condition     = var.token_from_secret ? try(length(var.tunnel_secret) >= 44 && can(regex("^[A-Za-z0-9+/]+=*$", var.tunnel_secret)), false) : var.tunnel_secret == null
     error_message = "With token_from_secret, tunnel_secret is base64 of at least 32 bytes; without it, leave tunnel_secret unset."
   }
+}
+
+# Accept the person's WARP sign-in (an enrolled computer, tofu/keycloak
+# warp.tf) in place of a browser sign-in. Only identity changes; the same
+# Allow policies decide. Customer boxes set it for Connect a computer.
+variable "allow_warp" {
+  type    = bool
+  default = false
 }

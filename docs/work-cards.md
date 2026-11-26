@@ -4,7 +4,7 @@ Schema: Work Card v1. Issue: #124.
 
 One card is one piece of agent-sized work. The card must make sense to any agent system: Claude projects, Cursor projects, ChatGPT spaces, or OpenClaw native agents. No field depends on one tool.
 
-GitHub (`arcforgelabs/platform`) stays the source of truth for gates, evidence, deploy records and serious issues. The card says what to do next and who has it.
+GitHub (`arcforgelabs/platform`) stays the source of truth for gates, evidence, journals and serious issues. The card says what to do next and who has it.
 
 ## Where cards live
 
@@ -25,7 +25,7 @@ Samuel made these decisions on 21 Oct 2026. Follow them. Do not change one witho
 | 2 | The target board is open source and under our control: OpenClaw Workboard. No closed source board is the final home. | We do not depend on a platform that we do not control. |
 | 3 | ClickUp is only the interim board. Archive the list when Workboard is ready. | It is the fastest board we have now. |
 | 4 | Workboard runs on a fresh, dedicated business OpenClaw Gateway with no history. prod-arc-haven is not confirmed. | Old configs and history on Arc's Gateway can slow work down in ways nobody can see. |
-| 5 | GitHub issues stay the source of truth for gates, evidence, deploy records and serious issues. A card only says what is next and who has it. | Evidence must survive a change of board. |
+| 5 | GitHub issues stay the source of truth for gates, evidence, journals and serious issues. A card only says what is next and who has it. | Evidence must survive a change of board. |
 | 6 | Card status values are the Workboard status names. | Cards move to Workboard with no mapping. |
 | 7 | In ClickUp, never change the task status. Every card stays in `to do`. The card status goes in the **Card status** dropdown field. | Task statuses roll up into space and global views and make them a mess. |
 | 8 | In ClickUp, create custom fields on the work cards list only. Do not add space or workspace fields, statuses or views for cards. | Other lists and global views stay clean. |

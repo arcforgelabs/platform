@@ -82,7 +82,7 @@ class PlanFiles(unittest.TestCase):
 
 
 class Sweep(unittest.TestCase):
-    def test_a_paid_sweep_needs_a_deploy_record(self):
+    def test_a_paid_sweep_needs_a_journal(self):
         with mock.patch.object(tb.subprocess, "run") as run:
             self.assertEqual(tb.main(["sweep"]), 2)
         run.assert_not_called()
@@ -105,7 +105,7 @@ class Sweep(unittest.TestCase):
                 mock.patch.object(tb.os, "geteuid", return_value=0), \
                 mock.patch.object(tb.subprocess, "run", side_effect=run), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(tb.main(["sweep", "--deploy", "900", "--only", "linode-g6-standard-4"]), 0)
+            self.assertEqual(tb.main(["sweep", "--deploy", "testbox-run", "--only", "linode-g6-standard-4"]), 0)
         boxes = [c for c in calls if c[0][:2] == ["crabbox", "run"]]
         self.assertEqual(len(boxes), 1)
         cmd, kw = boxes[0]
@@ -145,7 +145,7 @@ class VultrSweep(unittest.TestCase):
                 mock.patch.object(tb.os, "geteuid", return_value=0), \
                 mock.patch.object(tb.subprocess, "run", side_effect=run), \
                 contextlib.redirect_stdout(io.StringIO()):
-            tb.main(["sweep", "--deploy", "900", "--only", "vultr-vhp-4c-8gb-amd"])
+            tb.main(["sweep", "--deploy", "testbox-run", "--only", "vultr-vhp-4c-8gb-amd"])
         self.assertEqual(len(boxes), 1)
         self.assertEqual(boxes[0]["CRABBOX_VULTR_ACCOUNT_ID"], tb.VULTR_ACCOUNT_LABEL)
         self.assertNotIn("LINODE_TOKEN", boxes[0])

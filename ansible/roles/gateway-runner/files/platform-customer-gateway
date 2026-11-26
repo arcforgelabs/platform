@@ -9,6 +9,7 @@
     platform-customer-gateway device-remove <box id> main|<commit> <device id>
     platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
+    platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
@@ -78,7 +79,8 @@ built the host.
 An Arc Forge sign-in box (login: arcforge) has no staff list in git. Every
 run reads the box's user list from Keycloak over the tailnet: the members of
 the account's Organization groups /boxes/<box id>/operate and /administer,
-with the console-accounts client from OpenBao
+plus every member of the account by default (Owners and Admins administer),
+less the box's no-access list, with the console-accounts client from OpenBao
 secret/keycloak-customer/console-accounts-client. The list reaches Ansible
 in a 0600 file. No answer means no run. An empty list closes the box
 (the role's closed allowUsers), so removing the last user takes effect.
@@ -977,6 +979,15 @@ def keycloak_box_users(account: str, box: str) -> dict:
                 break
             first += 100
         lists[level] = sorted(set(emails))
+    # Every member opens every box of a customer account by default (Samuel,
+    # 24 Nov 2026): Owners and Admins administer it, Users operate it. The
+    # box groups add to that; the no-access list below takes a person off.
+    # The console's reader (ui/worker/keycloak.ts boxUsers) does the same.
+    # Arc Forge's own boxes (STAFF_ACCOUNT) keep their explicit staff lists.
+    everyone = set() if account == STAFF_ACCOUNT else set(org_member_emails(call))
+    managers = set(box_group_emails(call, "owners")) | set(box_group_emails(call, "admins"))
+    lists["administer"] = sorted(set(lists["administer"]) | (everyone & managers))
+    lists["operate"] = sorted(set(lists["operate"]) | everyone)
     # The box's no-access list (ui/worker/authz.ts). The console takes a
     # blocked person off both lists; this is the second check, so a bad group
     # state never opens the box to them. A missing group is an empty list.
@@ -984,6 +995,24 @@ def keycloak_box_users(account: str, box: str) -> dict:
     administrators = [e for e in lists["administer"] if e not in blocked]
     users = [e for e in lists["operate"] if e not in administrators and e not in blocked]
     return {"users": users, "administrators": administrators}
+
+
+def org_member_emails(call) -> list:
+    """The lower-case emails of the Organization's enabled members with a
+    verified email. Fails closed (ValueError) on any bad answer."""
+    emails, first = [], 0
+    while True:
+        page = call("GET", f"/members?first={first}&max=100&briefRepresentation=true")
+        if not isinstance(page, list):
+            raise ValueError("Keycloak member list has an invalid shape")
+        for m in page:
+            email = m.get("email") if isinstance(m, dict) else None
+            if m.get("enabled") is True and m.get("emailVerified") is True and isinstance(email, str) and EMAIL.fullmatch(email.lower()):
+                emails.append(email.lower())
+        if len(page) < 100:
+            break
+        first += 100
+    return sorted(set(emails))
 
 
 def box_group_emails(call, path: str, any_state: bool = False) -> list:
@@ -1182,9 +1211,39 @@ def team_layout(dest: str, env: dict) -> int:
     return result.returncode
 
 
+# The order runner's stage 8 (docs/releasing.md, Order builds): the code of
+# the promoted cut with the customer files of the order's merge commit (the
+# data commit, docs/code-data-contract.md). Root only, two modes, full commits.
+DATA_MODES = ("apply", "restore-test")
+
+
+def split_data(argv: list[str]) -> tuple[list[str], str]:
+    if len(argv) == 5 and argv[3] == "--data":
+        if (argv[0] not in DATA_MODES or not BOX_ID.fullmatch(argv[1])
+                or not re.fullmatch(r"[0-9a-f]{40}", argv[2]) or not re.fullmatch(r"[0-9a-f]{40}", argv[4])):
+            raise SystemExit(__doc__.split("\n\n")[1])
+        return argv[:3], argv[4]
+    return argv, ""
+
+
+def overlay_customers(code: str, data: str) -> None:
+    """The customer files of the data tree in place of the code tree's own. Plain files only."""
+    source, target = os.path.join(data, "customers"), os.path.join(code, "customers")
+    if os.path.islink(source) or not os.path.isdir(source):
+        raise ValueError("the data commit has no customers folder")
+    names = sorted(os.listdir(source))
+    if any(os.path.islink(os.path.join(source, n)) or not os.path.isfile(os.path.join(source, n)) for n in names):
+        raise ValueError("the customers folder of the data commit holds more than plain files")
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    for name in names:
+        shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
+
+
 def main(argv: list[str]) -> int:
+    argv, data = split_data(argv)
     mode, client, sha, point = parse(argv)
-    return run_gateway(mode, client, sha, point=point)
+    return run_gateway(mode, client, sha, point=point, data=data)
 
 
 # A short job (platform side-by-side step C): a mode that changes one area runs only the
@@ -1210,16 +1269,17 @@ READ_MODES = ("roboforge-provider-compare", "check", "health", "roboforge-bindin
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
-                point: str = "") -> int:
+                point: str = "", data: str = "") -> int:
     made = []
     try:
-        return _run_gateway(mode, client, sha, maintenance, team, made, point)
+        return _run_gateway(mode, client, sha, maintenance, team, made, point, data)
     finally:
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
+def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "",
+                 data: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
     base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
@@ -1232,6 +1292,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
+        raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
             or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job))):
         raise SystemExit("invalid Gateway deployment request")
@@ -1283,6 +1345,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        if data and data != sha:
+            data = rs.resolve(token_tool.github, repo, token, data)
+            other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
+            made.append(other)
+            with plan_source.tarball(repo, token, data) as stream:
+                rs.unpack(stream, other, (f"{base}-{data}", f"{base}-{data[:7]}"))
+            overlay_customers(dest, other)
+            print(f"platform-customer-gateway: code {sha}, customer files from {data}", file=sys.stderr)
         account, login = None, None
         if maintenance or team:
             manifest = os.path.join(dest, "hosts", client, "gateway.yml")

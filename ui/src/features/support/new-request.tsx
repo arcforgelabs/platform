@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import { demo, useClaws } from '@/lib/api'
-import { useCreateSupport } from '@/lib/support-api'
+import { type Claw, useClaws } from '@/lib/api'
+import { useCreateTicket } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -14,12 +14,9 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import { More } from '@/components/more'
-import { QueryView } from '@/components/page'
 
 export function NewRequest() {
   const [open, setOpen] = useState(false)
-  const claws = useClaws()
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
@@ -27,127 +24,154 @@ export function NewRequest() {
           <Plus /> New request
         </Button>
       </SheetTrigger>
-      <SheetContent className='w-full overflow-y-auto sm:max-w-md'>
-        <SheetHeader>
-          <SheetTitle>New support request</SheetTitle>
-          <SheetDescription>
-            Demo only. Nothing is sent to support. Changes reset on reload. Do
-            not enter secrets or personal data.
-          </SheetDescription>
-        </SheetHeader>
-        <div className='px-4 pb-4'>
-          <QueryView query={claws} what='The agent list'>
-            {(items) =>
-              open && <RequestForm claws={items} done={() => setOpen(false)} />
-            }
-          </QueryView>
-        </div>
-      </SheetContent>
+      <RequestSheet open={open} done={() => setOpen(false)} />
     </Sheet>
   )
 }
-function RequestForm({
-  claws,
-  done,
+
+// Contact support, from an agent card's menu (Samuel, 25 Nov 2026): the same
+// form, about this one agent. The ticket stores the agent's box ID and the
+// account, so staff see which box needs help. Access for staff is not set
+// here.
+export function ContactSupport({
+  agent,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
 }: {
-  claws: { name: string; label: string }[]
-  done: () => void
+  agent: Claw
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
-  const create = useCreateSupport()
-  const [claw, setClaw] = useState(claws[0]?.name ?? '')
-  const [details, setDetails] = useState('')
-  const [app, setApp] = useState('')
-  const [priority, setPriority] = useState<'normal' | 'urgent'>('normal')
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <RequestSheet
+        open={open}
+        agent={agent}
+        done={() => onOpenChange(false)}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
+    </Sheet>
+  )
+}
+
+function RequestSheet({
+  open,
+  agent,
+  done,
+  onCloseAutoFocus,
+}: {
+  open: boolean
+  agent?: Claw
+  done: () => void
+  onCloseAutoFocus?: (e: Event) => void
+}) {
+  return (
+    <SheetContent
+      className='w-full overflow-y-auto sm:max-w-md'
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <SheetHeader>
+        <SheetTitle>
+          {agent ? 'Contact support' : 'New support request'}
+        </SheetTitle>
+        <SheetDescription>
+          Arc Forge support reads it and answers on the Support page. Do not
+          enter passwords or keys.
+        </SheetDescription>
+      </SheetHeader>
+      <div className='px-4 pb-4'>
+        {open && <RequestForm agent={agent} done={done} />}
+      </div>
+    </SheetContent>
+  )
+}
+
+function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
+  const claws = useClaws()
+  const create = useCreateTicket()
+  const [title, setTitle] = useState(agent ? `Help with ${agent.label}` : '')
+  const [body, setBody] = useState('')
+  const [box, setBox] = useState(agent?.name ?? '')
+  const ready = title.trim() && body.trim()
   return (
     <form
       className='space-y-5'
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault()
-        try {
-          await create.mutateAsync({ claw, details, app, priority })
-          done()
-        } catch {
-          /* Shown below. */
-        }
+        // A box with an account goes to that account, with the box set. A
+        // legacy box has no account: the ticket names it in the text.
+        const legacy = agent && !agent.account
+        create.mutate(
+          {
+            title: title.trim(),
+            body: legacy
+              ? `${body.trim()}\n\nAgent: ${agent.name} (${new URL(agent.url).host})`
+              : body.trim(),
+            box: legacy ? null : box || null,
+            account: agent?.account,
+          },
+          { onSuccess: done }
+        )
       }}
     >
-      <p className='text-sm'>
-        Agent:{' '}
-        {claws.find((c) => c.name === claw)?.label ?? 'No agent available'}
-      </p>
+      <div className='space-y-2'>
+        <Label htmlFor='support-title'>Short title</Label>
+        <Input
+          id='support-title'
+          maxLength={120}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </div>
       <div className='space-y-2'>
         <Label htmlFor='support-details'>What went wrong?</Label>
         <Textarea
           id='support-details'
-          required
           maxLength={4000}
           rows={6}
-          value={details}
-          onChange={(e) => setDetails(e.target.value)}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
         />
       </div>
-      <More label='More options'>
-        <div className='space-y-3'>
-          <div>
-            <Label htmlFor='support-claw'>Agent</Label>
-            <select
-              id='support-claw'
-              className='mt-2 block w-full rounded-md border bg-background p-2'
-              value={claw}
-              onChange={(e) => setClaw(e.target.value)}
-            >
-              {claws.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <Label htmlFor='support-app'>App name (optional)</Label>
-            <Input
-              id='support-app'
-              maxLength={100}
-              value={app}
-              onChange={(e) => setApp(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label htmlFor='support-priority'>Requested priority</Label>
-            <select
-              id='support-priority'
-              className='mt-2 block w-full rounded-md border bg-background p-2'
-              value={priority}
-              onChange={(e) =>
-                setPriority(e.target.value === 'urgent' ? 'urgent' : 'normal')
-              }
-            >
-              <option value='normal'>Normal</option>
-              <option value='urgent'>Urgent</option>
-            </select>
-          </div>
-          <p className='text-xs text-muted-foreground'>
-            Priority is a preference only. File attachments need the support
-            connection and are not available in this demo.
+      {agent ? (
+        <div className='space-y-1 rounded-md border bg-muted/40 p-3'>
+          <p className='text-xs text-muted-foreground'>About this agent</p>
+          <p className='font-medium text-strong'>{agent.label}</p>
+          <p className='font-mono text-xs text-muted-foreground'>
+            {new URL(agent.url).host}
           </p>
         </div>
-      </More>
+      ) : (
+        <div className='space-y-2'>
+          <Label htmlFor='support-claw'>Agent</Label>
+          <select
+            id='support-claw'
+            className='block w-full rounded-md border bg-background p-2'
+            value={box}
+            onChange={(e) => setBox(e.target.value)}
+          >
+            <option value=''>Not about one agent</option>
+            {(claws.data ?? []).map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {create.error && (
         <p role='alert' className='text-sm text-destructive'>
           {create.error.message}
         </p>
       )}
-      {!demo && (
-        <p>
-          The support service is not connected. Try again after it is connected.
-        </p>
-      )}
       <Button
         type='submit'
         className='w-full'
-        disabled={!demo || !claw || !details.trim() || create.isPending}
+        disabled={!ready || create.isPending}
       >
-        {create.isPending ? 'Please wait' : 'Preview request'}
+        {create.isPending ? 'Please wait' : 'Send request'}
       </Button>
     </form>
   )

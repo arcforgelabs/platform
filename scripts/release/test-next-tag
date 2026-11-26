@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Offline tests for next-tag: python3 scripts/release/test-next-tag"""
+import importlib.machinery
+import importlib.util
+import os
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("next_tag", os.path.join(HERE, "next-tag"))
+nt = importlib.util.module_from_spec(importlib.util.spec_from_loader("next_tag", loader))
+loader.exec_module(nt)
+
+TAGS = ["v2026.11.1-beta.1", "v2026.11.1-beta.2", "v2026.11.1", "v2026.11.2-beta.1",
+        "v2026.10.4", "accounts-theme-v0.4.0", "v2026.11.9-rc.1"]
+
+
+class NextTag(unittest.TestCase):
+    def test_a_new_train_takes_the_highest_number_of_the_month_plus_one(self):
+        self.assertEqual(nt.next_tag("beta-new", "2026.11", TAGS), ("v2026.11.3-beta.1", "release/2026.11.3"))
+        self.assertEqual(nt.next_tag("beta-new", "2026.12", TAGS), ("v2026.12.1-beta.1", "release/2026.12.1"))
+        self.assertEqual(nt.next_tag("beta-new", "2026.12", []), ("v2026.12.1-beta.1", "release/2026.12.1"))
+
+    def test_a_beta_takes_the_next_number_of_its_train(self):
+        self.assertEqual(nt.next_tag("beta", "2026.11.2", TAGS), ("v2026.11.2-beta.2", "release/2026.11.2"))
+
+    def test_a_fix_after_stable_takes_the_next_free_number_on_its_own_branch(self):
+        self.assertEqual(nt.next_tag("fix", "2026.11.1", TAGS), ("v2026.11.3", "release/2026.11.3"))
+        self.assertEqual(nt.next_tag("fix", "2026.10.4", TAGS), ("v2026.10.5", "release/2026.10.5"))
+        with self.assertRaisesRegex(ValueError, "not out yet"):
+            nt.next_tag("fix", "2026.11.2", TAGS)
+
+    def test_a_stable_needs_a_beta_and_is_cut_once(self):
+        self.assertEqual(nt.next_tag("stable", "2026.11.2", TAGS), ("v2026.11.2", "release/2026.11.2"))
+        for kind, arg, why in (("stable", "2026.11.1", "out already"), ("beta", "2026.11.1", "out already"),
+                               ("stable", "2026.11.5", "no beta yet"), ("beta", "2026.11", "YYYY.M.N"),
+                               ("beta-new", "2026.11.1", "YYYY.M"), ("beta-new", "2026.011", "YYYY.M"),
+                               ("rc", "2026.11.1", "YYYY.M.N")):
+            with self.subTest(kind=kind, arg=arg), self.assertRaisesRegex(ValueError, why):
+                nt.next_tag(kind, arg, TAGS)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,7 @@ the contract for holding them in OpenBao instead.
 
 **State: source only. Nothing is switched.** No stack reads OpenBao, the
 gateway has no stack-key Agent, and no key was moved. Each of those is its
-own reviewed change with a Deploy record and Samuel's own typed go, after the
+own reviewed change with a journal and Samuel's own typed go, after the
 failover fix (#1168).
 
 ## Where the keys are

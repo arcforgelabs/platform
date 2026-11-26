@@ -162,7 +162,7 @@ plan remained outside that repair and were not applied.
 
 Merge does not activate this stack. Every deployment is a separate explicit
 [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts).
-For a new approved change, use a Deploy record under [tracking](../../docs/tracking.md).
+For a new approved change, use a journal under [tracking](../../docs/tracking.md).
 Run the plan on prod-forge-gateway:
 
     sudo -n platform-tofu plan tofu/github
@@ -181,7 +181,7 @@ ruleset create (or an explicit reviewed import if one already exists), only the
 two rules above, no bypass, all default branches except the four named repos.
 Read back the organization rule and representative included/excluded branch
 rules through the API; separately compare Platform's full ruleset before/after.
-Close the Deploy record only after readback. Do not claim activation from HCL
+Close the journal only after readback. Do not claim activation from HCL
 validation or a green job.
 
 Known plan limit: an Administration-read token may omit Platform bypass actors,
@@ -193,7 +193,7 @@ not only plan counts (Deploy #81); do not widen permissions to hide the noise.
 `.github/labels.json` remains the label owner; `.github/labeler.yml` maps paths.
 Existing hand-made labels are imported. Removing a label schedules its deletion;
 this adoption changes no labels. Roll back through a reviewed PR and the same
-plain gateway apply with a Deploy record, not a manual settings edit or state
+plain gateway apply with a journal, not a manual settings edit or state
 removal. Disabling an already-active organization resource schedules its destroy:
 review and authorize that effect explicitly rather than toggling it casually.
 
@@ -229,7 +229,7 @@ gate files, the `platform/ci-gate` check, GitHub-owned pinned actions only, a
 read-only workflow token, and the public-only App held to this one repo.
 
 `public_repo_enabled` defaults to **false**; a plan makes nothing. It turns
-true only in the step 8 pull request, after Samuel's go for step 8, which
+true only in the step 8 pull request, after Samuel's order for step 8, which
 cannot be undone. It also needs an organisation credential route that can
 make a repo; today's token is for one repo (above). Settings the provider
 cannot hold, and the runner-group and App read-back, are in

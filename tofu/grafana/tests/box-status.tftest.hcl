@@ -1,0 +1,48 @@
+# The console's online light (alloy.tf): a box with box_status: true gets a
+# push token, and the console's read token sees the status series only.
+# Plans against a fake provider: no credential, no network.
+
+mock_provider "grafana" {}
+
+mock_provider "grafana" {
+  alias = "sm"
+}
+
+variables {
+  state_passphrase = "test-passphrase-that-is-long-enough-000"
+  samuel_email     = "test-address"
+  irm_username     = "samuel-test"
+  sentry_enabled   = false
+  customers_dir    = "tests/fixtures/customers"
+}
+
+run "every_box_gets_a_push_token_unless_box_status_false" {
+  command = plan
+
+  assert {
+    condition     = contains(keys(grafana_cloud_access_policy_token.alloy), "prod-gw-cstat1-01")
+    error_message = "A managed box gets its own Alloy push token by default."
+  }
+
+  assert {
+    condition     = !contains(keys(grafana_cloud_access_policy_token.alloy), "prod-gw-bquiet-01")
+    error_message = "A box with box_status: false gets no token."
+  }
+
+  assert {
+    condition     = contains(keys(grafana_cloud_access_policy_token.alloy), "prod-forge-gateway")
+    error_message = "Our own hosts keep their tokens."
+  }
+}
+
+run "the_console_reads_the_status_series_only" {
+  command = plan
+
+  assert {
+    condition = (
+      grafana_cloud_access_policy.box_status_read.scopes == toset(["metrics:read"]) &&
+      one([for lp in one(grafana_cloud_access_policy.box_status_read.realm).label_policy : lp.selector]) == "{collector=\"alloy-status\"}"
+    )
+    error_message = "The console's token reads metrics only, and only collector=\"alloy-status\"."
+  }
+}

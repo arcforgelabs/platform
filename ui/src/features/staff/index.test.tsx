@@ -60,7 +60,7 @@ describe('Staff page', () => {
       'owner@acme.example'
     )
     await userEvent.fill(
-      s.getByRole('textbox', { name: 'Account name' }),
+      s.getByRole('textbox', { name: 'Organisation name (the business)' }),
       'Acme'
     )
     await userEvent.click(s.getByRole('button', { name: 'Link and build' }))
@@ -108,7 +108,7 @@ describe('Staff page', () => {
         'owner@acme.example'
       )
       await userEvent.fill(
-        s.getByRole('textbox', { name: 'Account name' }),
+        s.getByRole('textbox', { name: 'Organisation name (the business)' }),
         'Acme'
       )
       await userEvent.click(s.getByRole('button', { name: 'Link and build' }))
@@ -119,7 +119,9 @@ describe('Staff page', () => {
         .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
         .toHaveAttribute('target', '_blank')
       await expect
-        .element(s.getByRole('textbox', { name: 'Account name' }))
+        .element(
+          s.getByRole('textbox', { name: 'Organisation name (the business)' })
+        )
         .toHaveValue('Acme')
     }
   )
@@ -153,7 +155,7 @@ describe('Staff page', () => {
   it('lets Support find an account by email and read its card', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
-      paths.push(url)
+      if (url.startsWith('/api/staff/accounts')) paths.push(url)
       if (url.startsWith('/api/staff/accounts?'))
         return Response.json({
           accounts: [{ id: 'c7k2mq', name: 'Acme' }],

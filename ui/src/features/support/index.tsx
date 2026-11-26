@@ -1,15 +1,7 @@
-import { Fragment, useState } from 'react'
-import { toast } from 'sonner'
-import {
-  type SupportRequest,
-  type SupportState,
-  useSupport,
-} from '@/lib/console-api'
+import { useState } from 'react'
 import { since } from '@/lib/format'
 import { matches } from '@/lib/search'
-import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { type Ticket, useTickets } from '@/lib/support-api'
 import {
   Table,
   TableBody,
@@ -19,20 +11,14 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
+import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { NewRequest } from './new-request'
-
-const stateLabel: Record<SupportState, string> = {
-  new: 'New',
-  fixing: 'Fixing',
-  waiting: 'Your reply',
-  live: 'Live · rate it',
-  closed: 'Closed',
-}
+import { StateBadge, TicketSheet } from './ticket'
 
 export function Support() {
-  const query = useSupport()
+  const query = useTickets()
   const [search, setSearch] = useState('')
   return (
     <Page title='Support'>
@@ -43,169 +29,106 @@ export function Support() {
         action={<NewRequest />}
       />
       <QueryView query={query} what='The support list'>
-        {(requests) => <SupportView requests={requests} search={search} />}
+        {(tickets) => <SupportView tickets={tickets} search={search} />}
       </QueryView>
     </Page>
   )
 }
 
-// Open requests first, one row each. A tap on the title shows the progress.
-// Closed requests stay behind "Closed".
+// Open tickets first, one row each. A tap opens the ticket in a sheet.
+// Closed tickets stay behind "Closed".
 function SupportView({
-  requests,
+  tickets,
   search,
 }: {
-  requests: SupportRequest[]
+  tickets: Ticket[]
   search: string
 }) {
-  const found = requests.filter((r) => matches(search, r.title, r.app))
-  const open = found.filter((r) => r.state !== 'closed')
-  const closed = found.filter((r) => r.state === 'closed')
+  const [shown, setShown] = useState<Ticket | null>(null)
+  const found = tickets.filter((t) =>
+    matches(search, t.title, t.box ?? '', t.openedName)
+  )
+  const open = found.filter((t) => t.state !== 'closed')
+  const closed = found.filter((t) => t.state === 'closed')
 
   if (search.trim() && found.length === 0) return <NoMatch search={search} />
   return (
     <div className='space-y-6'>
       {open.length === 0 ? (
-        <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
-          No open requests.
-        </div>
+        <EmptyState item='mug' title='No open requests'>
+          Use New request, or ask your agent to open one.
+        </EmptyState>
       ) : (
-        <RequestTable requests={open} />
+        <TicketTable tickets={open} onOpen={setShown} />
       )}
       {closed.length > 0 && (
         <More label={`Closed (${closed.length})`}>
-          <RequestTable requests={closed} />
+          <TicketTable tickets={closed} onOpen={setShown} />
         </More>
       )}
+      <TicketSheet ticket={shown} onClose={() => setShown(null)} />
     </div>
   )
 }
 
-function RequestTable({ requests }: { requests: SupportRequest[] }) {
-  const [openRow, setOpenRow] = useState<string | null>(null)
+export function TicketTable({
+  tickets,
+  onOpen,
+  staff = false,
+}: {
+  tickets: Ticket[]
+  onOpen: (t: Ticket) => void
+  staff?: boolean
+}) {
   return (
-    <div className='rounded-xl border bg-card'>
+    <div className='rounded-lg border bg-card'>
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead className='ps-4'>Request</TableHead>
-            <TableHead className='max-sm:hidden'>For</TableHead>
+            <TableHead className='max-sm:hidden'>
+              {staff ? 'Account' : 'Agent'}
+            </TableHead>
             <TableHead className='max-sm:hidden'>Updated</TableHead>
             <TableHead className='pe-4 text-end'>Status</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {requests.map((r) => {
-            const open = openRow === r.id
+          {tickets.map((t) => {
+            const where = staff ? t.account : (t.box ?? 'Account')
             return (
-              <Fragment key={r.id}>
-                <TableRow className={cn(open && 'border-b-0')}>
-                  <TableCell className='ps-4'>
-                    <button
-                      type='button'
-                      aria-expanded={open}
-                      onClick={() => setOpenRow(open ? null : r.id)}
-                      className='min-h-11 cursor-pointer rounded-sm text-start font-medium whitespace-normal outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
-                    >
-                      <span className='block'>{r.title}</span>
-                      <span className='block text-xs font-normal text-muted-foreground sm:hidden'>
-                        {r.app} · {since(r.updated)}
+              <TableRow key={t.id}>
+                <TableCell className='ps-4'>
+                  <button
+                    type='button'
+                    onClick={() => onOpen(t)}
+                    className='min-h-11 cursor-pointer rounded-sm text-start font-medium whitespace-normal outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+                  >
+                    <span className='block'>{t.title}</span>
+                    <span className='block text-xs font-normal text-muted-foreground'>
+                      {t.openedName}
+                      {t.source === 'agent' ? ' (agent)' : ''}
+                      <span className='sm:hidden'>
+                        {' '}
+                        · {where} · {since(t.updated)}
                       </span>
-                    </button>
-                  </TableCell>
-                  <TableCell className='text-muted-foreground max-sm:hidden'>
-                    {r.app}
-                  </TableCell>
-                  <TableCell className='text-muted-foreground max-sm:hidden'>
-                    {since(r.updated)}
-                  </TableCell>
-                  <TableCell className='pe-4 text-end'>
-                    <StateBadge request={r} />
-                  </TableCell>
-                </TableRow>
-                {open && (
-                  <TableRow className='hover:bg-transparent'>
-                    <TableCell
-                      colSpan={4}
-                      className='px-4 pb-4 whitespace-normal'
-                    >
-                      <Progress request={r} />
-                    </TableCell>
-                  </TableRow>
-                )}
-              </Fragment>
+                    </span>
+                  </button>
+                </TableCell>
+                <TableCell className='text-muted-foreground max-sm:hidden'>
+                  {where}
+                </TableCell>
+                <TableCell className='text-muted-foreground max-sm:hidden'>
+                  {since(t.updated)}
+                </TableCell>
+                <TableCell className='pe-4 text-end'>
+                  <StateBadge state={t.state} staff={staff} />
+                </TableCell>
+              </TableRow>
             )
           })}
         </TableBody>
       </Table>
     </div>
-  )
-}
-
-function Progress({ request }: { request: SupportRequest }) {
-  const current = request.steps.findIndex((s) => !s.at)
-  return (
-    <div className='max-w-xl'>
-      {request.demoDetails && (
-        <p className='mb-4 text-sm text-muted-foreground'>
-          Demo only · {request.demoDetails.claw} · Requested priority:{' '}
-          {request.demoDetails.priority}. Not sent.
-        </p>
-      )}
-      <ol className='space-y-3 border-s ps-4'>
-        {request.steps.map((s, i) => (
-          <li key={s.label} className='relative'>
-            <span
-              aria-hidden
-              className={cn(
-                'absolute -start-[21px] top-1.5 size-2.5 rounded-full border bg-background',
-                s.at && 'border-foreground bg-foreground',
-                i === current && 'border-foreground ring-2 ring-foreground/30'
-              )}
-            />
-            <div
-              className={cn(
-                'text-sm font-medium',
-                !s.at && i !== current && 'text-muted-foreground'
-              )}
-            >
-              {s.label}
-            </div>
-            {s.note && (
-              <div className='text-xs text-muted-foreground'>{s.note}</div>
-            )}
-          </li>
-        ))}
-      </ol>
-      <Button
-        variant='outline'
-        size='sm'
-        className='mt-4'
-        onClick={() => toast('Notes come with the support connection.')}
-      >
-        Add a note
-      </Button>
-    </div>
-  )
-}
-
-function StateBadge({ request }: { request: SupportRequest }) {
-  const label =
-    request.state === 'closed' && request.rating
-      ? `Closed · ${request.rating}`
-      : stateLabel[request.state]
-  return (
-    <Badge
-      className='shrink-0'
-      variant={
-        request.state === 'closed'
-          ? 'outline'
-          : request.state === 'waiting'
-            ? 'default'
-            : 'secondary'
-      }
-    >
-      {label}
-    </Badge>
   )
 }

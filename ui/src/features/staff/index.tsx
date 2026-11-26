@@ -20,9 +20,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
 import { AccountSearch } from './accounts'
 import { SupportPeople } from './support'
+import { StaffTickets } from './tickets'
 
 // Staff only: build a box for a customer who paid outside the console, and
 // link it to that Stripe subscription. The Worker checks the staff role
@@ -44,6 +46,7 @@ export function Staff() {
       description='Find a customer account, and build a box for a purchase made outside the console.'
     >
       <div className='space-y-8'>
+        <StaffTickets />
         <AccountSearch />
         {me.data?.staffRole === 'admin' && <AdoptForm />}
         {me.data?.staffRole === 'admin' && <SupportPeople />}
@@ -62,7 +65,7 @@ function AdoptForm() {
   const [error, setError] = useState('')
   return (
     <form
-      className='max-w-xl space-y-4 rounded-xl border p-5'
+      className='max-w-xl space-y-4 rounded-lg border p-5'
       onSubmit={(e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
@@ -109,7 +112,7 @@ function AdoptForm() {
       {kind === 'new' ? (
         <>
           <Field id='email' label='Customer email' type='email' />
-          <Field id='account_name' label='Account name' />
+          <Field id='account_name' label='Organisation name (the business)' />
           <p className='text-sm text-muted-foreground'>
             The customer gets a sign-in invite now. The box builds after they
             join.
@@ -200,11 +203,7 @@ function NextSteps({ done }: { done: Adopted }) {
 
 function AdoptionTable({ rows }: { rows: Adoption[] }) {
   if (rows.length === 0)
-    return (
-      <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
-        No linked purchases yet.
-      </div>
-    )
+    return <EmptyState item='key' title='No linked purchases yet' />
   return (
     <Table>
       <TableHeader>

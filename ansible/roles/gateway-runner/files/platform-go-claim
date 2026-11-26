@@ -1,11 +1,11 @@
 #!/usr/bin/python3 -I
-"""Claim one named-go job from the open window: the go gate (#1306 step 1).
+"""Claim one YubiKey job from the open window: the YubiKey gate (#1306 step 1).
 
 platform-go-claim <go hash>
 platform-go-claim --check <go hash>
 
 The forced command (platform-operator-command) runs this, through sudo,
-before the tool of each named-go job. The go hash names the job's exact wire
+before the tool of each YubiKey job. The go hash names the job's exact wire
 command (sha256 of "go:" and the wire). The open window, mint-token
 --job-approval window, gives each wire it lists once, after Samuel's one
 device approval of the sitting. Exit 0: this job's turn; the job runs. Exit 5:
@@ -55,14 +55,14 @@ def main(argv, path=SOCKET):
     if check:
         reply = ask({"go_check": name[0]}, path)
         listed = bool(reply and reply.get("listed") is True)
-        print("platform-go-claim: the open window " + ("lists" if listed else "does not list") + " this named-go job",
+        print("platform-go-claim: the open window " + ("lists" if listed else "does not list") + " this YubiKey job",
               file=sys.stderr)
         return 0 if listed else REFUSED
     reply = ask({"go": name[0]}, path)
     if reply and reply.get("go_granted") == name[0]:
-        print("platform-go-claim: the open window covers this named-go job; it runs", file=sys.stderr, flush=True)
+        print("platform-go-claim: the open window covers this YubiKey job; it runs", file=sys.stderr, flush=True)
         return 0
-    print("platform-go-claim: refused: no open window lists this named-go job, or it already ran in it; "
+    print("platform-go-claim: refused: no open window lists this YubiKey job, or it already ran in it; "
           "nothing ran. Ask Samuel for a sitting that lists it.", file=sys.stderr)
     return REFUSED
 

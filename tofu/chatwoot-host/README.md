@@ -121,17 +121,15 @@ The Cloudflare tokens (platform-stack-setup `chatwoot-host`):
 
 ## Apply
 
-By its own Deploy record, at the reviewed main SHA, with Samuel's go. The
+By its own journal, at the reviewed main SHA, with Samuel's order. The
 existing Arc routes, in this order:
 
-1. A gateway runner release with this stack's admission. The gateway
-   runs a pinned release (`platform_runner_release` in
-   `ansible/inventory/hosts.yml`), not main's copies of its tools, so a
-   pull request adds a release that carries main's `platform-tofu`,
+1. The role run at a reviewed main commit that holds this stack's
+   admission (`role-check SHA`, then `role-run SHA`). The gateway tools
+   come from that commit, so it installs main's `platform-tofu`,
    `platform-reviewed-apply`, `platform-key-window`, `mint-token`,
    `place-key` (the console's support desk key) and operator lines, and
-   selects it. Then the role run at main (it also
-   installs the `chatwoot-deploy` key).
+   the `chatwoot-deploy` key.
 2. `1166 order-state-buckets SHA`: `tofu/bootstrap` makes
    `arcforge-platform-tfstate-chatwoot-host`.
 3. `1196 stack-state-key-chatwoot-host SHA`: the ciphertext goes into
@@ -171,7 +169,7 @@ existing Arc routes, in this order:
 Before any real ticket, take the address off: delete the DNS record and the
 tunnel in a pull request, and apply. The box has `prevent_destroy`: to
 remove it, a pull request sets that to false with its reason, and the
-removal goes through `platform-tofu destroy-target` with a Deploy record.
+removal goes through `platform-tofu destroy-target` with a journal.
 Vultr keeps the last backups for a short time after removal.
 
 ## Tests

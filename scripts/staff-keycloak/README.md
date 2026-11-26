@@ -24,7 +24,7 @@ Use a short-lived token with account read/write in
 Linode parent in OpenBao (#244): `linode-mint-token mint
 platform-linode-sso-<date> --account-write --expiry 12h --token-file
 /etc/arcforge/secrets/platform/linode-sso.token` on the gateway, after one
-staff-approve approval. Revoke it after each step (`revoke … --token-file …`). Write a Deploy record for each row.
+staff-approve approval. Revoke it after each step (`revoke … --token-file …`). Write a journal for each row.
 
 | # | Change | Command | Undo |
 |---|---|---|---|

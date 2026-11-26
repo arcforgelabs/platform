@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Name the next Platform release tag (docs/releasing.md, Version naming).
+
+    next-tag beta-new <YYYY.M> < tags     -> vYYYY.M.N-beta.1 release/YYYY.M.N
+    next-tag beta <YYYY.M.N> < tags       -> vYYYY.M.N-beta.K release/YYYY.M.N
+    next-tag stable <YYYY.M.N> < tags     -> vYYYY.M.N release/YYYY.M.N
+    next-tag fix <YYYY.M.N> < tags        -> vYYYY.M.F release/YYYY.M.F
+
+stdin holds the existing tag names, one per line (git tag --list 'v*').
+A new train takes the highest stable or beta number of the month plus one.
+A beta takes the next K of its train. A stable needs a beta of its train
+and no stable of it yet. A fix after stable takes the next free number of
+the train's month as a stable tag, on a new branch of that number cut from
+the old train's branch, so each version has its own branch. Other names
+(accounts-theme-v*) are ignored. It prints the tag and its branch, or
+refuses with exit 1.
+"""
+import re
+import sys
+
+TAG = re.compile(r"v(\d{4})\.([1-9]\d?)\.([1-9]\d{0,2})(?:-beta\.([1-9]\d{0,2}))?")
+MONTH = re.compile(r"(\d{4})\.([1-9]\d?)")
+TRAIN = re.compile(r"(\d{4})\.([1-9]\d?)\.([1-9]\d{0,2})")
+
+
+def parse(lines):
+    tags = []
+    for line in lines:
+        found = TAG.fullmatch(line.strip())
+        if found:
+            year, month, number, beta = found.groups()
+            tags.append((int(year), int(month), int(number), int(beta) if beta else None))
+    return tags
+
+
+def next_tag(kind: str, arg: str, lines) -> tuple[str, str]:
+    tags = parse(lines)
+    if kind == "beta-new":
+        if not MONTH.fullmatch(arg):
+            raise ValueError("beta-new takes the month as YYYY.M")
+        year, month = map(int, arg.split("."))
+        number = max((n for y, m, n, _ in tags if (y, m) == (year, month)), default=0) + 1
+        train = f"{year}.{month}.{number}"
+        return f"v{train}-beta.1", f"release/{train}"
+    if kind not in ("beta", "stable", "fix") or not TRAIN.fullmatch(arg):
+        raise ValueError("beta, stable and fix take the train as YYYY.M.N")
+    key = tuple(map(int, arg.split(".")))
+    if kind == "fix":
+        if not any((y, m, n) == key and b is None for y, m, n, b in tags):
+            raise ValueError(f"v{arg} is not out yet: a fix before stable is the next beta")
+        number = max(n for y, m, n, _ in tags if (y, m) == key[:2]) + 1
+        train = f"{key[0]}.{key[1]}.{number}"
+        return f"v{train}", f"release/{train}"
+    betas = [b for y, m, n, b in tags if (y, m, n) == key and b is not None]
+    if not betas:
+        raise ValueError(f"train {arg} has no beta yet: cut a new train with beta-new")
+    if any((y, m, n) == key and b is None for y, m, n, b in tags):
+        raise ValueError(f"v{arg} is out already: a fix after stable is kind fix")
+    if kind == "beta":
+        return f"v{arg}-beta.{max(betas) + 1}", f"release/{arg}"
+    return f"v{arg}", f"release/{arg}"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        tag, branch = next_tag(argv[0], argv[1], sys.stdin)
+    except ValueError as reason:
+        print(f"next-tag: refused: {reason}", file=sys.stderr)
+        return 1
+    print(tag, branch)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
