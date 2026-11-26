@@ -91,7 +91,7 @@ why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff
 
 [job."reviewed-apply.count"]
 lane = "one-sitting"
-why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
+why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply keys and prints only addresses and counts; never applies (#1191; grafana #1867)"
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
