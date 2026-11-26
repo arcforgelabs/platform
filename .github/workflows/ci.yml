@@ -146,7 +146,7 @@ jobs:
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
-          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
+          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/release/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
@@ -748,10 +748,11 @@ jobs:
         bash scripts/test-yubikey-roundtrip
         bash scripts/wazuh/test-encrypt-tailscale-audit-client
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
-      name: Test the gateway key placement and queue check scripts
+      name: Test the gateway key placement, queue check and release tag scripts
       run: |
         python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check
+        python3 scripts/release/test-next-tag
         bash scripts/gateway/test-place-copied
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the YubiKey PIN window

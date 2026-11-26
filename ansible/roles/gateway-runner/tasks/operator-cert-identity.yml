@@ -35,7 +35,7 @@
 
     - name: Install the fixed unprivileged command selector
       ansible.builtin.copy:
-        src: "{{ platform_runner_sources.get('platform-operator-command', 'platform-operator-command') }}"
+        src: platform-operator-command
         dest: /usr/local/libexec/platform-runner/platform-operator-command
         owner: root
         group: root
@@ -73,7 +73,7 @@
 
     - name: Install fixed sudo rules for the dedicated operator
       ansible.builtin.template:
-        src: "{{ platform_runner_sources.get('openclaw-operator-sudoers.j2', 'openclaw-operator-sudoers.j2') }}"
+        src: openclaw-operator-sudoers.j2
         dest: /etc/sudoers.d/platform-{{ platform_cert_operator.file }}
         owner: root
         group: root

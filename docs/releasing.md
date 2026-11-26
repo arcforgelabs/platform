@@ -81,10 +81,11 @@ A promote runs under Samuel's order, in a journal. Nobody types a go.
    journal. Write the previous value in the journal: a rollback is the
    same steps with that value.
 
-The gateway tool shelf (`platform_runner_release`) is the tooling that runs a
-cut. Upstream keeps the candidate apart from the publisher tooling, and tests
-both together. Here too: a new shelf and a new cut are qualified together
-when both change.
+The gateway tools are the tooling that runs a cut. They come from the
+gateway's own role run, at a reviewed main commit or a release tag (below).
+There is no separate patch release of the tools: upstream cuts every release
+from one commit, and so do we. A new tool commit and a new cut are qualified
+together when both change.
 
 ## Release channels
 
@@ -114,9 +115,11 @@ when both change.
 
 ## Dev deploys
 
-Every Platform deploy is a dev deploy: an operator picks a reviewed `main`
+A Platform deploy is a dev deploy by default: an operator picks a reviewed `main`
 commit and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
+The gateway may take a beta or stable tag in its place
+([The gateway on a channel](#the-gateway-on-a-channel)).
 A weekly dev deploy may be automated later. That needs its own decision,
 because no merge may start a deploy.
 
@@ -126,10 +129,22 @@ Keycloak roles pin its SHA-256. See `ui/theme/README.md`, Deploy.
 
 ## Cut a beta
 
-1. Pick one `main` commit with a green `platform/ci-gate`.
-2. Create `release/YYYY.M.N` at that commit.
-3. Tag the same commit `vYYYY.M.N-beta.1` (annotated, `git tag -a`).
-4. Make a GitHub pre-release for the tag.
+Run the manual workflow **Platform Release** from `main`. Its first run is a
+dry run (`dry_run` is on by default): it names the tag and checks the commit,
+and makes nothing. Run it again with `dry_run` off to cut.
+
+| Kind | Input | It makes |
+| --- | --- | --- |
+| `beta-new` | `commit`: a full `main` commit with a green `platform/ci-gate` | branch `release/YYYY.M.N` at the commit, tag `vYYYY.M.N-beta.1`, a pre-release |
+| `beta` | `train`: `YYYY.M.N` | tag `vYYYY.M.N-beta.K+1` at the branch head, a pre-release |
+| `stable` | `train` | tag `vYYYY.M.N` at the branch head, a release |
+| `fix` | `train` (already stable) | branch `release/YYYY.M.F` from the old branch head, tag `vYYYY.M.F`, a release |
+
+The workflow names the tag with `scripts/release/next-tag`, so the numbers
+follow [Version naming](#version-naming). Every tag is annotated, and the
+head it tags must have a green `platform/ci-gate`. Each version has its own
+branch, so the gateway tools can check that a tag's commit is on `main` or on
+its own `release/YYYY.M.N`.
 
 After the cut, the branch base never moves. To take newer `main` features, cut the next train.
 
@@ -140,7 +155,7 @@ features stay on `main` for the next train.
 
 1. Merge the fix to `main` first.
 2. Open a pull request to `release/YYYY.M.N` with `git cherry-pick -x <main commit>`, one fix per pull request.
-3. When it merges, tag `vYYYY.M.N-beta.K+1` (before stable) or the next free stable number (after stable).
+3. When it merges, run **Platform Release**: kind `beta` (before stable) or kind `fix` (after stable: the next free stable number, on its own branch).
 
 Upstream pushes cherry-picks to the release branch directly. Platform keeps a
 pull request and `platform/ci-gate` on release branches, so a tag never holds
@@ -148,8 +163,26 @@ code that skipped the required check.
 
 ## Promote to stable
 
-Tag the last good beta commit `vYYYY.M.N` and make a GitHub release for it.
-Do not change the code between the last beta and stable.
+Run **Platform Release** with kind `stable` when the branch head is the last
+good beta. Do not change the code between the last beta and stable.
+
+## The gateway on a channel
+
+A release never deploys. A gateway takes one only when an operator runs it,
+with a journal, as for a dev deploy:
+
+- `role-check <source>`: the whole gateway role in check mode with its diff.
+  It changes nothing.
+- `role-run <source>`: the role run. It installs the tools of that one commit.
+- `tools-run <source>`: the tools only, beside other jobs, when nothing else
+  in the role changes.
+
+`<source>` is a full `main` commit (dev) or a tag (`vYYYY.M.N`,
+`vYYYY.M.N-beta.K`). On the gateway, `platform-role-self` also takes `beta`
+(the newest beta or stable tag) and `stable` (the newest stable tag). A tag
+must be annotated, and its commit must be on `main` or on its own release
+branch. A run never goes back: a tag older than the gateway's last role run
+is refused, as an older commit is.
 
 ## Cadence
 

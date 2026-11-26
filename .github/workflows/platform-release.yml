@@ -1,0 +1,108 @@
+# Cut a Platform beta or stable release (docs/releasing.md, Release channels),
+# as upstream OpenClaw cuts each release from one commit and publishes that
+# exact build. Manual only. dry_run defaults to true: it names the tag and
+# checks the commit, and makes nothing. A real run makes an annotated tag (a
+# release branch too, for a new train) and a GitHub release. Tags are never
+# moved or deleted. A release never deploys: a gateway takes it only when an
+# operator runs `role-check <tag>` and `role-run <tag>`.
+name: Platform Release
+run-name: "platform-release.yml ${{ inputs.kind }} ${{ inputs.train || inputs.commit }}${{ inputs.dry_run && ' (dry run)' || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "beta-new (a new train from a main commit), beta (the next beta of a train), stable, or fix (a stable fix after stable)"
+        required: true
+        type: choice
+        options: [beta-new, beta, stable, fix]
+      commit:
+        description: "beta-new: the full main commit with a green platform/ci-gate"
+        required: false
+        type: string
+      train:
+        description: "beta, stable and fix: the train, YYYY.M.N"
+        required: false
+        type: string
+      dry_run:
+        description: Name the tag and check the commit only; make nothing
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: platform-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      checks: read
+    env:
+      KIND: ${{ inputs.kind }}
+      COMMIT: ${{ inputs.commit }}
+      TRAIN: ${{ inputs.train }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+    - name: Run from main only
+      run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "run this from main only"; exit 1; }'
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0  # every branch and tag, to name the next tag
+        persist-credentials: false
+    - name: Name the tag and its commit
+      id: name
+      run: |
+        set -euo pipefail
+        if [ "$KIND" = beta-new ]; then
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "beta-new needs the full main commit"; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "$COMMIT is not on main"; exit 1; }
+          arg="$(date -u +%Y).$(date -u +%-m)"
+          target="$COMMIT"
+        else
+          [ -z "$COMMIT" ] || { echo "beta, stable and fix take the head of the train's branch; leave commit empty"; exit 1; }
+          arg="$TRAIN"
+        fi
+        # A fix tags the head of the old train's branch, on a new branch of its own number.
+        from="release/$TRAIN"
+        named="$(git tag --list 'v*' | python3 -I scripts/release/next-tag "$KIND" "$arg")"
+        read -r tag branch <<< "$named"
+        if [ "$KIND" = beta ] || [ "$KIND" = stable ]; then
+          target="$(git rev-parse "origin/$branch^{commit}")"
+        elif [ "$KIND" = fix ]; then
+          target="$(git rev-parse "origin/$from^{commit}")"
+        fi
+        # Each release is a commit that passed the one required check.
+        conclusion="$(gh api "repos/$GH_REPO/commits/$target/check-runs?check_name=platform/ci-gate" \
+          --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+        [ "$conclusion" -gt 0 ] || { echo "platform/ci-gate is not green on $target"; exit 1; }
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "branch=$branch" >> "$GITHUB_OUTPUT"
+        echo "target=$target" >> "$GITHUB_OUTPUT"
+        echo "Release $tag at $target on $branch"
+    - name: Make the tag and the release
+      if: ${{ !inputs.dry_run }}
+      env:
+        TAG: ${{ steps.name.outputs.tag }}
+        BRANCH: ${{ steps.name.outputs.branch }}
+        TARGET: ${{ steps.name.outputs.target }}
+      run: |
+        set -euo pipefail
+        # The API makes the tag object, so the checkout keeps no credentials.
+        if [ "$KIND" = beta-new ] || [ "$KIND" = fix ]; then
+          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/$BRANCH" -f "sha=$TARGET" >/dev/null
+        fi
+        object="$(gh api "repos/$GH_REPO/git/tags" -f "tag=$TAG" -f "message=Platform $TAG" \
+          -f "object=$TARGET" -f type=commit --jq .sha)"
+        gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$object" >/dev/null
+        flags=(--verify-tag --title "Platform ${TAG#v}")
+        case "$TAG" in *-beta.*) flags+=(--prerelease) ;; esac
+        gh release create "$TAG" "${flags[@]}" \
+          --notes "Platform $TAG at $TARGET (branch $BRANCH). A gateway takes it with role-check $TAG, then role-run $TAG."

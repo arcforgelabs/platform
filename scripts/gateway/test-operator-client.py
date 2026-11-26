@@ -766,6 +766,12 @@ class IntegrationTests(unittest.TestCase):
         cases = [("1196 stack-" + mode + "-clawrouter-access " + sha, ("/usr/local/sbin/platform-stack-setup", mode, "clawrouter-access", sha), False)
                  for mode in ("state-key", "keys")]
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
+        # A role run, its check and a tools run take a main commit or a release tag (docs/releasing.md).
+        cases.append(("role-check " + sha, ("/usr/local/sbin/platform-role-self", "check", sha), True))
+        for tag in ("v2026.11.1", "v2026.12.3-beta.2"):
+            cases.append(("role-run " + tag, ("/usr/local/sbin/platform-role-self", tag), True))
+            cases.append(("role-check " + tag, ("/usr/local/sbin/platform-role-self", "check", tag), True))
+            cases.append(("tools-run " + tag, ("/usr/local/sbin/platform-role-self", "tools", tag), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
         for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
@@ -817,6 +823,8 @@ class IntegrationTests(unittest.TestCase):
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
+                     "role-check main", "role-check beta", "role-run stable", "role-run v2026.11", "role-run v2026.11.1-rc.1",
+                     "role-check v2026.11.1-beta.0", "role-run 2026.11.1", "role-check " + sha + " --diff",
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
                      "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
                      "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-grafana " + sha, "1191 tofu-count-keycloak main",
@@ -854,6 +862,7 @@ class IntegrationTests(unittest.TestCase):
         for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
             self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
+        self.assertEqual(lanes["role-self.check"]["lane"], "no-stop")
         self.assertEqual(lanes["keycloak.mail-delivery"]["lane"], "one-sitting")  # it places a key copy
         # The wire's step is a step of the owner.
         owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")

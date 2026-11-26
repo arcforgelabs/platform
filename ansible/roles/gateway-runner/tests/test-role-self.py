@@ -362,13 +362,17 @@ class RoleSelfTests(unittest.TestCase):
     def test_argv_takes_one_commit_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0):
             for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"], ["tools"],
-                         ["Tools", SHA], [SHA, "tools"], ["tools", SHA, "--check"], ["tools", "tools"]):
+                         ["Tools", SHA], [SHA, "tools"], ["tools", SHA, "--check"], ["tools", "tools"],
+                         ["check"], ["check", "tools", SHA], ["Beta"], ["v2026.11"], ["v2026.11.1-rc.1"],
+                         ["v2026.011.1"], ["v2026.11.1-beta.0"], ["2026.11.1"], ["v2026.11.1-beta.1.2"]):
                 with self.subTest(argv=argv), self.assertRaises(SystemExit):
                     rs.main(argv)
 
     def test_a_tools_run_holds_its_own_lock_and_the_role_lock_shared(self):
-        for argv, locks in ((["tools", SHA], [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)]),
-                            ([SHA], [mock.call(rs.ROLE_LOCK)])):
+        shared = [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)]
+        for argv, locks in ((["tools", SHA], shared), (["check", "stable"], shared),
+                            (["check", "v2026.11.1-beta.2"], shared), ([SHA], [mock.call(rs.ROLE_LOCK)]),
+                            (["beta"], [mock.call(rs.ROLE_LOCK)])):
             with self.subTest(argv=argv), mock.patch.object(rs.os, "geteuid", return_value=0), \
                     mock.patch.object(rs, "host_lock") as lock, \
                     mock.patch.object(rs, "TARGET", os.path.join(self.dest, "missing")):
@@ -413,6 +417,74 @@ class RoleSelfTests(unittest.TestCase):
             rs.resolve(github, "o/r", "t", "b" * 40)
         with self.assertRaises(rs.Refused):
             rs.resolve(lambda *a: {"sha": "main"}, "o/r", "t", "main")
+
+    def test_a_check_runs_the_whole_role_in_check_mode_with_its_diff(self):
+        log = os.path.join(self.dest, "argv")
+        fake = os.path.join(self.dest, "ansible-playbook")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho \"$*\" >>" + log + "\necho 'gw : ok=40 changed=2 unreachable=0 failed=0'\nexit 0\n")
+        os.chmod(fake, 0o755)
+        env = {"PATH": f"{self.dest}:/usr/bin:/bin"}
+        with mock.patch("sys.stdout", new=io.StringIO()), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(rs.check_only("gw", self.dest, env), 0)
+        with open(log) as f:
+            self.assertEqual(f.read().splitlines(), [" ".join([*rs.command("gw")[1:], "--check", "--diff"])])
+        self.assertIn("changed=2", err.getvalue())
+
+    def test_a_check_writes_no_installed_commit(self):
+        with mock.patch.object(rs.os, "geteuid", return_value=0), mock.patch.object(rs, "host_lock"), \
+                mock.patch.object(rs, "record") as record, mock.patch.object(rs, "check_only", return_value=0) as check, \
+                mock.patch.object(rs, "TARGET", os.path.join(self.dest, "target")), \
+                mock.patch.object(rs, "CONFIG", os.path.join(self.dest, "runner.json")), \
+                mock.patch.object(rs, "WORK", self.dest), mock.patch.object(rs, "not_older"), \
+                mock.patch.object(rs, "resolve", return_value=SHA), mock.patch.object(rs, "unpack"), \
+                mock.patch.object(rs, "load") as load:
+            with open(rs.TARGET, "w") as f:
+                f.write("gw\n")
+            with open(rs.CONFIG, "w") as f:
+                f.write('{"repo": "o/r"}')
+            load.return_value.tarball.return_value.__enter__.return_value = io.BytesIO()
+            self.assertEqual(rs.main(["check", "main"]), 0)
+            record.assert_not_called()
+            self.assertEqual(check.call_args[0][:2], ("gw", os.path.join(self.dest, "check-" + SHA, "ansible")))
+
+    def test_a_release_tag_resolves_to_its_annotated_commit_on_main_or_its_train(self):
+        TAGSHA, C = "c" * 40, "d" * 40
+        def github_for(names, kind="tag", target="commit", main="ahead", train="ahead"):
+            calls = []
+            def github(method, path, token):
+                calls.append(path)
+                if path.endswith("/git/matching-refs/tags/v"):
+                    return [{"ref": "refs/tags/" + n} for n in names]
+                if "/git/ref/tags/" in path:
+                    return {"object": {"type": kind, "sha": TAGSHA}}
+                if path.endswith("/git/tags/" + TAGSHA):
+                    return {"object": {"type": target, "sha": C}}
+                if path.endswith("...main?per_page=1"):
+                    return {"status": main}
+                return {"status": train}
+            return github, calls
+        names = ["v2026.11.1-beta.1", "v2026.11.1", "v2026.11.2-beta.1", "v2026.11.2-beta.10",
+                 "v2026.11.2-beta.2", "v2026.9.3", "v2026.11.1-rc.1", "accounts-theme-v0.4.0"]
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            github, calls = github_for(names)
+            self.assertEqual(rs.resolve(github, "o/r", "t", "beta"), C)
+            self.assertIn("/repos/o/r/git/ref/tags/v2026.11.2-beta.10", calls)
+            github, calls = github_for(names)
+            self.assertEqual(rs.resolve(github, "o/r", "t", "stable"), C)
+            self.assertIn("/repos/o/r/git/ref/tags/v2026.11.1", calls)
+            github, calls = github_for(["v2026.11.1-beta.3", "v2026.11.1"])
+            rs.resolve(github, "o/r", "t", "beta")  # stable sorts after its own betas
+            self.assertIn("/repos/o/r/git/ref/tags/v2026.11.1", calls)
+            github, calls = github_for(names, main="diverged")
+            self.assertEqual(rs.resolve(github, "o/r", "t", "v2026.11.1"), C)  # a fix on its train's branch
+            self.assertEqual(calls[-1], "/repos/o/r/compare/" + C + "...release/2026.11.1?per_page=1")
+            for github, why in ((github_for(["v2026.11.1-beta.1"])[0], "stable channel has no release tag"),
+                                (github_for([], kind="commit")[0], "not an annotated tag"),
+                                (github_for([], target="tree")[0], "does not name a commit"),
+                                (github_for([], main="diverged", train="behind")[0], "neither main nor release/2026.11.1")):
+                with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, why):
+                    rs.resolve(github, "o/r", "t", "stable" if "channel" in why else "v2026.11.1")
 
     def test_a_role_run_never_goes_back_to_an_older_commit(self):
         path = os.path.join(self.dest, "installed")
