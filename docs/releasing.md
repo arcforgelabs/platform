@@ -21,7 +21,7 @@ Samuel decided on 11 November 2026:
 | --- | --- |
 | Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
 | Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
-| New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a Deploy record names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
+| New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a journal names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
 Beta and stable tags are for outside users. A beta tag that names a `main`
@@ -42,7 +42,7 @@ upstream installs at one version.
 - `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
   one full commit on `main`. The gateway tools refuse a commit that is not on
   `main`, so a fix tag cut on a side branch cannot be the cut yet. The
-  role run of a Deploy record writes it to `/etc/arcforge/platform/order-cut`.
+  role run in a journal writes it to `/etc/arcforge/platform/order-cut`.
   A merge alone changes nothing. Empty means no promoted cut: orders then run
   the newest `main` while their customer file is unchanged, as before.
 - Each order pins the cut before stage 4 and keeps it to stage 9, like an
@@ -61,11 +61,11 @@ upstream installs at one version.
   order. A console apply during that plan makes the order wait one tick.
 - A fix reaches a stopped order only through a new promoted cut and a resume
   line (`platform_order_runner_resume`). The resumed order takes the cut of
-  that time, and its Deploy record names the old and the new cut.
+  that time, and its journal names the old and the new cut.
 
 ### Promote a cut
 
-A promote is one Deploy record with Samuel's go. No order needs a go.
+A promote runs under Samuel's order, in a journal. Nobody types a go.
 
 1. Pick the cut: a `main` commit with a green `platform/ci-gate`. A beta tag
    on `main` is fine.
@@ -78,7 +78,7 @@ A promote is one Deploy record with Samuel's go. No order needs a go.
    of upstream's Full Release Validation. Three stopped orders stop every
    order, so a bad cut must fail here first.
 4. Set `platform_order_cut` in a pull request, then the role run under the
-   Deploy record. Write the previous value on the record: a rollback is the
+   journal. Write the previous value in the journal: a rollback is the
    same steps with that value.
 
 The gateway tool shelf (`platform_runner_release`) is the tooling that runs a
@@ -90,7 +90,7 @@ when both change.
 
 | Channel | Source | Cut |
 | --- | --- | --- |
-| Dev | A `main` commit. Not a release. | Whenever Arc Forge deploys: name the commit on the Deploy record. |
+| Dev | A `main` commit. Not a release. | Whenever Arc Forge deploys: name the commit in the journal. |
 | Beta | Tag `vYYYY.M.N-beta.K` on branch `release/YYYY.M.N`. | By hand, when new features deserve a beta. |
 | Stable | Tag `vYYYY.M.N` on the same branch. | By hand, when a beta has proved itself. |
 
@@ -115,7 +115,7 @@ when both change.
 ## Dev deploys
 
 Every Platform deploy is a dev deploy: an operator picks a reviewed `main`
-commit and runs the existing gateway command with a Deploy record
+commit and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
 A weekly dev deploy may be automated later. That needs its own decision,
 because no merge may start a deploy.

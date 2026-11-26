@@ -82,7 +82,7 @@ class PlanFiles(unittest.TestCase):
 
 
 class Sweep(unittest.TestCase):
-    def test_a_paid_sweep_needs_a_deploy_record(self):
+    def test_a_paid_sweep_needs_a_journal(self):
         with mock.patch.object(tb.subprocess, "run") as run:
             self.assertEqual(tb.main(["sweep"]), 2)
         run.assert_not_called()
