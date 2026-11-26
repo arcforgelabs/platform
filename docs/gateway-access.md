@@ -389,6 +389,15 @@ tofu/customers@box-<box id> SHA`: in the own state of one built box, exactly
 turned on. Any other row or field stops the run. The account-wide WARP rows
 (device profile, Gateway logging, enrol app and policy) are in the shared
 state, through `1118 tofu-apply-customers`.
+`1842 warp-session SHA` runs `platform-reviewed-apply warp-session SHA`: the
+one account setting that a WARP sign-in on any Access app needs, the Cloudflare
+One Client Authentication session duration (24h). Cloudflare refuses
+`allow_authenticate_via_warp` until it is set (HTTP 400, code 12130). The job
+reads the account's Zero Trust organization, writes back the same writable
+fields with only `warp_auth_session_duration` set, and reads it again; any
+other field that moved stops it. A duration already set is left alone. It uses
+the tofu/customers apply key (Zero Trust Write). Run it once, before the first
+WARP app change. Lane YubiKey.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
 root copies the console's two Keycloak admin keys (the `console-accounts`
 client, output of `tofu/keycloak`, and the admin route's Access service token,

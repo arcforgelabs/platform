@@ -1167,5 +1167,94 @@ class WarpApply(unittest.TestCase):
         self.assertTrue(oc.needs_go(wire) and oc.needs_go(keys))
 
 
+ORG = {"name": "Arc Forge", "auth_domain": "arcforge.cloudflareaccess.com", "session_duration": "24h",
+       "allow_authenticate_via_warp": False, "auto_redirect_to_identity": False, "is_ui_read_only": False,
+       "login_design": {"header_text": "Arc Forge"}, "custom_pages": {}, "warp_auth_session_duration": None,
+       "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-11-26T00:00:00Z"}
+
+
+def org_api(before, after=None):
+    """A fake GET/PUT of the organization: GET gives before, then after (default: before plus the PUT body)."""
+    state = {"now": dict(before), "puts": []}
+
+    def call(body=None):
+        if body is None:
+            return dict(state["now"])
+        state["puts"].append(body)
+        state["now"] = dict(before, **body) if after is None else dict(after)
+        return dict(state["now"])
+    return call, state
+
+
+class WarpSession(unittest.TestCase):
+    """#1842: one account setting, written back with every other field unchanged."""
+
+    def test_sets_only_the_session_duration(self):
+        call, state = org_api(ORG)
+        self.assertEqual(ra.warp_session(call), 0)
+        [body] = state["puts"]
+        self.assertEqual(body["warp_auth_session_duration"], "24h")
+        self.assertTrue(set(body) <= set(ra.ORG_FIELDS))
+        self.assertEqual({k: v for k, v in body.items() if k != "warp_auth_session_duration"},
+                         {k: v for k, v in ORG.items() if k in ra.ORG_FIELDS and v is not None
+                          and k != "warp_auth_session_duration"})
+        self.assertNotIn("created_at", body)
+
+    def test_a_set_duration_is_left_alone(self):
+        call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"], [])
+
+    def test_a_field_that_moved_stops_after_the_write(self):
+        call, _ = org_api(ORG, after=dict(ORG, warp_auth_session_duration="24h", is_ui_read_only=True))
+        with self.assertRaisesRegex(ra.Applied, "is_ui_read_only"):
+            ra.warp_session(call)
+        call, _ = org_api(ORG, after=dict(ORG))
+        with self.assertRaisesRegex(ra.Applied, "session duration"):
+            ra.warp_session(call)
+
+    def test_the_key_file_must_be_root_only_with_one_token(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(f"{folder}/apply")
+            path = f"{folder}/apply/customers.env"
+            with open(path, "w") as out:
+                out.write("AWS_ACCESS_KEY_ID=a\nCLOUDFLARE_API_TOKEN=tok\n")
+            os.chmod(path, 0o600)
+            if os.geteuid() == 0:
+                self.assertEqual(ra.warp_key(folder), "tok")
+            else:
+                with self.assertRaisesRegex(ra.Refused, "root-only"):
+                    ra.warp_key(folder)
+            os.chmod(path, 0o644)
+            with self.assertRaisesRegex(ra.Refused, "root-only"):
+                ra.warp_key(folder)
+
+    def test_arguments_are_fixed(self):
+        for argv in (["warp-session"], ["warp-session", "main"], ["warp-session", SHA, "24h"],
+                     ["warp-session", SHA.upper()]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+
+    def test_sudo_and_operator_routes(self):
+        for account in ("arc-operator", "roboforge-operator"):
+            template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+            rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": account})
+            rules = [r.strip() for line in rendered.splitlines() if "NOPASSWD:" in line and line.startswith(account)
+                     for r in line.split("NOPASSWD:", 1)[1].split(", ")]
+
+            def allowed(args):
+                return any(r.partition(" ")[0] == "/usr/local/sbin/platform-reviewed-apply"
+                           and re.fullmatch(r.partition(" ")[2].strip("^$"), args) for r in rules)
+            self.assertTrue(allowed(f"warp-session {SHA}"), account)
+            for bad in ("warp-session main", f"warp-session {SHA} 12h", "warp-session"):
+                self.assertFalse(allowed(bad), bad)
+        oc = load("operator_command", FILES / "platform-operator-command")
+        wire = [("/usr/local/sbin/platform-reviewed-apply", "warp-session", SHA)]
+        self.assertEqual(oc.route(f"1842 warp-session {SHA}"), wire)
+        self.assertEqual(oc.lane_key(wire), "reviewed-apply.warp-session")
+        self.assertTrue(oc.needs_go(wire))
+
+
 if __name__ == "__main__":
     unittest.main()

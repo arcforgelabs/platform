@@ -13,6 +13,9 @@
 # stays off, and each box Access app opts in (allow_authenticate_via_warp
 # overrides the organization setting). The provider writes the organization
 # with a full PUT, so adopting it could reset fields this stack does not own.
+# Cloudflare refuses allow_authenticate_via_warp on an app until the account's
+# Client Authentication session duration is set: `1842 warp-session SHA`
+# (platform-reviewed-apply warp-session) sets only that field, once.
 
 # Who may enrol a computer: anyone who signs in with an Arc Forge login.
 # Enrolment opens no box: the box's Access policies decide who gets in.
