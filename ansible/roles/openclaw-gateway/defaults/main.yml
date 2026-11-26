@@ -139,6 +139,11 @@ openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # Upstream's list for a TigerVNC/XFCE desktop (docs/gateway/config-browser-ui-desktop.md),
 # with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
 # display manager and Xorg, which a VNC desktop does not need.
+# The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
+openclaw_gateway_desktop_dock:
+  - {id: 1, app: google-chrome}
+  - {id: 2, app: thunar}
+  - {id: 3, app: xfce4-terminal}
 openclaw_gateway_desktop_packages:
   - tigervnc-standalone-server
   - tigervnc-tools
@@ -152,6 +157,8 @@ openclaw_gateway_desktop_packages:
   - dbus-x11
   - fonts-dejavu-core
   - gnome-themes-extra
+  - adwaita-icon-theme
+  - thunar
 # The deploy lane (tasks/deploy-lane.yml): only a box whose customer file sets
 # deploy_lane: true joins the tailnet, with this one tag. Temporary (Samuel,
 # 26 November 2026), listed in docs/tag-exceptions.md.

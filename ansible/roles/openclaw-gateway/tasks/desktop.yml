@@ -44,8 +44,8 @@
   no_log: true
   when: not ansible_check_mode
 
-# A clean, fast first layout (files/desktop/): one slim dark panel, no desktop
-# icons or wallpaper, no compositing or animations (fewer changed pixels for
+# A clean, fast first layout (files/desktop/): one small dock centred at the
+# bottom (Chrome, Files, Terminal), no desktop icons or wallpaper, no compositing or animations (fewer changed pixels for
 # VNC to send), and a written panel config so XFCE asks no first-run question.
 # Written only when the file is absent: a person's own layout stays.
 - name: Make the XFCE settings folders
@@ -70,6 +70,37 @@
     mode: "0644"
     force: false
   loop: [xfwm4, xfce4-desktop, xfce4-panel, xfce4-session, xsettings]
+
+# The dock's three buttons (files/desktop/xfce4-panel.xml): XFCE reads each
+# launcher's desktop file from its own folder. Written only when absent. A box
+# without Chrome (not x86_64) gets no Chrome button.
+- name: Find the dock's applications
+  ansible.builtin.stat:
+    path: "/usr/share/applications/{{ item.app }}.desktop"
+  loop: "{{ openclaw_gateway_desktop_dock }}"
+  register: openclaw_gateway_desktop_dock_apps
+
+- name: Make the dock's launcher folders
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0755"
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when: item.stat.exists | default(false)
+
+- name: Put each application on the dock
+  ansible.builtin.copy:
+    src: "/usr/share/applications/{{ item.item.app }}.desktop"
+    dest: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}/{{ item.item.app }}.desktop"
+    remote_src: true
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when: item.stat.exists | default(false)
 
 # Root-owned units that run as the service user, like the box role watch.
 # The X server is upstream's managed-mode command (src/gateway/desktop/

@@ -90,6 +90,12 @@ class Desktop(unittest.TestCase):
         for item in layout['loop']:
             self.assertTrue((ROLE / 'files/desktop' / f'{item}.xml').is_file(), item)
         self.assertIn('name="use_compositing" type="bool" value="false"', (ROLE / 'files/desktop/xfwm4.xml').read_text())
+        # Each dock button the panel names has its application in the role's dock list.
+        panel = (ROLE / 'files/desktop/xfce4-panel.xml').read_text()
+        dock = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_desktop_dock']
+        for entry in dock:
+            self.assertIn(f'<property name="plugin-{entry["id"]}" type="string" value="launcher">', panel)
+            self.assertIn(f'<value type="string" value="{entry["app"]}.desktop"/>', panel)
 
 
 if __name__ == '__main__':
