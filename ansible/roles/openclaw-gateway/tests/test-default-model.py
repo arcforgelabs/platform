@@ -2,7 +2,7 @@
 """The plan's routing default model (catalogue/router.json, Samuel 17 Nov 2026).
 
 Runs the real first tasks of tasks/recommended-setup.yml (build, read, merge,
-keep the box's own model) on synthetic saved configurations:
+Luna decisions) on synthetic saved configurations:
 1. a box with its router key and no default model gets the plan's default;
 2. a default model the box already has stays;
 3. a box with no router key gets no default model;
@@ -21,7 +21,7 @@ import unittest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-LAST = "Keep the box's own default model"
+LAST = "Default decisions to Luna on boxes with ClawRouter access"
 
 
 class DefaultModel(unittest.TestCase):
@@ -45,11 +45,14 @@ class DefaultModel(unittest.TestCase):
             'hosts': 'localhost', 'gather_facts': False,
             'vars_files': [str(ROLE / 'tests/recommended-setup-vars.yml')],
             'vars': {'openclaw_gateway_home': str(work), 'openclaw_gateway_has_clawrouter_key': has_key,
+                     **{k: defaults[k] for k in ('openclaw_gateway_enforced_settings', 'openclaw_gateway_seed_whole',
+                                                 'openclaw_gateway_removed_settings', 'openclaw_gateway_profile')},
                      'openclaw_gateway_clawrouter_model': defaults['openclaw_gateway_clawrouter_model'],
                      'openclaw_gateway_clawrouter_audio': defaults['openclaw_gateway_clawrouter_audio'],
                      **({'openclaw_gateway_customer': customer} if customer is not None else {})},
             'tasks': tasks}]))
-        env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1'}
+        env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1',
+               'ANSIBLE_FILTER_PLUGINS': str(ROLE / 'filter_plugins')}
         run = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)],
                              env=env, text=True, capture_output=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

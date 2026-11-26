@@ -141,28 +141,42 @@
 # The recommended sandbox (option B): even the main chat runs its
 # shell in a Docker sandbox, one per session, with the agent folder mounted,
 # no elevated escape, and the also-allow list's Gateway-side tools, but not
-# the gateway tool, which changes and restarts the Gateway itself.
-- name: The main chat is sandboxed as the recommended setup says
+# the gateway tool, which changes and restarts the Gateway itself. On a
+# customer box these are safe defaults the owner may change (box settings,
+# defaults/main.yml), so a difference is a note; internal boxes refuse it.
+- name: Compare the main chat's sandbox with the recommended setup
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
     box: "{{ explain.sandbox }}"
-  ansible.builtin.assert:
-    that:
-      - box.sessionIsSandboxed
-      - box.mode == 'all'
-      - box.scope == 'session'
-      - box.backend == 'docker'
-      - box.workspaceAccess == 'rw'
-      - not explain.elevated.enabled
-      - "'exec' in box.tools.allow"
-      - "['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0"
-      - "'gateway' not in box.tools.allow"
-      - "'browser' in box.tools.deny"
-    fail_msg: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, allow {{ box.tools.allow }}"
-    quiet: true
+  ansible.builtin.set_fact:
+    openclaw_gateway_sandbox_differs: >-
+      {{ not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session'
+              and box.backend == 'docker' and box.workspaceAccess == 'rw'
+              and not explain.elevated.enabled and 'exec' in box.tools.allow
+              and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
+              and 'gateway' not in box.tools.allow and 'browser' in box.tools.deny) }}
+    openclaw_gateway_sandbox_summary: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, elevated {{ explain.elevated.enabled }}, allow {{ box.tools.allow }}, deny {{ box.tools.deny }}"
   when:
     - not (openclaw_gateway_limited_access | bool)
     - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+  tags: [checks]
+
+- name: The main chat is sandboxed as the recommended setup says
+  ansible.builtin.assert:
+    that: not (openclaw_gateway_sandbox_differs | bool)
+    fail_msg: "{{ openclaw_gateway_sandbox_summary }}"
+    quiet: true
+  when:
+    - openclaw_gateway_profile != 'customer'
+    - openclaw_gateway_sandbox_differs is defined
+  tags: [checks]
+
+- name: Note the box's own sandbox settings (it does not stop the run)
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: the box's own choice differs from the recommended sandbox. {{ openclaw_gateway_sandbox_summary }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_sandbox_differs | default(false) | bool
   tags: [checks]
 
 # A box whose person turned the sandbox off keeps that choice (Samuel, 25 Nov
@@ -238,8 +252,24 @@
   loop_control:
     label: "{{ item.item }}"
   when:
+    - openclaw_gateway_profile != 'customer'
     - not (openclaw_gateway_limited_access | bool)
     - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+  tags: [checks]
+
+- name: Note new chats and scheduled jobs that differ (it does not stop the run)
+  vars:
+    box: "{{ (item.stdout | from_json).sandbox }}"
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: {{ item.item }}: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, gateway tool {{ 'gateway' in box.tools.allow }} (the box's own choice)."
+  loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session' and 'gateway' not in box.tools.allow)
   tags: [checks]
 
 # A real chat turn through the signed-in model.

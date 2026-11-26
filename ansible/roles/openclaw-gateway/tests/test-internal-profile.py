@@ -136,10 +136,11 @@ class InternalProfile(unittest.TestCase):
             })
             self.assertEqual(written['gateway']['auth']['trustedProxy']['allowUsers'], ['staff@arcforge.au'])
 
-    def test_customer_write_moves_existing_box_to_knowledge_and_lossless(self):
+    def test_customer_write_seeds_knowledge_and_lossless_and_keeps_own_memory(self):
         # A box built before V1 (memory-core with router embeddings) gets the
-        # same memory setup as a new box on its next role run; its own
-        # plugin entries stay.
+        # memory plugins it does not have on its next role run. Its own memory
+        # search settings and plugin entries stay: memory is a safe default on
+        # a customer box, not an enforced setting (box settings, 26 Nov 2026).
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
         customer = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())
         with tempfile.TemporaryDirectory(prefix='customer-memory-') as tmp:
@@ -169,8 +170,11 @@ class InternalProfile(unittest.TestCase):
                 env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
             self.assertEqual(result.returncode, 0, result.stdout)
             written = json.loads(config.read_text())
-            self.assertEqual(written['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
-            self.assertNotIn('SYNTHETIC-OLD-KEY', config.read_text())
+            self.assertEqual(written['memory']['search'], {
+                'provider': 'openai-compatible', 'model': 'openai/text-embedding-3-large',
+                'sources': ['memory', 'sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'},
+                'rememberAcrossConversations': False})
+            self.assertNotIn('SYNTHETIC-OLD-KEY', result.stdout)
             plugins = written['plugins']
             self.assertEqual(plugins['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
             self.assertTrue(plugins['entries']['knowledge']['enabled'])

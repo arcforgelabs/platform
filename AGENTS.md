@@ -27,6 +27,7 @@ Keep this file for repo-wide rules. Put procedure in its owning guide or skill, 
 - Read [gateway access](docs/gateway-access.md) before planning a gateway step. Use only the installed commands admitted for the operator and target. There is no root shell or sudo password. Never ask for one. If the admitted route lacks a capability, make the change in code and take it through review and the normal deploy route.
 - `arc-operator` is certificate-only and has a separate command allowlist and device-pickup route. Read the gateway guide and [operator acceptance runbook](docs/gateway-operator-route-acceptance.md) before use. Do not use a general shell or Samuel’s runtime, and do not log raw approval links. Reconcile active jobs before an explicit inventory revoke.
 - The route itself asks for its human step (YubiKey approval or PIN, Bitwarden unlock, or a console click) and gives a link. Send Samuel that link; never ask him for a typed line.
+- Box settings: a gateway role run sets only `openclaw_gateway_enforced_settings` ([role defaults](ansible/roles/openclaw-gateway/defaults/main.yml)); every other box setting is the user's after creation. Change that list, not the role, to lock a setting.
 - Add each new long-lived key to [`docs/secrets/register.toml`](docs/secrets/register.toml) in the same PR. Never add its value.
 
 ## Skills

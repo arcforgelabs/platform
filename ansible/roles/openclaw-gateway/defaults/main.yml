@@ -158,6 +158,99 @@ openclaw_gateway_device_out: ""
 openclaw_gateway_device_id: ""
 openclaw_gateway_device_refused: []
 
+# Box settings (Samuel, 26 Nov 2026). The role sets ONLY these settings on
+# every run (tasks/recommended-setup.yml, filter_plugins/box_settings.py).
+# Every other setting in templates/recommended-setup.json.j2 is written once,
+# when the box does not have it, and is the box's own after that. The rule:
+# lock only what keeps people away from Arc Forge infrastructure and what the
+# box needs to run; never prescribe how a person sets up their agent. An item
+# with `when` applies only when that switch is on (recommended-setup.yml).
+# The receipt lists each item a run put back. tests/test-box-settings.py
+# fails if the role changes any other setting the box already has.
+openclaw_gateway_enforced_settings:
+  # Sign-in and the way in.
+  - path: gateway.auth
+    reason: Sign-in through Cloudflare Access only; the box user list and administrators come from Keycloak.
+  - path: gateway.trustedProxies
+    reason: Only the tunnel on this box may pass a signed-in person.
+  - path: gateway.mode
+    reason: The Gateway runs on this box, not as a remote client.
+  - path: gateway.bind
+    reason: Loopback only; the tunnel is the only way in.
+  - path: gateway.publicOrigin
+    reason: The address the tunnel and Cloudflare Access serve.
+  - path: mcp.apps.sandboxOrigin
+    reason: The widget host on the tunnel.
+  - path: mcp.apps.sandboxPort
+    reason: The loopback port the tunnel sends the widget host to.
+  # Access levels.
+  - path: gateway.roles.default
+    reason: The role a listed person starts with.
+  - path: gateway.roles.definitions.observer
+    reason: What an observer can see and do.
+  - path: gateway.roles.definitions.member
+    reason: What a member can do; members cannot change settings.
+  - path: gateway.roles.definitions.administrator
+    reason: Owners and administrators manage the box.
+  # Key references and supplier addresses. Each key belongs to this box only.
+  - path: secrets.providers.main
+    reason: The box keys file outside the state folder, so no backup takes it.
+  - path: models.providers.clawrouter.baseUrl
+    reason: The router address.
+  - path: models.providers.clawrouter.apiKey
+    reason: Reference to this box's router key.
+  - path: storage.locations.offsite
+    reason: This box's backup bucket, its key and its passphrase.
+  - path: plugins.entries.arcforgelabs-hubspot.config.accessToken
+    reason: Reference to the HubSpot token the box admin typed.
+  - path: plugins.entries.arcforgelabs-hubspot.config.webhook.clientSecret
+    reason: Reference to the HubSpot webhook secret the box admin typed.
+  - path: plugins.entries.arcforgelabs-hubspot.config.webhook.publicUrl
+    reason: The hooks host on this box's tunnel.
+  - path: plugins.entries.voice-call.config.provider
+    reason: The phone number runs on this box's Twilio sub-account.
+  - path: plugins.entries.voice-call.config.twilio
+    reason: This box's Twilio sub-account and the reference to its token.
+  - path: plugins.entries.voice-call.config.serve
+    reason: The loopback port the voice host on the tunnel sends to.
+  - path: plugins.entries.voice-call.config.publicUrl
+    reason: Twilio signatures are checked against this address.
+  - path: plugins.entries.voice-call.config.webhookSecurity
+    reason: Only the voice host on this box's tunnel.
+  - path: plugins.entries.voice-call.config.fromNumber
+    reason: The number bought for this box.
+  # Plan switches.
+  - path: update.channel
+    reason: The release channel the box's plan sets.
+  - path: worktreeRoot
+    reason: The team worktree disk this role mounts.
+  # Limited Access, where it is sold: member and observer chats stay sandboxed.
+  - path: agents.defaults.sandbox.mode
+    reason: Limited Access sets the sandbox by role.
+    when: limited_access
+  - path: agents.defaults.sandbox.docker.network
+    reason: Sandboxed chats under Limited Access have internet.
+    when: limited_access
+  # A box whose customer file says model_default plan.
+  - path: agents.defaults.model
+    reason: The box chats through the router with the plan's default model.
+    when: model_plan
+  # Internal team and maintenance boxes only: one owner for roles and memory.
+  - path: gateway.roles
+    reason: Internal role policy is the reviewed roster, with no old grants kept.
+    when: internal
+  - path: memory
+    reason: Internal memory scope is fixed (platform#791).
+    when: internal
+# Deleted on every run.
+openclaw_gateway_removed_settings:
+  - path: plugins.entries.voice-call.config.skipSignatureVerification
+    reason: Twilio signatures are always checked.
+# Seeded only as a whole group: a box that has any value keeps all of it.
+openclaw_gateway_seed_whole:
+  - tools.media
+  - agents.defaults.model
+
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.
 openclaw_gateway_profile: customer
