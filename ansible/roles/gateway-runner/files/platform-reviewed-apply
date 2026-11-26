@@ -112,9 +112,9 @@ HOOKS_RULE = {"path": "^/hubspot/webhook$", "service": "http://localhost:18789"}
 # tofu/customers apply may create (the host alone has no route to the box).
 SHARED_HOOKS = ("c0test",)
 # Stacks of the count mode: their plan route has no read-only provider key yet.
-# tofu/grafana (#1867, 26 Nov 2026): plan/grafana.env has only the Cloud read
-# token and no stack service account token, so the plan cannot read the IRM
-# user or any stack resource (grafana-plan-stack-read in the register).
+# tofu/grafana (#1867, 26 Nov 2026): plan/grafana.env has no stack service
+# account token (GRAFANA_AUTH), so the plan cannot read the IRM user or any
+# stack resource (grafana-plan-stack-read in the register).
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host", "tofu/grafana")
 # The only imports an apply may carry: a fixed address list for each stack.
 # An import may come with an update (it counts in <change>), never with a
