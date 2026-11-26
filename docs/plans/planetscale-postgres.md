@@ -94,8 +94,9 @@ applies each one not yet in `console_meta.schema_version`. Migration 1 is
 `schema.ts` (D1 0001 to 0025). A new D1 migration needs its Postgres
 migration in the same PR (the test fails otherwise). The new Worker runs
 before `console-pg-setup` applies it, so a migration only adds; a removal
-waits for a later PR. The deploy journal runs `console-pg-setup` right after
-the console apply.
+waits for a later PR. While `console_pg` is on, `console-pg-setup` is a
+required journal step right after every console apply (it prints the
+schema version).
 
 ## Steps
 
@@ -152,7 +153,8 @@ Everything after that is gateway jobs.
    apply with `console_write_freeze = true`, then `console-pg-copy-back`
    (its gateway admission is a separate change, needed before the
    cutover; Postgres rows back to D1 in one D1 batch; it writes only while on
-   Postgres and frozen, and fails unless every table matches). Then apply
+   Postgres and frozen; on a mismatch it prints "D1 changed, not
+   verified" and fails, and the switch back waits). Then apply
    `console_pg = false` and `console_write_freeze = false`. A forward copy
    is allowed again later, because the copy-back stamps Postgres.
 8. After the 14 days: apply with `console_pg_setup = false`. The admin

@@ -4,7 +4,7 @@
 import { expect, it } from 'vitest'
 import { consoleData } from './data'
 import { WritesPaused } from './db'
-import { handleApi, type Env } from './index'
+import worker, { handleApi, type Env } from './index'
 import type { AccountsDirectory } from './keycloak'
 
 const ORIGIN = 'https://platform.example'
@@ -83,4 +83,39 @@ it('answers a write route 503 with Retry-After during the freeze', async () => {
   expect(res.headers.get('retry-after')).toBe('300')
   expect(await res.json()).toMatchObject({ reason: 'paused' })
   expect(sent.filter((s) => !/^\s*SELECT/i.test(s))).toEqual([])
+})
+
+it('refuses every write request at the door, before any outside effect', async () => {
+  const sent: string[] = []
+  const env = {
+    ASSETS: { fetch: async () => new Response('page') } as unknown as Fetcher,
+    CHECKOUT_DB: fakeD1(sent),
+    CONSOLE_WRITE_FREEZE: 'true',
+  } as unknown as Env
+  for (const [method, path] of [
+    ['PUT', '/api/accounts/c7k2mq/name'],
+    ['POST', '/webhooks/stripe'],
+    ['POST', '/api/connector/tickets'],
+    ['POST', '/api/runner/orders/o1/progress'],
+  ]) {
+    const res = await worker.fetch(
+      new Request(`${ORIGIN}${path}`, { method, body: '{}' }),
+      env
+    )
+    expect({ path, status: res.status }).toEqual({ path, status: 503 })
+    expect(res.headers.get('retry-after')).toBe('300')
+  }
+  // The cutover's own runner calls and every read still pass the door.
+  for (const [method, path] of [
+    ['POST', '/api/runner/pg/copy'],
+    ['POST', '/api/runner/halt/clear'],
+    ['GET', '/agents'],
+  ]) {
+    const res = await worker.fetch(
+      new Request(`${ORIGIN}${path}`, { method }),
+      env
+    )
+    expect({ path, status: res.status }).not.toEqual({ path, status: 503 })
+  }
+  expect(sent).toEqual([])
 })

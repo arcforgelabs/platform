@@ -79,6 +79,22 @@ import {
 } from './support-desk'
 
 // The cutover's write freeze (db.ts): try again in a few minutes.
+const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
+  env.CONSOLE_WRITE_FREEZE === 'true'
+
+// During the freeze a request that may change something is refused at the
+// door, before any outside effect (Keycloak, Stripe, a box): a write route
+// would otherwise call Keycloak first and fail only at its database write.
+// frozenDb (db.ts) stays the second guard. Only the cutover's own runner
+// calls pass: the Postgres jobs and the halt latch.
+const FROZEN_OPEN =
+  /^\/api\/runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)$/
+function refusedByFreeze(request: Request, url: URL, env: Env): boolean {
+  if (!frozen(env)) return false
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return false
+  return !FROZEN_OPEN.test(url.pathname)
+}
+
 function paused(): Response {
   const res = json({ error: new WritesPaused().message, reason: 'paused' }, 503)
   res.headers.set('retry-after', '300')
@@ -294,6 +310,17 @@ async function routeApi(
   }
 }
 
+// A new box's look is saved on first sight; during the freeze it cannot
+// be, so the page shows the boxes without it for those minutes.
+async function looks(...args: Parameters<typeof withAppearances>) {
+  try {
+    return await withAppearances(...args)
+  } catch (e) {
+    if (e instanceof WritesPaused) return args[1]
+    throw e
+  }
+}
+
 async function builtIn(url: URL, env: Env, ctx: RouteContext) {
   const { identity, dir } = ctx
   switch (url.pathname) {
@@ -301,7 +328,8 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       // Live roles, never from the token.
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
-      if (identity.uid)
+      // The buyer claim writes: it waits for the end of the freeze.
+      if (identity.uid && !frozen(env))
         await claimAdoptedOrders(
           ctx.data?.system(),
           identity.uid,
@@ -368,7 +396,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         // System scope on a person's path: the names are already only
         // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
         // account to scope to (data.test.ts lists this file).
-        claws: await withAppearances(
+        claws: await looks(
           ctx.data?.system(),
           claws.map((c) => {
             const box = live.get(c.name)
@@ -417,22 +445,24 @@ export default {
     try {
       // The runner API has its own Access app and token (runner.ts): it never
       // takes a person's sign-in, and a person's route never takes the token.
-      res = url.pathname.startsWith('/auth/')
-        ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
-        : url.pathname.startsWith('/api/runner/')
-          ? await handleRunner(request, env)
-          : url.pathname.startsWith('/api/connector/')
-            ? await handleConnector(request, env)
-            : url.pathname.startsWith('/api/')
-              ? await handleApi(request, env)
-              : url.pathname.startsWith('/checkout/') ||
-                  url.pathname === '/webhooks/stripe'
-                ? await handleCheckout(
-                    request,
-                    env,
-                    directoryFrom(env) ?? undefined
-                  )
-                : await env.ASSETS.fetch(request)
+      res = refusedByFreeze(request, url, env)
+        ? paused()
+        : url.pathname.startsWith('/auth/')
+          ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
+          : url.pathname.startsWith('/api/runner/')
+            ? await handleRunner(request, env)
+            : url.pathname.startsWith('/api/connector/')
+              ? await handleConnector(request, env)
+              : url.pathname.startsWith('/api/')
+                ? await handleApi(request, env)
+                : url.pathname.startsWith('/checkout/') ||
+                    url.pathname === '/webhooks/stripe'
+                  ? await handleCheckout(
+                      request,
+                      env,
+                      directoryFrom(env) ?? undefined
+                    )
+                  : await env.ASSETS.fetch(request)
     } catch (e) {
       // The cutover's write freeze is not an error: ask to send again later.
       if (e instanceof WritesPaused) res = paused()
@@ -480,6 +510,7 @@ export default {
     return out
   },
   async scheduled(_event: ScheduledController, env: Env) {
-    if (consoleData(env)) await flushCheckoutOutbox(env)
+    // The outbox calls outside services, then writes: not during the freeze.
+    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>

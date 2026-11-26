@@ -170,7 +170,10 @@ def pg_job(mode, call=None, out=sys.stdout):
         if not (isinstance(name, str) and TABLE.fullmatch(name) and type(d1) is int and type(pg) is int and type(match) is bool):
             raise Refused("the runner API gave an unexpected table line")
         print(f"platform-console: {name} d1={d1} postgres={pg} {'match' if match else 'DIFFERENT'}", file=out, flush=True)
-    done = ("copied back to D1" if back else "copied") if answer["written"] else ("rolled back, nothing kept" if write else "counted")
+    if back and answer["written"] and not match:
+        done = "D1 CHANGED, NOT VERIFIED (do not switch back; compare and copy back again)"
+    else:
+        done = ("copied back to D1" if back else "copied") if answer["written"] else ("rolled back, nothing kept" if write else "counted")
     print(f"platform-console: {done}, {len(tables)} tables, "
           + ("all match" if match else "NOT all match"), file=out, flush=True)
     return 0 if match or not write else 1

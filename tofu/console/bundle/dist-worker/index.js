@@ -32274,6 +32274,14 @@ function framedByDesk(csp, origin) {
 __name(framedByDesk, "framedByDesk");
 
 // worker/index.ts
+var frozen = /* @__PURE__ */ __name((env) => env.CONSOLE_WRITE_FREEZE === "true", "frozen");
+var FROZEN_OPEN = /^\/api\/runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)$/;
+function refusedByFreeze(request, url, env) {
+  if (!frozen(env)) return false;
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  return !FROZEN_OPEN.test(url.pathname);
+}
+__name(refusedByFreeze, "refusedByFreeze");
 function paused() {
   const res = json({ error: new WritesPaused().message, reason: "paused" }, 503);
   res.headers.set("retry-after", "300");
@@ -32424,12 +32432,21 @@ async function routeApi(request, env, url, identity, deps) {
   }
 }
 __name(routeApi, "routeApi");
+async function looks(...args) {
+  try {
+    return await withAppearances(...args);
+  } catch (e) {
+    if (e instanceof WritesPaused) return args[1];
+    throw e;
+  }
+}
+__name(looks, "looks");
 async function builtIn(url, env, ctx) {
   const { identity, dir } = ctx;
   switch (url.pathname) {
     case "/api/me": {
       const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
-      if (identity.uid)
+      if (identity.uid && !frozen(env))
         await claimAdoptedOrders(
           ctx.data?.system(),
           identity.uid,
@@ -32475,7 +32492,7 @@ async function builtIn(url, env, ctx) {
         // System scope on a person's path: the names are already only
         // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
         // account to scope to (data.test.ts lists this file).
-        claws: await withAppearances(
+        claws: await looks(
           ctx.data?.system(),
           claws.map((c) => {
             const box3 = live.get(c.name);
@@ -32513,7 +32530,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0
@@ -32554,7 +32571,7 @@ var index_default = {
     return out;
   },
   async scheduled(_event, env) {
-    if (consoleData(env)) await flushCheckoutOutbox(env);
+    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env);
   }
 };
 export {

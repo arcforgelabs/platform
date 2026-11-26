@@ -555,7 +555,9 @@ class PostgresJobs(unittest.TestCase):
         self.assertIn("copied back to D1, 1 tables, all match", out.getvalue())
         odd = {"written": True, "match": False, "tables": [{"table": "t", "d1": 1, "postgres": 2, "match": False}]}
         call, _ = self.fake({"/api/runner/pg/copy-back": odd})
-        self.assertEqual(m.pg_job("pg-copy-back", call, io.StringIO()), 1)
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-copy-back", call, out), 1)
+        self.assertIn("D1 CHANGED, NOT VERIFIED", out.getvalue())
 
     def test_an_answer_with_rows_or_odd_names_is_refused(self):
         bad = {"written": False, "match": True, "tables": [{"table": "x; drop", "d1": 1, "postgres": 1, "match": True}]}

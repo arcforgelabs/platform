@@ -25,10 +25,13 @@
 #      passwords as Worker secrets. Then console-pg-setup, console-pg-count.
 #   2. console_write_freeze = true: the console reads only. Then
 #      console-pg-copy (it writes only during the freeze).
-#   3. console_pg = true and console_write_freeze = false: data.ts then
-#      uses Postgres, and writes go there. Then console-pg-count: it must
-#      match before the runner halt ends.
-#   4. After 14 days: console_pg_setup = false. The admin config goes.
+#   3. console_pg = true, the freeze still on: data.ts reads Postgres.
+#      Then console-pg-count: every table must match.
+#   4. console_write_freeze = false: writes go to Postgres. Then the
+#      checks, then the runner halt ends.
+#   5. After 14 days: console_pg_setup = false. The admin config goes.
+# While console_pg is on, every console apply is followed by
+# console-pg-setup (it applies new Postgres migrations).
 # Rollback (console_pg_setup still on): console_write_freeze = true, then
 # console-pg-copy-back (Postgres rows back to D1), then console_pg = false
 # and console_write_freeze = false. D1 stays bound all the time.
