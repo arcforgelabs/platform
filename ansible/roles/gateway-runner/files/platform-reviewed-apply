@@ -1014,6 +1014,11 @@ def main(argv: list[str]) -> int:
         print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
+        # platform-role-self's own refusals (not_older, resolve) are its fixed
+        # sentences with commits only: print them like ours (#1867 05c).
+        if RS is not None and isinstance(error, RS.Refused):
+            print(f"platform-reviewed-apply: refused: {error}; nothing was applied", file=sys.stderr)
+            return 1
         # Provider and transport errors can carry credentials. Type only.
         print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1
