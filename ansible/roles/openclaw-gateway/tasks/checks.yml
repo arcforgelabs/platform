@@ -467,6 +467,55 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
+# Customer isolation (Deploy #1515): this box's own storage key lists its own
+# backup bucket and is refused on every other customer's bucket and on the Arc
+# Forge buckets; every other customer box's chat name answers with the Access
+# sign-in, never the box. Read-only, and only in sandbox-test with the chat
+# turns above (files/isolation-test.py).
+- name: Install the customer isolation gate
+  ansible.builtin.copy:
+    src: isolation-test.py
+    dest: /usr/local/bin/openclaw-isolation-test
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - openclaw_gateway_sandbox_test | bool
+    - openclaw_gateway_profile == 'customer'
+  tags: [checks]
+
+- name: This box cannot reach another customer's data
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/local/bin/openclaw-isolation-test', '--account-id', openclaw_gateway_r2_account_id,
+          '--own-bucket', openclaw_gateway_bucket, '--secrets', openclaw_gateway_home ~ '/.arcforge/secrets.json']
+         + (openclaw_gateway_other_box_ids | map('regex_replace', '$', '-gw-backups')
+            | union(openclaw_gateway_isolation_buckets) | map('regex_replace', '^', '--other-bucket=') | list)
+         + (openclaw_gateway_other_box_ids | map('regex_replace', '$', '.' ~ openclaw_gateway_zone)
+            | map('regex_replace', '^', '--other-host=') | list) }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: openclaw_gateway_isolation
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - openclaw_gateway_sandbox_test | bool
+    - openclaw_gateway_profile == 'customer'
+  tags: [checks]
+
+- name: The customer isolation gate passed
+  vars:
+    gate: "{{ openclaw_gateway_isolation.stdout_lines | last | default('{}') | from_json }}"
+  ansible.builtin.assert:
+    that: openclaw_gateway_isolation.rc == 0 and gate.result == 'ok'
+    fail_msg: "Isolation gate: {{ gate.reason | default('no result line') }}"
+    success_msg: "Isolation gate: {{ gate }}"
+  when:
+    - openclaw_gateway_sandbox_test | bool
+    - openclaw_gateway_profile == 'customer'
+  tags: [checks]
+
 # Customer hosts have no tailscaled; internal hosts and the deploy-lane box keep it.
 # A check run changes nothing, so a customer host built before that change
 # still has tailscaled until its first apply (no-tailnet.yml). A short job
