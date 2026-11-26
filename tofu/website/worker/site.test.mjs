@@ -260,7 +260,9 @@ test("every notify product and news has a SendGrid list", () => {
 test("every catalogue box not on sale can take a notify request", () => {
   const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
   // A box locked from its first price (Team, 23 Nov 2026) is on sale and shows no Notify me.
-  for (const [key, box] of Object.entries(boxes)) if (box.price_state === "draft") assert.ok(NOTIFY_PRODUCTS.includes(key), key);
+  // A bigger size (grows_from: Team Plus, Team Max, platform#814) is no
+  // website plan: a Team box grows to it from the console.
+  for (const [key, box] of Object.entries(boxes)) if (box.price_state === "draft" && !box.grows_from) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
   // Free and Your cloud are notify-only: no catalogue row, so no build.
   for (const key of ["free", "own-cloud"]) assert.ok(!(key in boxes), key);
 });

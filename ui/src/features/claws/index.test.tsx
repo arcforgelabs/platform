@@ -390,6 +390,56 @@ describe('Agents page', () => {
     )
   })
 
+  it('lets the Owner grow a box to a bigger size on sale', async () => {
+    const post = vi.fn(async (url: string, init?: RequestInit) =>
+      url.endsWith('/removal')
+        ? Response.json({ removal: null })
+        : !url.endsWith('/resize')
+          ? Response.json([])
+          : init?.method === 'POST'
+            ? Response.json({}, { status: 202 })
+            : Response.json({
+                sku: 'team',
+                sizes: [
+                  {
+                    sku: 'team-plus',
+                    label: 'Team Plus',
+                    price_aud_month: 586.36,
+                  },
+                  {
+                    sku: 'team-max',
+                    label: 'Team Max',
+                    price_aud_month: 680.91,
+                  },
+                ],
+                resize: null,
+              })
+    )
+    vi.stubGlobal('fetch', post)
+    const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
+    const owner = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: null,
+      secondStep: true,
+      accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' as const }],
+    }
+    const s = await renderRoute('/agents', { claws: box, me: owner })
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await s.getByRole('menuitem', { name: 'Resize box' }).click()
+    const button = s.getByRole('button', { name: 'Resize this box' })
+    await expect.element(button).toBeDisabled()
+    await s.getByRole('radio', { name: /Team Max/ }).click()
+    await button.click()
+    expect(post).toHaveBeenCalledWith(
+      '/api/claws/c7k2mq/resize',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ sku: 'team-max' }),
+      })
+    )
+  })
+
   it('shows no Delete box to an Admin', async () => {
     const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
     const admin = {

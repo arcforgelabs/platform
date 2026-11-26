@@ -250,6 +250,9 @@ module "team_cloud" {
   agent_name         = each.value.agent_name
   hubspot            = try(each.value.hubspot, false) == true
   hooks_host         = try(each.value.hooks_host, true) != false
+  # A bigger size (platform#814): the order runner writes plan only when it
+  # is not the module default. No line is the default (null, nullable).
+  plan = try(each.value.plan, null)
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id

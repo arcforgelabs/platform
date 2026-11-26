@@ -16,7 +16,7 @@ export type RouteContext = {
   // Plain box exports (routes/backups.ts), written by the gateway's backup
   // runner. Absent: export downloads answer 404.
   exports?: R2Bucket
-  // Hints for the gateway jobs (box.users, box.build, box.destroy).
+  // Hints for the gateway jobs (box.users, box.build, box.destroy, box.resize).
   queue?: Queue<unknown>
   // Stripe and order bindings, for the order routes (Part 1).
   checkout?: CheckoutEnv
@@ -26,6 +26,9 @@ export type RouteContext = {
   // The Owner's box delete is open (tofu/console box_removals). Unset: the
   // delete routes answer 404 (routes/removals.ts).
   removalsOpen?: boolean
+  // The bigger box sizes on sale (tofu/console box_resizes, JSON). Unset or
+  // empty: the resize routes answer 404 (routes/resizes.ts).
+  resizeSizes?: string
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

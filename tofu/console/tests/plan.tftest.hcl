@@ -737,6 +737,56 @@ run "box_removals_need_the_order_database" {
   expect_failures = [var.box_removals]
 }
 
+run "box_resizes_off_until_a_size_is_locked" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "BOX_SIZES"]) == 0
+    error_message = "No size is on sale until box_resizes names one."
+  }
+}
+
+run "box_resizes_refuse_a_draft_size" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_db           = true
+    order_db_bound     = true
+    box_resizes        = ["team-plus"]
+  }
+
+  expect_failures = [terraform_data.box_resizes_check]
+}
+
+run "box_resizes_list_a_locked_size" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    catalogue_file     = "tests/fixtures/catalogue-sizes/boxes.json"
+    order_db           = true
+    order_db_bound     = true
+    box_resizes        = ["team-plus"]
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_SIZES"])) == [{ sku = "team-plus", label = "Team Plus", price_aud_month = 586.36, grows_from = ["team"] }]
+    error_message = "box_resizes gives the Worker each size with its label, price and the sizes it grows from."
+  }
+}
+
+run "box_resizes_need_the_order_database" {
+  command = plan
+
+  variables {
+    box_resizes = ["team-plus"]
+  }
+
+  expect_failures = [var.box_resizes]
+}
+
 run "support_desk_hand_plan_without_the_key" {
   command = plan
 

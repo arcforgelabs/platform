@@ -15,6 +15,9 @@
 //   GET  /api/runner/removals     box delete asks not yet done
 //                                 (routes/removals.ts)
 //   POST /api/runner/removals/:id {state, stage}
+//   GET  /api/runner/resizes      box resize asks not yet done
+//                                 (routes/resizes.ts)
+//   POST /api/runner/resizes/:id {state, stage}
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
@@ -75,6 +78,14 @@ const REMOVAL_MOVES: Record<string, readonly string[]> = {
   removing: ['removing', 'removed', 'halted'],
   halted: ['removing', 'halted'],
   removed: [],
+}
+const RESIZE = new RegExp(`^/api/runner/resizes/${UUID}$`)
+// What the runner may write over each resize state, as for removals.
+const RESIZE_MOVES: Record<string, readonly string[]> = {
+  requested: ['resizing', 'halted'],
+  resizing: ['resizing', 'resized', 'halted'],
+  halted: ['resizing', 'halted'],
+  resized: [],
 }
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
@@ -234,6 +245,17 @@ export async function handleRunner(
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportRemoval(db, removal[1], await body(request))
+    }
+    if (path === '/api/runner/resizes') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return json({ resizes: await openResizes(db) })
+    }
+    const resize = RESIZE.exec(path)
+    if (resize) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportResize(db, resize[1], await body(request))
     }
     if (path === '/api/runner/backups') {
       if (request.method !== 'GET')
@@ -410,6 +432,73 @@ async function reportRemoval(
   await db
     .prepare(
       'UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5'
+    )
+    .bind(state, stage, Date.now(), id, row.state)
+    .run()
+  return json({ ok: true })
+}
+
+// Box resize asks the runner has not finished, like openRemovals. Each
+// names the box, the Owner who asked, the order that built the box with its
+// subscription, and the size asked. The runner checks all of it again.
+async function openResizes(db: D1Database) {
+  const rows = await db
+    .prepare(
+      `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
+              z.state, z.stage, z.requested_by, z.requested_at,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = z.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_resizes z
+        WHERE z.state IN ('requested', 'resizing', 'halted')
+        ORDER BY z.state = 'halted', z.requested_at, z.id LIMIT ?`
+    )
+    .bind(PAGE)
+    .all()
+  return rows.results.map((r) => ({
+    resize_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    from_sku: r.from_sku,
+    to_sku: r.to_sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage,
+  }))
+}
+
+async function reportResize(
+  db: D1Database,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'stage'])
+  const { state, stage } = value
+  if (
+    typeof state !== 'string' ||
+    !['resizing', 'resized', 'halted'].includes(state)
+  )
+    throw new BadRequest('state is resizing, resized or halted')
+  if (
+    typeof stage !== 'number' ||
+    !Number.isInteger(stage) ||
+    stage < 0 ||
+    stage > 9
+  )
+    throw new BadRequest('stage is a whole number from 0 to 9')
+  const row = await db
+    .prepare('SELECT state FROM box_resizes WHERE id = ?')
+    .bind(id)
+    .first<{ state: string }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  if (!RESIZE_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409)
+  await db
+    .prepare(
+      'UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5'
     )
     .bind(state, stage, Date.now(), id, row.state)
     .run()

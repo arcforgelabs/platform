@@ -53,6 +53,7 @@ import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
 import { FRESH_PREFIX, freshSignIn, handleRemovals } from './routes/removals'
+import { handleResizes } from './routes/resizes'
 import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
@@ -100,6 +101,8 @@ export interface Env
   BOX_EXPORTS?: R2Bucket
   // "on": the Owner's box delete is open (tofu/console box_removals).
   BOX_REMOVALS?: string
+  // The bigger box sizes on sale, JSON (tofu/console box_resizes).
+  BOX_SIZES?: string
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -128,6 +131,7 @@ const routes: Route[] = [
   handleAppearance,
   handleAccountName,
   handleRemovals,
+  handleResizes,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -254,6 +258,7 @@ async function routeApi(
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
     removalsOpen: env.BOX_REMOVALS === 'on',
+    resizeSizes: env.BOX_SIZES,
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
