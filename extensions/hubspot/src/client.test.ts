@@ -28,8 +28,8 @@ describe("HubSpot API version", () => {
   it("calls only the dated API version, except workflows (no stable dated flows path yet)", async () => {
     const { readFileSync } = await import("node:fs");
     const source = readFileSync(new URL("./operations.ts", import.meta.url), "utf8");
-    const numbered = source.match(/["`]\/[a-z-]+(?:\/[a-z-]+)*\/v\d\//g) ?? [];
-    expect(numbered.every((p) => p.includes("/automation/v4/"))).toBe(true);
+    const numbered = source.match(/[^\n]*\/v\d+(?:\/|["'`])[^\n]*/g) ?? [];
+    expect(numbered.filter((line) => !line.includes("/automation/v4/flows"))).toEqual([]);
   });
   it("lists segments through the dated search", async () => {
     const { lists } = await import("./operations.js");
@@ -37,5 +37,9 @@ describe("HubSpot API version", () => {
     await lists(createHubSpotClient({ token: "x", fetchImpl: f as any }), resolveConfig({ accessToken: "x" }), { action: "list", limit: 5, after: "10" });
     expect(String(f.mock.calls[0][0])).toBe("https://api.hubapi.com/crm/lists/2026-09/search");
     expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual({ count: 5, offset: 10, listIds: [], processingTypes: [], additionalProperties: [] });
+    const g = vi.fn(async () => response(200, { lists: [{}, {}], hasMore: true, offset: 10 }));
+    const page: any = await lists(createHubSpotClient({ token: "x", fetchImpl: g as any }), resolveConfig({ accessToken: "x" }), { action: "list", limit: 2, after: "10" });
+    expect(page.nextAfter).toBe("12");
+    await expect(lists(createHubSpotClient({ token: "x", fetchImpl: g as any }), resolveConfig({ accessToken: "x" }), { action: "list", after: "abc" })).rejects.toThrow(/nextAfter/);
   });
 });
