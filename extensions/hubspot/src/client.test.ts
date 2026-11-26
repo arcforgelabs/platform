@@ -7,7 +7,7 @@ describe("HubSpot boundary", () => {
   it("rejects path injection", async () => { const c=createHubSpotClient({token:"x",fetchImpl:vi.fn() as any}); await expect(c.request("GET","/crm/../secret")).rejects.toThrow(); await expect(c.request("GET","//evil")).rejects.toThrow(); });
 });
 describe("HubSpot operations", () => {
-  it("searches through /search and gets contacts by email", async () => { const f=vi.fn(async (_input: URL|string)=>response(200,{})); const c=createHubSpotClient({token:"x",fetchImpl:f as any}); const cfg=resolveConfig({accessToken:"x"}); await contacts(c,cfg,{action:"search",query:"Alex Example",properties:["email"]}); expect(String(f.mock.calls[0][0])).toContain("/crm/v3/objects/contacts/search"); expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string).properties).toEqual(["email"]); await contacts(c,cfg,{action:"get",id:"123",idProperty:"email"}); expect(String(f.mock.calls[1][0])).toContain("idProperty=email"); });
+  it("searches through /search and gets contacts by email", async () => { const f=vi.fn(async (_input: URL|string)=>response(200,{})); const c=createHubSpotClient({token:"x",fetchImpl:f as any}); const cfg=resolveConfig({accessToken:"x"}); await contacts(c,cfg,{action:"search",query:"Alex Example",properties:["email"]}); expect(String(f.mock.calls[0][0])).toContain("/crm/objects/2026-09/contacts/search"); expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string).properties).toEqual(["email"]); await contacts(c,cfg,{action:"get",id:"123",idProperty:"email"}); expect(String(f.mock.calls[1][0])).toContain("idProperty=email"); });
   it("associates created notes and sends list membership IDs as a JSON array", async () => {
     const { notes, lists } = await import("./operations.js");
     const f = vi.fn(async () => response(200, {}));
@@ -19,8 +19,23 @@ describe("HubSpot operations", () => {
     expect(created.associations[0].to.id).toBe("123");
     expect(created.associations[0].types[0].associationTypeId).toBe(202);
     await lists(c, cfg, { action: "add_memberships", listId: "9", recordIds: ["123", "456"] });
-    expect(String(f.mock.calls[1][0])).toContain("/crm/v3/lists/9/memberships/add");
+    expect(String(f.mock.calls[1][0])).toContain("/crm/lists/2026-09/9/memberships/add");
     expect(JSON.parse((f.mock.calls[1][1] as RequestInit).body as string)).toEqual(["123", "456"]);
   });
 });
 describe("config", () => { it("rejects invalid settings and does not default timezone", () => { expect(() => resolveConfig({accessToken:"x",portalId:"x"})).toThrow(); expect(() => resolveConfig({accessToken:"x",timezone:"no/such-zone"})).toThrow(); expect(resolveConfig({accessToken:"x"}).timezone).toBeUndefined(); expect(() => resolveConfig({accessToken:{source:"env",provider:"default",id:"TOKEN"}})).toThrow(/unresolved/); }); });
+describe("HubSpot API version", () => {
+  it("calls only the dated API version, except workflows (no stable dated flows path yet)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./operations.ts", import.meta.url), "utf8");
+    const numbered = source.match(/["`]\/[a-z-]+(?:\/[a-z-]+)*\/v\d\//g) ?? [];
+    expect(numbered.every((p) => p.includes("/automation/v4/"))).toBe(true);
+  });
+  it("lists segments through the dated search", async () => {
+    const { lists } = await import("./operations.js");
+    const f = vi.fn(async () => response(200, { lists: [], hasMore: false, offset: 0 }));
+    await lists(createHubSpotClient({ token: "x", fetchImpl: f as any }), resolveConfig({ accessToken: "x" }), { action: "list", limit: 5, after: "10" });
+    expect(String(f.mock.calls[0][0])).toBe("https://api.hubapi.com/crm/lists/2026-09/search");
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual({ count: 5, offset: 10, listIds: [], processingTypes: [], additionalProperties: [] });
+  });
+});
