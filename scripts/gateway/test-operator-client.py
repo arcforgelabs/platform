@@ -832,7 +832,7 @@ class IntegrationTests(unittest.TestCase):
                       ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes", "-",
                        enc("1212 bootstrap-apply-revoke " + sha), enc(wires[1])), False))
         cases.append(("sitting - - | " + wires[1], ("/usr/local/sbin/platform-key-window", "-", "-", enc(wires[1])), False))
-        for stack in ("keycloak", "keycloak-host"):
+        for stack in ("keycloak", "keycloak-host", "grafana"):
             cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
         # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
         for mode in ("snapshot", "rotate-admin-token", "refresh-boxes"):
@@ -867,7 +867,7 @@ class IntegrationTests(unittest.TestCase):
                      "role-check v2026.11.1-beta.0", "role-run 2026.11.1", "role-check " + sha + " --diff",
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
                      "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
-                     "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-grafana " + sha, "1191 tofu-count-keycloak main",
+                     "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-stripe " + sha, "1191 tofu-count-keycloak main",
                      "1191 tofu-count-keycloak " + sha + " 0 0", "1212 keycloak-console-handoff main", "1212 keycloak-host-key-scopes main",
                      "1166 order-keycloak-host-key-scopes " + sha, "1212 keycloak-host-key-scopes " + sha + " --only-file plan/stripe.env",
                      "key-window", "key-window tofu-apply-console", "key-window keycloak-host-key-scopes " + sha,
@@ -889,7 +889,7 @@ class IntegrationTests(unittest.TestCase):
                     ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha),
-                    ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
+                    ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/stripe", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", "main"), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
                     ("/usr/local/sbin/platform-keycloak", "console-handoff", "main"), ("/usr/local/sbin/platform-keycloak", "migrate-management", sha),
                     ("/usr/local/sbin/platform-keycloak", "bootstrap-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "management-handoff", sha, "--x"),
                     ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", "main"), ("/usr/local/sbin/platform-keycloak", "console-handoff", sha, "--x")):

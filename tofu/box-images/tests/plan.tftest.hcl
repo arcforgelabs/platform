@@ -58,7 +58,7 @@ run "test_builder_has_no_way_in_and_no_secret" {
   }
 
   assert {
-    condition     = vultr_firewall_group.image[0].description == "box-images team-cloud-2026.11.7-a: no inbound rule (tofu/box-images)"
+    condition     = vultr_firewall_group.image[0].description == "box-images team-cloud-2026.11.10-a: no inbound rule (tofu/box-images)"
     error_message = "The builder's firewall group has no inbound rule."
   }
 
@@ -104,7 +104,7 @@ run "builder_still_on_stops_the_snapshot" {
 
   variables {
     stage = "test"
-    image = "team-cloud-2026.11.7-b"
+    image = "team-cloud-2026.11.10-b"
   }
 
   override_data {

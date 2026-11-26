@@ -178,7 +178,7 @@ def route(original):
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
-    counted = re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) ([0-9a-f]{40})", original)
+    counted = re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host|grafana) ([0-9a-f]{40})", original)
     if counted:
         return [("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + counted[1], counted[2])]
     # #1196: first set-up of one named stack; the owner holds the scopes and the files.
