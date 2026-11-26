@@ -31,6 +31,9 @@ if sys.argv[1:3] == ['config', 'validate']:
         print('plugins: Unrecognized key: "synthetic"'); sys.exit(1)
     if mode == 'no-workshop' and 'workshop' in config.get('skills', {}):
         print('skills: Unrecognized key: "workshop"'); sys.exit(1)
+    if mode == 'no-plugin' and 'skill-workshop' in config.get('plugins', {}).get('entries', {}):
+        print(json.dumps({'valid': True, 'warnings': [{'path': 'plugins.entries.skill-workshop',
+            'message': 'plugin removed: skill-workshop (stale plugin config ignored)'}]}))
 sys.exit(0)
 '''
 
@@ -71,6 +74,17 @@ class ConfigCandidate(unittest.TestCase):
         self.assertNotIn('skills', written)
         self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'off'}}})
         self.assertTrue(any(c.startswith('gateway stop') for c in calls))
+
+    def test_a_release_without_the_plugin_gets_skills_workshop(self):
+        # 2026.11.5 and 2026.11.7 ignore the plugin key with a warning (26 Nov 2026).
+        result, written, calls, leftovers = self.run_setup('no-plugin')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
+        self.assertNotIn('skill-workshop', written['plugins']['entries'])
+        self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
+        validations = [c for c in calls if c.startswith('config validate')]
+        self.assertEqual(len(validations), 3, calls)  # candidate, moved candidate, written config
+        self.assertEqual(leftovers, [])
 
     def test_a_release_with_skills_workshop_keeps_a_saved_legacy_key(self):
         result, written, _, _ = self.run_setup('accept', {

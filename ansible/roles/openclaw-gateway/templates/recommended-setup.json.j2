@@ -121,9 +121,10 @@
     A public bot gets its own agent with its own folder (follow-up). -#}
 {#- Skill Workshop: 'off' leaves skill changes to a person. Its setting
     lives in the skill-workshop plugin's config: OpenClaw 2026.11.10 rejects
-    the legacy skills.workshop key, and 2026.11.5 and 2026.11.7 accept the
-    plugin key too (checked 26 Nov 2026). tasks/recommended-setup.yml still
-    moves a legacy key that a box's saved config holds. -#}
+    the legacy skills.workshop key. 2026.11.5 and 2026.11.7 ignore the plugin
+    key with a warning and read skills.workshop (checked 26 Nov 2026), so
+    tasks/recommended-setup.yml moves the setting to the key the installed
+    release reads, in either direction. -#}
 {#- Memory on every box (Samuel 17 Nov 2026, V1: new boxes come with
     Knowledge and Lossless on): the bundled Knowledge plugin owns the memory
     slot and the Lossless package (tasks/plugins.yml) owns conversational
