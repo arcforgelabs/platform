@@ -1,9 +1,9 @@
 # Draft Deploy: OpenBao three-voter foundation (#742, #743)
 
-Not an active Deploy record or approval. Copy each job into its own issue using
-.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
-Replace every record=0 / queue=0 in queue.toml with those issue numbers, and all
-uppercase runtime placeholders with observed values BEFORE preflight/go.
+Not an active record or approval. Run it in the order's journal on the gateway
+(docs/gateway-access.md, "The order and the journal") at reviewed merged main.
+Replace every record=0 in queue.toml with the journal name, and all
+uppercase runtime placeholders with observed values BEFORE preflight.
 
 ### Target
 prod-forge-gateway; tofu/prod-forge-openbao; the three production OpenBao voters.

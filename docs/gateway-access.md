@@ -176,7 +176,7 @@ The batch timer copies upstream's `update-team-server` cadence: every
 6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
 random delay. It is off by default.
 
-- `sudo platform-batch timer on <journal issue>` and
+- `sudo platform-batch timer on <journal>` and
   `sudo platform-batch timer off` make or remove
   `/var/lib/platform-batch/timer-on`. No role run is necessary. Turning it
   on is in the YubiKey lane: it needs Samuel's order and a sitting. Turning it off needs neither.
@@ -639,8 +639,9 @@ typed yes.
 
 ### Rehearsal before the run
 
-Run each job's rehearsal before the run and before any device approval, and post
-the results in the journal (the queue issue). A fault then shows before the run.
+Run each job's rehearsal before the run and before any device approval. Run
+each one as a job in the order's journal (`job-start in <journal> ...`), so the
+gateway keeps its result. A fault then shows before the run.
 
 1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
    its add, change and destroy counts.
@@ -667,21 +668,26 @@ instruction that names a target is the order: it covers code, deploy and verify
 for that target. At run time the gateway itself holds a YubiKey job, a big
 delete or a key read until Samuel's YubiKey approval; no agent chooses to
 invoke it or can skip it. The records are a
-journal and receipts, as upstream `update-team-server` keeps them; there is no
-separate journal per job. Steps:
+journal and receipts, and like upstream `update-team-server` the gateway keeps
+them itself, on disk. There is no GitHub deploy issue (Samuel, 26 Nov 2026).
+Steps:
 
-1. Open a **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`)
-   and link the order on it. Its TOML lists each job: commands, own files,
+1. Write the order's **record**: a TOML file in your own scratch, not in git.
+   `queue = "<journal name>"` (lowercase words and dashes, such as
+   `2026-11-26-hubspot-cw42km`). Each `[[job]]` lists its commands, own files,
    expected plan counts, deletes (one word each), resources, key scopes,
    sign-ins and hand steps.
-2. Run `scripts/gateway/queue-check preflight <record>` and each job's own
+2. Open the journal on the gateway: `job-journal-open <journal name> <link>`,
+   where the link is Samuel's instruction (or the journal this one resumes or
+   splits). Never write a line for him to type. The gateway writes the link,
+   the time and your certificate's key id. A name is used once.
+3. Run `scripts/gateway/queue-check preflight <record>` and each job's own
    preflight (`--preflight` on a mint, a plan, a check run). Fix every
-   failure first. Post the output in the journal. The preflight refuses a key
-   that misses a scope its resources need, for example `events:read_only`
-   for a Linode box delete.
-3. Bind the order: `queue-check order <record> --order <link> --main <main now>`,
-   and post its JSON in the journal. The link is Samuel's instruction (or the
-   journal this one resumes or splits). Never write a line for him to type.
+   failure first. The preflight refuses a key that misses a scope its
+   resources need, for example `events:read_only` for a Linode box delete.
+   Then bind the order: `queue-check order <record> --order <link> --main
+   <main now>`. Keep its JSON for `queue-check job`; the sitting takes its
+   digest.
 4. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. A job whose `wire` names a
    commit takes `--head <that commit>` instead, even when main has moved: the
@@ -710,8 +716,12 @@ separate journal per job. Steps:
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
    signs in with his YubiKey; there is no typed `yes`. The script approves
    only when the waiting reads are exactly those reads.
-6. Post each runner receipt in the journal (job, commit, result, check), and
-   close the journal when every job is verified.
+6. Start each job in the journal: `job-start in <journal name> <command>`.
+   The gateway writes the job's command and who started it, then its exit code
+   and the last 40 lines of its output: that is the receipt. Read it with
+   `job-journal-read <journal name>`; `job-journal-list` lists the newest 50.
+   Close the journal with `job-journal-close <journal name> done` when every
+   job is verified, or `stopped` when the order ends early.
 7. When a job stops, fails or shows an unexpected change, find the cause
    before you report. "Stopped" or "did not work" is not a report. Use only
    read-only steps that your account admits: the job output (`job-read <id> 0`
@@ -732,7 +742,7 @@ separate journal per job. Steps:
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record. A job then runs at any checked main commit from the approval's base
-on, with no files check, until the journal issue closes. The window has no
+on, with no files check, until the journal closes. The window has no
 clock by default; `--hours <N>` (1 to 12) adds one. A
 plan job always passes `--plan`: the plan may not add more than its `plan`
 adds, nor destroy more than its job names. Because there is no files check,
@@ -821,7 +831,7 @@ inventory, stack). Tell the queue owner before you merge a change to a queued
 job's `files`; the owner checks it against the approved scope.
 
 In window mode there is no files check, so merges still wait: merge to
-platform `main` only what the queue owner allows until the queue issue closes.
+platform `main` only what the queue owner allows until the journal closes.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
 manual deployment is a gateway job with its own journal.

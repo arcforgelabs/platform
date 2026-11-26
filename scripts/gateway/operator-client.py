@@ -157,6 +157,8 @@ STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
 # The staff Keycloak realm that signs every YubiKey approval link (tofu/staff-keycloak
 # output issuer). A config's staff_issuer wins; without one the client uses this.
 STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+JOURNAL_NAME = r"[a-z0-9][a-z0-9-]{2,63}"  # platform-operator-command JOURNAL_NAME
+ORDER_LINK = r"https://[!-~]{1,500}"
 STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
 
@@ -168,8 +170,11 @@ def request(command, config, data=None):
         raise Refused("only the key input job and the staff set-up email take input, and they need it")
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
-    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
+    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})?(?: in " + JOURNAL_NAME + r")? (\S.*)", command)
     reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
+    # The deploy journal on the gateway: read it from any machine; open and close it from Arc or Aegis.
+    reads = reads or bool(re.fullmatch(r"job-journal-read " + JOURNAL_NAME, command)) or command == "job-journal-list"
+    journal = re.fullmatch(r"job-journal-open " + JOURNAL_NAME + r" " + ORDER_LINK + r"|job-journal-close " + JOURNAL_NAME + r" (done|stopped)", command)
     if started and started[1].startswith("781 "):
         raise Refused("the private pickup cannot run as a job")
     # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
@@ -242,7 +247,7 @@ def request(command, config, data=None):
     window = re.fullmatch(r"key-window-(status|close [1-9][0-9]{0,6})", command_checked)
     if window and started:
         raise Refused("the key window status and close run in the foreground only")
-    if not window and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not window and not journal and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -355,14 +360,19 @@ def staff_invite(sha, email, config):
     return {"job": "keycloak-staff-invite", "sent": "once"}
 
 
-def start(command, config, caller=None):
+def start(command, config, caller=None, journal=None):
     """Start one fixed command as a detached gateway job. Returns its job id at once.
 
     caller: a short name for the agent or sub-agent that starts it, kept on the
-    job record with the certificate's key id. It is a label, not a permission."""
+    job record with the certificate's key id. It is a label, not a permission.
+    journal: an open journal on the gateway (journal_open); the gateway then
+    writes the job's start, exit code and last output lines in it."""
     if caller is not None and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,39}", caller):
         raise Refused("invalid caller label")
-    answer = json.loads(request(("job-start " if caller is None else "job-start-as " + caller + " ") + command, config))
+    if journal is not None and not re.fullmatch(JOURNAL_NAME, journal):
+        raise Refused("invalid journal name")
+    head = "job-start" if caller is None else "job-start-as " + caller
+    answer = json.loads(request(head + ("" if journal is None else " in " + journal) + " " + command, config))
     if not re.fullmatch(JOB_ID, answer.get("job", "")):
         raise Refused("unexpected job-start answer")
     return answer["job"]
@@ -371,7 +381,7 @@ def start(command, config, caller=None):
 def read_again(command, config, *, tries=3, wait=(5, 15), sleep=time.sleep):
     """A read that changes nothing, tried again after a lost line (#1676).
 
-    Only the job read, the job list and the window status come here: each one
+    Only the job read, the job list, the journal reads and the window status come here: each one
     only reads, so a second try cannot run anything twice. A refusal from the
     gateway itself is not tried again."""
     for attempt in range(tries):
@@ -402,6 +412,41 @@ def read(job, offset, config, *, sleep=time.sleep):
 def jobs(config, *, sleep=time.sleep):
     """The newest 50 jobs of this machine's account, any session."""
     return json.loads(read_again("job-list", config, sleep=sleep))["jobs"]
+
+
+def journal_open(name, order, config):
+    """Open a deploy journal on the gateway, bound to the link of Samuel's order."""
+    if not re.fullmatch(JOURNAL_NAME, name) or not re.fullmatch(ORDER_LINK, order):
+        raise Refused("invalid journal name or order link")
+    answer = json.loads(request("job-journal-open " + name + " " + order, config))
+    if answer != {"journal": name, "state": "open", "order": order}:
+        raise Refused("unexpected journal-open answer")
+    return answer
+
+
+def journal_close(name, result, config):
+    """Close a journal: done (every job verified) or stopped."""
+    if not re.fullmatch(JOURNAL_NAME, name) or result not in ("done", "stopped"):
+        raise Refused("invalid journal close")
+    answer = json.loads(request("job-journal-close " + name + " " + result, config))
+    if answer != {"journal": name, "state": "closed", "result": result}:
+        raise Refused("unexpected journal-close answer")
+    return answer
+
+
+def journal_read(name, config, *, sleep=time.sleep):
+    """One journal: its order, each job's start, and each job's exit and last lines."""
+    if not re.fullmatch(JOURNAL_NAME, name):
+        raise Refused("invalid journal name")
+    answer = json.loads(read_again("job-journal-read " + name, config, sleep=sleep))
+    if answer.get("journal") != name or answer.get("state") not in ("open", "closed"):
+        raise Refused("unexpected journal-read answer")
+    return answer
+
+
+def journals(config, *, sleep=time.sleep):
+    """The newest 50 journals of this machine's account."""
+    return json.loads(read_again("job-journal-list", config, sleep=sleep))["journals"]
 
 
 WINDOW_STATES = ("none", "waiting", "open", "closed", "gone")

@@ -1,8 +1,8 @@
 # Draft Deploy: ClawRouter Access locks (#1173, tofu/clawrouter-access)
 
-Not an active Deploy record or approval. Copy it into its own issue with
-.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
-Replace every uppercase placeholder with observed values before preflight/go.
+Not an active record or approval. Run it in the order's journal on the gateway
+(docs/gateway-access.md, "The order and the journal") at reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight.
 
 ### Target
 prod-forge-gateway; tofu/bootstrap (one state bucket); tofu/clawrouter-access;

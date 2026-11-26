@@ -7,10 +7,11 @@
     queue-check reads <record> <job id> [<job id> ...] --approval <order output>
     queue-check sitting <record> --approval <order output>
 
-<record> is a TOML file, or the body of a "Deploy queue" issue with one ```toml block
-(.github/ISSUE_TEMPLATE/deploy_queue.yml). The queue issue is the journal; results
-are runner receipts posted on it. It runs on a workstation or in a session, in a
-checkout of this repo; it reads no key and changes nothing.
+<record> is a TOML file: the job list of one order. Its `queue` is the name of the
+journal on the gateway (job-journal-open), which holds the order link, each job and
+its receipt, as upstream's updater keeps its own journal (Samuel, 26 Nov 2026: no
+GitHub deploy issue). It runs on a workstation or in a session, in a checkout of
+this repo; it reads no key and changes nothing.
 
 The authority is Samuel's instruction that names the target: it covers code, deploy
 and verify for that target. `order` binds the record to
@@ -25,7 +26,7 @@ The record's `mode` is the switch:
           in scope. A plan job then needs --plan, and the plan may add no more than
           `plan` adds (no new cost) and destroy no more than the deletes the job names.
   window  A job runs at any checked main commit, with no files check, until the
-          queue issue closes, or until --hours end. A plan may not destroy more than
+          journal closes, or until --hours end. A plan may not destroy more than
           the deletes the job names.
 A delete is held by the gateway's YubiKey gate (a job with deletes is in the YubiKey lane).
 A job whose table changed after binding pauses: bind again.
@@ -37,7 +38,7 @@ refused. The lane says only whether a job needs the device approval of a sitting
 
 preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it first.
-order prints the approval as JSON: post it on the queue issue and keep it for `job`.
+order prints the approval as JSON: keep it for `job`, and give its digest to the sitting.
 job exits 0 to run, 3 to pause (check the scope), 4 to stop (nothing runs).
 In both modes --head is the 40-character main commit checked now: the approval's
 base or later, and on origin/main (git fetch origin main first). A job whose wire
@@ -114,13 +115,12 @@ def lane(job: dict, lanes: dict) -> str:
 def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    block = re.search(r"```toml\n(.*?)```", text, re.S)
     try:
-        rec = tomllib.loads(block.group(1) if block else text)
+        rec = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise Refused(f"the record is not valid TOML: {e}")
-    if not isinstance(rec.get("queue"), int):
-        raise Refused("the record needs queue = <issue number>")
+    if not isinstance(rec.get("queue"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", rec["queue"]):
+        raise Refused('the record needs queue = "<journal name>" (job-journal-open)')
     if rec.setdefault("mode", "queue") not in ("queue", "window"):
         raise Refused('mode is "queue" or "window"')
     jobs = rec.get("job") or []

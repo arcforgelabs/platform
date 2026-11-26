@@ -2,7 +2,7 @@
 #
 # Samuel approves this list once, in its pull request. A change to it is a new
 # pull request that he approves. scripts/gateway/queue-check reads it: every job
-# in a Deploy journal names its `type`, and an unknown type is refused.
+# in an order's record names its `type`, and an unknown type is refused.
 #
 # Every lane runs under Samuel's order (his instruction that names the target).
 # No lane needs a typed go line (Samuel, 26 Nov 2026). The lane says only what

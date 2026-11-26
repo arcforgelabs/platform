@@ -105,7 +105,7 @@ passphrase here, like every other stack.
 
 ## First run
 
-Order matters. Every live step gets a journal issue (docs/tracking.md).
+Order matters. Every live step goes in a journal on the gateway (docs/tracking.md).
 Steps 1 to 3 make no Cloudflare change.
 
 1. The gateway's SOPS key and the real recipients in `.sops.yaml`: the
