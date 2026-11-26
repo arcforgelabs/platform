@@ -72,7 +72,10 @@ required gate, separate from actual gateway installation and live acceptance.
 1. An operator runs `sudo -n platform-tofu plan tofu/<stack>` from a
    checkout. The operator sudo rule allows `plan`, `apply`, `destroy-target`,
    `new-state-key` and `list-outputs` of `tofu/*`, and the mint scripts, and
-   nothing else (`templates/sudoers-operators.j2`).
+   nothing else (`templates/sudoers-operators.j2`). Only an account whose
+   every key is a verify-required security key (a YubiKey: PIN and touch at
+   each sign-in) gets the writes; any other account gets `plan` and
+   `list-outputs` only.
 2. `platform-tofu` reads the stack's read-only keys and decrypts the state
    passphrase as root, then starts OpenTofu in a throwaway systemd unit as a
    dynamic user. The checkout goes to the unit as a tar stream on stdin, so

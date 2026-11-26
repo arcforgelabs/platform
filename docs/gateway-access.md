@@ -22,6 +22,12 @@ There is no sudo password on the gateway, and there is no root shell.
   both sign-ins before the old `samuel` session closes.
 - `forge-agent` has its own home on the gateway. `platform-tofu` runs the
   caller's checkout, so make a clean checkout there before the first plan.
+- The YubiKey gate is in the operator sudo rule (`sudoers-operators.j2`). An
+  account writes (`apply`, `destroy-target`, `new-state-key` and the mint and
+  job scripts) only when every key it signs in with is a verify-required
+  security key, so each sign-in needs the PIN and a touch. `forge-agent`
+  signs in with a plain key, so it runs `plan` and `list-outputs` only. No
+  agent has to ask for the gate: an account without a YubiKey cannot write.
 - `samuel` is Samuel's own account. Its key is held on his YubiKey, and each
   new sign-in needs his PIN and a touch (#1106). The key is resident and
   made with `-O verify-required`, as `scripts/yubikey-setup.sh` makes it;

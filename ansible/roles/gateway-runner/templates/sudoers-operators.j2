@@ -3,10 +3,26 @@
 # key mint scripts, and nothing else, as root. platform-tofu checks each
 # form and its arguments itself. list-outputs reads a stack's outputs with
 # each sensitive one hidden; `output` (-json, every value) stays root only.
+#
+# The YubiKey gate is in the rule itself: an account writes (apply,
+# destroy-target, new-state-key, the mint scripts) only when every key it
+# signs in with is a verify-required security key, so each sign-in needs the
+# PIN and a touch. Any other account plans and reads outputs only. Arc's
+# certificate account has its own gate (platform-operator-command).
 {% for op in platform_operators %}
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
+{% set ns = namespace(yubikey=true) -%}
+{% for key in [op.ssh_public_key | default('')] + (op.ssh_backup_keys | default([])) -%}
+{% if not key.startswith('verify-required sk-') %}{% set ns.yubikey = false %}{% endif -%}
+{% endfor -%}
+{% if ns.yubikey -%}
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
+{% else -%}
+# {{ op.name }} signs in without a security key: plans and outputs only.
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*
+
+{% endif %}
 {% endfor %}

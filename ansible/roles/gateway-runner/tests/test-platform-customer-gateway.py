@@ -1194,7 +1194,7 @@ tofu() {
         self.assertEqual(len(team), 1, 'the existing install/sudo owner must admit the team entry')
         self.assertTrue((role.parents[2] / team[0]['src']).is_file())
         rendered = jinja2.Template((role / 'templates/sudoers-operators.j2').read_text()).render(
-            ansible_managed='synthetic', platform_operators=[{'name': 'synthetic-operator'}],
+            ansible_managed='synthetic', platform_operators=[{'name': 'synthetic-operator', 'ssh_public_key': 'verify-required sk-ssh-ed25519@openssh.com AAAA synthetic'}],
             platform_mint_scripts=defaults['platform_mint_scripts'])
         self.assertIn(', /usr/local/sbin/platform-team-gateway *', rendered)
 
