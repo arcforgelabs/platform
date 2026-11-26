@@ -797,6 +797,36 @@ ORG_FIELDS = ("allow_authenticate_via_warp", "auth_domain", "auto_redirect_to_id
               "warp_auth_session_duration")
 
 
+# #1867 05w (12062, access.api.error.invalid_org_config): the read gives
+# service_token_inactivity as {"enabled": false} only, and the PUT refuses that
+# object unless it also has action and inactivity_threshold_days (another
+# provider user's apply log, boxp/arch PR 14162 and its fix 14164). While
+# enabled is false, the two values do nothing, so the PUT sends the full object
+# with enabled still false, and the read-back takes either shape as unchanged.
+TOKEN_INACTIVITY_OFF = {"enabled": False, "action": "disable", "inactivity_threshold_days": 90}
+
+
+def token_inactivity_off(value) -> bool:
+    """A service_token_inactivity that is off: {"enabled": false}, alone or with any action and day count."""
+    return isinstance(value, dict) and value.get("enabled") is False \
+        and set(value) <= {"enabled", "action", "inactivity_threshold_days"}
+
+
+def api_reasons(reply: dict) -> str:
+    """Cloudflare's own reasons for a refused write: codes, messages and the error chain, short and printable."""
+    parts = []
+    for error in reply.get("errors", []) if isinstance(reply, dict) else []:
+        if not isinstance(error, dict):
+            continue
+        text = [str(error.get("code"))]
+        for item in [error] + [e for e in error.get("error_chain", []) or [] if isinstance(e, dict)]:
+            message = item.get("message")
+            if isinstance(message, str) and message:
+                text.append("".join(c for c in message if c.isprintable())[:200])
+        parts.append(": ".join(text))
+    return "; ".join(parts) or "none"
+
+
 class WriteRefused(Exception):
     """Cloudflare answered the PUT with a 4xx: nothing was written."""
 
@@ -817,10 +847,10 @@ def cloudflare_org(token: str):
             if body is None or not 400 <= error.code < 500:
                 raise
             try:
-                codes = [str(e.get("code")) for e in json.load(error).get("errors", [])]
+                reasons = api_reasons(json.load(error))
             except Exception:
-                codes = []
-            raise WriteRefused(f"HTTP {error.code}, codes {', '.join(codes) or 'none'}")
+                reasons = "none"
+            raise WriteRefused(f"HTTP {error.code}, codes {reasons}")
         if not got.get("success") or not isinstance(got.get("result"), dict):
             raise Refused("Cloudflare did not return the organization")
         return got["result"]
@@ -849,6 +879,8 @@ def warp_session(call) -> int:
         return 0
     body = {name: value for name, value in before.items() if name not in ORG_READ_ONLY and value is not None}
     body["warp_auth_session_duration"] = WARP_SESSION
+    if token_inactivity_off(body.get("service_token_inactivity")):
+        body["service_token_inactivity"] = dict(TOKEN_INACTIVITY_OFF, **body["service_token_inactivity"])
     try:
         call(body)
     except WriteRefused as refused:
@@ -869,7 +901,9 @@ def warp_session(call) -> int:
         raise Applied(f"the organization read-back stopped ({type(error).__name__})")
     moved = sorted(name for name in set(before) | set(after)
                    if name not in ("warp_auth_session_duration", "created_at", "updated_at")
-                   and after.get(name) != before.get(name))
+                   and after.get(name) != before.get(name)
+                   and not (name == "service_token_inactivity"
+                            and token_inactivity_off(before.get(name)) and token_inactivity_off(after.get(name))))
     if moved:
         raise Applied("these organization fields changed too: " + ", ".join(moved))
     if after.get("warp_auth_session_duration") != WARP_SESSION:
