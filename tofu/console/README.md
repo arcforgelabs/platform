@@ -169,8 +169,8 @@ D1 order database (`order_db_bound`, below).
 
 ```text
 Worker arcforge-console
-  CONSOLE_PG         -> Hyperdrive arcforge-console-app    -> console_app_login
-  CONSOLE_PG_SYSTEM  -> Hyperdrive arcforge-console-system -> console_system_login
+  CONSOLE_PG         -> Hyperdrive arcforge-console-app    -> console_app_login_<slot>
+  CONSOLE_PG_SYSTEM  -> Hyperdrive arcforge-console-system -> console_system_login_<slot>
   CONSOLE_PG_ADMIN   -> Hyperdrive arcforge-console-admin  (only while setting up)
                         -> PlanetScale "arcforge-console", Sydney, HA PS-5
 ```
@@ -181,12 +181,14 @@ Worker stays on D1.
 
 | Variable | Effect |
 | --- | --- |
-| `console_pg_setup` | The admin config (Cloudflare-managed PlanetScale credentials, needs `planetscale_organization`) and the two login passwords as Worker secrets `PG_APP_PASSWORD`, `PG_SYSTEM_PASSWORD`. Then the jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy` work. Turn it off after the cutover. |
+| `console_pg_setup` | The admin config (Cloudflare-managed PlanetScale credentials, needs `planetscale_organization`) and the four login passwords as Worker secrets `PG_APP_A_PASSWORD`, `PG_APP_B_PASSWORD`, `PG_SYSTEM_A_PASSWORD`, `PG_SYSTEM_B_PASSWORD`. Then the jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and `console-pg-copy-back` work. Turn it off 14 days after the cutover. |
 | `console_write_freeze` | The cutover's write freeze: plain var `CONSOLE_WRITE_FREEZE = true`. The console reads only, every write answers 503 with Retry-After, and `console-pg-copy` may write. On only for the minutes of the cutover. |
-| `console_pg` | The two login configs (needs `console_pg_host`). `ui/worker/data.ts` then uses Postgres. Off again is the rollback: D1 stays bound and unchanged. Keep `console_pg_setup` on during the 14-day rollback: with both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
+| `console_pg` | The two login configs (needs `console_pg_host`), with connection limits (app 20, system 10; admin 5). `ui/worker/data.ts` then uses Postgres. The rollback is freeze, `console-pg-copy-back`, then off (plan, Cutover). D1 stays bound. With both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
+| `console_pg_slot` | `a` (default) or `b`: which login of each scope the two configs use. Rotation: taint the idle slot's `random_password`, apply, `console-pg-setup`, then flip the slot and apply. |
 
 The passwords are `random_password` in this stack's encrypted state
-(register rows `console-pg-app-login`, `console-pg-system-login`). The
+(register rows `console-pg-app-login`, `console-pg-system-login`; two
+slots each). The
 Hyperdrive configs need the console keys' Hyperdrive groups
 (`docs/secrets/cloudflare-rotation.toml`, job `console-key-scopes`).
 

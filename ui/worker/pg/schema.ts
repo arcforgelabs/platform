@@ -1,9 +1,11 @@
-// The schema SQL as a module, so the Worker bundle stays one file (tofu
-// uploads only index.js). Plain SQL in the template: no backtick, no ${.
+// Postgres migration 1, the base (pg/migrations.ts), as a module so the
+// Worker bundle stays one file (tofu uploads only index.js). Plain SQL in
+// the template: no backtick, no ${.
 export default /* sql */ `
 -- The console database on PlanetScale Postgres (#1909). It holds the same
--- tables as the D1 migrations (ui/worker/migrations 0001 to 0023), and
--- row-level security keeps each account's rows apart.
+-- tables as the D1 migrations 0001 to 0025 (ui/worker/migrations), and
+-- row-level security keeps each account's rows apart. pg/setup runs it as
+-- console_owner with search_path console, both for this transaction only.
 --
 -- Roles (made by roles.ts, which runs once as the database owner):
 --   console_owner   owns every table and runs this file. It never serves a page.
@@ -12,8 +14,8 @@ export default /* sql */ `
 --   console_system  the runner, the Stripe and Metronome webhooks, staff
 --                   pages and the checkout before an account exists. It
 --                   sees every row. The console picks it only in db.ts.
---   console_app_login, console_system_login
---                   the two Hyperdrive logins, one per scope. NOINHERIT: no
+--   console_app_login_a/_b, console_system_login_a/_b
+--                   the Hyperdrive logins, two slots per scope. NOINHERIT: no
 --                   table rights until db.ts sets the role in a transaction.
 --
 -- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
@@ -21,9 +23,6 @@ export default /* sql */ `
 -- account's rows, never another account's.
 --
 -- Times stay integer milliseconds (BIGINT), as in D1.
-
-SET ROLE console_owner;
-SET search_path = console;
 
 -- The account and boxes db.ts set for this transaction. Empty outside one.
 CREATE FUNCTION app_account() RETURNS text
@@ -342,7 +341,8 @@ DECLARE
     'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
     'credit_usage', 'account_grants', 'cancel_feedback',
     'local_gateway_pairings', 'local_gateways'];
-  -- Account rows that name a box: the box must be one of the account's too.
+  -- Account rows that name a box: a page reads every row of its account,
+  -- and writes only rows of the account's boxes.
   account_box_tables text[] := ARRAY[
     'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
     'box_removals', 'box_resizes'];
@@ -360,7 +360,7 @@ BEGIN
   END LOOP;
   FOREACH t IN ARRAY account_box_tables LOOP
     EXECUTE format(
-      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account() AND box_id = ANY (app_boxes())) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
   END LOOP;
   FOREACH t IN ARRAY box_tables LOOP
     EXECUTE format(
@@ -370,9 +370,7 @@ END $$;
 
 -- A ticket can be for the whole account (no box), or name boxes of the account.
 CREATE POLICY account_rows ON support_tickets TO console_app
-  USING (account_id = app_account()
-         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
-         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())))
+  USING (account_id = app_account())
   WITH CHECK (account_id = app_account()
          AND (box_id IS NULL OR box_id = ANY (app_boxes()))
          AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
@@ -404,8 +402,9 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
 REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
   credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
   runner_halt FROM console_app;
+-- runner_halt has no account rule: an account page has no right on it.
+REVOKE ALL ON runner_halt FROM console_app;
 REVOKE UPDATE, DELETE ON account_audit FROM console_app;
 -- An Owner asks for a removal or resize; only the runner moves it on.
 REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
-RESET ROLE;
 `

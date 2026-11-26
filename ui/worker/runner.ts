@@ -14,6 +14,7 @@
 //   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
 //   POST /api/runner/pg/setup     {}  Postgres roles, schema, login passwords
 //   POST /api/runner/pg/copy      {write?}  D1 to Postgres; counts and matches
+//   POST /api/runner/pg/copy-back {write?}  Postgres to D1, for a rollback
 //                                 (both only while CONSOLE_PG_ADMIN is bound)
 //   GET  /api/runner/removals     box delete asks not yet done
 //                                 (routes/removals.ts)
@@ -49,7 +50,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { consoleData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
-import { copy, CopyRefused, setup } from './pg/setup'
+import { copy, copyBack, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
@@ -237,10 +238,11 @@ export async function handleRunner(
         await body(request, MAX_PROGRESS + MAX_BODY)
       )
     }
-    if (path === '/api/runner/pg/setup' || path === '/api/runner/pg/copy') {
+    const pgMode = PG_ROUTES[path]
+    if (pgMode) {
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
-      return await pgRoute(env, path.endsWith('/copy'), await body(request))
+      return await pgRoute(env, pgMode, await body(request))
     }
     if (path === '/api/runner/halt' || path === '/api/runner/halt/clear') {
       if (request.method !== 'POST')
@@ -946,23 +948,29 @@ async function finishUpload(
   return json({ object: key })
 }
 
+const PG_ROUTES: Record<string, 'setup' | 'copy' | 'copy-back'> = {
+  '/api/runner/pg/setup': 'setup',
+  '/api/runner/pg/copy': 'copy',
+  '/api/runner/pg/copy-back': 'copy-back',
+}
+
 // The move to Postgres (pg/setup.ts). Only while tofu/console binds
 // CONSOLE_PG_ADMIN; otherwise the routes do not exist.
 async function pgRoute(
   env: RunnerEnv,
-  isCopy: boolean,
+  mode: 'setup' | 'copy' | 'copy-back',
   value: Record<string, unknown>
 ): Promise<Response> {
   const pg = pgSetupData(env)
   if (!pg) return json({ error: 'not found' }, 404)
-  only(value, isCopy ? ['write'] : [])
-  if (!isCopy) return json(await setup(pg.admin, pg.passwords))
+  only(value, mode === 'setup' ? [] : ['write'])
+  if (mode === 'setup') return json(await setup(pg.admin, pg.passwords))
   if (value.write !== undefined && typeof value.write !== 'boolean')
     throw new BadRequest('write is true or false')
   if (!pg.d1) return json({ error: 'no D1 database to copy' }, 409)
   try {
     return json(
-      await copy(pg.admin, pg.d1, {
+      await (mode === 'copy' ? copy : copyBack)(pg.admin, pg.d1, {
         write: value.write === true,
         onPostgres: pg.onPostgres,
         frozen: pg.frozen,

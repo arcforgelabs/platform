@@ -4,8 +4,9 @@
 // config with Cloudflare-managed PlanetScale credentials, and the two login
 // passwords are Worker secrets. No person and no gateway file sees one.
 //
-//   setup  roles.ts, then schema.ts if the console schema has no tables,
-//          then the two login passwords. It can run again.
+//   setup  roles.ts, then each Postgres migration (pg/migrations.ts) not
+//          yet in console_meta.schema_version, then the four login
+//          passwords. It can run again.
 //   copy   D1 to Postgres. Without "write" it only counts and compares.
 //          With "write" it replaces every Postgres row with D1's, in one
 //          transaction, then sets the identity sequences past the highest
@@ -15,11 +16,16 @@
 //          while the Worker is on Postgres, and it refuses when Postgres no
 //          longer holds exactly what the last copy wrote (its stamp, a
 //          comment on the console schema), as after a cutover and rollback.
+//          It refuses a D1 table that Postgres does not have.
+//   copyBack  Postgres to D1, for a rollback after the cutover: only while
+//          the Worker is on Postgres and frozen. It replaces every D1 row
+//          in one D1 batch, compares, and stamps Postgres, so a later
+//          forward copy is allowed again.
 //
 // Answers hold names, counts and match flags only, never a row.
 import type { ConsoleDb, Query, Row } from '../db'
+import { migrations } from './migrations'
 import roles from './roles'
-import schema from './schema'
 
 // A transaction as the PlanetScale default role. exec runs a file of
 // statements; query runs one with parameters.
@@ -29,7 +35,9 @@ export interface AdminPool {
   ): Promise<T>
 }
 
-export type Passwords = { app: string; system: string }
+// One password per login: scope and slot (tofu/console console_pg_slot).
+export const LOGINS = ['app_a', 'app_b', 'system_a', 'system_b'] as const
+export type Passwords = Record<(typeof LOGINS)[number], string>
 
 // tofu random_password: 48 letters and digits. Checked, because ALTER ROLE
 // takes no parameter and the value goes into the statement as a literal.
@@ -74,27 +82,85 @@ export async function scram(password: string, iterations = 4096) {
 }
 
 export async function setup(admin: AdminPool, passwords: Passwords) {
-  if (!PASSWORD.test(passwords.app) || !PASSWORD.test(passwords.system))
+  if (!LOGINS.every((l) => PASSWORD.test(passwords[l] ?? '')))
     throw new Error(
       'login passwords are missing or not 32 to 128 letters and digits'
     )
-  return admin.transaction(async ({ query, exec }) => {
-    await exec(roles)
-    const [{ n }] = (
+  // First, in its own transaction: it changes the shared database catalog.
+  await admin.transaction(async ({ query, exec }) => {
+    // The database's PUBLIC temporary-table right, where the setup role
+    // owns the database (roles.ts takes the public schema's). Never on
+    // template1, which every new database copies (PGlite runs in it).
+    const [db] = (
       await query(
-        `SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'console'`,
+        `SELECT quote_ident(datname) AS name,
+                pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
+           FROM pg_database WHERE datname = current_database()`,
         []
       )
-    ).rows as { n: number }[]
-    const made = n === 0
-    if (made) await exec(schema)
+    ).rows as { name: string; owner: boolean }[]
+    if (db.owner)
+      await exec(`REVOKE TEMPORARY ON DATABASE ${db.name} FROM PUBLIC`)
+  })
+  const result = await admin.transaction(async ({ query, exec }) => {
+    await exec(roles)
+    await exec(`CREATE TABLE IF NOT EXISTS console_meta.schema_version (
+                  version integer PRIMARY KEY,
+                  applied_at bigint NOT NULL)`)
+    const done = new Set(
+      (
+        await query('SELECT version FROM console_meta.schema_version', [])
+      ).rows.map((r) => Number(r.version))
+    )
+    const applied: number[] = []
+    for (const m of migrations) {
+      if (done.has(m.version)) continue
+      // As the owner, for this transaction only: an error leaves no role
+      // or search_path behind on the connection.
+      await query(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      )
+      await exec(m.sql)
+      await exec('RESET ROLE; RESET search_path')
+      await query(
+        `INSERT INTO console_meta.schema_version (version, applied_at) VALUES ($1, $2)`,
+        [m.version, Date.now()]
+      )
+      applied.push(m.version)
+    }
     // Only a SCRAM verifier reaches Postgres, never the password: a
     // statement in a server log or in statement stats shows no secret.
-    await exec(
-      `ALTER ROLE console_app_login PASSWORD '${await scram(passwords.app)}';
-       ALTER ROLE console_system_login PASSWORD '${await scram(passwords.system)}';`
-    )
-    return { roles: 'ok', schema: made ? 'made' : 'present', passwords: 'set' }
+    for (const l of LOGINS) {
+      const verifier = await scram(passwords[l])
+      await exec(
+        `ALTER ROLE console_${l.replace('_', '_login_')} PASSWORD '${verifier}'`
+      )
+    }
+    return {
+      roles: 'ok',
+      schema: applied.length ? 'migrated' : 'present',
+      version: migrations[migrations.length - 1].version,
+      applied,
+      passwords: 'set',
+    }
+  })
+  return { ...result, open: await stillOpen(admin) }
+}
+
+// What a login could still do outside console (roles.ts and setup take
+// these PUBLIC rights away where the setup role owns the schema or the
+// database).
+async function stillOpen(admin: AdminPool) {
+  return admin.transaction(async ({ query }) => {
+    const [r] = (
+      await query(
+        `SELECT has_schema_privilege('console_app_login_a', 'public', 'CREATE') AS public_create,
+                has_database_privilege('console_app_login_a', current_database(), 'TEMPORARY') AS temp`,
+        []
+      )
+    ).rows
+    return { public_create: Boolean(r.public_create), temp: Boolean(r.temp) }
   })
 }
 
@@ -190,6 +256,44 @@ async function sha256(text: string) {
 const stampOf = async (sums: string[]) =>
   'copy:' + (await sha256(sums.join('\n')))
 
+async function stampNow(query: Query) {
+  return String(
+    (
+      await query(
+        `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
+        []
+      )
+    ).rows[0].c
+  )
+}
+
+async function stamp(query: Query, sums: string[]) {
+  const value = await stampOf(sums)
+  if (!STAMP.test(value)) throw new Error('bad stamp')
+  await query(`COMMENT ON SCHEMA console IS '${value}'`, [])
+}
+
+// D1's own tables are not console data.
+const D1_OWN = /^(d1_migrations$|_cf_|sqlite_)/
+
+// Every D1 table must have a Postgres table, or its rows would be lost.
+async function sameTables(d1: ConsoleDb, order: string[]) {
+  const names = (
+    await d1
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all<{ name: string }>()
+  ).results
+    .map((r) => r.name)
+    .filter((n) => !D1_OWN.test(n))
+  const missing = names.filter((n) => !order.includes(n))
+  if (missing.length)
+    throw new CopyRefused(
+      `D1 has tables Postgres lacks (a Postgres migration is missing): ${missing
+        .map((n) => (NAME.test(n) ? n : '?'))
+        .join(', ')}`
+    )
+}
+
 export async function copy(
   admin: AdminPool,
   d1: ConsoleDb,
@@ -211,6 +315,7 @@ export async function copy(
         []
       )
       const order = await tables(query)
+      await sameTables(d1, order)
       const source = new Map<string, Row[]>()
       for (const t of order) {
         if (!NAME.test(t)) throw new Error('bad table name')
@@ -225,15 +330,7 @@ export async function copy(
           held += now.length
           before.push(await checksum(now))
         }
-        const stamp = String(
-          (
-            await query(
-              `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
-              []
-            )
-          ).rows[0].c
-        )
-        if (held > 0 && stamp !== (await stampOf(before)))
+        if (held > 0 && (await stampNow(query)) !== (await stampOf(before)))
           throw new CopyRefused(
             'Postgres has rows the last copy did not write: copy would overwrite them'
           )
@@ -289,9 +386,7 @@ export async function copy(
       const match = report.every((r) => r.match)
       if (options.write) {
         if (!match) throw new Mismatch(report)
-        const stamp = await stampOf(after)
-        if (!STAMP.test(stamp)) throw new Error('bad stamp')
-        await query(`COMMENT ON SCHEMA console IS '${stamp}'`, [])
+        await stamp(query, after)
       }
       return { written: options.write, match, tables: report }
     })
@@ -300,4 +395,81 @@ export async function copy(
       return { written: false, match: false, tables: e.report }
     throw e
   }
+}
+
+// Rows per D1 INSERT: one JSON parameter each (D1 allows 100 parameters).
+const D1_PART = 200
+
+// Postgres back to D1, for a rollback after real writes on Postgres
+// (docs/plans/planetscale-postgres.md, Rollback). D1 is not in use then:
+// the Worker is on Postgres, and frozen, so neither side changes.
+export async function copyBack(
+  admin: AdminPool,
+  d1: ConsoleDb,
+  options: { write: boolean; onPostgres: boolean; frozen: boolean }
+) {
+  if (options.write && !(options.onPostgres && options.frozen))
+    throw new CopyRefused(
+      'copy-back writes only while the Worker is on Postgres and frozen (console_pg and console_write_freeze)'
+    )
+  return admin.transaction(async ({ query }) => {
+    await query(
+      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+      []
+    )
+    const order = await tables(query)
+    await sameTables(d1, order)
+    const source = new Map<string, Row[]>()
+    for (const t of order) {
+      if (!NAME.test(t)) throw new Error('bad table name')
+      source.set(t, await pgRows(query, t))
+    }
+    if (options.write) {
+      // One batch: D1 runs it as one transaction, all or nothing. Children
+      // go first on delete, parents first on insert (foreign keys).
+      const statements = [...order]
+        .reverse()
+        .map((t) => d1.prepare(`DELETE FROM ${t}`))
+      for (const t of order) {
+        const rows = source.get(t)!
+        if (!rows.length) continue
+        const columns = (
+          await d1.prepare(`PRAGMA table_info(${t})`).all<{ name: string }>()
+        ).results.map((c) => c.name)
+        if (!columns.every((c) => NAME.test(c)))
+          throw new Error('bad column name')
+        const insert = `INSERT INTO ${t} (${columns.join(', ')})
+          SELECT ${columns.map((c) => `json_extract(value, '$.${c}')`).join(', ')}
+            FROM json_each(?)`
+        for (let i = 0; i < rows.length; i += D1_PART)
+          statements.push(
+            d1.prepare(insert).bind(JSON.stringify(rows.slice(i, i + D1_PART)))
+          )
+      }
+      try {
+        await d1.batch(statements)
+      } catch {
+        // The database's message can hold a row value.
+        throw new CopyRefused('a Postgres row did not fit its D1 table')
+      }
+    }
+    const report: TableReport[] = []
+    const sums: string[] = []
+    for (const t of order) {
+      const from = source.get(t)!
+      const to = (await d1.prepare(`SELECT * FROM ${t}`).all()).results
+      const sum = await checksum(from)
+      sums.push(sum)
+      report.push({
+        table: t,
+        d1: to.length,
+        postgres: from.length,
+        match: from.length === to.length && (await checksum(to)) === sum,
+      })
+    }
+    const match = report.every((r) => r.match)
+    // Postgres now holds what D1 holds: a forward copy may run again.
+    if (options.write && match) await stamp(query, sums)
+    return { written: options.write, match, tables: report }
+  })
 }

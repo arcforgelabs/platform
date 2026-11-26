@@ -46,11 +46,15 @@ Source: [`ui/worker/pg/schema.ts`](../../ui/worker/pg/schema.ts),
 [`ui/worker/pg/roles.ts`](../../ui/worker/pg/roles.ts),
 [`ui/worker/db.ts`](../../ui/worker/db.ts).
 
-- The Worker has two logins, each through its own Hyperdrive config:
-  `console_app_login` (account pages) and `console_system_login` (the
-  runner, webhooks and staff pages). Each has `NOINHERIT` and is a member of
-  one role only, so it reads nothing by itself, and the app login can never
-  become the system role.
+- The Worker has two scopes, each through its own Hyperdrive config:
+  `console_app_login_<slot>` (account pages) and
+  `console_system_login_<slot>` (the runner, webhooks and staff pages).
+  Each scope has two logins, slots `a` and `b`, so a password changes with
+  no outage (`tofu/console` header). Each login has `NOINHERIT` and is a
+  member of one role only, so it reads nothing by itself, and an app login
+  can never become the system role. Each has a `statement_timeout` (10 s
+  app, 30 s system), a 5 s `lock_timeout` and a 15 s
+  `idle_in_transaction_session_timeout`.
 - Each statement (or batch) is one transaction. It starts with one
   `set_config` call: the role, and for account pages `app.account_id` and
   `app.box_ids` for the account the console already authorised.
@@ -60,7 +64,12 @@ Source: [`ui/worker/pg/schema.ts`](../../ui/worker/pg/schema.ts),
   `account_id`; the parent row (an order, ticket or top-up) is visible; the
   row's box is one of the account's boxes (from the box list).
 - A row of an account that names a box (backup requests, settings,
-  appearance, ticket access, tickets) must name one of that account's boxes.
+  appearance, ticket access, tickets) is read by its account, and written
+  only when it names one of that account's boxes.
+- `runner_halt` has no account rule, and account pages have no right on it.
+- No login can make a table in `public`, and (where the setup role owns the
+  database) no temporary table. `console-pg-setup` prints what is still
+  open.
 - Least rights: account pages never write orders, Stripe events, top-ups,
   credit, usage or runner rows (system code writes those), and never change
   or remove the activity log.
@@ -68,8 +77,25 @@ Source: [`ui/worker/pg/schema.ts`](../../ui/worker/pg/schema.ts),
   It does not stop SQL injected into an account statement from changing
   `app.account_id`. Bound parameters, never string-built SQL, guard that.
 
-Tests: `ui/worker/pg/rls.test.ts` (PGlite, a real Postgres) and
-`ui/worker/pg/parity.test.ts` (every D1 table and column is in Postgres).
+Tests: `ui/worker/pg/rls.test.ts` (PGlite, a real Postgres),
+`ui/worker/pg/parity.test.ts` (every D1 table and column is in Postgres),
+`ui/worker/pg/migrations.test.ts` (every D1 migration has its Postgres
+migration; every table has forced RLS, a system rule, and an account rule
+wherever account pages have a right), `ui/worker/pg/system-paths.test.ts`
+(the system-scope reads on a person's path keep a second account out), and
+`ui/worker/pg/hyperdrive.test.ts` (postgres.js on a real server: SCRAM
+login, scopes, time limits, one retry on a dropped connection; runs where
+`CONSOLE_PG_TEST_URL` is set).
+
+## Schema changes after the cutover
+
+Postgres migrations are numbered in `ui/worker/pg/migrations.ts`; set-up
+applies each one not yet in `console_meta.schema_version`. Migration 1 is
+`schema.ts` (D1 0001 to 0025). A new D1 migration needs its Postgres
+migration in the same PR (the test fails otherwise). The new Worker runs
+before `console-pg-setup` applies it, so a migration only adds; a removal
+waits for a later PR. The deploy journal runs `console-pg-setup` right after
+the console apply.
 
 ## Steps
 
@@ -81,7 +107,7 @@ YubiKey approval link.
 | --- | --- | --- |
 | 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
 | 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
-| 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy`. A third flag, `console_write_freeze`, makes the console read-only for the copy (writes answer 503). Login passwords reach Postgres only as SCRAM verifiers. Register rows. | None until applied |
+| 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and (rollback) `console-pg-copy-back`. A third flag, `console_write_freeze`, makes the console read-only for the copy (writes answer 503). Login passwords reach Postgres only as SCRAM verifiers. Register rows. | None until applied |
 | 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
 | 5 | Done in step 3: `pg/copy` replaces the Postgres rows with D1's in one transaction, compares row counts and a checksum per table, and sets the identity sequences past the highest copied id. | — |
 | 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the Linode private network (JGroups mTLS, firewall peer only), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
@@ -113,19 +139,27 @@ Everything after that is gateway jobs.
    Stripe sends its webhooks again later. D1 holds still.
 3. `console-pg-copy`: it writes only during the freeze, and rolls back
    unless every table's count and checksum match.
-4. Apply with `console_pg = true` (and `console_pg_host`) and
-   `console_write_freeze = false`: the Worker uses Postgres. D1 stays
-   bound and is not changed. `console-pg-copy` now refuses, so it cannot
-   overwrite newer rows.
-5. Checks: sign-in, Agents, Billing, Activity, a backup request, a support
+4. Apply with `console_pg = true` (and `console_pg_host`), the freeze still
+   on: the Worker reads Postgres. Then `console-pg-count`: it must show
+   every table matching, through the Worker's own path. If not, apply
+   `console_pg = false` and stop: nothing was written to Postgres.
+5. Apply with `console_write_freeze = false`: writes go to Postgres. D1
+   stays bound and is not changed. `console-pg-copy` now refuses, so it
+   cannot overwrite newer rows.
+6. Checks: sign-in, Agents, Billing, Activity, a backup request, a support
    ticket, Stripe test webhook. Then the runner halt ends.
-6. Rollback for 14 days: `console_pg = false`, the Worker uses D1 again. A
-   forward copy then refuses, because Postgres holds rows the last copy did
-   not write. Rows written to Postgres after the cutover are not copied
-   back to D1: a reverse copy is not built (open check below). Keep
-   `console_pg_setup` on for these 14 days, so the passwords stay.
-7. After the 14 days: apply with `console_pg_setup = false`. The admin
+7. Rollback for 14 days (keep `console_pg_setup` on): the runner halts,
+   apply with `console_write_freeze = true`, then `console-pg-copy-back`
+   (Postgres rows back to D1 in one D1 batch; it writes only while on
+   Postgres and frozen, and fails unless every table matches). Then apply
+   `console_pg = false` and `console_write_freeze = false`. A forward copy
+   is allowed again later, because the copy-back stamps Postgres.
+8. After the 14 days: apply with `console_pg_setup = false`. The admin
    config and the password secrets go.
+
+Password rotation (any time, `console_pg_setup` on): taint the idle slot's
+`random_password`, apply, `console-pg-setup`, then apply with
+`console_pg_slot` set to that slot.
 
 Keycloak cutover follows the move-data-safety checks in
 `/mnt/project-files/keycloak-zero-downtime/move-data-safety.md` (113 of 114
@@ -149,6 +183,15 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
   transaction).
 - Hyperdrive caches reads. Roles, billing and job pages need fresh rows, so
   the console's Hyperdrive config turns the cache off (V0 load is small).
-- A reverse copy (Postgres back to D1) for a rollback after real writes is
-  not built. Decide before the cutover whether the 14-day rollback needs it.
+- PlanetScale: confirm a role made with SQL (`CREATE ROLE ... LOGIN`) can
+  log in through Hyperdrive, with its SCRAM verifier. `hyperdrive.test.ts`
+  proves it on Postgres 16; PlanetScale's proxy is the open part.
+- PlanetScale PS-5: confirm `max_connections` is above 35 (Hyperdrive
+  limits: app 20, system 10, admin 5).
+- TLS: Hyperdrive's default `require` checks the certificate against public
+  roots, but not the host name. `verify-full` needs an uploaded CA
+  certificate (a `cloudflare_mtls_certificate`); add it if PlanetScale's CA
+  is stable.
+- Latency: measure a page's statements through Hyperdrive to Sydney on a
+  PlanetScale branch before the cutover (one transaction per statement).
 - PlanetScale has no pgaudit. The console activity log stays the audit trail.

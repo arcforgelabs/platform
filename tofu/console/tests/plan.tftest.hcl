@@ -868,7 +868,7 @@ run "no_postgres_when_off" {
   }
 
   assert {
-    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD", "CONSOLE_WRITE_FREEZE"]))) == 0
+    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD", "CONSOLE_WRITE_FREEZE"]))) == 0
     error_message = "The Worker gets no Postgres binding while both flags are off: it stays on D1."
   }
 }
@@ -905,8 +905,8 @@ run "postgres_setup_binds_admin_and_passwords" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if contains(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"], b.name)]) == toset(["CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"])
-    error_message = "Setup binds the admin config and the two login passwords, and not the login configs: the Worker stays on D1."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if contains(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"], b.name)]) == toset(["CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"])
+    error_message = "Setup binds the admin config and the four login passwords (two slots), and not the login configs: the Worker stays on D1."
   }
 
   assert {
@@ -924,14 +924,35 @@ run "postgres_on_binds_the_two_logins" {
   }
 
   assert {
-    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login" && alltrue([for c in cloudflare_hyperdrive_config.console_pg : c.caching.disabled && c.origin.host == "aws-ap-southeast-2.pg.psdb.cloud"])
-    error_message = "One Hyperdrive config per login, on the given host, with no read cache."
+    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login_a" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login_a" && alltrue([for c in cloudflare_hyperdrive_config.console_pg : c.caching.disabled && c.origin.host == "aws-ap-southeast-2.pg.psdb.cloud" && c.origin_connection_limit <= 20])
+    error_message = "One Hyperdrive config per scope, slot a, on the given host, with no read cache and a connection limit."
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "hyperdrive"]) == toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM"]) && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "PG_APP_PASSWORD")
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "hyperdrive"]) == toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM"]) && !anytrue([for b in cloudflare_workers_script.console["console"].bindings : startswith(b.name, "PG_")])
     error_message = "console_pg binds CONSOLE_PG and CONSOLE_PG_SYSTEM; the passwords and admin config go with setup."
   }
+}
+
+run "postgres_slot_b_rotates_the_logins" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+    console_pg_slot    = "b"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login_b" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login_b" && length(random_password.console_pg) == 4
+    error_message = "Slot b points both configs at the b logins; both slots keep a password."
+  }
+}
+
+run "postgres_slot_is_a_or_b" {
+  command = plan
+  variables { console_pg_slot = "c" }
+  expect_failures = [var.console_pg_slot]
 }
 
 run "write_freeze_binds_one_plain_flag" {

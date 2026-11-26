@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -36,16 +36,20 @@ router_aud_per_usd per US$). It places the five IDs as
 TF_VAR_metronome_config in both console files. A second run changes nothing,
 unless the catalogue rate moved: then it adds the new rate from this hour.
 Samuel chose this on 16 November 2026 ("From code, before first sale").
-pg-setup, pg-count, pg-copy: the move to PlanetScale Postgres (#1909,
-docs/plans/planetscale-postgres.md). Each calls the console runner API
-(POST /api/runner/pg/setup or /api/runner/pg/copy, ui/worker/pg/setup.ts)
+pg-setup, pg-count, pg-copy, pg-copy-back: the move to PlanetScale Postgres
+(#1909, docs/plans/planetscale-postgres.md). Each calls the console runner
+API (POST /api/runner/pg/setup, /pg/copy or /pg/copy-back,
+ui/worker/pg/setup.ts)
 with the order runner's Access service token, and prints its answer: table
 names, row counts and match flags, never a row or a password. The Worker
 holds the database credentials; this job holds none. pg-setup makes the
-roles, the schema and the two login passwords (it can run again). pg-count
+roles, applies each missing Postgres migration and sets the four login
+passwords (it can run again). pg-count
 compares D1 and Postgres and writes nothing. pg-copy replaces the Postgres
 rows with D1's, only during the console's write freeze (tofu/console
-console_write_freeze), and rolls back unless every table matches. All three answer "not found" unless tofu/console
+console_write_freeze), and rolls back unless every table matches.
+pg-copy-back is the rollback: Postgres rows back to D1, only while the
+Worker is on Postgres and frozen. All four answer "not found" unless tofu/console
 has console_pg_setup on. Samuel moved this work into V0 on 26 November
 2026 ("move up the planet scale work to go in v0").
 Uses the root-owned main
@@ -129,29 +133,44 @@ def runner_https(token_file=RUNNER_API_TOKEN, base=CONSOLE):
 
 
 def pg_job(mode, call=None, out=sys.stdout):
-    """pg-setup, pg-count or pg-copy (see the module text). Prints counts only."""
+    """pg-setup, pg-count, pg-copy or pg-copy-back (see the module text). Prints counts only."""
     call = call or runner_https()
     if mode == "pg-setup":
         answer = call("POST", "/api/runner/pg/setup", {})
-        if answer != {"roles": "ok", "schema": answer.get("schema"), "passwords": "set"} or answer.get("schema") not in ("made", "present"):
+        version, applied, open_ = answer.get("version"), answer.get("applied"), answer.get("open")
+        if (set(answer) != {"roles", "schema", "version", "applied", "passwords", "open"}
+                or answer["roles"] != "ok" or answer["passwords"] != "set"
+                or answer["schema"] not in ("migrated", "present")
+                or type(version) is not int
+                or not (isinstance(applied, list) and all(type(v) is int for v in applied))
+                or not (isinstance(open_, dict) and set(open_) == {"public_create", "temp"}
+                        and all(type(v) is bool for v in open_.values()))):
             raise Refused("the runner API gave an unexpected set-up answer")
-        print(f"platform-console: Postgres roles ok, schema {answer['schema']}, login passwords set", file=out, flush=True)
+        still = [k for k, v in sorted(open_.items()) if v]
+        print(f"platform-console: Postgres roles ok, schema version {version} ({answer['schema']}"
+              + (f", applied {','.join(map(str, applied))}" if applied else "")
+              + "), login passwords set"
+              + (f"; still open to PUBLIC: {', '.join(still)}" if still else ""), file=out, flush=True)
         return 0
-    write = mode == "pg-copy"
-    # The Worker refuses a write outside the write freeze, while it is on
-    # Postgres, and when Postgres has rows the last copy did not write (409,
-    # with its reason). A write that does not match is rolled back.
-    answer = call("POST", "/api/runner/pg/copy", {"write": write})
+    back = mode == "pg-copy-back"
+    write = mode in ("pg-copy", "pg-copy-back")
+    # The Worker refuses a forward write outside the write freeze, while it
+    # is on Postgres, and when Postgres has rows the last copy did not write
+    # (409, with its reason). A forward write that does not match is rolled
+    # back. A copy-back writes only while on Postgres and frozen; D1 then
+    # holds what it wrote, so a mismatch fails this job.
+    answer = call("POST", "/api/runner/pg/copy-back" if back else "/api/runner/pg/copy", {"write": write})
     tables = answer.get("tables")
     match = answer.get("match")
-    if not isinstance(tables, list) or not isinstance(match, bool) or answer.get("written") is not (write and match):
+    expected = write if back else (write and match)
+    if not isinstance(tables, list) or not isinstance(match, bool) or answer.get("written") is not expected:
         raise Refused("the runner API gave an unexpected copy answer")
     for t in tables:
         name, d1, pg, match = t.get("table"), t.get("d1"), t.get("postgres"), t.get("match")
         if not (isinstance(name, str) and TABLE.fullmatch(name) and type(d1) is int and type(pg) is int and type(match) is bool):
             raise Refused("the runner API gave an unexpected table line")
         print(f"platform-console: {name} d1={d1} postgres={pg} {'match' if match else 'DIFFERENT'}", file=out, flush=True)
-    done = "copied" if answer["written"] else ("rolled back, nothing kept" if write else "counted")
+    done = ("copied back to D1" if back else "copied") if answer["written"] else ("rolled back, nothing kept" if write else "counted")
     print(f"platform-console: {done}, {len(tables)} tables, "
           + ("all match" if match else "NOT all match"), file=out, flush=True)
     return 0 if match or not write else 1
@@ -419,7 +438,7 @@ def metronome_values(dest, env, call=None, now=None):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values", "pg-setup", "pg-count", "pg-copy") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values", "pg-setup", "pg-count", "pg-copy", "pg-copy-back") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -450,7 +469,7 @@ def main(argv):
             return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "runner-token":
             return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
-        if argv[0] in ("pg-setup", "pg-count", "pg-copy"):
+        if argv[0] in ("pg-setup", "pg-count", "pg-copy", "pg-copy-back"):
             return pg_job(argv[0])
         if argv[0] == "box-status-values":
             return box_status_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})

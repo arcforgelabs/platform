@@ -489,7 +489,7 @@ class MetronomeValues(unittest.TestCase):
 
 
 class PostgresJobs(unittest.TestCase):
-    """pg-setup, pg-count, pg-copy: the console runner API answers, counts only (#1909)."""
+    """pg-setup, pg-count, pg-copy, pg-copy-back: the console runner API answers, counts only (#1909)."""
 
     def fake(self, answers):
         calls = []
@@ -503,11 +503,19 @@ class PostgresJobs(unittest.TestCase):
         {"table": "account_audit", "d1": 3, "postgres": 0, "match": False}]}
 
     def test_setup_prints_the_schema_state_only(self):
-        call, calls = self.fake({"/api/runner/pg/setup": {"roles": "ok", "schema": "made", "passwords": "set"}})
+        call, calls = self.fake({"/api/runner/pg/setup": {
+            "roles": "ok", "schema": "migrated", "version": 1, "applied": [1], "passwords": "set",
+            "open": {"public_create": False, "temp": True}}})
         out = io.StringIO()
         self.assertEqual(m.pg_job("pg-setup", call, out), 0)
         self.assertEqual(calls, [("POST", "/api/runner/pg/setup", {})])
-        self.assertIn("schema made", out.getvalue())
+        self.assertIn("schema version 1 (migrated, applied 1)", out.getvalue())
+        self.assertIn("still open to PUBLIC: temp", out.getvalue())
+
+    def test_an_old_or_odd_setup_answer_is_refused(self):
+        call, _ = self.fake({"/api/runner/pg/setup": {"roles": "ok", "schema": "made", "passwords": "set"}})
+        with self.assertRaises(m.Refused):
+            m.pg_job("pg-setup", call, io.StringIO())
 
     def test_count_writes_nothing_and_a_difference_is_not_a_stop(self):
         call, calls = self.fake({"/api/runner/pg/copy": self.COPY})
@@ -537,6 +545,17 @@ class PostgresJobs(unittest.TestCase):
         out = io.StringIO()
         self.assertEqual(m.pg_job("pg-copy", call, out), 0)
         self.assertIn("copied, 1 tables, all match", out.getvalue())
+
+    def test_copy_back_writes_d1_and_fails_on_a_mismatch(self):
+        done = {"written": True, "match": True, "tables": [{"table": "t", "d1": 2, "postgres": 2, "match": True}]}
+        call, calls = self.fake({"/api/runner/pg/copy-back": done})
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-copy-back", call, out), 0)
+        self.assertEqual(calls, [("POST", "/api/runner/pg/copy-back", {"write": True})])
+        self.assertIn("copied back to D1, 1 tables, all match", out.getvalue())
+        odd = {"written": True, "match": False, "tables": [{"table": "t", "d1": 1, "postgres": 2, "match": False}]}
+        call, _ = self.fake({"/api/runner/pg/copy-back": odd})
+        self.assertEqual(m.pg_job("pg-copy-back", call, io.StringIO()), 1)
 
     def test_an_answer_with_rows_or_odd_names_is_refused(self):
         bad = {"written": False, "match": True, "tables": [{"table": "x; drop", "d1": 1, "postgres": 1, "match": True}]}

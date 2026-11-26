@@ -5,13 +5,20 @@
 #
 # The Worker reaches it through Hyperdrive. Three configs, each its own
 # login (ui/worker/pg/roles.ts):
-#   CONSOLE_PG         console_app_login: account pages, row-level security.
-#   CONSOLE_PG_SYSTEM  console_system_login: runner, webhooks, staff.
+#   CONSOLE_PG         console_app_login_<slot>: account pages, row-level
+#                      security.
+#   CONSOLE_PG_SYSTEM  console_system_login_<slot>: runner, webhooks, staff.
 #   CONSOLE_PG_ADMIN   Cloudflare-managed PlanetScale credentials, only while
 #                      console_pg_setup is true: the runner API's pg/setup
 #                      and pg/copy (ui/worker/pg/setup.ts) make the roles and
 #                      tables and copy D1 in. No person and no gateway file
 #                      sees a database password.
+#
+# Each scope has two logins, slots a and b, so a password changes with no
+# outage: the configs use the slot in console_pg_slot, and the other slot
+# is idle. Rotation (console_pg_setup on): taint the idle slot's
+# random_password, apply, console-pg-setup (it sets all four logins), then
+# apply with console_pg_slot set to that slot. Then taint the old slot too.
 #
 # Order (each one apply, by the gateway journal):
 #   1. console_pg_setup = true: the admin config, and the two login
@@ -19,12 +26,12 @@
 #   2. console_write_freeze = true: the console reads only. Then
 #      console-pg-copy (it writes only during the freeze).
 #   3. console_pg = true and console_write_freeze = false: data.ts then
-#      uses Postgres, and writes go there.
-#   4. console_pg_setup = false: the admin config and the passwords go.
-# Rollback: console_pg = false. D1 stays bound and is not changed. A
-# forward copy then refuses: Postgres holds rows the last copy did not
-# write. Keep console_pg_setup on until the 14 days end: with both flags
-# off, the passwords are destroyed, and new ones need console-pg-setup.
+#      uses Postgres, and writes go there. Then console-pg-count: it must
+#      match before the runner halt ends.
+#   4. After 14 days: console_pg_setup = false. The admin config goes.
+# Rollback (console_pg_setup still on): console_write_freeze = true, then
+# console-pg-copy-back (Postgres rows back to D1), then console_pg = false
+# and console_write_freeze = false. D1 stays bound all the time.
 
 variable "planetscale_organization" {
   type        = string
@@ -71,6 +78,17 @@ variable "console_pg" {
   }
 }
 
+variable "console_pg_slot" {
+  type        = string
+  description = "The login slot (a or b) the two Hyperdrive configs use. Flip it to finish a password rotation."
+  default     = "a"
+
+  validation {
+    condition     = contains(["a", "b"], var.console_pg_slot)
+    error_message = "console_pg_slot is a or b."
+  }
+}
+
 variable "console_write_freeze" {
   type        = bool
   description = "The cutover's write freeze: the console reads but refuses every write (503, Retry-After), so D1 holds still for pg/copy. On only for the minutes of the cutover."
@@ -82,10 +100,10 @@ locals {
 }
 
 # Register rows console-pg-app-login and console-pg-system-login
-# (docs/secrets/register.toml). A new value: taint the resource, then the
-# setup apply sets it in Postgres and Hyperdrive together.
+# (docs/secrets/register.toml): one password per scope and slot. Rotate the
+# idle slot only (see the header).
 resource "random_password" "console_pg" {
-  for_each = local.pg_any ? toset(["app", "system"]) : toset([])
+  for_each = local.pg_any ? toset(["app_a", "app_b", "system_a", "system_b"]) : toset([])
 
   length  = 48
   special = false
@@ -105,6 +123,8 @@ resource "cloudflare_hyperdrive_config" "console_pg_admin" {
   })
   # Setup and copy must read what they just wrote.
   caching = { disabled = true }
+  # One job at a time; leave the database's connections to the logins.
+  origin_connection_limit = 5
 }
 
 resource "cloudflare_hyperdrive_config" "console_pg" {
@@ -117,11 +137,16 @@ resource "cloudflare_hyperdrive_config" "console_pg" {
     host     = var.console_pg_host
     port     = 5432
     database = "postgres"
-    user     = "console_${each.key}_login"
-    password = random_password.console_pg[each.key].result
+    user     = "console_${each.key}_login_${var.console_pg_slot}"
+    password = random_password.console_pg["${each.key}_${var.console_pg_slot}"].result
   }
   # Roles, billing and job pages must show fresh rows. V0 load is small.
   caching = { disabled = true }
+  # TLS: Hyperdrive's default (require) checks the server certificate
+  # against public roots. verify-full also checks the host name but needs
+  # an uploaded CA (open check in the plan).
+  # The three configs together stay well under the PS-5's connections.
+  origin_connection_limit = each.key == "app" ? 20 : 10
 }
 
 locals {
@@ -135,8 +160,11 @@ locals {
     ] : [],
     var.console_pg_setup ? [
       { type = "hyperdrive", name = "CONSOLE_PG_ADMIN", id = cloudflare_hyperdrive_config.console_pg_admin[0].id },
-      { type = "secret_text", name = "PG_APP_PASSWORD", text = random_password.console_pg["app"].result },
-      { type = "secret_text", name = "PG_SYSTEM_PASSWORD", text = random_password.console_pg["system"].result },
+    ] : [],
+    # PG_APP_A_PASSWORD, PG_APP_B_PASSWORD, PG_SYSTEM_A_PASSWORD, PG_SYSTEM_B_PASSWORD
+    var.console_pg_setup ? [
+      for k in sort(keys(random_password.console_pg)) :
+      { type = "secret_text", name = "PG_${upper(k)}_PASSWORD", text = random_password.console_pg[k].result }
     ] : [],
   )
 }

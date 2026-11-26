@@ -24152,66 +24152,72 @@ var numbers = {
   serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
   parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
 };
+var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
+  const rows2 = await tx.unsafe(
+    text6,
+    params
+  );
+  return {
+    rows: [...rows2],
+    // D1 counts changed rows; a SELECT changes none.
+    count: rows2.command === "SELECT" ? 0 : rows2.count
+  };
+}, "asQuery");
+async function inTransaction(connectionString, fn) {
+  for (let attempt = 0; ; attempt++) {
+    const sql = src_default(connectionString, {
+      max: 1,
+      connect_timeout: 10,
+      // Hyperdrive caches type lookups; skip the extra round trip.
+      fetch_types: false,
+      types: { bigint: numbers }
+    });
+    let started = false;
+    try {
+      return await sql.begin((tx) => {
+        started = true;
+        return fn(tx);
+      });
+    } catch (e) {
+      if (started || attempt > 0 || !connectionLost(e)) throw e;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+}
+__name(inTransaction, "inTransaction");
+var LOST = /* @__PURE__ */ new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT"
+]);
+function connectionLost(e) {
+  const code = e?.code;
+  return typeof code === "string" && LOST.has(code);
+}
+__name(connectionLost, "connectionLost");
 function hyperdrivePool(connectionString) {
   return {
-    async transaction(fn) {
-      const sql = src_default(connectionString, {
-        max: 1,
-        // Hyperdrive caches type lookups; skip the extra round trip.
-        fetch_types: false,
-        types: { bigint: numbers }
-      });
-      try {
-        return await sql.begin(
-          async (tx) => fn(async (text6, params) => {
-            const rows2 = await tx.unsafe(
-              text6,
-              params
-            );
-            return {
-              rows: [...rows2],
-              // D1 counts changed rows; a SELECT changes none.
-              count: rows2.command === "SELECT" ? 0 : rows2.count
-            };
-          })
-        );
-      } finally {
-        await sql.end({ timeout: 5 });
-      }
-    }
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
   };
 }
 __name(hyperdrivePool, "hyperdrivePool");
 function hyperdriveAdmin(connectionString) {
   return {
-    async transaction(fn) {
-      const sql = src_default(connectionString, {
-        max: 1,
-        fetch_types: false,
-        types: { bigint: numbers }
-      });
-      try {
-        return await sql.begin(
-          async (tx) => fn({
-            query: /* @__PURE__ */ __name(async (text6, params) => {
-              const rows2 = await tx.unsafe(
-                text6,
-                params
-              );
-              return {
-                rows: [...rows2],
-                count: rows2.command === "SELECT" ? 0 : rows2.count
-              };
-            }, "query"),
-            exec: /* @__PURE__ */ __name(async (text6) => {
-              await tx.unsafe(text6).simple();
-            }, "exec")
-          })
-        );
-      } finally {
-        await sql.end({ timeout: 5 });
-      }
-    }
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
+      connectionString,
+      (tx) => fn({
+        query: asQuery(tx),
+        exec: /* @__PURE__ */ __name(async (text6) => {
+          await tx.unsafe(text6).simple();
+        }, "exec")
+      })
+    ), "transaction")
   };
 }
 __name(hyperdriveAdmin, "hyperdriveAdmin");
@@ -24245,8 +24251,10 @@ function pgSetupData(env) {
     admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
     d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
     passwords: {
-      app: env.PG_APP_PASSWORD ?? "",
-      system: env.PG_SYSTEM_PASSWORD ?? ""
+      app_a: env.PG_APP_A_PASSWORD ?? "",
+      app_b: env.PG_APP_B_PASSWORD ?? "",
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
     },
     onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
     frozen: env.CONSOLE_WRITE_FREEZE === "true"
@@ -30644,58 +30652,14 @@ async function staffRoute(request, ctx, ticketId, messages2) {
 }
 __name(staffRoute, "staffRoute");
 
-// worker/pg/roles.ts
-var roles_default = (
-  /* sql */
-  `
--- Console roles on PlanetScale Postgres (#1909). Run before schema.ts, as
--- the PlanetScale default role, by the runner API's pg/setup (pg/setup.ts).
--- It can run again: it makes only what is missing. The login passwords are
--- never in this file: pg/setup sets them from the Worker's secrets.
---
--- Two logins, one per scope, each through its own Hyperdrive config. Each
--- has NOINHERIT and is a member of one scope role only: it holds no table
--- rights until db.ts sets that role in the transaction, and the app login
--- can never become console_system.
---
--- Limit: row-level security here stops a query that forgets its account
--- filter. SQL injected into an app statement could still change
--- app.account_id; parameters (never string-built SQL) are the guard there.
-
-DO $$
-DECLARE r text;
-BEGIN
-  FOREACH r IN ARRAY ARRAY['console_owner', 'console_app', 'console_system'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('CREATE ROLE %I NOLOGIN', r);
-    END IF;
-  END LOOP;
-  FOREACH r IN ARRAY ARRAY['console_app_login', 'console_system_login'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT', r);
-    END IF;
-  END LOOP;
-END $$;
-GRANT console_app TO console_app_login;
-GRANT console_system TO console_system_login;
--- The owner's rows are filtered like the app's (FORCE ROW LEVEL SECURITY),
--- except through console_system.
-GRANT console_system TO console_owner;
--- The setup role runs schema.ts as the owner (SET ROLE console_owner).
-GRANT console_owner TO CURRENT_USER;
-CREATE SCHEMA IF NOT EXISTS console AUTHORIZATION console_owner;
-ALTER ROLE console_app_login SET search_path = console;
-ALTER ROLE console_system_login SET search_path = console;
-`
-);
-
 // worker/pg/schema.ts
 var schema_default = (
   /* sql */
   `
 -- The console database on PlanetScale Postgres (#1909). It holds the same
--- tables as the D1 migrations (ui/worker/migrations 0001 to 0023), and
--- row-level security keeps each account's rows apart.
+-- tables as the D1 migrations 0001 to 0025 (ui/worker/migrations), and
+-- row-level security keeps each account's rows apart. pg/setup runs it as
+-- console_owner with search_path console, both for this transaction only.
 --
 -- Roles (made by roles.ts, which runs once as the database owner):
 --   console_owner   owns every table and runs this file. It never serves a page.
@@ -30704,8 +30668,8 @@ var schema_default = (
 --   console_system  the runner, the Stripe and Metronome webhooks, staff
 --                   pages and the checkout before an account exists. It
 --                   sees every row. The console picks it only in db.ts.
---   console_app_login, console_system_login
---                   the two Hyperdrive logins, one per scope. NOINHERIT: no
+--   console_app_login_a/_b, console_system_login_a/_b
+--                   the Hyperdrive logins, two slots per scope. NOINHERIT: no
 --                   table rights until db.ts sets the role in a transaction.
 --
 -- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
@@ -30713,9 +30677,6 @@ var schema_default = (
 -- account's rows, never another account's.
 --
 -- Times stay integer milliseconds (BIGINT), as in D1.
-
-SET ROLE console_owner;
-SET search_path = console;
 
 -- The account and boxes db.ts set for this transaction. Empty outside one.
 CREATE FUNCTION app_account() RETURNS text
@@ -31034,7 +30995,8 @@ DECLARE
     'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
     'credit_usage', 'account_grants', 'cancel_feedback',
     'local_gateway_pairings', 'local_gateways'];
-  -- Account rows that name a box: the box must be one of the account's too.
+  -- Account rows that name a box: a page reads every row of its account,
+  -- and writes only rows of the account's boxes.
   account_box_tables text[] := ARRAY[
     'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
     'box_removals', 'box_resizes'];
@@ -31052,7 +31014,7 @@ BEGIN
   END LOOP;
   FOREACH t IN ARRAY account_box_tables LOOP
     EXECUTE format(
-      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account() AND box_id = ANY (app_boxes())) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
   END LOOP;
   FOREACH t IN ARRAY box_tables LOOP
     EXECUTE format(
@@ -31062,9 +31024,7 @@ END $$;
 
 -- A ticket can be for the whole account (no box), or name boxes of the account.
 CREATE POLICY account_rows ON support_tickets TO console_app
-  USING (account_id = app_account()
-         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
-         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())))
+  USING (account_id = app_account())
   WITH CHECK (account_id = app_account()
          AND (box_id IS NULL OR box_id = ANY (app_boxes()))
          AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
@@ -31096,14 +31056,89 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
 REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
   credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
   runner_halt FROM console_app;
+-- runner_halt has no account rule: an account page has no right on it.
+REVOKE ALL ON runner_halt FROM console_app;
 REVOKE UPDATE, DELETE ON account_audit FROM console_app;
 -- An Owner asks for a removal or resize; only the runner moves it on.
 REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
-RESET ROLE;
+`
+);
+
+// worker/pg/migrations.ts
+var range = /* @__PURE__ */ __name((from, to2, skip = []) => Array.from({ length: to2 - from + 1 }, (_, i) => from + i).filter((n) => !skip.includes(n)).map((n) => String(n).padStart(4, "0")), "range");
+var migrations = [
+  // D1 has no 0019.
+  { version: 1, d1: range(1, 25, [19]), sql: schema_default }
+];
+
+// worker/pg/roles.ts
+var roles_default = (
+  /* sql */
+  `
+-- Console roles on PlanetScale Postgres (#1909). Run before schema.ts, as
+-- the PlanetScale default role, by the runner API's pg/setup (pg/setup.ts).
+-- It can run again: it makes only what is missing. The login passwords are
+-- never in this file: pg/setup sets them from the Worker's secrets.
+--
+-- Two logins per scope, slots a and b (tofu/console console_pg_slot), so a
+-- password changes with no outage. Each has NOINHERIT and is a member of
+-- one scope role only: it holds no table rights until db.ts sets that role
+-- in the transaction, and an app login can never become console_system.
+-- Time limits stop a slow query or an open transaction from holding locks
+-- or a connection.
+--
+-- Limit: row-level security here stops a query that forgets its account
+-- filter. SQL injected into an app statement could still change
+-- app.account_id; parameters (never string-built SQL) are the guard there.
+
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['console_owner', 'console_app', 'console_system'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I NOLOGIN', r);
+    END IF;
+  END LOOP;
+  FOREACH r IN ARRAY ARRAY['console_app_login_a', 'console_app_login_b',
+                           'console_system_login_a', 'console_system_login_b'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT', r);
+    END IF;
+    EXECUTE format('GRANT %I TO %I',
+      CASE WHEN r LIKE 'console_app_%' THEN 'console_app' ELSE 'console_system' END, r);
+    EXECUTE format('ALTER ROLE %I SET search_path = console', r);
+    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r,
+      CASE WHEN r LIKE 'console_app_%' THEN '10s' ELSE '30s' END);
+    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', r, '5s');
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r, '15s');
+  END LOOP;
+END $$;
+-- The owner's rows are filtered like the app's (FORCE ROW LEVEL SECURITY),
+-- except through console_system.
+GRANT console_system TO console_owner;
+-- The setup role runs schema.ts as the owner (SET ROLE console_owner).
+GRANT console_owner TO CURRENT_USER;
+CREATE SCHEMA IF NOT EXISTS console AUTHORIZATION console_owner;
+-- The schema version (pg/migrations.ts), outside console so the parity
+-- test still sees only D1's tables. The logins never read it.
+CREATE SCHEMA IF NOT EXISTS console_meta AUTHORIZATION console_owner;
+REVOKE ALL ON SCHEMA console_meta FROM PUBLIC;
+-- No login makes tables or temporary tables outside console. Only the
+-- owner can take a PUBLIC right away: where the setup role is not the
+-- owner, pg/setup reports what is still open.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'public'
+              AND pg_has_role(current_user, nspowner, 'USAGE')) THEN
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  END IF;
+END $$;
+-- TEMPORARY ON DATABASE: pg/setup, as its own statement.
 `
 );
 
 // worker/pg/setup.ts
+var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
 var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
 var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
 async function hmac3(key, text6) {
@@ -31140,26 +31175,71 @@ async function scram(password, iterations = 4096) {
 }
 __name(scram, "scram");
 async function setup(admin, passwords) {
-  if (!PASSWORD.test(passwords.app) || !PASSWORD.test(passwords.system))
+  if (!LOGINS.every((l) => PASSWORD.test(passwords[l] ?? "")))
     throw new Error(
       "login passwords are missing or not 32 to 128 letters and digits"
     );
-  return admin.transaction(async ({ query: query2, exec }) => {
-    await exec(roles_default);
-    const [{ n }] = (await query2(
-      `SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'console'`,
+  await admin.transaction(async ({ query: query2, exec }) => {
+    const [db] = (await query2(
+      `SELECT quote_ident(datname) AS name,
+                pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
+           FROM pg_database WHERE datname = current_database()`,
       []
     )).rows;
-    const made = n === 0;
-    if (made) await exec(schema_default);
-    await exec(
-      `ALTER ROLE console_app_login PASSWORD '${await scram(passwords.app)}';
-       ALTER ROLE console_system_login PASSWORD '${await scram(passwords.system)}';`
-    );
-    return { roles: "ok", schema: made ? "made" : "present", passwords: "set" };
+    if (db.owner)
+      await exec(`REVOKE TEMPORARY ON DATABASE ${db.name} FROM PUBLIC`);
   });
+  const result = await admin.transaction(async ({ query: query2, exec }) => {
+    await exec(roles_default);
+    await exec(`CREATE TABLE IF NOT EXISTS console_meta.schema_version (
+                  version integer PRIMARY KEY,
+                  applied_at bigint NOT NULL)`);
+    const done2 = new Set(
+      (await query2("SELECT version FROM console_meta.schema_version", [])).rows.map((r) => Number(r.version))
+    );
+    const applied = [];
+    for (const m of migrations) {
+      if (done2.has(m.version)) continue;
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+      await exec(m.sql);
+      await exec("RESET ROLE; RESET search_path");
+      await query2(
+        `INSERT INTO console_meta.schema_version (version, applied_at) VALUES ($1, $2)`,
+        [m.version, Date.now()]
+      );
+      applied.push(m.version);
+    }
+    for (const l of LOGINS) {
+      const verifier = await scram(passwords[l]);
+      await exec(
+        `ALTER ROLE console_${l.replace("_", "_login_")} PASSWORD '${verifier}'`
+      );
+    }
+    return {
+      roles: "ok",
+      schema: applied.length ? "migrated" : "present",
+      version: migrations[migrations.length - 1].version,
+      applied,
+      passwords: "set"
+    };
+  });
+  return { ...result, open: await stillOpen(admin) };
 }
 __name(setup, "setup");
+async function stillOpen(admin) {
+  return admin.transaction(async ({ query: query2 }) => {
+    const [r] = (await query2(
+      `SELECT has_schema_privilege('console_app_login_a', 'public', 'CREATE') AS public_create,
+                has_database_privilege('console_app_login_a', current_database(), 'TEMPORARY') AS temp`,
+      []
+    )).rows;
+    return { public_create: Boolean(r.public_create), temp: Boolean(r.temp) };
+  });
+}
+__name(stillOpen, "stillOpen");
 async function tables(query2) {
   const names2 = (await query2(
     `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'console' ORDER BY 1`,
@@ -31229,6 +31309,31 @@ async function sha2562(text6) {
 }
 __name(sha2562, "sha256");
 var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
+async function stampNow(query2) {
+  return String(
+    (await query2(
+      `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
+      []
+    )).rows[0].c
+  );
+}
+__name(stampNow, "stampNow");
+async function stamp(query2, sums) {
+  const value = await stampOf(sums);
+  if (!STAMP.test(value)) throw new Error("bad stamp");
+  await query2(`COMMENT ON SCHEMA console IS '${value}'`, []);
+}
+__name(stamp, "stamp");
+var D1_OWN = /^(d1_migrations$|_cf_|sqlite_)/;
+async function sameTables(d1, order) {
+  const names2 = (await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map((r) => r.name).filter((n) => !D1_OWN.test(n));
+  const missing = names2.filter((n) => !order.includes(n));
+  if (missing.length)
+    throw new CopyRefused(
+      `D1 has tables Postgres lacks (a Postgres migration is missing): ${missing.map((n) => NAME4.test(n) ? n : "?").join(", ")}`
+    );
+}
+__name(sameTables, "sameTables");
 async function copy(admin, d1, options) {
   if (options.write && options.onPostgres)
     throw new CopyRefused(
@@ -31245,6 +31350,7 @@ async function copy(admin, d1, options) {
         []
       );
       const order = await tables(query2);
+      await sameTables(d1, order);
       const source = /* @__PURE__ */ new Map();
       for (const t of order) {
         if (!NAME4.test(t)) throw new Error("bad table name");
@@ -31258,13 +31364,7 @@ async function copy(admin, d1, options) {
           held2 += now.length;
           before.push(await checksum(now));
         }
-        const stamp = String(
-          (await query2(
-            `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
-            []
-          )).rows[0].c
-        );
-        if (held2 > 0 && stamp !== await stampOf(before))
+        if (held2 > 0 && await stampNow(query2) !== await stampOf(before))
           throw new CopyRefused(
             "Postgres has rows the last copy did not write: copy would overwrite them"
           );
@@ -31314,9 +31414,7 @@ async function copy(admin, d1, options) {
       const match = report2.every((r) => r.match);
       if (options.write) {
         if (!match) throw new Mismatch(report2);
-        const stamp = await stampOf(after);
-        if (!STAMP.test(stamp)) throw new Error("bad stamp");
-        await query2(`COMMENT ON SCHEMA console IS '${stamp}'`, []);
+        await stamp(query2, after);
       }
       return { written: options.write, match, tables: report2 };
     });
@@ -31327,6 +31425,66 @@ async function copy(admin, d1, options) {
   }
 }
 __name(copy, "copy");
+var D1_PART = 200;
+async function copyBack(admin, d1, options) {
+  if (options.write && !(options.onPostgres && options.frozen))
+    throw new CopyRefused(
+      "copy-back writes only while the Worker is on Postgres and frozen (console_pg and console_write_freeze)"
+    );
+  return admin.transaction(async ({ query: query2 }) => {
+    await query2(
+      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+      []
+    );
+    const order = await tables(query2);
+    await sameTables(d1, order);
+    const source = /* @__PURE__ */ new Map();
+    for (const t of order) {
+      if (!NAME4.test(t)) throw new Error("bad table name");
+      source.set(t, await pgRows(query2, t));
+    }
+    if (options.write) {
+      const statements = [...order].reverse().map((t) => d1.prepare(`DELETE FROM ${t}`));
+      for (const t of order) {
+        const rows2 = source.get(t);
+        if (!rows2.length) continue;
+        const columns = (await d1.prepare(`PRAGMA table_info(${t})`).all()).results.map((c) => c.name);
+        if (!columns.every((c) => NAME4.test(c)))
+          throw new Error("bad column name");
+        const insert = `INSERT INTO ${t} (${columns.join(", ")})
+          SELECT ${columns.map((c) => `json_extract(value, '$.${c}')`).join(", ")}
+            FROM json_each(?)`;
+        for (let i = 0; i < rows2.length; i += D1_PART)
+          statements.push(
+            d1.prepare(insert).bind(JSON.stringify(rows2.slice(i, i + D1_PART)))
+          );
+      }
+      try {
+        await d1.batch(statements);
+      } catch {
+        throw new CopyRefused("a Postgres row did not fit its D1 table");
+      }
+    }
+    const report2 = [];
+    const sums = [];
+    for (const t of order) {
+      const from = source.get(t);
+      const to2 = (await d1.prepare(`SELECT * FROM ${t}`).all()).results;
+      const sum = await checksum(from);
+      sums.push(sum);
+      report2.push({
+        table: t,
+        d1: to2.length,
+        postgres: from.length,
+        match: from.length === to2.length && await checksum(to2) === sum
+      });
+    }
+    const match = report2.every((r) => r.match);
+    if (options.write && match) await stamp(query2, sums);
+    return { written: options.write, match, tables: report2 };
+  });
+}
+__name(copyBack, "copyBack");
 
 // worker/runner.ts
 var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
@@ -31474,10 +31632,11 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_PROGRESS + MAX_BODY2)
       );
     }
-    if (path === "/api/runner/pg/setup" || path === "/api/runner/pg/copy") {
+    const pgMode = PG_ROUTES[path];
+    if (pgMode) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await pgRoute(env, path.endsWith("/copy"), await body7(request));
+      return await pgRoute(env, pgMode, await body7(request));
     }
     if (path === "/api/runner/halt" || path === "/api/runner/halt/clear") {
       if (request.method !== "POST")
@@ -31967,17 +32126,22 @@ async function finishUpload(db, exports, id, value) {
   return json({ object: key });
 }
 __name(finishUpload, "finishUpload");
-async function pgRoute(env, isCopy, value) {
+var PG_ROUTES = {
+  "/api/runner/pg/setup": "setup",
+  "/api/runner/pg/copy": "copy",
+  "/api/runner/pg/copy-back": "copy-back"
+};
+async function pgRoute(env, mode, value) {
   const pg = pgSetupData(env);
   if (!pg) return json({ error: "not found" }, 404);
-  only2(value, isCopy ? ["write"] : []);
-  if (!isCopy) return json(await setup(pg.admin, pg.passwords));
+  only2(value, mode === "setup" ? [] : ["write"]);
+  if (mode === "setup") return json(await setup(pg.admin, pg.passwords));
   if (value.write !== void 0 && typeof value.write !== "boolean")
     throw new BadRequest5("write is true or false");
   if (!pg.d1) return json({ error: "no D1 database to copy" }, 409);
   try {
     return json(
-      await copy(pg.admin, pg.d1, {
+      await (mode === "copy" ? copy : copyBack)(pg.admin, pg.d1, {
         write: value.write === true,
         onPostgres: pg.onPostgres,
         frozen: pg.frozen

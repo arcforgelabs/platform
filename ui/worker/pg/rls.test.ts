@@ -134,7 +134,7 @@ describe('row-level security', () => {
         []
       )
     )
-    expect(after.rows).toEqual([{ a: '', u: 'console_app_login' }])
+    expect(after.rows).toEqual([{ a: '', u: 'console_app_login_a' }])
   })
 
   it('gives each login alone no table rights', async () => {
@@ -156,9 +156,10 @@ describe('row-level security', () => {
     await system
       .prepare("INSERT INTO runner_halt (id, tag, at) VALUES (1, 'manual', 1)")
       .run()
-    expect(
-      await a.prepare('SELECT COUNT(*) AS n FROM runner_halt').first('n')
-    ).toBe(0)
+    // No right at all: an account page cannot even ask.
+    await expect(
+      a.prepare('SELECT COUNT(*) AS n FROM runner_halt').first('n')
+    ).rejects.toThrow(/permission denied/)
   })
 
   it('keeps a checkout request immutable', async () => {

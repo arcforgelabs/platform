@@ -9,9 +9,9 @@
 // transaction) and first sets who is asking, in one round trip:
 //   app scope:    role console_app, and the account and its boxes. RLS then
 //                 shows only those rows, even when a query forgets its
-//                 "WHERE account_id = ?". Login: console_app_login.
+//                 "WHERE account_id = ?". Login: console_app_login_a or _b.
 //   system scope: role console_system (runner, webhooks, staff). Login:
-//                 console_system_login, a separate Hyperdrive config.
+//                 console_system_login_a or _b, a separate Hyperdrive config.
 // The settings are transaction-local, so Hyperdrive's shared connections
 // never carry one request's account into another.
 
@@ -229,7 +229,7 @@ export function d1Data(db: D1Database): ConsoleData {
   }
 }
 
-// One pool per login (console_app_login, console_system_login). boxesOf
+// One pool per scope (console_app_login_*, console_system_login_*). boxesOf
 // gives the account's boxes from the box list (KV "claws").
 export function pgData(
   pools: { app: Pool; system: Pool },

@@ -1,10 +1,10 @@
 // Pools for tests: PGlite, a real Postgres in WebAssembly, with the console
 // roles, schema and row-level security from roles.ts and schema.ts. Each
-// transaction runs as its login (console_app_login or console_system_login),
+// transaction runs as its login (console_app_login_a or console_system_login_a),
 // as the Worker does through its two Hyperdrive configs.
 import { PGlite } from '@electric-sql/pglite'
 import type { Pool, Query } from '../db'
-import { setup, type AdminPool } from './setup'
+import { LOGINS, setup, type AdminPool, type Passwords } from './setup'
 
 export type TestPools = {
   pg: PGlite
@@ -32,7 +32,10 @@ export async function testPools(): Promise<TestPools> {
       ),
   }
   // As the live database is made: the runner API's pg/setup.
-  await setup(admin, { app: 'a'.repeat(48), system: 's'.repeat(48) })
+  await setup(
+    admin,
+    Object.fromEntries(LOGINS.map((l) => [l, 'a'.repeat(48)])) as Passwords
+  )
   await pg.exec('RESET ALL')
   const as = (login: string): Pool => ({
     async transaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
@@ -53,8 +56,8 @@ export async function testPools(): Promise<TestPools> {
   return {
     pg,
     admin,
-    app: as('console_app_login'),
-    system: as('console_system_login'),
+    app: as('console_app_login_a'),
+    system: as('console_system_login_a'),
     async reset() {
       await pg.exec(`DO $$ DECLARE t text; BEGIN
           FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'console' LOOP
