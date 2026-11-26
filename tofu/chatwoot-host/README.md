@@ -138,10 +138,12 @@ existing Arc routes, in this order:
 4. `sitting stack-keys-chatwoot-host -`: the two key files.
 5. Role run again: the deploy key's public half goes into both files.
 6. The Vultr keys: an apply of `tofu/vultr-identities` (Samuel's owner key,
-   one YubiKey sitting, its README), then `vultr-place-keys --only
-   chatwoot-host-read` and `--only chatwoot-host`.
+   one YubiKey sitting, its README), then `1166
+   order-vultr-keys-chatwoot-host SHA` (places `chatwoot-host-read` and
+   `chatwoot-host`, a dry run of both first).
 7. The Tailscale apply of `tofu/tailscale` (the `tag:chatwoot` owner and the
-   gateway's SSH grant).
+   gateway's SSH grant): `tofu-plan-tailscale SHA`, then `1118
+   tofu-apply-tailscale SHA <adds> <changes>`.
 8. The two Tailscale join clients: made in the Tailscale console (one Arc
    browser handoff), placed with `scripts/gateway/place-copied --scopes
    auth_keys apply/chatwoot-host.env TAILSCALE_OAUTH_CLIENT_SECRET` and

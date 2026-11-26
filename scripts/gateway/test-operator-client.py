@@ -730,6 +730,8 @@ class IntegrationTests(unittest.TestCase):
                  "console-metronome-values": ("/usr/local/sbin/platform-console", "metronome-values"),
                  "console-box-status-values": ("/usr/local/sbin/platform-console", "box-status-values"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
+                 # Citadel step 7: the two tofu/chatwoot-host Vultr keys.
+                 "order-vultr-keys-chatwoot-host": ("/usr/local/sbin/platform-order-setup", "vultr-keys-chatwoot-host"),
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
                  "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),

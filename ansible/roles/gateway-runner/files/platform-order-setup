@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
+    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
@@ -11,6 +11,10 @@ vultr-keys: puts the two Vultr keys of tofu/customers into their env files
 with vultr-place-keys: customers-read into plan/customers.env and customers
 into apply/customers.env. Run it after the tofu/vultr-identities apply. A dry
 run of both comes first, so a bad output stops the job before any write.
+
+vultr-keys-chatwoot-host: the same for tofu/chatwoot-host (Citadel step 7):
+chatwoot-host-read into plan/chatwoot-host.env and chatwoot-host into
+apply/chatwoot-host.env.
 
 stripe-state-key: makes the state passphrase of tofu/stripe once
 (platform-tofu new-state-key) and prints its SOPS ciphertext for a reviewed
@@ -153,10 +157,13 @@ VULTR_PLACE_KEYS = f"{TOOLS}/sbin/vultr-place-keys"
 PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
 PLACE_KEY = f"{TOOLS}/sbin/place-key"
-# The only identities vultr-keys places: the plan key and the apply key of
-# tofu/customers (tofu/vultr-identities variables.tf).
-VULTR_IDENTITIES = ("customers-read", "customers")
-MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
+# The only identities each vultr-keys mode places: the plan key and the apply
+# key of one stack (tofu/vultr-identities variables.tf).
+VULTR_IDENTITIES = {
+    "vultr-keys": ("customers-read", "customers"),
+    "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
+}
+MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
@@ -437,16 +444,17 @@ def standing(*args, show=False):
         raise Stopped(done.returncode, f" ({args[0]}, standing minter)", "mint", last_line(done.stderr))
 
 
-def vultr_keys(dest):
+def vultr_keys(dest, mode="vultr-keys"):
     # vultr-place-keys reads tofu/vultr-identities through platform-tofu
     # output, which takes that stack's lock itself.
     for dry in (("--dry-run",), ()):
-        for identity in VULTR_IDENTITIES:
+        for identity in VULTR_IDENTITIES[mode]:
             done = subprocess.run([VULTR_PLACE_KEYS, *dry, "--only", identity], cwd=dest, env=env(),
                                   stdin=subprocess.DEVNULL)
             if done.returncode:
                 raise Refused("vultr-place-keys refused " + identity)
-    print("platform-order-setup: the tofu/customers plan and apply keys are placed", flush=True)
+    stack = VULTR_IDENTITIES[mode][1]
+    print(f"platform-order-setup: the tofu/{stack} plan and apply keys are placed", flush=True)
 
 
 def ciphertext(data):
@@ -1143,8 +1151,8 @@ def key_slot(verb, slot, stdin=None):
 
 
 def run(mode, box, dest):
-    if mode == "vultr-keys":
-        vultr_keys(dest)
+    if mode in VULTR_IDENTITIES:
+        vultr_keys(dest, mode)
     elif mode == "stripe-state-key":
         sys.stdout.buffer.write(stripe_state_key(dest))
         sys.stdout.buffer.flush()
