@@ -2,7 +2,7 @@
   "id": "arcforgelabs-hubspot",
   "name": "HubSpot by Arc Forge",
   "description": "Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "configSchema": {
     "type": "object",
     "required": [
@@ -133,6 +133,11 @@
             "maxLength": 8000,
             "description": "Optional call-to-tasks prompt; replaces the built-in prompt."
           },
+          "category": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Optional sidebar group for new HubSpot chats. Unset: HubSpot Automations. Empty: no group."
+          },
           "wakeOn": {
             "type": "array",
             "uniqueItems": true,
@@ -206,6 +211,10 @@
     "webhook.followUpPrompt": {
       "label": "Call follow-up prompt",
       "help": "Optional. The prompt the agent follows for each new call or note. Leave empty to use the built-in prompt."
+    },
+    "webhook.category": {
+      "label": "Sidebar group for HubSpot chats",
+      "help": "Optional. Each new HubSpot chat goes into this group in the chat list. Leave unset for HubSpot Automations. Set it empty to keep the chats ungrouped. A chat that a person moves keeps the person's group."
     },
     "webhook.wakeOn": {
       "label": "Events that wake the agent",
