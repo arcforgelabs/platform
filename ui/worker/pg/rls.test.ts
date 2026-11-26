@@ -1,46 +1,48 @@
 // Row-level security proof for the console database (#1909): account A
 // cannot read or change account B's rows, even with a query that forgets
-// its account filter, and the login role alone reads nothing.
+// its account filter, and neither login reads anything by itself.
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { pgDatabase, type ConsoleDb } from '../db'
-import { testPool } from './test-pool'
+import { testPools, type TestPools } from './test-pool'
 
-let pool: Awaited<ReturnType<typeof testPool>>
+let pools: TestPools
 let system: ConsoleDb
 let a: ConsoleDb
 let b: ConsoleDb
 
+const audit = `INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, 'u', 'x', ?, ?)`
+
 beforeAll(async () => {
-  pool = await testPool()
-  system = pgDatabase(pool, { role: 'system' })
-  a = pgDatabase(pool, { role: 'app', account: 'acct0a', boxes: ['ba0001'] })
-  b = pgDatabase(pool, { role: 'app', account: 'acct0b', boxes: ['bb0001'] })
+  pools = await testPools()
+  system = pgDatabase(pools.system, { role: 'system' })
+  a = pgDatabase(pools.app, {
+    role: 'app',
+    account: 'cacct0',
+    boxes: ['ba0001'],
+  })
+  b = pgDatabase(pools.app, {
+    role: 'app',
+    account: 'cacct1',
+    boxes: ['bb0001'],
+  })
 }, 60000)
 
 beforeEach(async () => {
-  await pool.reset()
+  await pools.reset()
   const order = system.prepare(
     `INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id)
      VALUES (?, 'h', 'personal', 'price_1', 1, 'https://o', ?)`
   )
-  const audit = system.prepare(
-    `INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, 'u', 'x', ?, ?)`
+  const runner = system.prepare(
+    `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at) VALUES (?, 'built', 9, ?, 1)`
   )
   await system.batch([
-    order.bind('order-a', 'acct0a'),
-    order.bind('order-b', 'acct0b'),
-    audit.bind('acct0a', 'ba0001', 1),
-    audit.bind('acct0b', 'bb0001', 2),
-    system
-      .prepare(
-        `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at) VALUES (?, 'built', 9, ?, 1)`
-      )
-      .bind('order-a', 'ba0001'),
-    system
-      .prepare(
-        `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at) VALUES (?, 'built', 9, ?, 1)`
-      )
-      .bind('order-b', 'bb0001'),
+    order.bind('order-a', 'cacct0'),
+    order.bind('order-b', 'cacct1'),
+    system.prepare(audit).bind('cacct0', 'ba0001', 1),
+    system.prepare(audit).bind('cacct1', 'bb0001', 2),
+    runner.bind('order-a', 'ba0001'),
+    runner.bind('order-b', 'bb0001'),
     system
       .prepare(
         `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?, 'on', '[]', 1), (?, 'on', '[]', 1)`
@@ -49,16 +51,18 @@ beforeEach(async () => {
   ])
 })
 
+const backup = (box: string) =>
+  `INSERT INTO backup_requests (id, account_id, box_id, kind, requested_by, requested_at, updated_at)
+   VALUES ('r-${box}', 'cacct0', '${box}', 'delete', 'u', 1, 1)`
+
 describe('row-level security', () => {
   it('shows an account only its own rows when the query has no filter', async () => {
-    const rows = (await a.prepare('SELECT account_id FROM account_audit').all())
-      .results
-    expect(rows).toEqual([{ account_id: 'acct0a' }])
     expect(
-      await b.prepare('SELECT id FROM checkout_orders').all()
-    ).toMatchObject({
-      results: [{ id: 'order-b' }],
-    })
+      (await a.prepare('SELECT account_id FROM account_audit').all()).results
+    ).toEqual([{ account_id: 'cacct0' }])
+    expect(
+      (await b.prepare('SELECT id FROM checkout_orders').all()).results
+    ).toEqual([{ id: 'order-b' }])
   })
 
   it('filters child rows by their parent and box rows by the account boxes', async () => {
@@ -70,62 +74,91 @@ describe('row-level security', () => {
     ).toEqual([{ box_id: 'bb0001' }])
   })
 
-  it('cannot change or delete another account row', async () => {
+  it('cannot change another account row', async () => {
     const update = await a
-      .prepare(
-        "UPDATE account_audit SET action = 'hacked' WHERE account_id = ?"
-      )
-      .bind('acct0b')
+      .prepare("UPDATE box_backups SET state = 'off' WHERE box_id = ?")
+      .bind('bb0001')
       .run()
     expect(update.meta.changes).toBe(0)
-    const remove = await a.prepare('DELETE FROM account_audit').run()
-    expect(remove.meta.changes).toBe(1)
     expect(
-      await system.prepare('SELECT COUNT(*) AS n FROM account_audit').first('n')
-    ).toBe(1)
-    expect(
-      await system.prepare('SELECT action FROM account_audit').first('action')
-    ).toBe('x')
+      await system
+        .prepare("SELECT state FROM box_backups WHERE box_id = 'bb0001'")
+        .first('state')
+    ).toBe('on')
   })
 
   it('cannot write a row for another account', async () => {
+    await expect(a.prepare(audit).bind('cacct1', 't', 3).run()).rejects.toThrow(
+      /row-level security/
+    )
+  })
+
+  it('cannot name another account box in its own account row', async () => {
+    await a.prepare(backup('ba0001')).run()
+    await expect(a.prepare(backup('bb0001')).run()).rejects.toThrow(
+      /row-level security/
+    )
     await expect(
       a
         .prepare(
-          `INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, 'u', 'x', 't', 3)`
+          `INSERT INTO support_tickets (id, account_id, origin_box, title, opened_by, opened_name, source, created_at, updated_at)
+           VALUES ('t1', 'cacct0', 'bb0001', 'x', 'u', 'U', 'console', 1, 1)`
         )
-        .bind('acct0b')
         .run()
     ).rejects.toThrow(/row-level security/)
   })
 
-  it('keeps no account between transactions on the same connection', async () => {
+  it('never lets an account page change the activity log or billing rows', async () => {
+    await expect(a.prepare('DELETE FROM account_audit').run()).rejects.toThrow(
+      /permission denied/
+    )
+    await expect(
+      a.prepare("UPDATE account_audit SET action = 'y'").run()
+    ).rejects.toThrow(/permission denied/)
+    await expect(
+      a.prepare('DELETE FROM checkout_orders').run()
+    ).rejects.toThrow(/permission denied/)
+    await expect(
+      a.prepare('UPDATE credit_usage SET cents = 0').run()
+    ).rejects.toThrow(/permission denied/)
+    await expect(
+      a.prepare("UPDATE runner_orders SET state = 'x'").run()
+    ).rejects.toThrow(/permission denied/)
+  })
+
+  it('keeps no account or role between transactions on the same connection', async () => {
     await a.prepare('SELECT 1').run()
-    const leaked = await pool.transaction((q) =>
+    const after = await pools.app.transaction((q) =>
       q(
         "SELECT current_setting('app.account_id', true) AS a, current_user AS u",
         []
       )
     )
-    expect(leaked.rows).toEqual([{ a: '', u: 'console_login' }])
+    expect(after.rows).toEqual([{ a: '', u: 'console_app_login' }])
   })
 
-  it('gives the login role alone no table rights', async () => {
+  it('gives each login alone no table rights', async () => {
+    for (const pool of [pools.app, pools.system])
+      await expect(
+        pool.transaction((q) => q('SELECT * FROM console.account_audit', []))
+      ).rejects.toThrow(/permission denied/)
+  })
+
+  it('never lets the app login become the system role', async () => {
     await expect(
-      pool.transaction((q) => q('SELECT * FROM console.account_audit', []))
+      pools.app.transaction((q) =>
+        q("SELECT set_config('role', 'console_system', true)", [])
+      )
     ).rejects.toThrow(/permission denied/)
   })
 
-  it('hides runner_halt from accounts and keeps orders undeletable', async () => {
+  it('hides runner_halt from accounts', async () => {
     await system
       .prepare("INSERT INTO runner_halt (id, tag, at) VALUES (1, 'manual', 1)")
       .run()
     expect(
       await a.prepare('SELECT COUNT(*) AS n FROM runner_halt').first('n')
     ).toBe(0)
-    await expect(
-      a.prepare('DELETE FROM checkout_orders').run()
-    ).rejects.toThrow(/permission denied/)
   })
 
   it('keeps a checkout request immutable', async () => {
@@ -141,9 +174,7 @@ describe('row-level security', () => {
   it('runs a batch in one transaction', async () => {
     await expect(
       system.batch([
-        system.prepare(
-          `INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES ('acct0a', 'u', 'y', 't', 4)`
-        ),
+        system.prepare(audit).bind('cacct0', 'y', 4),
         system
           .prepare('INSERT INTO runner_halt (id, tag, at) VALUES (2, ?, 1)')
           .bind('manual'),
@@ -151,7 +182,7 @@ describe('row-level security', () => {
     ).rejects.toThrow()
     expect(
       await system
-        .prepare("SELECT COUNT(*) AS n FROM account_audit WHERE action = 'y'")
+        .prepare('SELECT COUNT(*) AS n FROM account_audit WHERE at = 4')
         .first('n')
     ).toBe(0)
   })

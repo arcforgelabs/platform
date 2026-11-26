@@ -9,8 +9,9 @@
 --   console_system  the runner, the Stripe and Metronome webhooks, staff
 --                   pages and the checkout before an account exists. It
 --                   sees every row. The console picks it only in db.ts.
---   console_login   the Hyperdrive login. NOINHERIT: it has no table rights
---                   until db.ts runs SET LOCAL ROLE in each transaction.
+--   console_app_login, console_system_login
+--                   the two Hyperdrive logins, one per scope. NOINHERIT: no
+--                   table rights until db.ts sets the role in a transaction.
 --
 -- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
 -- A query that forgets "WHERE account_id = ?" gets only the current
@@ -30,7 +31,7 @@ CREATE FUNCTION app_boxes() RETURNS text[]
   LANGUAGE sql STABLE
   AS $$ SELECT coalesce(string_to_array(nullif(current_setting('app.box_ids', true), ''), ','), '{}') $$;
 
--- True for console_system and the owner. A role cannot make itself a member.
+-- True for console_system and the owner (console_app is not a member).
 CREATE FUNCTION app_system() RETURNS boolean
   LANGUAGE sql STABLE
   AS $$ SELECT pg_has_role(current_user, 'console_system', 'USAGE') $$;
@@ -304,9 +305,11 @@ DECLARE
   t text;
   account_tables text[] := ARRAY[
     'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
-    'credit_usage', 'account_grants', 'cancel_feedback', 'backup_requests',
-    'agent_appearance', 'local_gateway_pairings', 'local_gateways',
-    'support_tickets', 'ticket_agent_access', 'box_wanted_state'];
+    'credit_usage', 'account_grants', 'cancel_feedback',
+    'local_gateway_pairings', 'local_gateways'];
+  -- Account rows that name a box: the box must be one of the account's too.
+  account_box_tables text[] := ARRAY[
+    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state'];
   box_tables text[] := ARRAY[
     'box_backups', 'box_device_refusals', 'box_reported_state', 'box_connectors'];
 BEGIN
@@ -319,11 +322,24 @@ BEGIN
     EXECUTE format(
       'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account())', t);
   END LOOP;
+  FOREACH t IN ARRAY account_box_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account() AND box_id = ANY (app_boxes())) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
+  END LOOP;
   FOREACH t IN ARRAY box_tables LOOP
     EXECUTE format(
       'CREATE POLICY box_rows ON %I TO console_app USING (box_id = ANY (app_boxes())) WITH CHECK (box_id = ANY (app_boxes()))', t);
   END LOOP;
 END $$;
+
+-- A ticket can be for the whole account (no box), or name boxes of the account.
+CREATE POLICY account_rows ON support_tickets TO console_app
+  USING (account_id = app_account()
+         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
+         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())))
+  WITH CHECK (account_id = app_account()
+         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
+         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
 
 CREATE POLICY parent_rows ON stripe_events TO console_app
   USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
@@ -345,6 +361,12 @@ GRANT USAGE ON SCHEMA console TO console_app, console_system;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA console TO console_app, console_system;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA console TO console_app, console_system;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
--- No hard delete of orders and payments (tofu/console/d1.tf prevent_destroy).
-REVOKE DELETE ON checkout_orders, stripe_events, credit_topups, credit_events FROM console_app;
+-- Least rights for account pages. Orders, payments, credit and the runner's
+-- rows are written only by system code (checkout, webhooks, the runner).
+-- The activity log and billable usage are never changed or removed by an
+-- account page. No hard delete of orders and payments (tofu/console/d1.tf).
+REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
+  credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
+  runner_halt FROM console_app;
+REVOKE UPDATE, DELETE ON account_audit FROM console_app;
 RESET ROLE;

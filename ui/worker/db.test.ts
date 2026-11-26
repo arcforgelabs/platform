@@ -17,6 +17,9 @@ describe('toPostgres', () => {
       "SELECT '?' AS q -- why?\n, $1 AS v"
     )
   })
+  it('leaves block comments alone', () => {
+    expect(toPostgres('SELECT /* a ? b */ ?')).toBe('SELECT /* a ? b */ $1')
+  })
   it('refuses mixed placeholders', () => {
     expect(() => toPostgres('SELECT ?1, ?')).toThrow(/mixes/)
   })

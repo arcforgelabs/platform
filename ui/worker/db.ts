@@ -6,13 +6,14 @@
 // prepare(sql).bind(...).first() / .all() / .run(), and batch([...]).
 //
 // pgDatabase() runs every statement in its own transaction (a batch in one
-// transaction) and first sets who is asking:
-//   app scope:    SET LOCAL ROLE console_app, and the account and its boxes.
-//                 RLS then shows only those rows, even when a query forgets
-//                 its "WHERE account_id = ?".
-//   system scope: SET LOCAL ROLE console_system (runner, webhooks, staff).
-// The settings are LOCAL, so Hyperdrive's shared connections never carry
-// one request's account into another.
+// transaction) and first sets who is asking, in one round trip:
+//   app scope:    role console_app, and the account and its boxes. RLS then
+//                 shows only those rows, even when a query forgets its
+//                 "WHERE account_id = ?". Login: console_app_login.
+//   system scope: role console_system (runner, webhooks, staff). Login:
+//                 console_system_login, a separate Hyperdrive config.
+// The settings are transaction-local, so Hyperdrive's shared connections
+// never carry one request's account into another.
 
 export type Row = Record<string, unknown>
 
@@ -38,7 +39,8 @@ export type Query = (
 ) => Promise<{ rows: Row[]; count: number }>
 
 // A Postgres connection that can run a function in one transaction. The
-// implementation parses BIGINT and NUMERIC to numbers, as D1 returns them.
+// implementation parses BIGINT and NUMERIC to numbers, as D1 returns them,
+// and counts changed rows (0 for a SELECT, as D1 does).
 export interface Pool {
   transaction<T>(fn: (query: Query) => Promise<T>): Promise<T>
 }
@@ -51,7 +53,7 @@ const ACCOUNT = /^[a-z0-9]{6}$/
 const BOX = /^[a-z0-9]{6}$/
 
 // SQLite "?" and "?N" placeholders to Postgres "$N". Text in quotes and
-// comments is left as it is.
+// comments (-- and /* */) is left as it is.
 export function toPostgres(sql: string): string {
   let out = ''
   let next = 0
@@ -63,6 +65,11 @@ export function toPostgres(sql: string): string {
       if (end < 0) throw new Error('unclosed quote in SQL')
       out += sql.slice(i, end + 1)
       i = end
+    } else if (c === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      if (end < 0) throw new Error('unclosed comment in SQL')
+      out += sql.slice(i, end + 2)
+      i = end + 1
     } else if (c === '-' && sql[i + 1] === '-') {
       const end = sql.indexOf('\n', i)
       const stop = end < 0 ? sql.length : end
@@ -83,15 +90,15 @@ export function toPostgres(sql: string): string {
 
 const ROLE = { app: 'console_app', system: 'console_system' } as const
 
+// set_config(..., true) is SET LOCAL: it ends with the transaction.
 async function enter(query: Query, scope: Scope) {
-  // The role name comes from the fixed map above, never from input.
-  await query(`SET LOCAL ROLE ${ROLE[scope.role]}`, [])
-  await query("SELECT set_config('search_path', 'console', true)", [])
-  if (scope.role === 'app')
-    await query(
-      "SELECT set_config('app.account_id', $1, true), set_config('app.box_ids', $2, true)",
-      [scope.account, scope.boxes.join(',')]
-    )
+  await query(
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console', true),
+            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
+    scope.role === 'app'
+      ? [ROLE.app, scope.account, scope.boxes.join(',')]
+      : [ROLE.system, '', '']
+  )
 }
 
 class PgStatement implements Statement {

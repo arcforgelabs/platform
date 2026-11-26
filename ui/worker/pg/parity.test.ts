@@ -3,7 +3,7 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync, readdirSync } from 'node:fs'
 import { afterAll, expect, it } from 'vitest'
-import { testPool } from './test-pool'
+import { testPools } from './test-pool'
 
 let mf: Miniflare | undefined
 afterAll(async () => {
@@ -62,8 +62,7 @@ it('has the same tables and columns as the D1 migrations', async () => {
       .map((c) => c.name)
       .sort()
 
-  const pool = await testPool()
-  await pool.pg.exec('RESET ROLE')
+  const pool = await testPools()
   const pgRows = (
     await pool.pg.query<{ table_name: string; column_name: string }>(
       "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'console'"

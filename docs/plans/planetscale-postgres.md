@@ -46,19 +46,27 @@ Source: [`ui/worker/pg/schema.sql`](../../ui/worker/pg/schema.sql),
 [`ui/worker/pg/roles.sql`](../../ui/worker/pg/roles.sql),
 [`ui/worker/db.ts`](../../ui/worker/db.ts).
 
-- The Worker logs in as `console_login` through Hyperdrive. It has
-  `NOINHERIT`, so it can read nothing by itself.
-- Each statement (or batch) is one transaction. It starts with
-  `SET LOCAL ROLE console_app` and sets `app.account_id` and `app.box_ids` for
-  the account the console already authorised. Or it starts with
-  `SET LOCAL ROLE console_system` for the runner, webhooks and staff pages.
+- The Worker has two logins, each through its own Hyperdrive config:
+  `console_app_login` (account pages) and `console_system_login` (the
+  runner, webhooks and staff pages). Each has `NOINHERIT` and is a member of
+  one role only, so it reads nothing by itself, and the app login can never
+  become the system role.
+- Each statement (or batch) is one transaction. It starts with one
+  `set_config` call: the role, and for account pages `app.account_id` and
+  `app.box_ids` for the account the console already authorised.
 - `LOCAL` settings end with the transaction, so Hyperdrive's shared
   connections never carry one request's account into the next.
 - Every table has `FORCE ROW LEVEL SECURITY`. Three kinds of rule: the row's
   `account_id`; the parent row (an order, ticket or top-up) is visible; the
   row's box is one of the account's boxes (from the box list).
-- `console_app` cannot delete orders, Stripe events, top-ups or credit
-  events (no hard delete).
+- A row of an account that names a box (backup requests, settings,
+  appearance, ticket access, tickets) must name one of that account's boxes.
+- Least rights: account pages never write orders, Stripe events, top-ups,
+  credit, usage or runner rows (system code writes those), and never change
+  or remove the activity log.
+- Limit: row-level security stops a query that forgets its account filter.
+  It does not stop SQL injected into an account statement from changing
+  `app.account_id`. Bound parameters, never string-built SQL, guard that.
 
 Tests: `ui/worker/pg/rls.test.ts` (PGlite, a real Postgres) and
 `ui/worker/pg/parity.test.ts` (every D1 table and column is in Postgres).
@@ -75,7 +83,7 @@ YubiKey approval link.
 | 2 | Every console query goes through `db.ts`, with `forAccount()` or `system()`. A guard test fails any raw D1 use. All D1 tests also run on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`) made portable. | None (D1 stays) |
 | 3 | OpenTofu: Hyperdrive config, `CONSOLE_PG` binding behind a flag (off), secret register rows, spend alert, vendor map row. Gateway job `platform-console pg-setup` (roles, schema, login password from OpenBao). | None until applied |
 | 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
-| 5 | Copy job `platform-console pg-copy`: D1 export, load as `console_system`, row counts and checksums per table must match. | None until applied |
+| 5 | Copy job `platform-console pg-copy`: D1 export, load as `console_system`, row counts and checksums per table must match. Then `setval` the identity sequences of `account_audit` and `support_messages` to the highest copied id, or the first new row fails. | None until applied |
 | 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the Linode private network (JGroups mTLS, firewall peer only), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
 
 ## Samuel's one sitting

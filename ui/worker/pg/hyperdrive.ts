@@ -20,7 +20,6 @@ export function hyperdrivePool(connectionString: string): Pool & {
     max: 5,
     // Hyperdrive caches type lookups; skip the extra round trip.
     fetch_types: false,
-    prepare: true,
     types: { bigint: numbers },
   })
   return {
@@ -33,7 +32,8 @@ export function hyperdrivePool(connectionString: string): Pool & {
           )
           return {
             rows: [...rows] as Record<string, unknown>[],
-            count: rows.count,
+            // D1 counts changed rows; a SELECT changes none.
+            count: rows.command === 'SELECT' ? 0 : rows.count,
           }
         })
       ) as Promise<T>
