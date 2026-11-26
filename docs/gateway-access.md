@@ -961,6 +961,16 @@ open window gives no more turns. A job that already had its turn runs on. The
 window exits with code 6 and prints `{"window_closed": ..., "reason":
 "cancelled"}`.
 
+### Posting the approval link
+
+A sitting prints a device link and a code (`ABCD-EFGH`). Post both to Samuel
+the moment they appear: a code lasts about 7 minutes (two expired on 17 Nov
+2026 because the link reached him late). He checks the code and that the client
+says **vendor-parent approval**. A tool that holds its output until it exits
+hides the link: run it in the background, write its output to a private file,
+and read the file every few seconds. Do not expect a YubiKey step before the
+gateway asks for one. After the approval, check that the job went on.
+
 ### The device approval gate (#1306 step 1)
 
 Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed sentence is not a check that
