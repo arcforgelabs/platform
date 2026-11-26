@@ -79,7 +79,7 @@ Discover live IDs instead of guessing.
 | `hs_pipelines` | list / get / create |
 | `hs_properties` | list / get / create |
 | `hs_owners` | list / get |
-| `hs_lists` | lists and memberships |
+| `hs_lists` | lists and memberships; for `list`, pass `nextAfter` from the last page as `after` |
 | `hs_workflows` | list / enroll / unenroll |
 | `hs_objects` | custom-object escape hatch (`objectType` required) |
 
