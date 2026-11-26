@@ -190,8 +190,20 @@
 {#- Browser Relay auth v2 only (Samuel 26 Nov 2026): a first default. tasks/recommended-setup.yml
     keeps it off an existing box that never set it. -#}
 {%- set _ = setup.update({'browser': {'extensionRelay': {'allowLegacyAuth': false}}}) -%}
+{#- The agent desktop (defaults/main.yml, tasks/desktop.yml): the Desktop panel
+    attaches to the box's own loopback desktop with the password made on the
+    box, the Gateway gets that DISPLAY, and the browser opens headed on it.
+    First defaults only: a box that set any of these keeps its own. -#}
+{%- set desktop = openclaw_gateway_desktop | default(false) | bool -%}
+{%- if desktop -%}
+{%- set _ = setup.update({'desktop': {'host': {'enabled': true,
+      'port': openclaw_gateway_desktop_port | int,
+      'passwordFile': openclaw_gateway_desktop_dir ~ '/password'}}}) -%}
+{%- set _ = setup.update({'env': {'vars': {'DISPLAY': ':' ~ openclaw_gateway_desktop_display}}}) -%}
+{%- set _ = setup.update({'browser': setup.browser | combine({'headless': false})}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_meeting_capture | default(false) | bool -%}
-{%- set _ = setup.update({'browser': setup.browser | combine({'executablePath': openclaw_gateway_chrome_path, 'headless': true})}) -%}
+{%- set _ = setup.update({'browser': setup.browser | combine({'executablePath': openclaw_gateway_chrome_path, 'headless': not desktop})}) -%}
 {%- for p in openclaw_gateway_meeting_plugins -%}
 {%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
 {%- endfor -%}
