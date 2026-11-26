@@ -52,6 +52,51 @@
   # Its uid sets openclaw_gateway_env, which every short job needs; on a built box it changes nothing.
   tags: [always]
 
+# Before linger starts the manager, so a new box's first manager has both.
+# Each drop-in is written once (force: false): a file already there may be a
+# person's own choice and stays (the deploy drift rule). A box built before
+# this gets the files, and its running manager takes the delegation at its
+# next start; no service is restarted here.
+- name: Make the service user's manager drop-in folder
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user@{{ openclaw_gateway_account.uid }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_account.uid is defined
+
+- name: Give the service user's manager the Gateway's full stop time and io delegation
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/user@{{ openclaw_gateway_account.uid }}.service.d/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  loop:
+    # Sorts after Ubuntu's timeout.conf, as upstream docs/platforms/linux.md names it.
+    - name: zz-openclaw-stop-timeout.conf
+      content: |
+        # Managed by Arc Forge (openclaw-gateway role): upstream's full Gateway drain.
+        [Service]
+        TimeoutStopSec={{ openclaw_gateway_user_manager_stop_timeout_sec }}
+    - name: zz-openclaw-delegate.conf
+      content: |
+        # Managed by Arc Forge (openclaw-gateway role): agent-exec isolation needs
+        # cpu, io and memory delegated to the Gateway unit (Delegate=yes there).
+        [Service]
+        Delegate={{ openclaw_gateway_user_manager_delegate | join(' ') }}
+  loop_control:
+    label: "{{ item.name }}"
+  register: openclaw_gateway_manager_dropins
+  when: openclaw_gateway_account.uid is defined
+
+- name: Reload systemd for the manager drop-ins # noqa: no-handler
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: openclaw_gateway_manager_dropins is changed
+
 - name: Keep the service user's systemd manager running with nobody signed in
   ansible.builtin.command:
     cmd: "loginctl enable-linger {{ openclaw_gateway_user }}"

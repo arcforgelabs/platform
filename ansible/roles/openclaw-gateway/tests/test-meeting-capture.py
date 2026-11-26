@@ -24,13 +24,15 @@ class MeetingCapture(unittest.TestCase):
     def test_off_without_the_customer_line(self):
         for customer in ({'id': 'c0test'}, {'id': 'c0test', 'meeting_capture': False}):
             config = render(customer)
-            self.assertNotIn('browser', config)
+            # Off: no Chrome; only the Browser Relay auth default is there.
+            self.assertEqual(config['browser'], {'extensionRelay': {'allowLegacyAuth': False}})
             for plugin in IDS:
                 self.assertNotIn(plugin, config['plugins']['entries'])
 
     def test_on_is_captions_only(self):
         config = render({'id': 'c0test', 'meeting_capture': True})
-        self.assertEqual(config['browser'], {'executablePath': '/usr/bin/google-chrome-stable', 'headless': True})
+        self.assertEqual(config['browser'], {'executablePath': '/usr/bin/google-chrome-stable', 'headless': True,
+                                             'extensionRelay': {'allowLegacyAuth': False}})
         for plugin in IDS:
             self.assertEqual(config['plugins']['entries'][plugin], {'enabled': True, 'config': {'defaultMode': 'transcribe'}})
         # Captions only: no speech-to-text entry, and the memory plugins stay as they are.

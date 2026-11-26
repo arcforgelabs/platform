@@ -40,6 +40,37 @@
   ansible.builtin.debug:
     msg: "{{ openclaw_gateway_box_settings.reset if openclaw_gateway_box_settings.reset | length > 0 else 'none' }}"
 
+# The first setup of a box: this run onboarded it, or our setup was never
+# written (stock onboarding saves token auth; ours is trusted-proxy). The
+# second case covers a first build that stopped after onboarding and ran
+# again. Only a first setup gets the first defaults below that an existing
+# box keeps as its own, and checks.yml holds a first setup to what stock
+# onboarding promises.
+- name: Note whether this is the box's first setup
+  ansible.builtin.set_fact:
+    openclaw_gateway_first_setup: >-
+      {{ openclaw_gateway_new_box | default(false) | bool
+         or ((openclaw_gateway_config_now.gateway | default({})).auth | default({})).mode | default('') != 'trusted-proxy' }}
+
+# Browser Relay auth v2 only on a first setup (Samuel 26 Nov 2026: no legacy
+# systems on future gateways). Stock OpenClaw still accepts the old Bearer,
+# Basic and token-subprotocol relay clients by default for one migration
+# window (upstream docs/gateway/security/browser-control.md, v2026.11.10); a
+# new box has no such client. The template seeds it; an existing box keeps
+# its own setting, set or unset, because a person may still use an old relay
+# client there, so the seed is taken off a box that never set it.
+- name: An existing box keeps its own Browser Relay auth setting
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: >-
+      {%- set want = openclaw_gateway_config_want -%}
+      {%- set relay = want.browser.extensionRelay | dict2items | rejectattr('key', 'equalto', 'allowLegacyAuth') | items2dict -%}
+      {%- set browser = want.browser | dict2items | rejectattr('key', 'equalto', 'extensionRelay') | items2dict -%}
+      {{ want | combine({'browser': browser | combine({'extensionRelay': relay} if relay else {})}) }}
+  when:
+    - not (openclaw_gateway_first_setup | bool)
+    - ((openclaw_gateway_config_now.browser | default({})).extensionRelay | default({})).allowLegacyAuth is not defined
+    - ((openclaw_gateway_config_want.browser | default({})).extensionRelay | default({})).allowLegacyAuth is defined
+
 # Decisions use the router's native endpoint, independently of chat. An
 # explicitly empty decisionModel disables the role and must stay empty.
 - name: Default decisions to Luna on boxes with ClawRouter access
@@ -109,6 +140,25 @@
         - (openclaw_gateway_candidate_check.stdout ~ openclaw_gateway_candidate_check.stderr) is search('Unrecognized key[^\n]*workshop')
         - (openclaw_gateway_config_want.skills | default({})).workshop is defined
 
+    # no skill-workshop plugin. They accept its config only with the warning
+    # "plugin removed: skill-workshop" and ignore it, and they read
+    # skills.workshop. The template writes the plugin key (2026.11.10), so a
+    # box on such a release gets the same policy at skills.workshop, unless
+    # the box already has its own skills.workshop.
+    - name: Move the Workshop setting to skills.workshop when this OpenClaw has no skill-workshop plugin
+      ansible.builtin.set_fact:
+        openclaw_gateway_workshop_moved_back: true
+        openclaw_gateway_config_want: >-
+          {%- set want = openclaw_gateway_config_want -%}
+          {%- set entries = want.plugins.entries | dict2items | rejectattr('key', 'equalto', 'skill-workshop') | items2dict -%}
+          {%- set autonomous = (want.plugins.entries['skill-workshop'].config | default({})).autonomous | default({}) -%}
+          {%- set moved = want if (want.skills | default({})).workshop is defined else want | combine({'skills': {'workshop': {'autonomous': autonomous}}}, recursive=True) -%}
+          {{ moved | combine({'plugins': moved.plugins | combine({'entries': entries})}) }}
+      when:
+        - openclaw_gateway_candidate_check.rc == 0
+        - "openclaw_gateway_candidate_check.stdout is search('plugin removed: skill-workshop')"
+        - ((openclaw_gateway_config_want.plugins | default({})).entries | default({}))['skill-workshop'] is defined
+
     - name: Write the moved config candidate
       ansible.builtin.copy:
         dest: "{{ openclaw_gateway_candidate_dir.path }}/openclaw.json"
@@ -118,7 +168,7 @@
       become_user: "{{ openclaw_gateway_user }}"
       changed_when: false
       check_mode: false
-      when: openclaw_gateway_candidate_check.rc != 0
+      when: openclaw_gateway_candidate_check.rc != 0 or openclaw_gateway_workshop_moved_back | default(false)
 
     - name: Validate the moved config candidate
       ansible.builtin.command:
@@ -130,11 +180,11 @@
       changed_when: false
       failed_when: false
       check_mode: false
-      when: openclaw_gateway_candidate_check.rc != 0
+      when: openclaw_gateway_candidate_check.rc != 0 or openclaw_gateway_workshop_moved_back | default(false)
 
     - name: Refuse a config the installed OpenClaw rejects, before the Gateway stops
       ansible.builtin.assert:
-        that: openclaw_gateway_candidate_check.rc == 0 or (openclaw_gateway_candidate_recheck.rc | default(1)) == 0
+        that: (openclaw_gateway_candidate_recheck.rc | default(openclaw_gateway_candidate_check.rc)) == 0
         fail_msg: >-
           The installed OpenClaw rejects the merged config; the Gateway was not
           stopped and nothing was written:
