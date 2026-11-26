@@ -1,1 +1,0 @@
-import{t as e}from"./support-DIW8ckN3.js";var t=e;export{t as component};
