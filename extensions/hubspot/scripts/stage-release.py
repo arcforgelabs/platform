@@ -11,7 +11,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
-           'lib', 'skills', 'src', 'scripts/augment-manifest.mjs', 'tsconfig.json', 'vitest.config.ts')
+           'lib', 'skills', 'src', 'tsconfig.json', 'vitest.config.ts')
 
 def _deny_matcher():
     """The keyed-hash deny list (scripts/public-guard/denylist.py). No names here."""
