@@ -18,6 +18,18 @@
          | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
 
+# The first setup of a box: this run onboarded it, or our setup was never
+# written (stock onboarding saves token auth; ours is trusted-proxy). The
+# second case covers a first build that stopped after onboarding and ran
+# again. Only a first setup gets the first defaults below that an existing
+# box keeps as its own, and checks.yml holds a first setup to what stock
+# onboarding promises.
+- name: Note whether this is the box's first setup
+  ansible.builtin.set_fact:
+    openclaw_gateway_first_setup: >-
+      {{ openclaw_gateway_new_box | default(false) | bool
+         or ((openclaw_gateway_config_now.gateway | default({})).auth | default({})).mode | default('') != 'trusted-proxy' }}
+
 # Decisions use the router's native endpoint, independently of chat. An
 # explicitly empty decisionModel disables the role and must stay empty.
 - name: Default decisions to Luna on boxes with ClawRouter access
@@ -57,6 +69,19 @@
   when:
     - not (openclaw_gateway_limited_access | default(false) | bool)
     - (((openclaw_gateway_config_now.agents | default({})).defaults | default({})).sandbox | default({})).mode | default(none) is not none
+
+# Browser Relay auth v2 only on a first setup (Samuel 26 Nov 2026: no legacy
+# systems on future gateways). Stock OpenClaw still accepts the old Bearer,
+# Basic and token-subprotocol relay clients by default for one migration
+# window (upstream docs/gateway/security/browser-control.md, v2026.11.10); a
+# new box has no such client. An existing box keeps its own setting, set or
+# unset, because a person may still use an old relay client there.
+- name: A new box takes Browser Relay auth v2 only
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'browser': {'extensionRelay': {'allowLegacyAuth': false}}}, recursive=True) }}"
+  when:
+    - openclaw_gateway_first_setup | bool
+    - ((openclaw_gateway_config_now.browser | default({})).extensionRelay | default({})).allowLegacyAuth is not defined
 
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.

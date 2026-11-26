@@ -65,12 +65,19 @@ class ConfigCandidate(unittest.TestCase):
         leftovers = [p for p in Path(tempfile.gettempdir()).glob('openclaw-config-candidate-*') if p.stat().st_uid == os.getuid()]
         return result, json.loads(config.read_text()), calls, leftovers
 
-    def test_a_release_with_skills_workshop_keeps_it(self):
+    def test_the_setup_writes_the_plugin_setting_not_the_legacy_key(self):
         result, written, calls, _ = self.run_setup('accept')
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
-        self.assertNotIn('skill-workshop', written['plugins']['entries'])
+        self.assertNotIn('skills', written)
+        self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'off'}}})
         self.assertTrue(any(c.startswith('gateway stop') for c in calls))
+
+    def test_a_release_with_skills_workshop_keeps_a_saved_legacy_key(self):
+        result, written, _, _ = self.run_setup('accept', {
+            'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
+            'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
 
     def test_a_release_without_skills_workshop_gets_the_plugin_setting(self):
         # The live c235hc case, including the key the failed run left on disk.

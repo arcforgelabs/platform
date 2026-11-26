@@ -1262,6 +1262,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
