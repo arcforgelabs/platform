@@ -78,7 +78,7 @@ class Host:
             dest.write_text(f"{item['dest']} {mark}\n")
         return repo
 
-    def run(self, repo: Path, more: dict | None = None) -> str:
+    def run(self, repo: Path, more: dict | None = None, check: bool = False) -> str:
         ansible = shutil.which("ansible-playbook")
         if ansible is None:
             skip("ansible-playbook is required")
@@ -87,7 +87,8 @@ class Host:
                  "platform_config_dir": str(self.config), **(more or {})}
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
-        out = subprocess.run([ansible, str(self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra)],
+        out = subprocess.run([ansible, str(self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra)]
+                             + (["--check", "--diff"] if check else []),
                              capture_output=True, text=True, env=env, cwd=self.root)
         if out.returncode:
             raise AssertionError(out.stdout + out.stderr)
@@ -166,6 +167,14 @@ class ToolShelf(unittest.TestCase):
         host.run(repo)
         recap = host.run(repo)
         self.assertRegex(recap, r"changed=0\s")
+
+    def test_a_check_of_the_installed_commit_changes_nothing(self):
+        # platform-role-self check unpacks at check-<commit>, not <commit>.
+        host = self.host
+        host.run(host.checkout(A, "A"))
+        recap = host.run(host.checkout("check-" + A, "A"), check=True)
+        self.assertRegex(recap, r"changed=0\s")
+        self.assertEqual((host.config / "box-users-sync.ref").read_text(), A + "\n")
 
     def test_a_new_commit_with_the_same_tools_reuses_their_shelf(self):
         # So the file watch reports a new shelf only when a tool changes.

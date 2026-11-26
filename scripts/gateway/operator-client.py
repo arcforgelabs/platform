@@ -481,8 +481,7 @@ def approval_steps(output):
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
     # A sitting names the bound order it is for (queue-check's digest): at most one line, from the same job.
-    # A gateway whose tools predate the rename still prints "the queue go".
-    digests = re.findall(r"^" + job + r": this one approval is for the (?:order|queue go) with digest ([0-9a-f]{64})$", text, re.M)
+    digests = re.findall(r"^" + job + r": this one approval is for the order with digest ([0-9a-f]{64})$", text, re.M)
     if len(digests) > 1 or {row[0] for row in digests} - {pids[0][0]}:
         raise Refused("the job output names more than one order")
     return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows], "digest": digests[0][1] if digests else None}

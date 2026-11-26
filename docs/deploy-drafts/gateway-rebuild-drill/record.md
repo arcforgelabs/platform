@@ -37,7 +37,7 @@ Gaps this drill must answer:
 - [ ] Fixes 1 to 3 merged (Gateway silent page, Linode ticket watch, meter
   start marker).
 - [ ] No other privileged apply open on `tofu/prod-forge-gateway`.
-- [ ] Samuel's go line for the drill window.
+- [ ] Samuel's order that names the drill window.
 
 ### How it will be applied
 Start a clock at step 1. Write the time of each step in Result.
