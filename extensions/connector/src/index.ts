@@ -1,6 +1,9 @@
 import { Type } from "typebox";
 import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
+import { tryResolveDefaultAgentId } from "openclaw/plugin-sdk/agent-scope-runtime";
 import { createConsoleClient, runTicketAction, type TicketAccess, type TicketParams } from "./tickets.js";
+import { EVERY_MS, syncOnce, type Box } from "./service.js";
+import type { BoxConfig } from "./sync.js";
 
 const PLUGIN_ID = "arcforgelabs-connector";
 const secretRef = Type.Object({ source: Type.Union([Type.Literal("env"), Type.Literal("file"), Type.Literal("exec"), Type.Literal("store")]), provider: Type.String(), id: Type.String() }, { additionalProperties: false });
@@ -71,7 +74,7 @@ export async function supportTicket(cfg: Config, p: TicketParams, signal?: Abort
 const entry = defineToolPlugin({
   id: PLUGIN_ID,
   name: "Arc Forge connector",
-  description: "The box's line to the Arc Forge console. Gives the agent a support ticket tool that files tickets with Arc Forge for this box or account.",
+  description: "The box line to the Arc Forge console. Applies the console's agent picture, name, update and telemetry settings, and gives the agent a support ticket tool.",
   configSchema,
   tools: (tool) => [
     tool({
@@ -96,5 +99,73 @@ function liveConfig(api: unknown, captured: Config): Config {
   const live = current?.plugins?.entries?.[PLUGIN_ID]?.config ?? (a.pluginConfig as Config | undefined);
   return live && Object.keys(live).length ? live : captured;
 }
+
+type Api = {
+  runtime: { version?: string; config: { current(): unknown; mutateConfigFile(p: { afterWrite: { mode: "auto" }; mutate(draft: unknown): void }): Promise<unknown> } };
+  registerService(service: unknown): void;
+};
+
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
+
+/** The box side of the settings line, through stock OpenClaw config only. */
+function boxOf(api: Api): Box {
+  const version = api.runtime.version ?? "";
+  return {
+    read: () => (api.runtime.config.current() ?? {}) as BoxConfig,
+    write: async (mutate) => {
+      await api.runtime.config.mutateConfigFile({ afterWrite: { mode: "auto" }, mutate: (draft) => mutate(draft as BoxConfig) });
+    },
+    // The box's one main agent. With several and none marked default, the
+    // connector leaves the picture and name alone.
+    agentId: (cfg) => {
+      try {
+        return tryResolveDefaultAgentId(cfg as never) ?? undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    openclawVersion: VERSION.test(version) ? version : "unknown",
+  };
+}
+
+type ServiceContext = { stateDir: string; logger: { warn(msg: string): void } };
+
+// The settings line runs only once the box has its console token; until then
+// it does nothing and says nothing.
+const register = entry.register;
+entry.register = (api) => {
+  register(api);
+  const a = api as unknown as Api;
+  const box = boxOf(a);
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  a.registerService({
+    id: "settings-line",
+    reload: { configPrefixes: [`plugins.entries.${PLUGIN_ID}`] },
+    start(ctx: ServiceContext) {
+      const run = async () => {
+        const cfg = liveConfig(api, {});
+        if (!cfg.accessClientId || typeof cfg.accessClientSecret !== "string") return;
+        const client = createConsoleClient({ baseUrl: cfg.consoleUrl ?? "https://platform.arcforge.au", clientId: cfg.accessClientId, clientSecret: cfg.accessClientSecret });
+        try {
+          await syncOnce(client, box, ctx.stateDir);
+        } catch (e) {
+          ctx.logger.warn(`Arc Forge connector: settings line: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      };
+      let busy = false;
+      const tick = () => {
+        if (busy) return;
+        busy = true;
+        void run().finally(() => (busy = false));
+      };
+      timers = [setTimeout(tick, 5_000), setInterval(tick, EVERY_MS)];
+      for (const t of timers) t.unref?.();
+    },
+    stop() {
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+    },
+  });
+};
 
 export default entry;

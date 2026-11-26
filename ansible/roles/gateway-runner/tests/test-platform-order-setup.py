@@ -158,7 +158,7 @@ class Install(unittest.TestCase):
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
-                                         "keycloak-host-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
+                                         "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
                                          "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
@@ -170,7 +170,7 @@ class Install(unittest.TestCase):
                "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
                "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
                "console-key-scopes plan/console.env " + SHA, "keycloak-host-key-scopes main",
-               "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
+               "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "customers-key-scopes main", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
                "replace-key vultr-owner VULTR_API_KEY")
@@ -1778,6 +1778,81 @@ class KeycloakHostKeyScopes(KeyScopes):
                 with patch.object(m.subprocess, "run", side_effect=lambda *a, **k: self.fail("nothing runs")), \
                      self.assertRaisesRegex(m.Refused, cause):
                     m.keycloak_host_key_scopes(str(self.root / "tree"))
+                self.assertEqual((self.reads(), self.deleted()), (0, []))
+
+
+class CustomersKeyScopes(KeyScopes):
+    """customers-key-scopes (#1842): the same rotate for the two tofu/customers
+    env files, with the plan's [add_perms] stem rows (Zero Trust for WARP)."""
+
+    def setUp(self):
+        super().setUp()
+        import tomllib
+        self.stems = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())["add_perms"]
+        self.write_plan(self.rows)
+        groups = json.loads((self.state / "groups.json").read_text())
+        have = {g["name"] for g in groups}
+        (self.state / "groups.json").write_text(json.dumps(groups + [
+            {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
+            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write", "Workers R2 Storage Read")
+            if name not in have]))
+        for kind, path in list(self.files.items()):
+            self.files[kind] = path.with_name("customers.env")
+            path.rename(self.files[kind])
+        for token in self.tokens[:2]:
+            token["name"] = token["name"].replace("console-plan", "customers-plan-cf").replace("console-apply", "customers-apply-cf")
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+
+    def write_plan(self, rows, skip=("platform-master",), env_dir=None, stems=None):
+        stems = getattr(self, "stems", {}) if stems is None else stems
+        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms]\n'
+        self.plan.write_text(text + "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items()))
+
+    def job(self):
+        real = subprocess.run
+
+        def systemctl(argv, **kwargs):
+            if argv[0] == m.MINT:
+                self.assertEqual(argv[1:], ["rotate", "--plan", str(self.plan), "--only-file", "plan/customers.env",
+                                            "--only-file", "apply/customers.env", "--preflight"])
+                return real(argv, **kwargs)
+            self.assertEqual(argv[-1], "platform-apply-customers-*")
+            return self.units
+        with patch.object(m.subprocess, "run", side_effect=systemctl), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return m.customers_key_scopes(str(self.root / "tree"))
+            finally:
+                self.out = out.getvalue()
+                for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
+                    self.assertNotIn(secret, self.out)
+
+    def test_the_plan_of_the_repo_adds_zero_trust_to_both_tokens(self):
+        self.assertEqual(m.CUSTOMERS_KEY_FILES, ("plan/customers.env", "apply/customers.env"))
+        self.assertIn("Zero Trust Read", self.stems["platform-customers-plan-cf"])
+        self.assertIn("Zero Trust Write", self.stems["platform-customers-apply-cf"])
+
+    def test_one_approval_replaces_both_tokens_and_adds_zero_trust(self):
+        self.job()
+        self.assertEqual(self.reads(), 1)
+        self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/customers\.env now holds the token platform-customers-apply-cf-"
+                         r"20[0-9]{6} in place of platform-customers-apply-cf-20261104, which is deleted; added: .*Zero Trust Write")
+        self.assertTrue(self.out.endswith("platform-order-setup: the customers keys hold their permission groups (2 replaced, 0 left as they are)\n"))
+        self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
+
+    def test_a_missing_file_or_row_stops_before_any_approval(self):
+        def missing():
+            self.files["apply"].unlink()
+
+        def no_row():
+            self.write_plan({}, stems={"platform-customers-plan-cf": ["Zero Trust Read"]})
+        for change, cause in ((missing, r"apply/customers\.env is not there"), (no_row, r"no permission groups for the two customers")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change()
+                with patch.object(m.subprocess, "run", side_effect=lambda *a, **k: self.fail("nothing runs")), \
+                     self.assertRaisesRegex(m.Refused, cause):
+                    m.customers_key_scopes(str(self.root / "tree"))
                 self.assertEqual((self.reads(), self.deleted()), (0, []))
 
 

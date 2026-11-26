@@ -1,0 +1,215 @@
+---
+# The agent desktop (defaults/main.yml, openclaw_gateway_desktop): one TigerVNC
+# and XFCE desktop that runs as the service user from boot, on loopback only.
+# The Control UI Desktop panel attaches to it through the Gateway, and the
+# Gateway's headed browser opens on it, so a person sees and can click what
+# the agent's browser does. Upstream's managed mode starts a separate desktop
+# only while someone watches, on a display the browser does not use; this one
+# stays up, so the browser and the panel share one screen.
+- name: Install the desktop packages
+  ansible.builtin.apt:
+    name: "{{ openclaw_gateway_desktop_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Make the private desktop folder
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0700"
+  loop:
+    - "{{ openclaw_gateway_desktop_dir | dirname }}"
+    - "{{ openclaw_gateway_desktop_dir }}"
+
+# Made once on the box and never sent anywhere: `password` for the Gateway
+# (desktop.host.passwordFile), `passwd` in TigerVNC's own form. VNC uses the
+# first 8 characters. Outside ~/.openclaw, so no backup or Export takes it.
+- name: Make the desktop's VNC password once
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail; umask 077;
+      head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 8 > password.new
+      && test "$(wc -c < password.new)" -eq 8
+      && tigervncpasswd -f < password.new > passwd
+      && mv password.new password
+    chdir: "{{ openclaw_gateway_desktop_dir }}"
+    creates: "{{ openclaw_gateway_desktop_dir }}/password"
+    executable: /bin/bash
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  no_log: true
+  when: not ansible_check_mode
+
+# A clean first layout (files/desktop/): one see-through dock centred at the
+# bottom with soft top corners (Chrome, Files, Terminal), one of four free
+# photos as the background, no desktop icons, no shadows or animations, and a
+# written panel config so XFCE asks no first-run question. Compositing is on
+# only for the see-through dock; vblank sync is off.
+# Written only when the file is absent: a person's own layout stays.
+- name: Make the XFCE settings folders
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/{{ item }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0755"
+  loop:
+    - .config
+    - .config/xfce4
+    - .config/xfce4/xfconf
+    - .config/xfce4/xfconf/xfce-perchannel-xml
+    - .config/gtk-3.0
+
+- name: Make the desktop photo folder
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_desktop_wallpaper_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the desktop photos
+  ansible.builtin.copy:
+    src: "desktop/wallpapers/{{ item }}.jpg"
+    dest: "{{ openclaw_gateway_desktop_wallpaper_dir }}/{{ item }}.jpg"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ openclaw_gateway_desktop_wallpapers }}"
+
+- name: Give the desktop its first layout
+  ansible.builtin.copy:
+    src: "desktop/{{ item }}.xml"
+    dest: "{{ openclaw_gateway_home }}/.config/xfce4/xfconf/xfce-perchannel-xml/{{ item }}.xml"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+  loop: [xfwm4, xfce4-panel, xfce4-session, xsettings]
+
+- name: Give the desktop its first background
+  ansible.builtin.template:
+    src: xfce4-desktop.xml.j2
+    dest: "{{ openclaw_gateway_home }}/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+
+- name: Round the dock's top corners
+  ansible.builtin.copy:
+    src: desktop/gtk.css
+    dest: "{{ openclaw_gateway_home }}/.config/gtk-3.0/gtk.css"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+
+# The dock's three buttons (files/desktop/xfce4-panel.xml): XFCE reads each
+# launcher's desktop file from its own folder. Written only when absent. A box
+# without Chrome (not x86_64) gets no Chrome button.
+- name: Find the dock's applications
+  ansible.builtin.stat:
+    path: "/usr/share/applications/{{ item.app }}.desktop"
+  loop: "{{ openclaw_gateway_desktop_dock }}"
+  register: openclaw_gateway_desktop_dock_apps
+
+- name: Make the dock's launcher folders
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0755"
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when: item.stat.exists | default(false)
+
+- name: Put each application on the dock
+  ansible.builtin.copy:
+    src: "/usr/share/applications/{{ item.item.app }}.desktop"
+    dest: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}/{{ item.item.app }}.desktop"
+    remote_src: true
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when: item.stat.exists | default(false)
+
+- name: Give a dock button a plainer icon where the dock list names one
+  ansible.builtin.lineinfile:
+    path: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}/{{ item.item.app }}.desktop"
+    regexp: '^Icon='
+    line: "Icon={{ item.item.icon }}"
+    firstmatch: true
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when:
+    - item.stat.exists | default(false)
+    - item.item.icon is defined
+    - not ansible_check_mode
+
+# Root-owned units that run as the service user, like the box role watch.
+# The X server is upstream's managed-mode command (src/gateway/desktop/
+# managed-linux.ts) on a fixed display and port: loopback only, no TCP X.
+- name: Install the desktop services
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: arcforge-desktop.service
+      content: |
+        [Unit]
+        Description=Agent desktop screen (TigerVNC on 127.0.0.1:{{ openclaw_gateway_desktop_port }})
+        After=network.target
+        [Service]
+        Type=simple
+        User={{ openclaw_gateway_user }}
+        Environment=HOME={{ openclaw_gateway_home }}
+        ExecStart=/usr/bin/Xtigervnc :{{ openclaw_gateway_desktop_display }} -geometry {{ openclaw_gateway_desktop_geometry }} -depth 24 -localhost yes -rfbport {{ openclaw_gateway_desktop_port }} -SecurityTypes VncAuth -PasswordFile {{ openclaw_gateway_desktop_dir }}/passwd -AlwaysShared -AcceptSetDesktopSize -nolisten tcp -ac
+        Restart=on-failure
+        RestartSec=5
+        [Install]
+        WantedBy=multi-user.target
+    - name: arcforge-desktop-session.service
+      content: |
+        [Unit]
+        Description=Agent desktop session (XFCE on display :{{ openclaw_gateway_desktop_display }})
+        Requires=arcforge-desktop.service
+        After=arcforge-desktop.service
+        PartOf=arcforge-desktop.service
+        [Service]
+        Type=simple
+        User={{ openclaw_gateway_user }}
+        Environment=HOME={{ openclaw_gateway_home }}
+        Environment=DISPLAY=:{{ openclaw_gateway_desktop_display }}
+        Environment=XDG_SESSION_TYPE=x11
+        ExecStartPre=/bin/sh -c 'for i in $(seq 50); do [ -S /tmp/.X11-unix/X{{ openclaw_gateway_desktop_display }} ] && exit 0; sleep 0.2; done; exit 1'
+        ExecStart=/usr/bin/dbus-run-session -- /usr/bin/startxfce4
+        Restart=on-failure
+        RestartSec=5
+        [Install]
+        WantedBy=arcforge-desktop.service
+  register: openclaw_gateway_desktop_units
+
+- name: Start the desktop now and at boot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: "{{ 'restarted' if openclaw_gateway_desktop_units is changed else 'started' }}"
+    daemon_reload: "{{ openclaw_gateway_desktop_units is changed }}"
+  loop: [arcforge-desktop.service, arcforge-desktop-session.service]
+  when: not ansible_check_mode
+
+- name: Check the desktop answers on loopback
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ openclaw_gateway_desktop_port }}"
+    timeout: 30
+  when: not ansible_check_mode

@@ -212,21 +212,21 @@ describe('box connector contract', () => {
   })
 
   it('makes a user change in the box the new wanted value', async () => {
-    await person(OWNER, 'PUT', { fields: { 'update.channel': 'stable' } })
+    await person(OWNER, 'PUT', { fields: { 'update.auto': false } })
     clock = 5
     const res = await box(
       'quarry.access',
       '/api/connector/report',
       'POST',
       report({
-        fields: { 'update.channel': 'beta' },
-        results: { 'update.channel': 'kept' },
+        fields: { 'update.auto': true },
+        results: { 'update.auto': 'kept' },
       })
     )
     expect(res.status).toBe(200)
     const view = (await (await person(OWNER)).json()) as View
     expect(view.wanted.version).toBe(2)
-    expect(view.wanted.fields).toEqual({ 'update.channel': 'beta' })
+    expect(view.wanted.fields).toEqual({ 'update.auto': true })
   })
 
   it('drops the picture wish when the box picture cannot be copied', async () => {
@@ -250,6 +250,8 @@ describe('box connector contract', () => {
     let res = await person(OWNER, 'PUT', {
       fields: { 'telemetry.metrics': true },
     })
+    expect(res.status).toBe(403)
+    res = await person(OWNER, 'PUT', { fields: { 'update.channel': 'beta' } })
     expect(res.status).toBe(403)
     res = await person(OWNER, 'PUT', {
       fields: {

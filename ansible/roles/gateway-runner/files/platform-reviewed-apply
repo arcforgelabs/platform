@@ -6,6 +6,7 @@
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
     platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc YubiKey)
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
+    platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 
@@ -15,6 +16,11 @@ ingress rule for HubSpot's signed webhooks (path ^/hubspot/webhook$ to the
 Gateway on loopback). #1783: or 1 add and 0 change, the DNS record only, for
 a box built before every box had a hooks host (the name alone has no route).
 Every other row, field or value change stops the run.
+The #1842 warp apply runs in the own state of one built box, at exactly 0 add
+and 1 change: the box's gateway Access app turns on allow_authenticate_via_warp
+(Connect a computer: a desktop app passes Access with the person's WARP
+sign-in). Every other row, field or value change stops the run.
+
 The shared tofu/customers apply may also create the hooks DNS record of a box
 in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
 It adds the existing support policy to the existing SSH application, preserving
@@ -112,7 +118,10 @@ HOOKS_RULE = {"path": "^/hubspot/webhook$", "service": "http://localhost:18789"}
 # tofu/customers apply may create (the host alone has no route to the box).
 SHARED_HOOKS = ("c0test",)
 # Stacks of the count mode: their plan route has no read-only provider key yet.
-COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
+# tofu/grafana (#1867, 26 Nov 2026): its plan key file has no stack service
+# account token (GRAFANA_AUTH), so the plan cannot read the IRM user or any
+# stack resource (grafana-plan-stack-read in the register).
+COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host", "tofu/grafana")
 # The only imports an apply may carry: a fixed address list for each stack.
 # An import may come with an update (it counts in <change>), never with a
 # delete or replace. Once applied, the import block is a no-op, so a later plan
@@ -139,8 +148,11 @@ IMPORTS = {
 ONLY_TYPES = {
     # #1439: the Golden Test sign-in change of c0test (Access apps and the
     # staff group) and the shared support group: Cloudflare Access only.
+    # #1842: Connect a computer with WARP (warp.tf, shared state only): the
+    # account's default device profile and Gateway log setting.
     "tofu/customers": ("cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_group",
-                       "cloudflare_zero_trust_access_policy"),
+                       "cloudflare_zero_trust_access_policy", "cloudflare_zero_trust_device_default_profile",
+                       "cloudflare_zero_trust_gateway_logging"),
 }
 
 
@@ -341,7 +353,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
 
 
 def own_state(stack: str) -> bool:
-    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack))
+    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack))  # hooks and warp: one box's own state
 
 
 def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
@@ -418,6 +430,49 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
     return add, change
 
 
+def warp_counts(plan: dict, stack: str) -> tuple[int, int]:
+    """(0, 1) for exactly the WARP sign-in switch of this box's gateway Access app, (0, 0) for an empty plan, else Refused.
+
+    The one update is the box edge's gateway Access app, where only
+    allow_authenticate_via_warp changes, from unset or false to true (#1842).
+    Refusals name addresses and fields only, never values.
+    """
+    box = HOOKS_STACK.fullmatch(stack)[1]
+    app = re.compile(r'module\.(gateway|team_server|team_cloud)\["' + box + r'"\]\.module\.edge\.'
+                     r'cloudflare_zero_trust_access_application\.gateway')
+    for check in plan.get("checks") or []:
+        if check.get("status") in ("fail", "error"):
+            raise Refused(f"the plan fails its check {check.get('address', {}).get('to_display', 'unnamed')}")
+    def unknown(value):
+        return any(unknown(v) for v in value.values()) if isinstance(value, dict) else (
+            any(unknown(v) for v in value) if isinstance(value, list) else value is True)
+    change = 0
+    for row in plan.get("resource_changes", []):
+        body = row["change"]
+        actions = body["actions"]
+        address = row["address"]
+        if body.get("importing") is not None or row.get("previous_address"):
+            raise Refused(f"the warp apply may not import or move {address}")
+        if actions in (["no-op"], ["read"]):
+            continue
+        if actions != ["update"] or not app.fullmatch(address):
+            raise Refused(f"the plan has {actions} for {address}; the warp apply changes only the gateway Access app")
+        if unknown(body.get("after_unknown") or {}):
+            raise Refused(f"the warp plan has unknown values for {address}")
+        before, after = body.get("before"), body.get("after")
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise Refused(f"the Access app {address} has no known values")
+        field = "allow_authenticate_via_warp"
+        if ({k: v for k, v in before.items() if k != field} != {k: v for k, v in after.items() if k != field}
+                or before.get(field) not in (None, False) or after.get(field) is not True):
+            raise Refused(f"the warp apply may change only {field} of {address}, to true")
+        change += 1
+    # 0/0 is the second plan after the apply; run() holds the first plan to 0/1.
+    if change > 1:
+        raise Refused(f"the warp plan is 0 add, {change} change, not 0/1")
+    return 0, change
+
+
 def hooks_dns_record(row: dict, host: str) -> None:
     """Refused unless the create is a proxied CNAME named host, to a Cloudflare tunnel.
 
@@ -475,7 +530,8 @@ def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
-    got = (*(hooks_counts(plan, stack) if HOOKS_MODE else counts(plan, stack)), outputs_change(plan))
+    got = (*(warp_counts(plan, stack) if WARP_MODE else hooks_counts(plan, stack) if HOOKS_MODE else counts(plan, stack)),
+           outputs_change(plan))
     if stack in EXACT:
         got = exact_counts(plan, stack, got)
     for row in plan.get("resource_changes", []):
@@ -701,10 +757,11 @@ def repair_roboforge_output(dest: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE
     repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
+    warp = len(argv) == 3 and argv[0] == "warp" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
@@ -714,6 +771,10 @@ def main(argv: list[str]) -> int:
         # 1/1 or 1/0, as hooks_counts returns; run refuses anything else (#1790).
         stack, sha, want = argv[1], argv[2], None
         HOOKS_MODE = True
+    elif warp:
+        # Exactly 0/1, as warp_counts returns (#1842).
+        stack, sha, want = argv[1], argv[2], (0, 1)
+        WARP_MODE = True
     elif counting:
         if (argv[1] not in COUNT_STACKS and not support_plan) or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
             raise SystemExit(__doc__)
@@ -726,7 +787,7 @@ def main(argv: list[str]) -> int:
         want = (int(argv[2]), int(argv[3]))
     SOURCE_SHA = sha
     # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
-    if stack == SUPPORT_STACK and not counting and not repair and not hooks and want != (0, 1):
+    if stack == SUPPORT_STACK and not counting and not repair and not hooks and not warp and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -782,6 +843,7 @@ def main(argv: list[str]) -> int:
 
 RS = None
 HOOKS_MODE = False
+WARP_MODE = False
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

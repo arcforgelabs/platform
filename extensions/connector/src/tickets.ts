@@ -68,7 +68,7 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     async request(method, path, body) {
-      if (!path.startsWith("/api/connector/tickets")) throw new Error("The connector calls only its ticket routes.");
+      if (!/^\/api\/connector\/(tickets|wanted|report)(\/|\?|$)/.test(path)) throw new Error("The connector calls only its own console routes.");
       const url = new URL(path, base.origin);
       const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
       const res = await fetchImpl(url, {
@@ -83,6 +83,7 @@ export function createConsoleClient(options: { baseUrl: string; clientId: string
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+      if (res.status === 204) return null;
       const text = (await res.text()).split(options.clientSecret).join("[redacted]");
       let data: any = {};
       try {

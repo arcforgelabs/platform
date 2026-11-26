@@ -205,7 +205,8 @@ if [ "$meeting_ok" = 1 ] &&
     const listed = Object.fromEntries(JSON.parse(fs.readFileSync(process.argv[2], "utf8")).plugins.map((p) => [p.id, p]));
     const ids = ["zoom-meetings", "teams-meetings", "google-meet"];
     const bad = ids.filter((id) => !listed[id] || !listed[id].enabled || c.plugins.entries[id].config.defaultMode !== "transcribe");
-    if (bad.length || c.browser.executablePath !== "/usr/bin/google-chrome-stable" || c.browser.headless !== true ||
+    if (bad.length || c.browser.executablePath !== "/usr/bin/google-chrome-stable" || c.browser.headless !== false ||
+        c.desktop.host.port !== 5900 || c.env.vars.DISPLAY !== ":1" ||
         c.tools.media !== undefined || c.transcripts !== undefined) { console.error("bad=" + bad.join(",")); process.exit(1); }' \
     "$home/.openclaw/openclaw.json" "$work/plugins" 2>>"$work/out"; then
   echo "PASS meeting capture box"

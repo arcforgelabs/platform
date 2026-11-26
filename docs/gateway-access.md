@@ -378,6 +378,17 @@ grant itself (#1357); `1191 keycloak-management-handoff SHA` puts it back.
 keycloak-host-key-scopes`: the console's key job for the two tofu/keycloak-host
 Cloudflare tokens, which adds the Access groups of the admin route (named go,
 one device approval; the old tokens are deleted).
+`1842 customers-key-scopes SHA` runs `platform-order-setup
+customers-key-scopes`: the same job for the two tofu/customers Cloudflare
+tokens, which adds Zero Trust Read and Write (their `[add_perms]` rows) for the
+WARP device profile and Gateway log setting of Connect a computer (YubiKey
+lane, one device approval; the old tokens are deleted).
+`1842 warp-apply <box id> SHA` runs `platform-reviewed-apply warp
+tofu/customers@box-<box id> SHA`: in the own state of one built box, exactly
+0 add and 1 change, the gateway Access app's `allow_authenticate_via_warp`
+turned on. Any other row or field stops the run. The account-wide WARP rows
+(device profile, Gateway logging, enrol app and policy) are in the shared
+state, through `1118 tofu-apply-customers`.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
 root copies the console's two Keycloak admin keys (the `console-accounts`
 client, output of `tofu/keycloak`, and the admin route's Access service token,
@@ -385,12 +396,13 @@ output of `tofu/keycloak-host`) into OpenBao `secret/keycloak-customer/
 console-accounts-client` and `admin-api-token`, each `client_id` and
 `client_secret`, with check-and-set 0. A second run keeps the same values and
 stops on other values. Lane YubiKey.
-`1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
+`1191 tofu-count-keycloak|keycloak-host|grafana SHA` runs `platform-reviewed-apply
 count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
 apply keys, show -json), then it prints each change's address and action and
 the counts. It never applies and prints no plan text or value. It exists
 because `tofu/keycloak` has no read-only Cloudflare plan key yet
-(`keycloak-provider-plan`). Lane one-sitting.
+(`keycloak-provider-plan`), and `plan/grafana.env` has no read-only Grafana
+stack service account token yet (`grafana-plan-stack-read`). Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live run. Bootstrap admits

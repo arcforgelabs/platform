@@ -91,7 +91,7 @@ why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff
 
 [job."reviewed-apply.count"]
 lane = "one-sitting"
-why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
+why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply keys and prints only addresses and counts; never applies (#1191; grafana #1867)"
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
@@ -102,6 +102,10 @@ why = "tofu/bootstrap README step 6, which no run did: deletes the platform-boot
 [job."order-setup.keycloak-host-key-scopes"]
 lane = "yubikey"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
+
+[job."order-setup.customers-key-scopes"]
+lane = "yubikey"
+why = "replaces the two Cloudflare tokens of tofu/customers with copies that also hold Zero Trust Read (plan) and Zero Trust Write (apply), for the WARP device profile and Gateway log setting of Connect a computer (#1842), with one device approval; the old tokens are deleted"
 
 [job."keycloak.bootstrap-delivery"]
 lane = "yubikey"
@@ -473,6 +477,12 @@ why = "read-only record of the router's policies, tenants and sanitized grants, 
 owner = "Samuel"
 control = "read-only; the record is root-only on the gateway"
 
+[job."clawrouter.probe"]
+lane = "no-stop"
+why = "one short call per box template model with the test box c0test's own router key (a few cents of its allowance), the proof after a template change (Deploy #1817); no admin write, prints no key or reply text"
+owner = "Samuel"
+control = "c0test only (sudo and the tool); the box key stays root-only"
+
 [job."clawrouter.ensure-box"]
 lane = "yubikey"
 why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's order names it"
@@ -534,6 +544,12 @@ why = "updates only the existing c235hc SSH app policy attachments in its own st
 [job."reviewed-apply.hooks"]
 lane = "yubikey"
 why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's order names the box on its journal"
+owner = "Samuel"
+control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
+
+[job."reviewed-apply.warp"]
+lane = "yubikey"
+why = "turns on the WARP sign-in of one built box's gateway Access app in its own state (#1842, Connect a computer): exactly 0 add/1 change, the field allow_authenticate_via_warp only; Samuel's order names the box on its journal (26 Nov 2026: WARP self-serve, priority 3)"
 owner = "Samuel"
 control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
 

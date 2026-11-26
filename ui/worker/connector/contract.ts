@@ -122,8 +122,10 @@ export const FIELDS: Record<FieldName, Rule> = {
     owner: 'user',
     check: (v) => typeof v === 'string' && v.trim() === v && NAME.test(v),
   },
+  // The box's plan sets the release channel; the gateway role keeps it
+  // (openclaw_gateway_enforced_settings), so it is never the user's.
   'update.channel': {
-    owner: 'user',
+    owner: 'platform',
     check: (v) => v === 'stable' || v === 'beta' || v === 'dev',
   },
   'update.auto': { owner: 'user', check: (v) => typeof v === 'boolean' },

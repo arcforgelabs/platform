@@ -58,9 +58,20 @@
     - ansible_architecture == 'x86_64'
   tags: [octopool]
 
-- name: Google Chrome for meeting capture
-  ansible.builtin.import_tasks: meeting-capture.yml
-  when: openclaw_gateway_meeting_capture | bool
+- name: Reach Google over IPv4 only
+  ansible.builtin.import_tasks: google-ipv4.yml
+  tags: [openclaw]
+
+- name: Google Chrome for the desktop browser and meeting capture
+  ansible.builtin.import_tasks: chrome.yml
+  when: >-
+    openclaw_gateway_meeting_capture | bool
+    or (openclaw_gateway_desktop | bool and ansible_architecture == 'x86_64')
+  tags: [openclaw]
+
+- name: The agent desktop
+  ansible.builtin.import_tasks: desktop.yml
+  when: openclaw_gateway_desktop | bool
   tags: [openclaw]
 
 - name: Homebrew for skill installers

@@ -113,6 +113,60 @@ openclaw_gateway_clawrouter_audio: true
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# Reach Google over IPv4 only (26 Nov 2026). Google refuses work (Workspace)
+# account sign-ins from our hosting IPv6 ranges after the password and MFA
+# pass; the same sign-in over IPv4 works. tasks/google-ipv4.yml loads an
+# nftables rule that refuses IPv6 to Google's published ranges, so clients
+# fall back to IPv4 at once (no browser flag). On for every box; a customer
+# file line `google_ipv4: false` turns it off.
+openclaw_gateway_google_ipv4: "{{ (openclaw_gateway_customer | default({})).google_ipv4 | default(true) | bool }}"
+
+# The agent desktop (Samuel 26 Nov 2026: every box gets a desktop he can see
+# and click, with the agent's browser on it). On every box unless its customer
+# file says `desktop: false`. tasks/desktop.yml installs TigerVNC and XFCE and
+# runs one desktop as the service user, on loopback only (127.0.0.1:5900),
+# with a VNC password made on the box (never leaves it, never in a log). The
+# recommended setup points the Control UI Desktop panel at it (attach mode,
+# desktop.host.port and passwordFile), gives the Gateway its DISPLAY
+# (env.vars.DISPLAY) and seeds a headed browser. Google Chrome comes from
+# tasks/chrome.yml. Nothing listens on the network: the panel streams through
+# the Gateway, behind the tunnel and Cloudflare Access.
+openclaw_gateway_desktop: "{{ (openclaw_gateway_customer | default({})).desktop | default(true) | bool }}"
+openclaw_gateway_desktop_display: 1
+openclaw_gateway_desktop_port: 5900
+openclaw_gateway_desktop_geometry: 1600x900
+openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
+# Upstream's list for a TigerVNC/XFCE desktop (docs/gateway/config-browser-ui-desktop.md),
+# with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
+# display manager and Xorg, which a VNC desktop does not need.
+# Desktop photos (files/desktop/wallpapers, Unsplash License: free, no credit
+# needed). Every box gets all four. Its first background is mountain (Samuel's
+# number 1, 26 Nov 2026). A customer file line `wallpaper: <name>` chooses
+# another. The box owner can change it in the desktop.
+openclaw_gateway_desktop_wallpapers: [mountain, water, forest, pines]
+openclaw_gateway_desktop_wallpaper_dir: /usr/share/backgrounds/arcforge
+openclaw_gateway_desktop_wallpaper: >-
+  {{ (openclaw_gateway_customer | default({})).wallpaper | default('mountain') }}
+# The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
+openclaw_gateway_desktop_dock:
+  - {id: 1, app: google-chrome}
+  - {id: 2, app: thunar, icon: folder}
+  - {id: 3, app: xfce4-terminal}
+openclaw_gateway_desktop_packages:
+  - tigervnc-standalone-server
+  - tigervnc-tools
+  - xfce4-session
+  - xfwm4
+  - xfce4-panel
+  - xfdesktop4
+  - xfce4-settings
+  - xfce4-terminal
+  - dbus-daemon
+  - dbus-x11
+  - fonts-dejavu-core
+  - gnome-themes-extra
+  - adwaita-icon-theme
+  - thunar
 # The deploy lane (tasks/deploy-lane.yml): only a box whose customer file sets
 # deploy_lane: true joins the tailnet, with this one tag. Temporary (Samuel,
 # 26 November 2026), listed in docs/tag-exceptions.md.
@@ -277,6 +331,7 @@ openclaw_gateway_removed_settings:
 openclaw_gateway_seed_whole:
   - tools.media
   - agents.defaults.model
+  - desktop.host
 
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.
