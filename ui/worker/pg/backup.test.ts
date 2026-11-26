@@ -4,7 +4,7 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { pgDatabase, type ConsoleDb } from '../db'
+import { enter, pgDatabase, type ConsoleDb } from '../db'
 import {
   BACKUP_CRON,
   BackupRefused,
@@ -131,6 +131,19 @@ it('tests a restore without touching the console tables', async () => {
     (await restore({ system: pools.system }, object, bad, { write: false }))
       .match
   ).toBe(false)
+})
+
+it('a temporary table never hides a console table from the system scope', async () => {
+  // The system scope may make temporary tables (the restore test). One left
+  // on a pooled connection must not change what later system reads see.
+  const n = await pools.system.transaction(async (query) => {
+    await enter(query, { role: 'system' })
+    await query('CREATE TEMPORARY TABLE support_tickets (id text)', [])
+    return Number(
+      (await query('SELECT count(*) AS n FROM support_tickets', [])).rows[0].n
+    )
+  })
+  expect(n).toBe(1)
 })
 
 it('refuses a restore into a database with rows, or with other columns', async () => {

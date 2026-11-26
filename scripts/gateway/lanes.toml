@@ -649,19 +649,19 @@ why = "the console Worker copies the Postgres rows back to D1 for a rollback, on
 
 [job."console.pg-backups"]
 lane = "yubikey"
-why = "the console Worker lists its newest nightly copies of the console database; prints names, sizes and counts only. Samuel, 26 Nov 2026: \"Allow both jobs\""
+why = "the console Worker lists its newest nightly copies of the console database; prints names, sizes and counts only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
 
 [job."console.pg-restore-test"]
 lane = "yubikey"
-why = "the console Worker loads a nightly copy into temporary tables and always rolls back; prints table names, counts and match flags only. Samuel, 26 Nov 2026: \"Allow both jobs\""
+why = "the console Worker loads a nightly copy into temporary tables and always rolls back; prints table names, counts and match flags only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
 
 [job."console.pg-restore"]
 lane = "yubikey"
-why = "the console Worker loads a nightly copy into an empty console database, only during the write freeze with console_pg_setup on; prints counts and match flags only. Samuel, 26 Nov 2026: \"Allow both jobs\""
+why = "the console Worker loads a nightly copy into an empty console database, only during the write freeze with console_pg_setup on; prints counts and match flags only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
 
 [job."console.pg-backup-key"]
 lane = "yubikey"
-why = "root keeps the console copy key from tofu/console state in OpenBao as a second holder (review B2 of #1918); no person sees it; prints the key_id only"
+why = "root keeps the console copy key from tofu/console state in OpenBao as a second holder (review B2 of #1918); no person sees it; prints the key_id only. Samuel, 26 Nov 2026 23:40 UTC: \"Push it as a draft PR\" (this job and the daily copy check)"
 
 [job."order-setup.vultr-keys"]
 lane = "yubikey"

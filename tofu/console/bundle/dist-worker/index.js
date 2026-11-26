@@ -21544,7 +21544,7 @@ __name(toPostgres, "toPostgres");
 var ROLE = { app: "console_app", system: "console_system" };
 async function enter(query2, scope) {
   await query2(
-    `SELECT set_config('role', $1, true), set_config('search_path', 'console', true),
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
             set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
     scope.role === "app" ? [ROLE.app, scope.account, scope.boxes.join(",")] : [ROLE.system, "", ""]
   );
@@ -27728,18 +27728,18 @@ async function sameTables(d1, order) {
     );
 }
 __name(sameTables, "sameTables");
-async function load(query2, order, source, identities = true, named) {
+async function load(query2, order, source, identities = true, named, schema = "console") {
   for (const t of order) {
     const rows2 = source.get(t) ?? [];
     const cols = named?.get(t);
     if (cols && !cols.every((c) => NAME2.test(c)))
       throw new Error("bad column name");
     const list3 = cols ? cols.join(", ") : "*";
-    const into = cols ? `${t} (${list3})` : t;
+    const into = cols ? `${schema}.${t} (${list3})` : `${schema}.${t}`;
     try {
       for (let i = 0; i < rows2.length; i += PART2)
         await query2(
-          `INSERT INTO ${into} SELECT ${list3} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          `INSERT INTO ${into} SELECT ${list3} FROM jsonb_populate_recordset(NULL::${schema}.${t}, $1::text::jsonb)`,
           [JSON.stringify(rows2.slice(i, i + PART2))]
         );
     } catch {
@@ -28113,7 +28113,11 @@ async function restore(target, object, dumped, options) {
         []
       );
     else if ("system" in target) await enter(query2, { role: "system" });
-    else await query2(`SELECT set_config('search_path', 'console', true)`, []);
+    else
+      await query2(
+        `SELECT set_config('search_path', 'console, pg_temp', true)`,
+        []
+      );
     const order = await tables(query2);
     const names2 = dumped.tables.map((t) => t.name);
     const extra = names2.filter((n) => !order.includes(n));
@@ -28157,12 +28161,19 @@ async function restore(target, object, dumped, options) {
     } else {
       for (const t of order)
         await query2(
-          `CREATE TEMPORARY TABLE ${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
+          `CREATE TEMPORARY TABLE pg_temp.${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
           []
         );
     }
     const source = new Map(dumped.tables.map((t) => [t.name, t.rows]));
-    await load(query2, order, source, options.write, named);
+    await load(
+      query2,
+      order,
+      source,
+      options.write,
+      named,
+      options.write ? "console" : "pg_temp"
+    );
     const report2 = [];
     const sums = [];
     for (const t of order) {

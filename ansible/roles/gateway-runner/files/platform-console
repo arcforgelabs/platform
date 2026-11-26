@@ -290,6 +290,24 @@ def pg_watch(call=None, textfile=PG_WATCH_TEXTFILE, now=None, out=sys.stdout):
         pass
     newest = max((b["uploaded"] for b in backups), default=0) / 1000
     tested = old.get("arcforge_console_pg_restore_test_last_success_timestamp_seconds", 0)
+
+    def write(tested):
+        metrics = {
+            "arcforge_console_pg_backup_newest_timestamp_seconds": newest,
+            "arcforge_console_pg_restore_test_last_success_timestamp_seconds": tested,
+            "arcforge_console_pg_watch_last_run_timestamp_seconds": now,
+        }
+        folder = os.path.dirname(textfile)
+        with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".console_pg_backup.", delete=False) as stream:
+            for name, value in metrics.items():
+                stream.write(f"# TYPE {name} gauge\n{name} {int(value)}\n")
+            temp = stream.name
+        os.chmod(temp, 0o644)
+        os.replace(temp, textfile)
+
+    # The newest copy's time first: a slow or failed restore test must not
+    # hold back the 26-hour alert's metric (review C1 of #1919).
+    write(tested)
     ok = False
     if backups:
         try:
@@ -297,19 +315,7 @@ def pg_watch(call=None, textfile=PG_WATCH_TEXTFILE, now=None, out=sys.stdout):
         except Refused as refused:
             print(f"platform-console: restore test refused: {refused}", file=out, flush=True)
     if ok:
-        tested = now
-    metrics = {
-        "arcforge_console_pg_backup_newest_timestamp_seconds": newest,
-        "arcforge_console_pg_restore_test_last_success_timestamp_seconds": tested,
-        "arcforge_console_pg_watch_last_run_timestamp_seconds": now,
-    }
-    folder = os.path.dirname(textfile)
-    with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".console_pg_backup.", delete=False) as stream:
-        for name, value in metrics.items():
-            stream.write(f"# TYPE {name} gauge\n{name} {int(value)}\n")
-        temp = stream.name
-    os.chmod(temp, 0o644)
-    os.replace(temp, textfile)
+        write(now)
     print(f"platform-console: newest copy {int(newest)}, restore test {'passed' if ok else 'FAILED'}", file=out, flush=True)
     return 0 if ok else 1
 

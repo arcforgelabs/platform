@@ -48,3 +48,20 @@ run "console_copy_rules_email_and_are_ok_while_the_copy_is_off" {
     error_message = "The copy alert is at 26 hours, the restore test and check alerts at 50 hours."
   }
 }
+
+run "after_go_live_the_check_alerts_on_no_data" {
+  command = plan
+  variables { console_pg_backups_live = true }
+
+  assert {
+    condition = {
+      for r in grafana_rule_group.group["health"].rule : r.name => r.no_data_state
+      if startswith(r.name, "Console database ")
+      } == {
+      "Console database copy old"             = "OK"
+      "Console database restore test failing" = "OK"
+      "Console database copy check not run"   = "Alerting"
+    }
+    error_message = "Once live, a missing check metric alerts; the two age rules stay OK on no data."
+  }
+}

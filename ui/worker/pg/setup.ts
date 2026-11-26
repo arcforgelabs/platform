@@ -311,7 +311,9 @@ export async function load(
   identities = true,
   // Only these columns, by name (a restore of an older copy): the others
   // take their defaults.
-  named?: Map<string, string[]>
+  named?: Map<string, string[]>,
+  // The schema to load into: pg_temp for the restore test.
+  schema = 'console'
 ) {
   for (const t of order) {
     const rows = source.get(t) ?? []
@@ -319,12 +321,12 @@ export async function load(
     if (cols && !cols.every((c) => NAME.test(c)))
       throw new Error('bad column name')
     const list = cols ? cols.join(', ') : '*'
-    const into = cols ? `${t} (${list})` : t
+    const into = cols ? `${schema}.${t} (${list})` : `${schema}.${t}`
     try {
       for (let i = 0; i < rows.length; i += PART)
         // ::text first: postgres.js would encode a jsonb parameter again.
         await query(
-          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${schema}.${t}, $1::text::jsonb)`,
           [JSON.stringify(rows.slice(i, i + PART))]
         )
     } catch {

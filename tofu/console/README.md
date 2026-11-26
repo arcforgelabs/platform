@@ -197,7 +197,7 @@ Hyperdrive configs need the console keys' Hyperdrive groups
 
 ```text
 16:30 UTC  Worker cron -> one REPEATABLE READ copy -> gzip + AES-256-GCM -> R2 arcforge-console-pg-backups (35-day lock)
-18:30 UTC  gateway timer platform-console-pg-watch -> pg/backups + restore test -> Alloy -> Grafana
+17:30 UTC  gateway timer platform-console-pg-watch -> pg/backups + restore test -> Alloy -> Grafana
 ```
 
 | Job (`1166 console-<job> SHA`) | Does |
@@ -206,6 +206,11 @@ Hyperdrive configs need the console keys' Hyperdrive groups
 | `pg-restore-test` | Loads the newest copy into temporary tables and rolls back. `console-pg-restore-test-<stamp> SHA` names one copy. Needs `console_pg_backups`. |
 | `pg-restore` | Loads a copy into an empty console database after `console-pg-setup` on a new database. Needs `console_pg_setup` and the write freeze. |
 | `pg-backup-key` | Keeps the copy key (output `console_pg_backup_key`) in OpenBao `secret/console/pg-backup-key` as a second holder. Run it after each apply that makes or replaces the key. Prints the `key_id` only. |
+
+If this stack's state is lost, the key is still in OpenBao
+`secret/console/pg-backup-key` (each earlier version too). No person and no
+job reads it back today: the recovery is a reviewed change that reads it
+with the gateway's OpenBao session and gives it to a new `PG_BACKUP_KEY`.
 
 Alerts (`tofu/grafana/console-backups.tf`): no copy in 26 hours, no good
 restore test in 50 hours, the check has not run in 50 hours. A failed copy

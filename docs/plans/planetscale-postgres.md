@@ -154,6 +154,8 @@ Everything after that is gateway jobs.
    apply made the bucket), then `console-pg-backup-key`. The next morning:
    `console-pg-backups` shows the first copy, and `console-pg-restore-test`
    prints every table matching. The gateway timer then tests each day.
+   Then apply tofu/grafana with `console_pg_backups_live = true`: a missing
+   check metric then alerts too.
 7. Rollback for 14 days (keep `console_pg_setup` on): the runner halts,
    apply with `console_write_freeze = true`, then `console-pg-copy-back`
    (Postgres rows back to D1 in one D1 batch; it writes only while on
@@ -209,7 +211,7 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
   `console-pg-backups`, `console-pg-restore-test`, `console-pg-restore`
   (write, its own mode) and `console-pg-backup-key` through
   `platform-console`; a daily gateway timer (`platform-console-pg-watch`,
-  18:30 UTC) runs the restore test and writes Alloy metrics; Grafana alerts
+  17:30 UTC) runs the restore test and writes Alloy metrics; Grafana alerts
   when the newest copy is older than 26 hours, or the last good restore test
   or the check itself is older than 50 hours (`tofu/grafana/console-backups.tf`).
 - The copy key's second holder: `console-pg-backup-key` keeps it in OpenBao

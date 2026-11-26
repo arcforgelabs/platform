@@ -655,6 +655,39 @@ class BackupJobs(unittest.TestCase):
             self.assertEqual(self.read_metrics(textfile)["arcforge_console_pg_backup_newest_timestamp_seconds"], 0)
             self.assertEqual(len(calls), 1)
 
+    def test_watch_writes_the_newest_copy_before_the_restore_test(self):
+        with tempfile.TemporaryDirectory() as work:
+            textfile = str(Path(work) / "console_pg_backup.prom")
+            seen = []
+
+            def call(method, path, body=None):
+                if path == "/api/runner/pg/backups":
+                    return {"backups": [self.LINE]}
+                seen.append(self.read_metrics(textfile))
+                raise m.Refused("the runner API did not answer /api/runner/pg/restore")
+            self.assertEqual(m.pg_watch(call, textfile, now=1_800_000_100, out=io.StringIO()), 1)
+            self.assertEqual(seen[0]["arcforge_console_pg_backup_newest_timestamp_seconds"], 1_800_000_000)
+
+    def test_a_good_night_is_never_older_than_the_copy_alert(self):
+        # Review C1 of #1919: the worst age of a good night's copy when the
+        # check writes it (timer time + its delay + the run limit, with the
+        # day before's copy still in the file) is below the 26-hour rule.
+        import re as regex
+        timer = (PATH.parent / "platform-console-pg-watch.timer").read_text()
+        unit = (PATH.parent / "platform-console-pg-watch.service").read_text()
+        rules = (PATH.parents[4] / "tofu/grafana/console-backups.tf").read_text()
+        source = (PATH.parents[4] / "ui/worker/pg/backup.ts").read_text()
+        cron = regex.search(r"BACKUP_CRON = '([0-9]+) ([0-9]+) \* \* \*'", source)
+        at = regex.search(r"OnCalendar=\*-\*-\* ([0-9]{2}):([0-9]{2}):00 UTC", timer)
+        delay = int(regex.search(r"RandomizedDelaySec=([0-9]+)min", timer)[1]) * 60
+        limit = int(regex.search(r"TimeoutStartSec=([0-9]+)min", unit)[1]) * 60
+        alert = int(regex.search(r"arcforge_console_pg_backup_newest_timestamp_seconds[^\n]*> bool ([0-9]+)", rules)[1])
+        copy = int(cron[2]) * 3600 + int(cron[1]) * 60
+        check = int(at[1]) * 3600 + int(at[2]) * 60
+        self.assertGreater(check, copy)
+        worst = 86400 + (check - copy) + delay + limit
+        self.assertLess(worst + 1800, alert)  # 30 min to spare for the scrape and the rule evaluation
+
     def test_watch_writes_nothing_while_the_copy_is_off(self):
         with tempfile.TemporaryDirectory() as work:
             textfile = Path(work) / "console_pg_backup.prom"

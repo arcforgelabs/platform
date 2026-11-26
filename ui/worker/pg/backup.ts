@@ -333,7 +333,7 @@ export type RestoreReport = {
 }
 
 // write false: the restore test. The copy goes into temporary tables shaped
-// like the console tables (pg_temp comes first in the search path), and
+// like the console tables (named pg_temp.<table> each time), and
 // the transaction always rolls back: the console tables are not touched.
 // write true: into an empty console schema, then the copy stamp, so a
 // forward copy (pg/copy) can still tell its own rows.
@@ -358,7 +358,11 @@ export async function restore(
         []
       )
     else if ('system' in target) await enter(query, { role: 'system' })
-    else await query(`SELECT set_config('search_path', 'console', true)`, [])
+    else
+      await query(
+        `SELECT set_config('search_path', 'console, pg_temp', true)`,
+        []
+      )
     const order = await tables(query)
     const names = dumped.tables.map((t) => t.name)
     // A table the copy has and this database lacks would lose rows. A
@@ -411,13 +415,20 @@ export async function restore(
     } else {
       for (const t of order)
         await query(
-          `CREATE TEMPORARY TABLE ${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
+          `CREATE TEMPORARY TABLE pg_temp.${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
           []
         )
     }
     const source = new Map(dumped.tables.map((t) => [t.name, t.rows]))
     // order is the database's, parents first.
-    await load(query, order, source, options.write, named)
+    await load(
+      query,
+      order,
+      source,
+      options.write,
+      named,
+      options.write ? 'console' : 'pg_temp'
+    )
     const report: RestoreReport['tables'] = []
     const sums: string[] = []
     for (const t of order) {
