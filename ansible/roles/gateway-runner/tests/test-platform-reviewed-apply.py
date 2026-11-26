@@ -1042,6 +1042,22 @@ class HooksApply(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "0 add, 1 change"):
                 ra.main([ra.SUPPORT_STACK, SHA, "1", "0"])
 
+    def test_a_role_self_refusal_prints_its_reason(self):
+        # #1867 05c: not_older refused an old pin with platform-role-self's own Refused,
+        # and the receipt said only "stopped (Refused)".
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder, "platform-role-self")
+            fake.write_text("class Refused(Exception):\n    pass\nLOCK_DIR = '/x'\nROLE_LOCK = 'r'\n"
+                            "def host_lock(*a, **k):\n    raise Refused('2fb83daca178 is not newer than 8525043, the commit this host installed last')\n")
+            err = io.StringIO()
+            # main() sets the module's RS; patch it so the fake does not reach other tests.
+            with patch.object(ra, "ROLE_SELF", str(fake)), patch.object(ra.os, "geteuid", return_value=0), \
+                    patch.object(ra, "RS", ra.RS), patch.object(ra, "WARP_MODE", False), contextlib.redirect_stderr(err):
+                self.assertEqual(ra.main(["warp", self.stack, SHA]), 1)
+            self.assertIn("refused: 2fb83daca178 is not newer than 8525043", err.getvalue())
+            self.assertNotIn("stopped (", err.getvalue())
+
     def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": "arc-operator"})
