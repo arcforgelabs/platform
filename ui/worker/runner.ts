@@ -1020,6 +1020,11 @@ async function restoreRoute(
   )
     throw new BadRequest('object is a backup name from pg/backups')
   try {
+    // Nothing else may write while the copy goes in (as pg-copy).
+    if (value.write === true && !pg.frozen)
+      throw new CopyRefused(
+        'restore writes only during the write freeze (tofu/console console_write_freeze)'
+      )
     const { object, dumped } = await fetchBackup(
       env.PG_BACKUPS,
       env.PG_BACKUP_KEY,

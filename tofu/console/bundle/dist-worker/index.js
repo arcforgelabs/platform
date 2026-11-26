@@ -27723,13 +27723,18 @@ async function sameTables(d1, order) {
     );
 }
 __name(sameTables, "sameTables");
-async function load(query2, order, source, identities = true) {
+async function load(query2, order, source, identities = true, named) {
   for (const t of order) {
-    const rows2 = source.get(t);
+    const rows2 = source.get(t) ?? [];
+    const cols = named?.get(t);
+    if (cols && !cols.every((c) => NAME2.test(c)))
+      throw new Error("bad column name");
+    const list3 = cols ? cols.join(", ") : "*";
+    const into = cols ? `${t} (${list3})` : t;
     try {
       for (let i = 0; i < rows2.length; i += PART2)
         await query2(
-          `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          `INSERT INTO ${into} SELECT ${list3} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
           [JSON.stringify(rows2.slice(i, i + PART2))]
         );
     } catch {
@@ -28103,18 +28108,32 @@ async function restore(admin, object, dumped, options) {
     const order = await tables(query2);
     const names2 = dumped.tables.map((t) => t.name);
     const extra = names2.filter((n) => !order.includes(n));
-    const missing = order.filter((n) => !names2.includes(n));
-    if (extra.length || missing.length)
+    if (extra.length)
       throw new CopyRefused(
-        "the backup and this database have different tables (a migration is missing on one side)"
+        "the backup has tables this database lacks (a migration is missing here)"
       );
+    const named = /* @__PURE__ */ new Map();
     for (const t of dumped.tables) {
       if (!NAME2.test(t.name)) throw new Error("bad table name");
-      const now = await columnsOf(query2, "console", t.name);
-      if (now.join(",") !== t.columns.join(","))
+      const now = (await query2(
+        `SELECT column_name AS c,
+                    is_nullable = 'YES' OR column_default IS NOT NULL
+                      OR is_identity = 'YES' OR is_generated = 'ALWAYS' AS optional
+               FROM information_schema.columns
+              WHERE table_schema = 'console' AND table_name = $1`,
+        [t.name]
+      )).rows;
+      const have = new Set(now.map((r) => r.c));
+      if (!t.columns.every((c) => have.has(c)))
         throw new CopyRefused(
-          `the backup's ${t.name} has other columns than this database's`
+          `the backup's ${t.name} has columns this database lacks`
         );
+      const added = now.filter((r) => !t.columns.includes(r.c));
+      if (added.some((r) => !r.optional))
+        throw new CopyRefused(
+          `${t.name} has a required column the backup lacks`
+        );
+      named.set(t.name, t.columns);
     }
     const at2 = /* @__PURE__ */ __name((t) => options.write ? t : `pg_temp.${t}`, "at");
     if (options.write) {
@@ -28129,24 +28148,35 @@ async function restore(admin, object, dumped, options) {
     } else {
       for (const t of order)
         await query2(
-          `CREATE TEMPORARY TABLE ${t} (LIKE console.${t}) ON COMMIT DROP`,
+          `CREATE TEMPORARY TABLE ${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
           []
         );
     }
     const source = new Map(dumped.tables.map((t) => [t.name, t.rows]));
-    await load(query2, order, source, options.write);
+    await load(query2, order, source, options.write, named);
     const report2 = [];
     const sums = [];
     for (const t of order) {
-      const rows2 = (await query2(`SELECT * FROM ${at2(t)}`, [])).rows;
-      const sum = await checksum(rows2);
+      const all = (await query2(`SELECT * FROM ${at2(t)}`, [])).rows;
+      sums.push(await checksum(all));
       const want = dumped.tables.find((d) => d.name === t);
-      sums.push(sum);
+      if (!want) {
+        report2.push({
+          table: t,
+          backup: 0,
+          postgres: all.length,
+          match: all.length === 0
+        });
+        continue;
+      }
+      const rows2 = all.map(
+        (r) => Object.fromEntries(want.columns.map((c) => [c, r[c]]))
+      );
       report2.push({
         table: t,
         backup: want.count,
         postgres: rows2.length,
-        match: rows2.length === want.count && sum === want.checksum
+        match: rows2.length === want.count && await checksum(rows2) === want.checksum
       });
     }
     const match = report2.every((r) => r.match);
@@ -32490,6 +32520,10 @@ async function restoreRoute(env, value) {
   if (value.object !== void 0 && (typeof value.object !== "string" || !BACKUP_NAME.test(value.object)))
     throw new BadRequest5("object is a backup name from pg/backups");
   try {
+    if (value.write === true && !pg.frozen)
+      throw new CopyRefused(
+        "restore writes only during the write freeze (tofu/console console_write_freeze)"
+      );
     const { object, dumped } = await fetchBackup(
       env.PG_BACKUPS,
       env.PG_BACKUP_KEY,
@@ -32924,9 +32958,12 @@ var index_default = {
   },
   async scheduled(event, env) {
     if (event.cron === BACKUP_CRON) {
-      const backup = pgBackupData(env);
-      if (!backup) return;
       try {
+        const backup = pgBackupData(env);
+        if (!backup)
+          throw new Error(
+            "nightly console copy cannot run: a Postgres, bucket or key binding is missing (data.ts pgBackupData)"
+          );
         await nightly(backup);
       } catch (e) {
         await reportWorkerError(e, "/cron/pg-backup", env);

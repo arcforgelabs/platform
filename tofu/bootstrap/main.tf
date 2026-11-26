@@ -56,6 +56,11 @@ locals {
   # the same restore window as the OpenBao snapshots.
   keycloak_backup_retention_days = 35
 
+  # The console database's nightly copies: locked this long, then deleted
+  # after console_pg_backup_delete_days (later than the lock).
+  console_pg_backup_retention_days = 35
+  console_pg_backup_delete_days    = 40
+
   # Wazuh evidence: each daily archive is kept for at least
   # 365 days. Same guard as the deploy log: the archive writer on wazuh-1
   # gets a token for this bucket only, objects read and write, no bucket
@@ -334,12 +339,12 @@ resource "cloudflare_r2_bucket_lock" "console_pg_backups" {
 
   rules = [
     {
-      id      = "retain-${local.keycloak_backup_retention_days}-days"
+      id      = "retain-${local.console_pg_backup_retention_days}-days"
       enabled = true
       prefix  = ""
       condition = {
         type            = "Age"
-        max_age_seconds = local.keycloak_backup_retention_days * 24 * 60 * 60
+        max_age_seconds = local.console_pg_backup_retention_days * 24 * 60 * 60
       }
     },
   ]
@@ -354,11 +359,11 @@ resource "cloudflare_r2_bucket_lifecycle" "console_pg_backups" {
   bucket_name = cloudflare_r2_bucket.console_pg_backups.name
 
   rules = [{
-    id         = "delete-after-40-days"
+    id         = "delete-after-${local.console_pg_backup_delete_days}-days"
     enabled    = true
     conditions = { prefix = "" }
     delete_objects_transition = {
-      condition = { type = "Age", max_age = 40 * 24 * 60 * 60 }
+      condition = { type = "Age", max_age = local.console_pg_backup_delete_days * 24 * 60 * 60 }
     }
   }]
 }

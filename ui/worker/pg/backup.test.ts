@@ -167,3 +167,32 @@ it('writes a new name each night and seals with a fresh IV', async () => {
   expect(a.slice(5, 17)).not.toEqual(b.slice(5, 17))
   expect(objectKey(AT + 1000)).not.toBe(objectKey(AT))
 })
+
+it('restores an older copy after a later migration added columns and a table', async () => {
+  const { object, dumped } = await fetchBackup(bucket, KEY)
+  const fresh = await testPools()
+  // Migration N+1: a column with a default, a nullable one, a new table.
+  await fresh.pg.exec(`
+    SET ROLE console_owner;
+    ALTER TABLE console.support_tickets ADD COLUMN priority text NOT NULL DEFAULT 'normal';
+    ALTER TABLE console.support_messages ADD COLUMN edited_at bigint;
+    CREATE TABLE console.later_table (id text PRIMARY KEY);
+    RESET ROLE;`)
+  const check = await restore(fresh.admin, object, dumped, { write: false })
+  expect(check.match).toBe(true)
+  const r = await restore(fresh.admin, object, dumped, { write: true })
+  expect(r).toMatchObject({ written: true, match: true })
+  const db = pgDatabase(fresh.system, { role: 'system' })
+  expect(
+    await db.prepare('SELECT priority FROM support_tickets').first('priority')
+  ).toBe('normal')
+  // A required column with no default cannot be filled: refused.
+  const strict = await testPools()
+  await strict.pg.exec(`
+    SET ROLE console_owner;
+    ALTER TABLE console.support_tickets ADD COLUMN owner_uid text NOT NULL;
+    RESET ROLE;`)
+  await expect(
+    restore(strict.admin, object, dumped, { write: false })
+  ).rejects.toThrow(/required column/)
+}, 60000)

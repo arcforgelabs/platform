@@ -40,9 +40,16 @@ variable "console_pg_backups" {
 }
 
 # Register row console-pg-backup-key (docs/secrets/register.toml).
+# prevent_destroy: turning console_pg_backups off would destroy the key and
+# make every copy unreadable. The plan stops instead; to retire the copy,
+# remove this guard in a reviewed PR first.
 resource "random_bytes" "console_pg_backup" {
   count  = var.console_pg_backups ? 1 : 0
   length = 32
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 locals {

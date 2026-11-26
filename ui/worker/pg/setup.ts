@@ -300,15 +300,23 @@ export async function load(
   query: Query,
   order: string[],
   source: Map<string, Row[]>,
-  identities = true
+  identities = true,
+  // Only these columns, by name (a restore of an older copy): the others
+  // take their defaults.
+  named?: Map<string, string[]>
 ) {
   for (const t of order) {
-    const rows = source.get(t)!
+    const rows = source.get(t) ?? []
+    const cols = named?.get(t)
+    if (cols && !cols.every((c) => NAME.test(c)))
+      throw new Error('bad column name')
+    const list = cols ? cols.join(', ') : '*'
+    const into = cols ? `${t} (${list})` : t
     try {
       for (let i = 0; i < rows.length; i += PART)
         // ::text first: postgres.js would encode a jsonb parameter again.
         await query(
-          `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
           [JSON.stringify(rows.slice(i, i + PART))]
         )
     } catch {

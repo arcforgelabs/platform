@@ -514,9 +514,14 @@ export default {
   async scheduled(event: ScheduledController, env: Env) {
     // The nightly copy only reads: it runs in the freeze too.
     if (event.cron === BACKUP_CRON) {
-      const backup = pgBackupData(env)
-      if (!backup) return
+      // The schedule exists only with console_pg_backups: a missing
+      // binding is an error, never a quiet night without a copy.
       try {
+        const backup = pgBackupData(env)
+        if (!backup)
+          throw new Error(
+            'nightly console copy cannot run: a Postgres, bucket or key binding is missing (data.ts pgBackupData)'
+          )
         await nightly(backup)
       } catch (e) {
         await reportWorkerError(e, '/cron/pg-backup', env)

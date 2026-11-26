@@ -37,7 +37,7 @@ Nightly: each database ── pg_dump, encrypted ── R2 (our copy, outside Pl
 | A PlanetScale node or zone fails | A replica becomes primary in under 30 s. No data loss for committed rows. |
 | One Keycloak box fails | Its tunnel connector goes with it. Cloudflare sends sign-ins to the other box. Sessions are in the database, so nobody signs in again. |
 | A Keycloak restart for an update | Rolling: stop the tunnel connector on box 1, restart, check `/health/ready`, start the connector, then box 2. No sign-in gap. |
-| PlanetScale loses data or the account | Restore from our own nightly encrypted dump in R2. PlanetScale keeps only 2 days, and its restore resets passwords. |
+| PlanetScale loses data or the account | Restore from our own nightly encrypted copy in R2. PlanetScale keeps only 2 days, and its restore resets passwords. Worst case: the rows of up to 24 hours since the last copy (PlanetScale's own point-in-time restore covers the usual cases). The copies, the Worker and its state are in one Cloudflare account: the copy does not cover the loss of that account. |
 | A console query forgets its account filter | Row-level security returns only the current account's rows. |
 
 ## Console data: how row-level security works
@@ -205,9 +205,18 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
 - The nightly copy holds the whole database in the Worker's memory (128 MB).
   V0 is far below that; when a copy passes 20 MB (`pg/backups` shows the
   size), write it in parts per table.
-- A failed copy is a Worker error report. A copy that never ran (no
-  schedule) has no alert yet: a freshness check on `pg/backups` (newest
-  copy under 26 hours old) belongs with the Sentry and Grafana alerts.
-- The copy key lives only in tofu/console state. Losing that state loses
-  the old copies; rotation makes the old copies unreadable, so take a fresh
-  copy after one.
+- Before the cutover relies on the copy (review of #1918, B1 and B4): gateway
+  jobs `console-pg-backups` and `console-pg-restore` (write as its own
+  explicit mode) through `platform-console`, with the operator client
+  test; an alert when the newest copy is older than 26 hours; and a weekly
+  restore test (write false) with an alert on a failure. A copy that cannot
+  run (a binding missing) is already a Worker error report.
+- The copy key lives only in tofu/console state (`prevent_destroy`, so a
+  flag change cannot replace it). A second holder in OpenBao is open.
+  Rotation makes the old copies unreadable, so take a fresh copy after one.
+- A second store for the ciphertext with a supplier already in use would
+  cover the loss of the Cloudflare account; the object is encrypted, so
+  that store need not be trusted.
+- Restore takes an older copy after later migrations: a column the copy
+  lacks must have a default or allow NULL, and a table the copy lacks stays
+  empty. Restore with write true needs the write freeze.

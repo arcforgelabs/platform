@@ -353,19 +353,40 @@ export async function restore(
       else await query(`SELECT set_config('search_path', 'console', true)`, [])
       const order = await tables(query)
       const names = dumped.tables.map((t) => t.name)
+      // A table the copy has and this database lacks would lose rows. A
+      // table that a later migration added stays empty.
       const extra = names.filter((n) => !order.includes(n))
-      const missing = order.filter((n) => !names.includes(n))
-      if (extra.length || missing.length)
+      if (extra.length)
         throw new CopyRefused(
-          'the backup and this database have different tables (a migration is missing on one side)'
+          'the backup has tables this database lacks (a migration is missing here)'
         )
+      // An older copy may lack columns that a later migration added: each
+      // such column must take a default or NULL. A column the copy has and
+      // this database lacks would lose values.
+      const named = new Map<string, string[]>()
       for (const t of dumped.tables) {
         if (!NAME.test(t.name)) throw new Error('bad table name')
-        const now = await columnsOf(query, 'console', t.name)
-        if (now.join(',') !== t.columns.join(','))
-          throw new CopyRefused(
-            `the backup's ${t.name} has other columns than this database's`
+        const now = (
+          await query(
+            `SELECT column_name AS c,
+                    is_nullable = 'YES' OR column_default IS NOT NULL
+                      OR is_identity = 'YES' OR is_generated = 'ALWAYS' AS optional
+               FROM information_schema.columns
+              WHERE table_schema = 'console' AND table_name = $1`,
+            [t.name]
           )
+        ).rows as { c: string; optional: boolean }[]
+        const have = new Set(now.map((r) => r.c))
+        if (!t.columns.every((c) => have.has(c)))
+          throw new CopyRefused(
+            `the backup's ${t.name} has columns this database lacks`
+          )
+        const added = now.filter((r) => !t.columns.includes(r.c))
+        if (added.some((r) => !r.optional))
+          throw new CopyRefused(
+            `${t.name} has a required column the backup lacks`
+          )
+        named.set(t.name, t.columns)
       }
       const at = (t: string) => (options.write ? t : `pg_temp.${t}`)
       if (options.write) {
@@ -382,25 +403,39 @@ export async function restore(
       } else {
         for (const t of order)
           await query(
-            `CREATE TEMPORARY TABLE ${t} (LIKE console.${t}) ON COMMIT DROP`,
+            `CREATE TEMPORARY TABLE ${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
             []
           )
       }
       const source = new Map(dumped.tables.map((t) => [t.name, t.rows]))
       // order is the database's, parents first.
-      await load(query, order, source, options.write)
+      await load(query, order, source, options.write, named)
       const report: RestoreReport['tables'] = []
       const sums: string[] = []
       for (const t of order) {
-        const rows = (await query(`SELECT * FROM ${at(t)}`, [])).rows
-        const sum = await checksum(rows)
-        const want = dumped.tables.find((d) => d.name === t)!
-        sums.push(sum)
+        const all = (await query(`SELECT * FROM ${at(t)}`, [])).rows
+        sums.push(await checksum(all))
+        const want = dumped.tables.find((d) => d.name === t)
+        if (!want) {
+          report.push({
+            table: t,
+            backup: 0,
+            postgres: all.length,
+            match: all.length === 0,
+          })
+          continue
+        }
+        // The copy's own columns: a later column holds its default.
+        const rows = all.map((r) =>
+          Object.fromEntries(want.columns.map((c) => [c, r[c]]))
+        )
         report.push({
           table: t,
           backup: want.count,
           postgres: rows.length,
-          match: rows.length === want.count && sum === want.checksum,
+          match:
+            rows.length === want.count &&
+            (await checksum(rows)) === want.checksum,
         })
       }
       const match = report.every((r) => r.match)
