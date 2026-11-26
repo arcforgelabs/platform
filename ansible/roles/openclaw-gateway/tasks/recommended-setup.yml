@@ -8,15 +8,37 @@
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   register: openclaw_gateway_config_raw
 
+# Box settings (defaults/main.yml, openclaw_gateway_enforced_settings): only
+# the enforced settings are set on every run; every other recommended setting
+# is written once, when the box does not have it, and is the box's own after
+# that (Samuel, 26 Nov 2026). The Workshop setting is not seeded again on a box
+# whose OpenClaw moved it to the skill-workshop plugin (config-repair.yml).
 - name: Merge the recommended settings into it
   ansible.builtin.set_fact:
     openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
-    # gateway.auth is replaced whole, not merged: onboarding writes a token,
-    # and trusted-proxy refuses to start while a token is also set.
-    openclaw_gateway_config_want: >-
-      {%- set merged = (openclaw_gateway_config_raw.content | b64decode | from_json)
-         | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
-      {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
+    openclaw_gateway_box_settings: >-
+      {%- set now = openclaw_gateway_config_raw.content | b64decode | from_json -%}
+      {%- set rec = openclaw_gateway_recommended_setup -%}
+      {%- set moved = (((now.plugins | default({}, true)).entries | default({}, true))['skill-workshop'] | default({}, true)).config | default({}, true) -%}
+      {%- if moved.autonomous is defined and (rec.skills | default({})).workshop is defined -%}
+      {%- set skills = rec.skills | dict2items | rejectattr('key', 'equalto', 'workshop') | items2dict -%}
+      {%- set rec = rec | combine({'skills': skills}) -%}
+      {%- endif -%}
+      {{ now | box_settings_merge(rec, openclaw_gateway_enforced_settings,
+           {'limited_access': openclaw_gateway_limited_access | default(false) | bool,
+            'model_plan': (openclaw_gateway_customer | default({})).model_default | default('own') == 'plan',
+            'internal': openclaw_gateway_profile != 'customer'},
+           openclaw_gateway_seed_whole, openclaw_gateway_removed_settings) }}
+
+- name: Take the merged config
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_box_settings.config }}"
+
+# The receipt: each enforced setting this run puts back. Other settings the
+# box changed are not listed and not touched.
+- name: Enforced settings put back
+  ansible.builtin.debug:
+    msg: "{{ openclaw_gateway_box_settings.reset if openclaw_gateway_box_settings.reset | length > 0 else 'none' }}"
 
 # Decisions use the router's native endpoint, independently of chat. An
 # explicitly empty decisionModel disables the role and must stay empty.
@@ -26,70 +48,6 @@
   when:
     - openclaw_gateway_has_clawrouter_key | default(false) | bool
     - openclaw_gateway_config_want.agents.defaults.decisionModel is not defined
-
-# Router dictation (tools.media, defaults/main.yml) is a first default only,
-# as the default model below: transcription settings the box already has
-# stay, so a person's own pick survives every role run (Samuel's user config
-# rule, 23 Nov 2026).
-- name: Keep the box's own transcription settings
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'tools': openclaw_gateway_config_want.tools | combine({'media': openclaw_gateway_config_now.tools.media})}) }}"
-  when: (openclaw_gateway_config_now.tools | default({})).media | default(none) is not none
-
-# The plan's routing default is a first default only: a default model the box
-# already has stays, so a person's own pick survives every role run. A box
-# whose customer file says `model_default: plan` always takes the plan's
-# default: the test box c0test (#1515), whose old personal OpenAI sign-in is
-# gone, must chat through the router as a customer box does.
-- name: Keep the box's own default model
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'model': openclaw_gateway_config_now.agents.defaults.model}}}, recursive=True) }}"
-  when:
-    - ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
-    - (openclaw_gateway_customer | default({})).model_default | default('own') != 'plan'
-
-# The agent-wide sandbox mode is a first default only: a mode the box already
-# has stays, so a person who turned the sandbox off keeps that choice (Samuel's
-# user config rule, 25 Nov 2026). Limited Access sets its own mode.
-- name: Keep the box's own sandbox mode
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'sandbox': {'mode': openclaw_gateway_config_now.agents.defaults.sandbox.mode}}}}, recursive=True) }}"
-  when:
-    - not (openclaw_gateway_limited_access | default(false) | bool)
-    - (((openclaw_gateway_config_now.agents | default({})).defaults | default({})).sandbox | default({})).mode | default(none) is not none
-
-# The sandbox also-allow list is a floor, not the whole list: the recommended
-# entries always apply, and an entry the box added itself stays (Samuel's user
-# config rule; cw42km added skill_library, journal #1862). list_merge='replace'
-# above would drop it. The gateway tool never stays: it changes and restarts
-# the Gateway itself, so sandboxed chats must not get it (template note), and
-# 'group:automation' would carry it in.
-- name: Keep the box's own sandbox tool additions
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: >-
-      {%- set floor = openclaw_gateway_config_want.tools.sandbox.tools.alsoAllow -%}
-      {%- set extra = openclaw_gateway_sandbox_also_allow_now | select('string') | reject('in', floor + ['gateway', 'group:automation']) | unique | list -%}
-      {{ openclaw_gateway_config_want | combine({'tools': {'sandbox': {'tools': {'alsoAllow': floor + extra}}}}, recursive=True) }}
-  vars:
-    openclaw_gateway_sandbox_also_allow_now: "{{ ((((openclaw_gateway_config_now.tools | default({}, true)).sandbox | default({}, true)).tools | default({}, true)).alsoAllow | default([], true)) }}"
-  when:
-    - openclaw_gateway_sandbox_also_allow_now is sequence
-    - openclaw_gateway_sandbox_also_allow_now is not string
-    - openclaw_gateway_sandbox_also_allow_now is not mapping
-
-# Internal role policy has one owner: remove old custom definitions/GitHub
-# assignments rather than retaining a privilege beside the reviewed roster.
-- name: Replace internal role policy without retaining legacy grants
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'gateway': openclaw_gateway_config_want.gateway | combine({'roles': openclaw_gateway_recommended_setup.gateway.roles})}) }}"
-  when: openclaw_gateway_profile != 'customer'
-
-# Recursive merge must not retain an old embedding key or session index when
-# Knowledge owns memory (every box, Samuel 17 Nov 2026). Other plugin entries
-# and unrelated config stay intact.
-- name: Replace legacy search settings for Knowledge memory
-  ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'memory': openclaw_gateway_recommended_setup.memory}) }}"
 
 - name: Check merged memory scope before stopping or writing the Gateway
   ansible.builtin.import_tasks: memory-scope.yml
