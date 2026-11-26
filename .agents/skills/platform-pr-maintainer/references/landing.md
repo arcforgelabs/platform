@@ -108,7 +108,7 @@ This is not an option on the wrapper.
 
 - Diagnose CI with fresh, narrow check/run JSON for the exact head and inspect the failed job logs. Address substantive human/bot findings; resolve fixed conversations.
 - ClawSweeper advisory: no comment, score, completion, freshness prerequisite. Check live rules/review state before claiming required human approval; bypass ≠ authorization to skip enforced review.
-- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, authorized `gh pr merge --match-head-commit <verified-sha>`.
+- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, authorized `gh pr merge --squash --match-head-commit <verified-sha>` (Platform allows squash only: `tofu/github/public-repo.tf`).
 
 ## Recovery and closeout
 
