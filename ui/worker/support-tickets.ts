@@ -6,6 +6,7 @@
 // closed. A customer's reply opens the ticket again; a staff reply sets
 // waiting unless the staff person picks another state.
 import { HttpError } from './authz'
+import type { ConsoleDb } from './db'
 
 export type TicketState = 'open' | 'waiting' | 'closed'
 export type AuthorKind = 'customer' | 'staff' | 'agent'
@@ -113,7 +114,7 @@ export function text(value: unknown, max: number, what: string): string {
 }
 
 export async function createTicket(
-  db: D1Database,
+  db: ConsoleDb,
   input: {
     account: string
     box: string | null
@@ -181,7 +182,7 @@ export async function createTicket(
 // Tickets of one account, newest change first. by: only those this person
 // opened (a User sees their own tickets only).
 export async function listTickets(
-  db: D1Database,
+  db: ConsoleDb,
   filter: { account?: string; by?: string; state?: TicketState },
   limit = 200
 ): Promise<Ticket[]> {
@@ -209,7 +210,7 @@ export async function listTickets(
 }
 
 export async function getTicket(
-  db: D1Database,
+  db: ConsoleDb,
   id: string
 ): Promise<Ticket | null> {
   if (!TICKET_ID.test(id)) return null
@@ -221,7 +222,7 @@ export async function getTicket(
 }
 
 export async function ticketMessages(
-  db: D1Database,
+  db: ConsoleDb,
   id: string
 ): Promise<TicketMessage[]> {
   const rows = await db
@@ -247,7 +248,7 @@ export async function ticketMessages(
 
 // Adds a reply and sets the ticket's new state in one batch.
 export async function reply(
-  db: D1Database,
+  db: ConsoleDb,
   ticket: Ticket,
   input: {
     by: string
@@ -282,7 +283,7 @@ export async function reply(
 }
 
 export async function setState(
-  db: D1Database,
+  db: ConsoleDb,
   id: string,
   state: TicketState,
   now = Date.now()
@@ -297,7 +298,7 @@ export async function setState(
 
 // Sets the box the ticket is for (null: the whole account).
 export async function setBox(
-  db: D1Database,
+  db: ConsoleDb,
   id: string,
   box: string | null,
   now = Date.now()

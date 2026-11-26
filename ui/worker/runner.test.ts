@@ -236,7 +236,7 @@ describe('historical c235hc support receipt', () => {
     expect((await call(path, 'GET', undefined, env(), reject)).status).toBe(403)
     expect(await (await call(path)).json()).toEqual({ lookup: 'not_found' })
     expect(
-      await db.prepare('SELECT COUNT(*) FROM account_audit').first('COUNT(*)')
+      await db.prepare('SELECT COUNT(*) AS n FROM account_audit').first('n')
     ).toBe(0)
   })
 })

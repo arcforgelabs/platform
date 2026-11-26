@@ -80,7 +80,7 @@ async function customerRoute(
   ticketId: string | undefined,
   messages: boolean
 ): Promise<Response> {
-  if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
+  if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const role = await authorize(
     ctx.dir,
     ctx.identity,
@@ -88,7 +88,7 @@ async function customerRoute(
     'support.tickets'
   )
   const uid = ctx.identity.uid
-  const db = ctx.db
+  const db = await ctx.data.forAccount(account)
   // Owners see every box; others lose the boxes they are blocked from.
   const blocked = new Map<string, boolean>()
   const hidden = async (box: string | null) => {
@@ -180,8 +180,9 @@ async function staffRoute(
   messages: boolean
 ): Promise<Response> {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
-  if (!ctx.db) return json({ error: 'not connected' }, 404)
-  const db = ctx.db
+  if (!ctx.data) return json({ error: 'not connected' }, 404)
+  // Staff work across accounts.
+  const db = ctx.data.system()
   if (!ticketId) {
     if (request.method !== 'GET')
       return json({ error: 'method not allowed' }, 405)

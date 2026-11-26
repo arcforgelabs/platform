@@ -23,7 +23,7 @@ export const handleAppearance: Route = async (request, ctx) => {
   if (!m) return null
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
-  if (!ctx.db || !ctx.dir) return json({ error: 'not connected' }, 404)
+  if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
   const record = parseClaws(await ctx.claws.get('claws')).find(
     (r) => r.name === m[1] && r.account
   )
@@ -35,6 +35,7 @@ export const handleAppearance: Route = async (request, ctx) => {
     record.name,
     'boxes.appearance.manage'
   )
+  const db = await ctx.data.forAccount(record.account!)
   let value: unknown
   try {
     value = await request.json()
@@ -67,7 +68,7 @@ export const handleAppearance: Route = async (request, ctx) => {
         400
       )
     const saved = label || null
-    const done = await ctx.db
+    const done = await db
       .prepare('UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2')
       .bind(saved, record.name)
       .run()
@@ -80,7 +81,7 @@ export const handleAppearance: Route = async (request, ctx) => {
     return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400)
   // The row exists once the box has been listed, as it is before its card
   // (and this menu) can show.
-  const done = await ctx.db
+  const done = await db
     .prepare('UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2')
     .bind(mascot, record.name)
     .run()

@@ -7,6 +7,8 @@
   "name": "arcforge-console",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
+  // postgres.js (worker/pg/hyperdrive.ts) imports node:buffer and node:stream.
+  "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

@@ -9,6 +9,7 @@
 // less every use row written (sent or not). A row is written before its
 // event, so two charges for the same claw and day are one charge.
 import type { metronomeClient } from './credits'
+import type { ConsoleDb } from './db'
 
 export type ClawDay = {
   accountId: string
@@ -26,7 +27,7 @@ const CLAW = /^[A-Za-z0-9-]{1,64}$/
 const TWO_YEARS_MS = 2 * 365.25 * 24 * 3600 * 1000
 
 export async function creditLeftCents(
-  db: D1Database,
+  db: ConsoleDb,
   accountId: string,
   now: number
 ): Promise<number> {
@@ -48,7 +49,7 @@ export async function creditLeftCents(
 }
 
 export async function chargeClawDay(
-  db: D1Database,
+  db: ConsoleDb,
   metronome: ReturnType<typeof metronomeClient>,
   input: ClawDay
 ): Promise<ClawDayResult> {

@@ -27,6 +27,7 @@
 import { audit } from '../audit'
 import { HttpError } from '../authz'
 import { readSubscription, Rejection } from '../checkout'
+import type { ConsoleDb } from '../db'
 import type { AccountsDirectory } from '../keycloak'
 import { authorizeStaff } from '../staff'
 import { accountName } from './accounts'
@@ -54,16 +55,17 @@ const ADOPT = '/api/staff/high/adoptions'
 export const handleAdoptions: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   if (path !== LIST && path !== ADOPT) return null
-  if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data || !ctx.checkout)
     return json({ error: 'not found' }, 404)
   if (path === LIST) {
     await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.read')
     if (request.method !== 'GET')
       return json({ error: 'method not allowed' }, 405)
-    const rows = await ctx.db
+    const rows = await ctx.data
+      .system()
       .prepare(
         `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
-                o.created_by IS NOT NULL AS owner_joined, o.paid_at,
+                CASE WHEN o.created_by IS NOT NULL THEN 1 ELSE 0 END AS owner_joined, o.paid_at,
                 e.subscription_id, r.state, r.box_id
            FROM checkout_orders o
            JOIN stripe_events e ON e.event_id = 'adopt_' || o.id
@@ -135,7 +137,8 @@ export const handleAdoptions: Route = async (request, ctx) => {
     return json({ error: 'The subscription must hold one price, once' }, 409)
   // One subscription, one order: a second adoption, or a console order,
   // already owns it.
-  const taken = await ctx.db
+  const taken = await ctx.data
+    .system()
     .prepare(
       'SELECT order_id FROM stripe_events WHERE subscription_id = ? LIMIT 1'
     )
@@ -159,8 +162,9 @@ export const handleAdoptions: Route = async (request, ctx) => {
   } else account = await ctx.dir.createAccountFor(email, name!)
   const orderId = crypto.randomUUID()
   const now = Date.now()
-  await ctx.db.batch([
-    ctx.db
+  await ctx.data.system().batch([
+    ctx.data
+      .system()
       .prepare(
         'INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
@@ -177,7 +181,8 @@ export const handleAdoptions: Route = async (request, ctx) => {
         existing === null ? name : null,
         sub.paid ? now : null
       ),
-    ctx.db
+    ctx.data
+      .system()
       .prepare(
         'INSERT INTO stripe_events (event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?)'
       )
@@ -203,7 +208,7 @@ export const handleAdoptions: Route = async (request, ctx) => {
 // them), or not yet: then the runner's stage 6 reads the buyer from the
 // order and adds them itself. setBoxUser makes the box groups if missing.
 export async function claimAdoptedOrders(
-  db: D1Database | undefined,
+  db: ConsoleDb | undefined,
   uid: string,
   accounts: { id: string; role: string }[],
   dir?: Pick<AccountsDirectory, 'setBoxUser'> | null

@@ -121,6 +121,9 @@ resource "cloudflare_workers_script" "console" {
   content_sha256     = filesha256("${each.value}/dist-worker/index.js")
   main_module        = "index.js"
   compatibility_date = "2026-10-01"
+  # The bundle imports node:buffer and node:stream (postgres.js,
+  # ui/worker/pg/hyperdrive.ts); without this the upload is refused.
+  compatibility_flags = ["nodejs_compat"]
 
   assets = {
     directory = "${each.value}/dist"

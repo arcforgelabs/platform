@@ -88,6 +88,11 @@ run "worker_from_the_bundle" {
   }
 
   assert {
+    condition     = cloudflare_workers_script.console["console"].compatibility_flags == toset(["nodejs_compat"])
+    error_message = "The Worker runs with nodejs_compat: the bundle imports node:buffer and node:stream (postgres.js)."
+  }
+
+  assert {
     condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "SENTRY_DSN", "CONSOLE_ORIGIN", "STEP_UP_AUD"])
     error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, the error-report address and origin, the staff step-up audience, and nothing else: no secret in v1."
   }

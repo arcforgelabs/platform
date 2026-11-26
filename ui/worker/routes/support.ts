@@ -10,7 +10,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000
 export const handleSupport: Route = async (request, ctx) => {
   const match = PATH.exec(ctx.url.pathname)
   if (!match) return null
-  if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
+  if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const record = parseClaws(await ctx.claws.get('claws')).find(
     (r) => r.name === match[1] && r.account
   )
@@ -22,7 +22,7 @@ export const handleSupport: Route = async (request, ctx) => {
     record.name,
     'boxes.support.manage'
   )
-  const db = ctx.db
+  const db = await ctx.data.forAccount(record.account)
   if (request.method === 'GET') {
     const grant = await ctx.dir.supportGrant(record.account, record.name)
     const events = await db

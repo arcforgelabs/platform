@@ -14,7 +14,7 @@ const PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/
 export const handleTicketAccess: Route = async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname)
   if (!m) return null
-  if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
+  if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const box = m[1]
   const all = parseClaws(await ctx.claws.get('claws'))
   const account = all.find((r) => r.name === box && r.account)?.account
@@ -27,12 +27,13 @@ export const handleTicketAccess: Route = async (request, ctx) => {
     box,
     'boxes.tickets.manage'
   )
+  const db = await ctx.data.forAccount(account)
   // The other boxes of the account, to pick from.
   const boxes = records
     .filter((r) => r.name !== box)
     .map((r) => ({ id: r.name, label: r.label }))
   if (request.method === 'GET')
-    return json({ access: await readAccess(ctx.db, box), boxes })
+    return json({ access: await readAccess(db, box), boxes })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
   let value: unknown
@@ -42,7 +43,7 @@ export const handleTicketAccess: Route = async (request, ctx) => {
     throw new HttpError(400, 'send {own, for, boxes, anyBox, account}')
   }
   const access = parseAccess(value, new Set(boxes.map((b) => b.id)), box)
-  await saveAccess(ctx.db, account, box, access, ctx.identity.uid)
+  await saveAccess(db, account, box, access, ctx.identity.uid)
   await audit(ctx, account, 'box.ticket-access', box)
   return json({ access, boxes })
 }

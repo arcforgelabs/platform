@@ -2,6 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { handleConnectorTickets } from './connector-tickets'
+import { consoleData } from './data'
 import { handleApi, type Env } from './index'
 import type { AccountsDirectory, Role } from './keycloak'
 import {
@@ -150,7 +151,10 @@ async function agent(
       body: body === undefined ? undefined : JSON.stringify(body),
       headers: { 'content-type': 'application/json' },
     }),
-    db,
+    // As connector-api.ts does: the box's own account scope.
+    await consoleData({ CHECKOUT_DB: db, CLAWS: claws })!.forAccount(
+      records.find((r) => r.name === box)!.account
+    ),
     box,
     claws
   )

@@ -76,16 +76,18 @@ export const handleStaffAccounts: Route = async (request, ctx) => {
     }))
   let orders: unknown[] = []
   let activity: unknown[] = []
-  if (ctx.db) {
-    const [o, a] = await ctx.db.batch([
-      ctx.db
+  if (ctx.data) {
+    const [o, a] = await ctx.data.system().batch([
+      ctx.data
+        .system()
         .prepare(
           `SELECT id, sku, agent_name, origin, created_at, paid_at
              FROM checkout_orders WHERE account_id = ?
             ORDER BY created_at DESC LIMIT 20`
         )
         .bind(accountId),
-      ctx.db
+      ctx.data
+        .system()
         .prepare(
           `SELECT actor_uid, action, target, at FROM account_audit
             WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 20`

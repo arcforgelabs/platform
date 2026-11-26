@@ -11,10 +11,10 @@ var decoder = new TextDecoder();
 var strictDecoder = new TextDecoder("utf-8", { fatal: true });
 var UINT32_RANGE = 2 ** 32;
 function concat(...buffers) {
-  const size = buffers.reduce((acc, { length }) => acc + length, 0), buf = new Uint8Array(size);
+  const size2 = buffers.reduce((acc, { length }) => acc + length, 0), buf = new Uint8Array(size2);
   let i = 0;
-  for (const buffer of buffers)
-    buf.set(buffer, i), i += buffer.length;
+  for (const buffer2 of buffers)
+    buf.set(buffer2, i), i += buffer2.length;
   return buf;
 }
 __name(concat, "concat");
@@ -339,17 +339,17 @@ var isCryptoKey = /* @__PURE__ */ __name((key) => {
 }, "isCryptoKey");
 var isKeyObject = /* @__PURE__ */ __name((key) => key?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
 var isKeyLike = /* @__PURE__ */ __name((key) => isCryptoKey(key) || isKeyObject(key), "isKeyLike");
-function message(msg, actual, ...types) {
-  if (types.length > 2) {
-    const last = types.pop();
-    msg += `one of type ${types.join(", ")}, or ${last}.`;
-  } else types.length === 2 ? msg += `one of type ${types[0]} or ${types[1]}.` : msg += `of type ${types[0]}.`;
+function message(msg, actual, ...types2) {
+  if (types2.length > 2) {
+    const last = types2.pop();
+    msg += `one of type ${types2.join(", ")}, or ${last}.`;
+  } else types2.length === 2 ? msg += `one of type ${types2[0]} or ${types2[1]}.` : msg += `of type ${types2[0]}.`;
   return actual == null ? msg += ` Received ${actual}` : typeof actual == "function" && actual.name ? msg += ` Received function ${actual.name}` : typeof actual == "object" && actual != null && actual.constructor?.name && (msg += ` Received an instance of ${actual.constructor.name}`), msg;
 }
 __name(message, "message");
 function invalidKeyType(alg, actual, secret) {
-  const types = ["CryptoKey", "KeyObject", "JSON Web Key"];
-  return secret && types.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types));
+  const types2 = ["CryptoKey", "KeyObject", "JSON Web Key"];
+  return secret && types2.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types2));
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
@@ -861,7 +861,7 @@ async function verifyAccess(request, options) {
   }
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
   if (!email) throw new AccessError("Access token has no email");
-  const uid = claim(payload, "uid");
+  const uid2 = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
   const rawAuthTime = claim(payload, "keycloak_auth_time");
@@ -869,7 +869,7 @@ async function verifyAccess(request, options) {
   return {
     email,
     name: email.split("@")[0],
-    uid: typeof uid === "string" && UID.test(uid) ? uid : "",
+    uid: typeof uid2 === "string" && UID.test(uid2) ? uid2 : "",
     orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort(),
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
@@ -1254,46 +1254,82 @@ var shell_colors_default = {
 // worker/agent-appearance.ts
 var palettes = Object.keys(shell_colors_default);
 var mascots = Object.keys(mascots_default);
+var PART = 90;
+var marks = /* @__PURE__ */ __name((part) => part.map(() => "?").join(", "), "marks");
+async function inChunks(values2, ask3) {
+  const out = [];
+  for (let i = 0; i < values2.length; i += PART)
+    out.push(...(await ask3(values2.slice(i, i + PART))).results);
+  return out;
+}
+__name(inChunks, "inChunks");
 async function withAppearances(db, claws, records) {
   if (!db || claws.length === 0) return claws;
-  const select = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
-  ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
-  let saved = await select();
+  const names2 = claws.map((c) => c.name);
+  const select2 = /* @__PURE__ */ __name(async () => ({
+    results: await inChunks(
+      names2,
+      (part) => db.prepare(
+        `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${marks(part)})`
+      ).bind(...part).all()
+    )
+  }), "select");
+  let saved = await select2();
   const known = new Set(saved.results.map((r) => r.box_id));
   const missing = claws.filter((c) => !known.has(c.name));
   const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id);
   if (missing.length || bare.length) {
     const account2 = /* @__PURE__ */ __name((name) => records.find((r) => r.name === name)?.account ?? "legacy", "account");
+    const accounts = [
+      ...new Set([...missing.map((c) => c.name), ...bare].map(account2))
+    ];
+    const used = /* @__PURE__ */ new Map();
+    const tally = /* @__PURE__ */ __name((acct, kind, value) => {
+      if (!value) return;
+      const key = `${acct}/${kind}`;
+      const m = used.get(key) ?? /* @__PURE__ */ new Map();
+      m.set(value, (m.get(value) ?? 0) + 1);
+      used.set(key, m);
+    }, "tally");
+    const rows2 = await inChunks(
+      accounts,
+      (part) => db.prepare(
+        `SELECT account_id, palette, mascot FROM agent_appearance WHERE account_id IN (${marks(part)})`
+      ).bind(...part).all()
+    );
+    for (const r of rows2) {
+      tally(r.account_id, "palette", r.palette);
+      tally(r.account_id, "mascot", r.mascot);
+    }
+    const pick = /* @__PURE__ */ __name((acct, kind, from) => {
+      const m = used.get(`${acct}/${kind}`);
+      const count = /* @__PURE__ */ __name((v) => m?.get(v) ?? 0, "count");
+      const least = Math.min(...from.map(count));
+      const options = from.filter((v) => count(v) === least);
+      const chosen = options[Math.floor(Math.random() * options.length)];
+      tally(acct, kind, chosen);
+      return chosen;
+    }, "pick");
     await db.batch([
-      ...missing.map(
-        (claw) => db.prepare(
+      ...missing.map((claw) => {
+        const acct = account2(claw.name);
+        return db.prepare(
           `INSERT INTO agent_appearance (box_id, account_id, palette, mascot)
-       SELECT ?1, ?2, value, (
-         SELECT m.value FROM json_each(?4) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND mascot = m.value), random()
-         LIMIT 1)
-       FROM json_each(?3)
-       ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
-       LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
+             VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
         ).bind(
           claw.name,
-          account2(claw.name),
-          JSON.stringify(palettes),
-          JSON.stringify(mascots)
-        )
-      ),
+          acct,
+          pick(acct, "palette", palettes),
+          pick(acct, "mascot", mascots)
+        );
+      }),
       ...bare.map(
         (box3) => db.prepare(
-          `UPDATE agent_appearance SET mascot = (
-         SELECT m.value FROM json_each(?2) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance a WHERE a.account_id = agent_appearance.account_id AND a.mascot = m.value), random()
-         LIMIT 1)
-       WHERE box_id = ?1 AND mascot IS NULL`
-        ).bind(box3, JSON.stringify(mascots))
+          "UPDATE agent_appearance SET mascot = ? WHERE box_id = ? AND mascot IS NULL"
+        ).bind(pick(account2(box3), "mascot", mascots), box3)
       )
     ]);
-    saved = await select();
+    saved = await select2();
   }
   const appearances = new Map(
     saved.results.map(({ box_id, label, ...appearance }) => [
@@ -1308,7 +1344,7 @@ async function withAppearances(db, claws, records) {
       ...saved2?.label ? { label: saved2.label } : {},
       appearance: saved2?.appearance
     };
-  }).sort((a, b) => a.label.localeCompare(b.label));
+  }).sort((a, b2) => a.label.localeCompare(b2.label));
 }
 __name(withAppearances, "withAppearances");
 
@@ -1380,9 +1416,9 @@ function mayRemove(caller, target) {
 }
 __name(mayRemove, "mayRemove");
 var blockedPath = /* @__PURE__ */ __name((boxId) => `boxes/${boxId}/blocked`, "blockedPath");
-async function blockedFrom(dir, accountId, boxId, uid) {
-  if (!uid) return true;
-  return dir.inGroup(accountId, uid, blockedPath(boxId));
+async function blockedFrom(dir, accountId, boxId, uid2) {
+  if (!uid2) return true;
+  return dir.inGroup(accountId, uid2, blockedPath(boxId));
 }
 __name(blockedFrom, "blockedFrom");
 async function authorizeBox(dir, identity, accountId, boxId, permission) {
@@ -1553,11 +1589,11 @@ function cancelWrite(db, event, orderId) {
     `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
        VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
        ON CONFLICT(subscription_id) DO UPDATE SET
-         feedback = COALESCE(excluded.feedback, feedback),
-         comment = COALESCE(excluded.comment, comment),
-         reason = COALESCE(excluded.reason, reason),
-         account_id = COALESCE(account_id, excluded.account_id),
-         ended_at = COALESCE(ended_at, excluded.ended_at),
+         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
+         comment = COALESCE(excluded.comment, cancel_feedback.comment),
+         reason = COALESCE(excluded.reason, cancel_feedback.reason),
+         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
+         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
          event_id = excluded.event_id`
   ).bind(
     sub.id,
@@ -1574,16 +1610,16 @@ function cancelWrite(db, event, orderId) {
 __name(cancelWrite, "cancelWrite");
 var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
   if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const counts = await ctx.db.prepare(
+  const counts = await ctx.data.system().prepare(
     "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
   ).all();
   const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
-  const recent = await ctx.db.prepare(
+  const recent = await ctx.data.system().prepare(
     "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
   ).all();
   return json({
@@ -2303,14 +2339,14 @@ var PlatformFunctions = class {
   /**
    * Compares strings in constant time.
    */
-  secureCompare(a, b) {
-    if (a.length !== b.length) {
+  secureCompare(a, b2) {
+    if (a.length !== b2.length) {
       return false;
     }
     const len = a.length;
     let result = 0;
     for (let i = 0; i < len; ++i) {
-      result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      result |= a.charCodeAt(i) ^ b2.charCodeAt(i);
     }
     return result === 0;
   }
@@ -14136,16 +14172,16 @@ var ExchangeRateResource = class extends StripeResource {
 // node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/multipart.js
 var multipartDataGenerator = /* @__PURE__ */ __name((data, headers2, segmentBoundary) => {
   headers2["Content-Type"] = `multipart/form-data; boundary=${segmentBoundary}`;
-  const textEncoder = new TextEncoder();
-  let buffer = new Uint8Array(0);
-  const endBuffer = textEncoder.encode("\r\n");
+  const textEncoder2 = new TextEncoder();
+  let buffer2 = new Uint8Array(0);
+  const endBuffer = textEncoder2.encode("\r\n");
   function push(l) {
-    const prevBuffer = buffer;
-    const newBuffer = l instanceof Uint8Array ? l : new Uint8Array(textEncoder.encode(l));
-    buffer = new Uint8Array(prevBuffer.length + newBuffer.length + 2);
-    buffer.set(prevBuffer);
-    buffer.set(newBuffer, prevBuffer.length);
-    buffer.set(endBuffer, buffer.length - 2);
+    const prevBuffer = buffer2;
+    const newBuffer = l instanceof Uint8Array ? l : new Uint8Array(textEncoder2.encode(l));
+    buffer2 = new Uint8Array(prevBuffer.length + newBuffer.length + 2);
+    buffer2.set(prevBuffer);
+    buffer2.set(newBuffer, prevBuffer.length);
+    buffer2.set(endBuffer, buffer2.length - 2);
   }
   __name(push, "push");
   function stripCrLf(s) {
@@ -14176,7 +14212,7 @@ var multipartDataGenerator = /* @__PURE__ */ __name((data, headers2, segmentBoun
     }
   }
   push(`--${segmentBoundary}--`);
-  return buffer;
+  return buffer2;
 }, "multipartDataGenerator");
 function multipartRequestDataProcessor(method, data, headers2, callback) {
   data = data || {};
@@ -14184,14 +14220,14 @@ function multipartRequestDataProcessor(method, data, headers2, callback) {
     return callback(null, queryStringifyRequestData(data));
   }
   this._stripe._platformFunctions.tryBufferData(data).then((bufferedData) => {
-    const buffer = multipartDataGenerator(
+    const buffer2 = multipartDataGenerator(
       bufferedData,
       headers2,
       // segment boundaries must be generated from a cryptographically secure method
       // see: https://go/j/RUN_DEVSDK-2807
       this._stripe._platformFunctions.uuid4()
     );
-    return callback(null, buffer);
+    return callback(null, buffer2);
   }).catch((err) => callback(err, null));
 }
 __name(multipartRequestDataProcessor, "multipartRequestDataProcessor");
@@ -21285,8 +21321,8 @@ var Stripe = class _Stripe {
         apiVersion: config
       };
     }
-    const values = Object.keys(config).filter((value) => !ALLOWED_CONFIG_PROPERTIES.includes(value));
-    if (values.length > 0) {
+    const values2 = Object.keys(config).filter((value) => !ALLOWED_CONFIG_PROPERTIES.includes(value));
+    if (values2.length > 0) {
       throw new Error(`Config object may only contain the following: ${ALLOWED_CONFIG_PROPERTIES.join(", ")}`);
     }
     return config;
@@ -21439,6 +21475,2702 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
+// worker/claws.ts
+var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+function parseClaws(raw) {
+  if (!raw) return [];
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
+  return value.filter(
+    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
+  );
+}
+__name(parseClaws, "parseClaws");
+function clawsFor(email, records, on = []) {
+  const address = email.trim().toLowerCase();
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
+  return records.filter(
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
+    name: c.name,
+    label: c.label || c.name,
+    url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
+    status: c.status,
+    version: c.version
+  })).sort((a, b2) => a.label.localeCompare(b2.label));
+}
+__name(clawsFor, "clawsFor");
+
+// worker/db.ts
+var ACCOUNT = /^[a-z0-9]{6}$/;
+var BOX = /^[a-z0-9]{6}$/;
+function toPostgres(sql) {
+  let out = "";
+  let next = 0;
+  let numbered = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      if (end < 0) throw new Error("unclosed quote in SQL");
+      out += sql.slice(i, end + 1);
+      i = end;
+    } else if (c === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("unclosed comment in SQL");
+      out += sql.slice(i, end + 2);
+      i = end + 1;
+    } else if (c === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i);
+      const stop = end < 0 ? sql.length : end;
+      out += sql.slice(i, stop);
+      i = stop - 1;
+    } else if (c === "?") {
+      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
+      const isNumbered = digits !== void 0;
+      if (numbered !== null && numbered !== isNumbered)
+        throw new Error('SQL mixes "?" and "?N" placeholders');
+      numbered = isNumbered;
+      out += `$${isNumbered ? digits : ++next}`;
+      if (digits) i += digits.length;
+    } else out += c;
+  }
+  return out;
+}
+__name(toPostgres, "toPostgres");
+var ROLE = { app: "console_app", system: "console_system" };
+async function enter(query2, scope) {
+  await query2(
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console', true),
+            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
+    scope.role === "app" ? [ROLE.app, scope.account, scope.boxes.join(",")] : [ROLE.system, "", ""]
+  );
+}
+__name(enter, "enter");
+var PgStatement = class _PgStatement {
+  constructor(db, sql, params = []) {
+    this.db = db;
+    this.sql = sql;
+    this.params = params;
+  }
+  db;
+  sql;
+  params;
+  static {
+    __name(this, "PgStatement");
+  }
+  bind(...values2) {
+    return new _PgStatement(this.db, this.sql, values2);
+  }
+  async first(column) {
+    const [row] = (await this.all()).results;
+    if (!row) return null;
+    return column === void 0 ? row : row[column] ?? null;
+  }
+  async all() {
+    const [result] = await this.db.batch([this]);
+    return result;
+  }
+  async run() {
+    const { success, meta } = await this.all();
+    return { success, meta };
+  }
+};
+var PgDatabase = class {
+  constructor(pool, scope) {
+    this.pool = pool;
+    this.scope = scope;
+  }
+  pool;
+  scope;
+  static {
+    __name(this, "PgDatabase");
+  }
+  prepare(sql) {
+    return new PgStatement(this, toPostgres(sql));
+  }
+  batch(statements) {
+    for (const s of statements)
+      if (!(s instanceof PgStatement) || s.db !== this)
+        throw new Error("batch takes statements from this database only");
+    return this.pool.transaction(async (query2) => {
+      await enter(query2, this.scope);
+      const results = [];
+      for (const s of statements) {
+        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
+        results.push({ success: true, meta: { changes: count }, results: rows2 });
+      }
+      return results;
+    });
+  }
+};
+function param(value) {
+  if (value === void 0) throw new Error("SQL parameter is undefined");
+  return value;
+}
+__name(param, "param");
+function pgDatabase(pool, scope) {
+  if (scope.role === "app") {
+    if (!ACCOUNT.test(scope.account)) throw new Error("bad account id");
+    for (const box3 of scope.boxes)
+      if (!BOX.test(box3)) throw new Error("bad box id");
+  }
+  return new PgDatabase(pool, scope);
+}
+__name(pgDatabase, "pgDatabase");
+function d1Data(db) {
+  const shaped = db;
+  return {
+    system: /* @__PURE__ */ __name(() => shaped, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => {
+      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
+      return shaped;
+    }, "forAccount")
+  };
+}
+__name(d1Data, "d1Data");
+function pgData(pools, boxesOf2) {
+  const system = pgDatabase(pools.system, { role: "system" });
+  return {
+    system: /* @__PURE__ */ __name(() => system, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
+      role: "app",
+      account: account2,
+      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
+    }), "forAccount")
+  };
+}
+__name(pgData, "pgData");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
+import { EventEmitter } from "node:events";
+import { Buffer as Buffer2 } from "node:buffer";
+var Crypto = globalThis.crypto;
+var ids = 1;
+var tasks = /* @__PURE__ */ new Set();
+var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
+var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
+var IPv4Reg = new RegExp(`^${v4Str}$`);
+var v6Seg = "(?:[0-9a-fA-F]{1,4})";
+var IPv6Reg = new RegExp(
+  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
+);
+var textEncoder = new TextEncoder();
+var crypto2 = {
+  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
+  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations
+    },
+    await Crypto.subtle.importKey(
+      "raw",
+      textEncoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    ),
+    keylen * 8,
+    ["deriveBits"]
+  ), "pbkdf2Sync"),
+  createHash: /* @__PURE__ */ __name((type) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name((encoding) => {
+        if (!(x instanceof Uint8Array)) {
+          x = textEncoder.encode(x);
+        }
+        let prom;
+        if (type === "sha256") {
+          prom = Crypto.subtle.digest("SHA-256", x);
+        } else if (type === "md5") {
+          prom = Crypto.subtle.digest("md5", x);
+        } else {
+          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
+        }
+        if (encoding === "hex") {
+          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
+        } else if (encoding) {
+          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
+        } else {
+          return prom;
+        }
+      }, "digest")
+    }), "update")
+  }), "createHash"),
+  createHmac: /* @__PURE__ */ __name((type, key) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
+        await Crypto.subtle.sign(
+          "HMAC",
+          await Crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          textEncoder.encode(x)
+        )
+      ), "digest")
+    }), "update")
+  }), "createHmac")
+};
+var performance = globalThis.performance;
+var process = {
+  env: {}
+};
+var os = {
+  userInfo() {
+    return { username: "postgres" };
+  }
+};
+var fs = {
+  readFile() {
+    throw new Error("Reading files not supported on CloudFlare");
+  }
+};
+var net = {
+  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
+  Socket
+};
+var tls = {
+  connect({ socket: tcp, servername }) {
+    tcp.writer.releaseLock();
+    tcp.reader.releaseLock();
+    tcp.readyState = "upgrading";
+    tcp.raw = tcp.raw.startTls({ servername });
+    tcp.raw.closed.then(
+      () => tcp.emit("close"),
+      (e) => tcp.emit("error", e)
+    );
+    tcp.writer = tcp.raw.writable.getWriter();
+    tcp.reader = tcp.raw.readable.getReader();
+    tcp.writer.ready.then(() => {
+      tcp.read();
+      tcp.readyState = "upgrade";
+    });
+    return tcp;
+  }
+};
+function Socket() {
+  const tcp = Object.assign(new EventEmitter(), {
+    readyState: "open",
+    raw: null,
+    writer: null,
+    reader: null,
+    connect,
+    write: write2,
+    end,
+    destroy,
+    read: read2
+  });
+  return tcp;
+  async function connect(port, host) {
+    try {
+      tcp.readyState = "opening";
+      const { connect: connect2 } = await import("cloudflare:sockets");
+      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
+      tcp.raw.closed.then(
+        () => {
+          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
+        },
+        (e) => tcp.emit("error", e)
+      );
+      tcp.writer = tcp.raw.writable.getWriter();
+      tcp.reader = tcp.raw.readable.getReader();
+      tcp.ssl ? readFirst() : read2();
+      tcp.writer.ready.then(() => {
+        tcp.readyState = "open";
+        tcp.emit("connect");
+      });
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connect, "connect");
+  function close() {
+    if (tcp.readyState === "closed")
+      return;
+    tcp.readyState = "closed";
+    tcp.emit("close");
+  }
+  __name(close, "close");
+  function write2(data, cb) {
+    tcp.writer.write(data).then(cb, error);
+    return true;
+  }
+  __name(write2, "write");
+  function end(data) {
+    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
+  }
+  __name(end, "end");
+  function destroy() {
+    tcp.destroyed = true;
+    tcp.end();
+  }
+  __name(destroy, "destroy");
+  async function read2() {
+    try {
+      let done2, value;
+      while ({ done: done2, value } = await tcp.reader.read(), !done2)
+        tcp.emit("data", Buffer2.from(value));
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(read2, "read");
+  async function readFirst() {
+    const { value } = await tcp.reader.read();
+    tcp.emit("data", Buffer2.from(value));
+  }
+  __name(readFirst, "readFirst");
+  function error(err) {
+    tcp.emit("error", err);
+    tcp.emit("close");
+  }
+  __name(error, "error");
+}
+__name(Socket, "Socket");
+function setImmediate(fn) {
+  const id = ids++;
+  tasks.add(id);
+  queueMicrotask(() => {
+    if (tasks.has(id)) {
+      fn();
+      tasks.delete(id);
+    }
+  });
+  return id;
+}
+__name(setImmediate, "setImmediate");
+function clearImmediate(id) {
+  tasks.delete(id);
+}
+__name(clearImmediate, "clearImmediate");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+import { Buffer as Buffer3 } from "node:buffer";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
+var originCache = /* @__PURE__ */ new Map();
+var originStackCache = /* @__PURE__ */ new Map();
+var originError = /* @__PURE__ */ Symbol("OriginError");
+var CLOSE = {};
+var Query = class extends Promise {
+  static {
+    __name(this, "Query");
+  }
+  constructor(strings, args, handler, canceller, options = {}) {
+    let resolve, reject3;
+    super((a, b2) => {
+      resolve = a;
+      reject3 = b2;
+    });
+    this.tagged = Array.isArray(strings.raw);
+    this.strings = strings;
+    this.args = args;
+    this.handler = handler;
+    this.canceller = canceller;
+    this.options = options;
+    this.state = null;
+    this.statement = null;
+    this.resolve = (x) => (this.active = false, resolve(x));
+    this.reject = (x) => (this.active = false, reject3(x));
+    this.active = false;
+    this.cancelled = null;
+    this.executed = false;
+    this.signature = "";
+    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
+  }
+  get origin() {
+    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
+  }
+  static get [Symbol.species]() {
+    return Promise;
+  }
+  cancel() {
+    return this.canceller && (this.canceller(this), this.canceller = null);
+  }
+  simple() {
+    this.options.simple = true;
+    this.options.prepare = false;
+    return this;
+  }
+  async readable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  async writable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  cursor(rows2 = 1, fn) {
+    this.options.simple = false;
+    if (typeof rows2 === "function") {
+      fn = rows2;
+      rows2 = 1;
+    }
+    this.cursorRows = rows2;
+    if (typeof fn === "function")
+      return this.cursorFn = fn, this;
+    let prev;
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: /* @__PURE__ */ __name(() => {
+          if (this.executed && !this.active)
+            return { done: true };
+          prev && prev();
+          const promise = new Promise((resolve, reject3) => {
+            this.cursorFn = (value) => {
+              resolve({ value, done: false });
+              return new Promise((r) => prev = r);
+            };
+            this.resolve = () => (this.active = false, resolve({ done: true }));
+            this.reject = (x) => (this.active = false, reject3(x));
+          });
+          this.execute();
+          return promise;
+        }, "next"),
+        return() {
+          prev && prev(CLOSE);
+          return { done: true };
+        }
+      })
+    };
+  }
+  describe() {
+    this.options.simple = false;
+    this.onlyDescribe = this.options.prepare = true;
+    return this;
+  }
+  stream() {
+    throw new Error(".stream has been renamed to .forEach");
+  }
+  forEach(fn) {
+    this.forEachFn = fn;
+    this.handle();
+    return this;
+  }
+  raw() {
+    this.isRaw = true;
+    return this;
+  }
+  values() {
+    this.isRaw = "values";
+    return this;
+  }
+  async handle() {
+    !this.executed && (this.executed = true) && await 1 && this.handler(this);
+  }
+  execute() {
+    this.handle();
+    return this;
+  }
+  then() {
+    this.handle();
+    return super.then.apply(this, arguments);
+  }
+  catch() {
+    this.handle();
+    return super.catch.apply(this, arguments);
+  }
+  finally() {
+    this.handle();
+    return super.finally.apply(this, arguments);
+  }
+};
+function cachedError(xs) {
+  if (originCache.has(xs))
+    return originCache.get(xs);
+  const x = Error.stackTraceLimit;
+  Error.stackTraceLimit = 4;
+  originCache.set(xs, new Error());
+  Error.stackTraceLimit = x;
+  return originCache.get(xs);
+}
+__name(cachedError, "cachedError");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
+var PostgresError = class extends Error {
+  static {
+    __name(this, "PostgresError");
+  }
+  constructor(x) {
+    super(x.message);
+    this.name = this.constructor.name;
+    Object.assign(this, x);
+  }
+};
+var Errors = {
+  connection,
+  postgres,
+  generic,
+  notSupported
+};
+function connection(x, options, socket) {
+  const { host, port } = socket || options;
+  const error = Object.assign(
+    new Error("write " + x + " " + (options.path || host + ":" + port)),
+    {
+      code: x,
+      errno: x,
+      address: options.path || host
+    },
+    options.path ? {} : { port }
+  );
+  Error.captureStackTrace(error, connection);
+  return error;
+}
+__name(connection, "connection");
+function postgres(x) {
+  const error = new PostgresError(x);
+  Error.captureStackTrace(error, postgres);
+  return error;
+}
+__name(postgres, "postgres");
+function generic(code, message2) {
+  const error = Object.assign(new Error(code + ": " + message2), { code });
+  Error.captureStackTrace(error, generic);
+  return error;
+}
+__name(generic, "generic");
+function notSupported(x) {
+  const error = Object.assign(
+    new Error(x + " (B) is not supported"),
+    {
+      code: "MESSAGE_NOT_SUPPORTED",
+      name: x
+    }
+  );
+  Error.captureStackTrace(error, notSupported);
+  return error;
+}
+__name(notSupported, "notSupported");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+var types = {
+  string: {
+    to: 25,
+    from: null,
+    // defaults to string
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
+  },
+  number: {
+    to: 0,
+    from: [21, 23, 26, 700, 701],
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
+    parse: /* @__PURE__ */ __name((x) => +x, "parse")
+  },
+  json: {
+    to: 114,
+    from: [114, 3802],
+    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
+  },
+  boolean: {
+    to: 16,
+    from: 16,
+    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
+    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
+  },
+  date: {
+    to: 1184,
+    from: [1082, 1114, 1184],
+    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
+  },
+  bytea: {
+    to: 17,
+    from: 17,
+    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
+  }
+};
+var NotTagged = class {
+  static {
+    __name(this, "NotTagged");
+  }
+  then() {
+    notTagged();
+  }
+  catch() {
+    notTagged();
+  }
+  finally() {
+    notTagged();
+  }
+};
+var Identifier = class extends NotTagged {
+  static {
+    __name(this, "Identifier");
+  }
+  constructor(value) {
+    super();
+    this.value = escapeIdentifier(value);
+  }
+};
+var Parameter = class extends NotTagged {
+  static {
+    __name(this, "Parameter");
+  }
+  constructor(value, type, array) {
+    super();
+    this.value = value;
+    this.type = type;
+    this.array = array;
+  }
+};
+var Builder = class extends NotTagged {
+  static {
+    __name(this, "Builder");
+  }
+  constructor(first, rest) {
+    super();
+    this.first = first;
+    this.rest = rest;
+  }
+  build(before, parameters, types2, options) {
+    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
+    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
+  }
+};
+function handleValue(x, parameters, types2, options) {
+  let value = x instanceof Parameter ? x.value : x;
+  if (value === void 0) {
+    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
+    if (value === void 0)
+      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+  }
+  return "$" + types2.push(
+    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
+  );
+}
+__name(handleValue, "handleValue");
+var defaultHandlers = typeHandlers(types);
+function stringify(q, string, value, parameters, types2, options) {
+  for (let i = 1; i < q.strings.length; i++) {
+    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
+    value = q.args[i];
+  }
+  return string;
+}
+__name(stringify, "stringify");
+function stringifyValue(string, value, parameters, types2, o) {
+  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
+}
+__name(stringifyValue, "stringifyValue");
+function fragment(q, parameters, types2, options) {
+  q.fragment = true;
+  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+}
+__name(fragment, "fragment");
+function valuesBuilder(first, parameters, types2, columns, options) {
+  return first.map(
+    (row) => "(" + columns.map(
+      (column) => stringifyValue("values", row[column], parameters, types2, options)
+    ).join(",") + ")"
+  ).join(",");
+}
+__name(valuesBuilder, "valuesBuilder");
+function values(first, rest, parameters, types2, options) {
+  const multi = Array.isArray(first[0]);
+  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
+  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
+}
+__name(values, "values");
+function select(first, rest, parameters, types2, options) {
+  typeof first === "string" && (first = [first].concat(rest));
+  if (Array.isArray(first))
+    return escapeIdentifiers(first, options);
+  let value;
+  const columns = rest.length ? rest.flat() : Object.keys(first);
+  return columns.map((x) => {
+    value = first[x];
+    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
+  }).join(",");
+}
+__name(select, "select");
+var builders = Object.entries({
+  values,
+  in: /* @__PURE__ */ __name((...xs) => {
+    const x = values(...xs);
+    return x === "()" ? "(null)" : x;
+  }, "in"),
+  select,
+  as: select,
+  returning: select,
+  "\\(": select,
+  update(first, rest, parameters, types2, options) {
+    return (rest.length ? rest.flat() : Object.keys(first)).map(
+      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
+    );
+  },
+  insert(first, rest, parameters, types2, options) {
+    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
+    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
+  }
+}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
+function notTagged() {
+  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
+}
+__name(notTagged, "notTagged");
+var serializers = defaultHandlers.serializers;
+var parsers = defaultHandlers.parsers;
+function firstIsString(x) {
+  if (Array.isArray(x))
+    return firstIsString(x[0]);
+  return typeof x === "string" ? 1009 : 0;
+}
+__name(firstIsString, "firstIsString");
+var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
+  const user = typeHandlers(types2 || {});
+  return {
+    serializers: Object.assign({}, serializers, user.serializers),
+    parsers: Object.assign({}, parsers, user.parsers)
+  };
+}, "mergeUserTypes");
+function typeHandlers(types2) {
+  return Object.keys(types2).reduce((acc, k) => {
+    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
+    if (types2[k].serialize) {
+      acc.serializers[types2[k].to] = types2[k].serialize;
+      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
+    }
+    return acc;
+  }, { parsers: {}, serializers: {} });
+}
+__name(typeHandlers, "typeHandlers");
+function escapeIdentifiers(xs, { transform: { column } }) {
+  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
+}
+__name(escapeIdentifiers, "escapeIdentifiers");
+var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
+  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
+}, "escape");
+var inferType = /* @__PURE__ */ __name(function inferType2(x) {
+  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
+}, "inferType");
+var escapeBackslash = /\\/g;
+var escapeQuote = /"/g;
+function arrayEscape(x) {
+  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
+}
+__name(arrayEscape, "arrayEscape");
+var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
+  if (Array.isArray(xs) === false)
+    return xs;
+  if (!xs.length)
+    return "{}";
+  const first = xs[0];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  if (Array.isArray(first) && !first.type)
+    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
+  return "{" + xs.map((x) => {
+    if (x === void 0) {
+      x = options.transform.undefined;
+      if (x === void 0)
+        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+    }
+    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
+  }).join(delimiter) + "}";
+}, "arraySerializer");
+var arrayParserState = {
+  i: 0,
+  char: null,
+  str: "",
+  quoted: false,
+  last: 0
+};
+var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
+  arrayParserState.i = arrayParserState.last = 0;
+  return arrayParserLoop(arrayParserState, x, parser, typarray);
+}, "arrayParser");
+function arrayParserLoop(s, x, parser, typarray) {
+  const xs = [];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  for (; s.i < x.length; s.i++) {
+    s.char = x[s.i];
+    if (s.quoted) {
+      if (s.char === "\\") {
+        s.str += x[++s.i];
+      } else if (s.char === '"') {
+        xs.push(parser ? parser(s.str) : s.str);
+        s.str = "";
+        s.quoted = x[s.i + 1] === '"';
+        s.last = s.i + 2;
+      } else {
+        s.str += s.char;
+      }
+    } else if (s.char === '"') {
+      s.quoted = true;
+    } else if (s.char === "{") {
+      s.last = ++s.i;
+      xs.push(arrayParserLoop(s, x, parser, typarray));
+    } else if (s.char === "}") {
+      s.quoted = false;
+      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+      break;
+    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
+      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+    }
+    s.p = s.char;
+  }
+  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
+  return xs;
+}
+__name(arrayParserLoop, "arrayParserLoop");
+var toCamel = /* @__PURE__ */ __name((x) => {
+  let str = x[0];
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toCamel");
+var toPascal = /* @__PURE__ */ __name((x) => {
+  let str = x[0].toUpperCase();
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toPascal");
+var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
+var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
+var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
+var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
+function createJsonTransform(fn) {
+  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
+    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
+  }, "jsonTransform");
+}
+__name(createJsonTransform, "createJsonTransform");
+toCamel.column = { from: toCamel };
+toCamel.value = { from: createJsonTransform(toCamel) };
+fromCamel.column = { to: fromCamel };
+var camel = { ...toCamel };
+camel.column.to = fromCamel;
+toPascal.column = { from: toPascal };
+toPascal.value = { from: createJsonTransform(toPascal) };
+fromPascal.column = { to: fromPascal };
+var pascal = { ...toPascal };
+pascal.column.to = fromPascal;
+toKebab.column = { from: toKebab };
+toKebab.value = { from: createJsonTransform(toKebab) };
+fromKebab.column = { to: fromKebab };
+var kebab = { ...toKebab };
+kebab.column.to = fromKebab;
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+import { Buffer as Buffer5 } from "node:buffer";
+import Stream from "node:stream";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
+var Result = class extends Array {
+  static {
+    __name(this, "Result");
+  }
+  constructor() {
+    super();
+    Object.defineProperties(this, {
+      count: { value: null, writable: true },
+      state: { value: null, writable: true },
+      command: { value: null, writable: true },
+      columns: { value: null, writable: true },
+      statement: { value: null, writable: true }
+    });
+  }
+  static get [Symbol.species]() {
+    return Array;
+  }
+};
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
+var queue_default = Queue;
+function Queue(initial = []) {
+  let xs = initial.slice();
+  let index = 0;
+  return {
+    get length() {
+      return xs.length - index;
+    },
+    remove: /* @__PURE__ */ __name((x) => {
+      const index2 = xs.indexOf(x);
+      return index2 === -1 ? null : (xs.splice(index2, 1), x);
+    }, "remove"),
+    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
+    shift: /* @__PURE__ */ __name(() => {
+      const out = xs[index++];
+      if (index === xs.length) {
+        index = 0;
+        xs = [];
+      } else {
+        xs[index - 1] = void 0;
+      }
+      return out;
+    }, "shift")
+  };
+}
+__name(Queue, "Queue");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
+import { Buffer as Buffer4 } from "node:buffer";
+var size = 256;
+var buffer = Buffer4.allocUnsafe(size);
+var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
+  const v = x.charCodeAt(0);
+  acc[x] = () => {
+    buffer[0] = v;
+    b.i = 5;
+    return b;
+  };
+  return acc;
+}, {});
+var b = Object.assign(reset, messages, {
+  N: String.fromCharCode(0),
+  i: 0,
+  inc(x) {
+    b.i += x;
+    return b;
+  },
+  str(x) {
+    const length = Buffer4.byteLength(x);
+    fit(length);
+    b.i += buffer.write(x, b.i, length, "utf8");
+    return b;
+  },
+  i16(x) {
+    fit(2);
+    buffer.writeUInt16BE(x, b.i);
+    b.i += 2;
+    return b;
+  },
+  i32(x, i) {
+    if (i || i === 0) {
+      buffer.writeUInt32BE(x, i);
+      return b;
+    }
+    fit(4);
+    buffer.writeUInt32BE(x, b.i);
+    b.i += 4;
+    return b;
+  },
+  z(x) {
+    fit(x);
+    buffer.fill(0, b.i, b.i + x);
+    b.i += x;
+    return b;
+  },
+  raw(x) {
+    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
+    b.i = buffer.length;
+    return b;
+  },
+  end(at2 = 1) {
+    buffer.writeUInt32BE(b.i - at2, at2);
+    const out = buffer.subarray(0, b.i);
+    b.i = 0;
+    buffer = Buffer4.allocUnsafe(size);
+    return out;
+  }
+});
+var bytes_default = b;
+function fit(x) {
+  if (buffer.length - b.i < x) {
+    const prev = buffer, length = prev.length;
+    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
+    prev.copy(buffer);
+  }
+}
+__name(fit, "fit");
+function reset() {
+  b.i = 0;
+  return b;
+}
+__name(reset, "reset");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+var connection_default = Connection;
+var uid = 1;
+var Sync = bytes_default().S().end();
+var Flush = bytes_default().H().end();
+var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
+var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
+var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
+var noop = /* @__PURE__ */ __name(() => {
+}, "noop");
+var retryRoutines = /* @__PURE__ */ new Set([
+  "FetchPreparedStatement",
+  "RevalidateCachedQuery",
+  "transformAssignedExpr"
+]);
+var errorFields = {
+  83: "severity_local",
+  // S
+  86: "severity",
+  // V
+  67: "code",
+  // C
+  77: "message",
+  // M
+  68: "detail",
+  // D
+  72: "hint",
+  // H
+  80: "position",
+  // P
+  112: "internal_position",
+  // p
+  113: "internal_query",
+  // q
+  87: "where",
+  // W
+  115: "schema_name",
+  // s
+  116: "table_name",
+  // t
+  99: "column_name",
+  // c
+  100: "data type_name",
+  // d
+  110: "constraint_name",
+  // n
+  70: "file",
+  // F
+  76: "line",
+  // L
+  82: "routine"
+  // R
+};
+function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
+  const {
+    ssl,
+    max,
+    user,
+    host,
+    port,
+    database,
+    parsers: parsers2,
+    transform,
+    onnotice,
+    onnotify,
+    onparameter,
+    max_pipeline,
+    keep_alive,
+    backoff: backoff2,
+    target_session_attrs
+  } = options;
+  const sent = queue_default(), id = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
+  const connection2 = {
+    queue: queues.closed,
+    idleTimer,
+    connect(query3) {
+      initial = query3;
+      reconnect();
+    },
+    terminate,
+    execute,
+    cancel,
+    end,
+    count: 0,
+    id
+  };
+  queues.closed && queues.closed.push(connection2);
+  return connection2;
+  async function createSocket() {
+    let x;
+    try {
+      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
+    } catch (e) {
+      error(e);
+      return;
+    }
+    x.on("error", error);
+    x.on("close", closed);
+    x.on("drain", drain);
+    return x;
+  }
+  __name(createSocket, "createSocket");
+  async function cancel({ pid, secret }, resolve, reject3) {
+    try {
+      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
+      await connect();
+      socket.once("error", reject3);
+      socket.once("close", resolve);
+    } catch (error2) {
+      reject3(error2);
+    }
+  }
+  __name(cancel, "cancel");
+  function execute(q) {
+    if (terminated)
+      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
+    if (q.cancelled)
+      return;
+    try {
+      q.state = backend;
+      query2 ? sent.push(q) : (query2 = q, query2.active = true);
+      build2(q);
+      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection2));
+    } catch (error2) {
+      sent.length === 0 && write2(Sync);
+      errored(error2);
+      return true;
+    }
+  }
+  __name(execute, "execute");
+  function toBuffer(q) {
+    if (q.parameters.length >= 65534)
+      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
+    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed(q);
+  }
+  __name(toBuffer, "toBuffer");
+  function describe(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
+      Describe("S", q.statement.name)
+    ]);
+  }
+  __name(describe, "describe");
+  function prepared(q) {
+    return Buffer5.concat([
+      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
+      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
+    ]);
+  }
+  __name(prepared, "prepared");
+  function unnamed(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types),
+      DescribeUnnamed,
+      prepared(q)
+    ]);
+  }
+  __name(unnamed, "unnamed");
+  function build2(q) {
+    const parameters = [], types2 = [];
+    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
+    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
+    q.string = string;
+    q.signature = q.prepare && types2 + string;
+    q.onlyDescribe && delete statements[q.signature];
+    q.parameters = q.parameters || parameters;
+    q.prepared = q.prepare && q.signature in statements;
+    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
+    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
+    typeof options.debug === "function" && options.debug(id, string, parameters, types2);
+  }
+  __name(build2, "build");
+  function write2(x, fn) {
+    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
+    if (fn || chunk.length >= 1024)
+      return nextWrite(fn);
+    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
+    return true;
+  }
+  __name(write2, "write");
+  function nextWrite(fn) {
+    const x = socket.write(chunk, fn);
+    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
+    chunk = nextWriteTimer = null;
+    return x;
+  }
+  __name(nextWrite, "nextWrite");
+  function connectTimedOut() {
+    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
+    socket.destroy();
+  }
+  __name(connectTimedOut, "connectTimedOut");
+  async function secure() {
+    write2(SSLRequest);
+    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
+    if (!canSSL && ssl === "prefer")
+      return connected();
+    socket.removeAllListeners();
+    socket = tls.connect({
+      socket,
+      servername: net.isIP(socket.host) ? void 0 : socket.host,
+      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
+    });
+    socket.on("secureConnect", connected);
+    socket.on("error", error);
+    socket.on("close", closed);
+    socket.on("drain", drain);
+  }
+  __name(secure, "secure");
+  function drain() {
+    !query2 && onopen(connection2);
+  }
+  __name(drain, "drain");
+  function data(x) {
+    if (incomings) {
+      incomings.push(x);
+      remaining -= x.length;
+      if (remaining > 0)
+        return;
+    }
+    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
+    while (incoming.length > 4) {
+      length = incoming.readUInt32BE(1);
+      if (length >= incoming.length) {
+        remaining = length - incoming.length;
+        incomings = [incoming];
+        break;
+      }
+      try {
+        handle(incoming.subarray(0, length + 1));
+      } catch (e) {
+        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+        errored(e);
+      }
+      incoming = incoming.subarray(length + 1);
+      remaining = 0;
+      incomings = null;
+    }
+  }
+  __name(data, "data");
+  async function connect() {
+    terminated = false;
+    backendParameters = {};
+    socket || (socket = await createSocket());
+    if (!socket)
+      return;
+    connectTimer.start();
+    if (options.socket)
+      return ssl ? secure() : connected();
+    socket.on("connect", ssl ? secure : connected);
+    if (options.path)
+      return socket.connect(options.path);
+    socket.ssl = ssl;
+    socket.connect(port[hostIndex], host[hostIndex]);
+    socket.host = host[hostIndex];
+    socket.port = port[hostIndex];
+    hostIndex = (hostIndex + 1) % port.length;
+  }
+  __name(connect, "connect");
+  function reconnect() {
+    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
+  }
+  __name(reconnect, "reconnect");
+  function connected() {
+    try {
+      statements = {};
+      needsTypes = options.fetch_types;
+      statementId = Math.random().toString(36).slice(2);
+      statementCount = 1;
+      lifeTimer.start();
+      socket.on("data", data);
+      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
+      const s = StartupMessage();
+      write2(s);
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connected, "connected");
+  function error(err) {
+    if (connection2.queue === queues.connecting && options.host[retries + 1])
+      return;
+    errored(err);
+    while (sent.length)
+      queryError(sent.shift(), err);
+  }
+  __name(error, "error");
+  function errored(err) {
+    stream && (stream.destroy(err), stream = null);
+    query2 && queryError(query2, err);
+    initial && (queryError(initial, err), initial = null);
+  }
+  __name(errored, "errored");
+  function queryError(query3, err) {
+    if (query3.reserve)
+      return query3.reject(err);
+    if (!err || typeof err !== "object")
+      err = new Error(err);
+    "query" in err || "parameters" in err || Object.defineProperties(err, {
+      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
+      query: { value: query3.string, enumerable: options.debug },
+      parameters: { value: query3.parameters, enumerable: options.debug },
+      args: { value: query3.args, enumerable: options.debug },
+      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
+    });
+    query3.reject(err);
+  }
+  __name(queryError, "queryError");
+  function end() {
+    return ending || (!connection2.reserved && onend(connection2), !connection2.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
+  }
+  __name(end, "end");
+  function terminate() {
+    terminated = true;
+    if (stream || query2 || initial || sent.length)
+      error(Errors.connection("CONNECTION_DESTROYED", options));
+    clearImmediate(nextWriteTimer);
+    if (socket) {
+      socket.removeListener("data", data);
+      socket.removeListener("connect", connected);
+      socket.readyState === "open" && socket.end(bytes_default().X().end());
+    }
+    ended && (ended(), ending = ended = null);
+  }
+  __name(terminate, "terminate");
+  async function closed(hadError) {
+    incoming = Buffer5.alloc(0);
+    remaining = 0;
+    incomings = null;
+    clearImmediate(nextWriteTimer);
+    socket.removeListener("data", data);
+    socket.removeListener("connect", connected);
+    idleTimer.cancel();
+    lifeTimer.cancel();
+    connectTimer.cancel();
+    socket.removeAllListeners();
+    socket = null;
+    if (initial)
+      return reconnect();
+    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
+    closedDate = performance.now();
+    hadError && options.shared.retries++;
+    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
+    onclose(connection2, Errors.connection("CONNECTION_CLOSED", options, socket));
+  }
+  __name(closed, "closed");
+  function handle(xs, x = xs[0]) {
+    (x === 68 ? DataRow : (
+      // D
+      x === 100 ? CopyData : (
+        // d
+        x === 65 ? NotificationResponse : (
+          // A
+          x === 83 ? ParameterStatus : (
+            // S
+            x === 90 ? ReadyForQuery : (
+              // Z
+              x === 67 ? CommandComplete : (
+                // C
+                x === 50 ? BindComplete : (
+                  // 2
+                  x === 49 ? ParseComplete : (
+                    // 1
+                    x === 116 ? ParameterDescription : (
+                      // t
+                      x === 84 ? RowDescription : (
+                        // T
+                        x === 82 ? Authentication : (
+                          // R
+                          x === 110 ? NoData : (
+                            // n
+                            x === 75 ? BackendKeyData : (
+                              // K
+                              x === 69 ? ErrorResponse : (
+                                // E
+                                x === 115 ? PortalSuspended : (
+                                  // s
+                                  x === 51 ? CloseComplete : (
+                                    // 3
+                                    x === 71 ? CopyInResponse : (
+                                      // G
+                                      x === 78 ? NoticeResponse : (
+                                        // N
+                                        x === 72 ? CopyOutResponse : (
+                                          // H
+                                          x === 99 ? CopyDone : (
+                                            // c
+                                            x === 73 ? EmptyQueryResponse : (
+                                              // I
+                                              x === 86 ? FunctionCallResponse : (
+                                                // V
+                                                x === 118 ? NegotiateProtocolVersion : (
+                                                  // v
+                                                  x === 87 ? CopyBothResponse : (
+                                                    // W
+                                                    /* c8 ignore next */
+                                                    UnknownMessage
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    ))(xs);
+  }
+  __name(handle, "handle");
+  function DataRow(x) {
+    let index = 7;
+    let length2;
+    let column;
+    let value;
+    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
+    for (let i = 0; i < query2.statement.columns.length; i++) {
+      column = query2.statement.columns[i];
+      length2 = x.readInt32BE(index);
+      index += 4;
+      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
+      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+    }
+    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
+  }
+  __name(DataRow, "DataRow");
+  function ParameterStatus(x) {
+    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
+    backendParameters[k] = v;
+    if (options.parameters[k] !== v) {
+      options.parameters[k] = v;
+      onparameter && onparameter(k, v);
+    }
+  }
+  __name(ParameterStatus, "ParameterStatus");
+  function ReadyForQuery(x) {
+    query2 && query2.options.simple && query2.resolve(results || result);
+    query2 = results = null;
+    result = new Result();
+    connectTimer.cancel();
+    if (initial) {
+      if (target_session_attrs) {
+        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
+          return fetchState();
+        else if (tryNext(target_session_attrs, backendParameters))
+          return terminate();
+      }
+      if (needsTypes) {
+        initial.reserve && (initial = null);
+        return fetchArrayTypes();
+      }
+      initial && !initial.reserve && execute(initial);
+      options.shared.retries = retries = 0;
+      initial = null;
+      return;
+    }
+    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
+      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
+    if (query2)
+      return;
+    connection2.reserved ? !connection2.reserved.release && x[5] === 73 ? ending ? terminate() : (connection2.reserved = null, onopen(connection2)) : connection2.reserved() : ending ? terminate() : onopen(connection2);
+  }
+  __name(ReadyForQuery, "ReadyForQuery");
+  function CommandComplete(x) {
+    rows2 = 0;
+    for (let i = x.length - 1; i > 0; i--) {
+      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
+        result.count = +x.toString("utf8", i + 1, x.length - 1);
+      if (x[i - 1] >= 65) {
+        result.command = x.toString("utf8", 5, i);
+        result.state = backend;
+        break;
+      }
+    }
+    final && (final(), final = null);
+    if (result.command === "BEGIN" && max !== 1 && !connection2.reserved)
+      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
+    if (query2.options.simple)
+      return BindComplete();
+    if (query2.cursorFn) {
+      result.count && query2.cursorFn(result);
+      write2(Sync);
+    }
+    query2.resolve(result);
+  }
+  __name(CommandComplete, "CommandComplete");
+  function ParseComplete() {
+    query2.parsing = false;
+  }
+  __name(ParseComplete, "ParseComplete");
+  function BindComplete() {
+    !result.statement && (result.statement = query2.statement);
+    result.columns = query2.statement.columns;
+  }
+  __name(BindComplete, "BindComplete");
+  function ParameterDescription(x) {
+    const length2 = x.readUInt16BE(5);
+    for (let i = 0; i < length2; ++i)
+      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
+    query2.prepare && (statements[query2.signature] = query2.statement);
+    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
+  }
+  __name(ParameterDescription, "ParameterDescription");
+  function RowDescription(x) {
+    if (result.command) {
+      results = results || [result];
+      results.push(result = new Result());
+      result.count = null;
+      query2.statement.columns = null;
+    }
+    const length2 = x.readUInt16BE(5);
+    let index = 7;
+    let start2;
+    query2.statement.columns = Array(length2);
+    for (let i = 0; i < length2; ++i) {
+      start2 = index;
+      while (x[index++] !== 0) ;
+      const table2 = x.readUInt32BE(index);
+      const number = x.readUInt16BE(index + 4);
+      const type = x.readUInt32BE(index + 6);
+      query2.statement.columns[i] = {
+        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
+        parser: parsers2[type],
+        table: table2,
+        number,
+        type
+      };
+      index += 18;
+    }
+    result.statement = query2.statement;
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(RowDescription, "RowDescription");
+  async function Authentication(x, type = x.readUInt32BE(5)) {
+    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
+  }
+  __name(Authentication, "Authentication");
+  async function AuthenticationCleartextPassword() {
+    const payload = await Pass();
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
+  async function AuthenticationMD5Password(x) {
+    const payload = "md5" + await md5(
+      Buffer5.concat([
+        Buffer5.from(await md5(await Pass() + user)),
+        x.subarray(9)
+      ])
+    );
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
+  async function SASL() {
+    nonce = (await crypto2.randomBytes(18)).toString("base64");
+    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
+    const i = bytes_default.i;
+    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
+  }
+  __name(SASL, "SASL");
+  async function SASLContinue(x) {
+    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
+    const saltedPassword = await crypto2.pbkdf2Sync(
+      await Pass(),
+      Buffer5.from(res.s, "base64"),
+      parseInt(res.i),
+      32,
+      "sha256"
+    );
+    const clientKey = await hmac2(saltedPassword, "Client Key");
+    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
+    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
+    const payload = "c=biws,r=" + res.r + ",p=" + xor(
+      clientKey,
+      Buffer5.from(await hmac2(await sha256(clientKey), auth))
+    ).toString("base64");
+    write2(
+      bytes_default().p().str(payload).end()
+    );
+  }
+  __name(SASLContinue, "SASLContinue");
+  function SASLFinal(x) {
+    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
+      return;
+    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
+    socket.destroy();
+  }
+  __name(SASLFinal, "SASLFinal");
+  function Pass() {
+    return Promise.resolve(
+      typeof options.pass === "function" ? options.pass() : options.pass
+    );
+  }
+  __name(Pass, "Pass");
+  function NoData() {
+    result.statement = query2.statement;
+    result.statement.columns = [];
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(NoData, "NoData");
+  function BackendKeyData(x) {
+    backend.pid = x.readUInt32BE(5);
+    backend.secret = x.readUInt32BE(9);
+  }
+  __name(BackendKeyData, "BackendKeyData");
+  async function fetchArrayTypes() {
+    needsTypes = false;
+    const types2 = await new Query([`
+      select b.oid, b.typarray
+      from pg_catalog.pg_type a
+      left join pg_catalog.pg_type b on b.oid = a.typelem
+      where a.typcategory = 'A'
+      group by b.oid, b.typarray
+      order by b.oid
+    `], [], execute);
+    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
+  }
+  __name(fetchArrayTypes, "fetchArrayTypes");
+  function addArrayType(oid, typarray) {
+    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
+    const parser = options.parsers[oid];
+    options.shared.typeArrayMap[oid] = typarray;
+    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
+    options.parsers[typarray].array = true;
+    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
+  }
+  __name(addArrayType, "addArrayType");
+  function tryNext(x, xs) {
+    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
+  }
+  __name(tryNext, "tryNext");
+  function fetchState() {
+    const query3 = new Query([`
+      show transaction_read_only;
+      select pg_catalog.pg_is_in_recovery()
+    `], [], execute, null, { simple: true });
+    query3.resolve = ([[a], [b2]]) => {
+      backendParameters.default_transaction_read_only = a.transaction_read_only;
+      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
+    };
+    query3.execute();
+  }
+  __name(fetchState, "fetchState");
+  function ErrorResponse(x) {
+    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+    const error2 = Errors.postgres(parseError(x));
+    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
+  }
+  __name(ErrorResponse, "ErrorResponse");
+  function retry(q, error2) {
+    delete statements[q.signature];
+    q.retried = error2;
+    execute(q);
+  }
+  __name(retry, "retry");
+  function NotificationResponse(x) {
+    if (!onnotify)
+      return;
+    let index = 9;
+    while (x[index++] !== 0) ;
+    onnotify(
+      x.toString("utf8", 9, index - 1),
+      x.toString("utf8", index, x.length - 1)
+    );
+  }
+  __name(NotificationResponse, "NotificationResponse");
+  async function PortalSuspended() {
+    try {
+      const x = await Promise.resolve(query2.cursorFn(result));
+      rows2 = 0;
+      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
+    } catch (err) {
+      write2(Sync);
+      query2.reject(err);
+    }
+  }
+  __name(PortalSuspended, "PortalSuspended");
+  function CloseComplete() {
+    result.count && query2.cursorFn(result);
+    query2.resolve(result);
+  }
+  __name(CloseComplete, "CloseComplete");
+  function CopyInResponse() {
+    stream = new Stream.Writable({
+      autoDestroy: true,
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyInResponse, "CopyInResponse");
+  function CopyOutResponse() {
+    stream = new Stream.Readable({
+      read() {
+        socket.resume();
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyOutResponse, "CopyOutResponse");
+  function CopyBothResponse() {
+    stream = new Stream.Duplex({
+      autoDestroy: true,
+      read() {
+        socket.resume();
+      },
+      /* c8 ignore next 11 */
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyBothResponse, "CopyBothResponse");
+  function CopyData(x) {
+    stream && (stream.push(x.subarray(5)) || socket.pause());
+  }
+  __name(CopyData, "CopyData");
+  function CopyDone() {
+    stream && stream.push(null);
+    stream = null;
+  }
+  __name(CopyDone, "CopyDone");
+  function NoticeResponse(x) {
+    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
+  }
+  __name(NoticeResponse, "NoticeResponse");
+  function EmptyQueryResponse() {
+  }
+  __name(EmptyQueryResponse, "EmptyQueryResponse");
+  function FunctionCallResponse() {
+    errored(Errors.notSupported("FunctionCallResponse"));
+  }
+  __name(FunctionCallResponse, "FunctionCallResponse");
+  function NegotiateProtocolVersion() {
+    errored(Errors.notSupported("NegotiateProtocolVersion"));
+  }
+  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
+  function UnknownMessage(x) {
+    console.error("Postgres.js : Unknown Message:", x[0]);
+  }
+  __name(UnknownMessage, "UnknownMessage");
+  function UnknownAuth(x, type) {
+    console.error("Postgres.js : Unknown Auth:", type);
+  }
+  __name(UnknownAuth, "UnknownAuth");
+  function Bind(parameters, types2, statement = "", portal = "") {
+    let prev, type;
+    bytes_default().B().str(portal + bytes_default.N).str(statement + bytes_default.N).i16(0).i16(parameters.length);
+    parameters.forEach((x, i) => {
+      if (x === null)
+        return bytes_default.i32(4294967295);
+      type = types2[i];
+      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
+      prev = bytes_default.i;
+      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
+    });
+    bytes_default.i16(0);
+    return bytes_default.end();
+  }
+  __name(Bind, "Bind");
+  function Parse(str, parameters, types2, name = "") {
+    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
+    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
+    return bytes_default.end();
+  }
+  __name(Parse, "Parse");
+  function Describe(x, name = "") {
+    return bytes_default().D().str(x).str(name + bytes_default.N).end();
+  }
+  __name(Describe, "Describe");
+  function Execute(portal = "", rows3 = 0) {
+    return Buffer5.concat([
+      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
+      Flush
+    ]);
+  }
+  __name(Execute, "Execute");
+  function Close(portal = "") {
+    return Buffer5.concat([
+      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
+      bytes_default().S().end()
+    ]);
+  }
+  __name(Close, "Close");
+  function StartupMessage() {
+    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
+      Object.entries(Object.assign(
+        {
+          user,
+          database,
+          client_encoding: "UTF8"
+        },
+        options.connection
+      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
+    ).z(2).end(0);
+  }
+  __name(StartupMessage, "StartupMessage");
+}
+__name(Connection, "Connection");
+function parseError(x) {
+  const error = {};
+  let start2 = 5;
+  for (let i = 5; i < x.length - 1; i++) {
+    if (x[i] === 0) {
+      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
+      start2 = i + 1;
+    }
+  }
+  return error;
+}
+__name(parseError, "parseError");
+function md5(x) {
+  return crypto2.createHash("md5").update(x).digest("hex");
+}
+__name(md5, "md5");
+function hmac2(key, x) {
+  return crypto2.createHmac("sha256", key).update(x).digest();
+}
+__name(hmac2, "hmac");
+function sha256(x) {
+  return crypto2.createHash("sha256").update(x).digest();
+}
+__name(sha256, "sha256");
+function xor(a, b2) {
+  const length = Math.max(a.length, b2.length);
+  const buffer2 = Buffer5.allocUnsafe(length);
+  for (let i = 0; i < length; i++)
+    buffer2[i] = a[i] ^ b2[i];
+  return buffer2;
+}
+__name(xor, "xor");
+function timer(fn, seconds) {
+  seconds = typeof seconds === "function" ? seconds() : seconds;
+  if (!seconds)
+    return { cancel: noop, start: noop };
+  let timer2;
+  return {
+    cancel() {
+      timer2 && (clearTimeout(timer2), timer2 = null);
+    },
+    start() {
+      timer2 && clearTimeout(timer2);
+      timer2 = setTimeout(done2, seconds * 1e3, arguments);
+    }
+  };
+  function done2(args) {
+    fn.apply(null, args);
+    timer2 = null;
+  }
+  __name(done2, "done");
+}
+__name(timer, "timer");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
+import { Buffer as Buffer6 } from "node:buffer";
+var noop2 = /* @__PURE__ */ __name(() => {
+}, "noop");
+function Subscribe(postgres2, options) {
+  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
+  let connection2, stream, ended = false;
+  const sql = subscribe.sql = postgres2({
+    ...options,
+    transform: { column: {}, value: {}, row: {} },
+    max: 1,
+    fetch_types: false,
+    idle_timeout: null,
+    max_lifetime: null,
+    connection: {
+      ...options.connection,
+      replication: "database"
+    },
+    onclose: /* @__PURE__ */ __name(async function() {
+      if (ended)
+        return;
+      stream = null;
+      state.pid = state.secret = void 0;
+      connected(await init(sql, slot, options.publications));
+      subscribers.forEach((event) => event.forEach(({ onsubscribe }) => onsubscribe()));
+    }, "onclose"),
+    no_subscribe: true
+  });
+  const end = sql.end, close = sql.close;
+  sql.end = async () => {
+    ended = true;
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return end();
+  };
+  sql.close = async () => {
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return close();
+  };
+  return subscribe;
+  async function subscribe(event, fn, onsubscribe = noop2, onerror = noop2) {
+    event = parseEvent(event);
+    if (!connection2)
+      connection2 = init(sql, slot, options.publications);
+    const subscriber = { fn, onsubscribe };
+    const fns = subscribers.has(event) ? subscribers.get(event).add(subscriber) : subscribers.set(event, /* @__PURE__ */ new Set([subscriber])).get(event);
+    const unsubscribe = /* @__PURE__ */ __name(() => {
+      fns.delete(subscriber);
+      fns.size === 0 && subscribers.delete(event);
+    }, "unsubscribe");
+    return connection2.then((x) => {
+      connected(x);
+      onsubscribe();
+      stream && stream.on("error", onerror);
+      return { unsubscribe, state, sql };
+    });
+  }
+  __name(subscribe, "subscribe");
+  function connected(x) {
+    stream = x.stream;
+    state.pid = x.state.pid;
+    state.secret = x.state.secret;
+  }
+  __name(connected, "connected");
+  async function init(sql2, slot2, publications) {
+    if (!publications)
+      throw new Error("Missing publication names");
+    const xs = await sql2.unsafe(
+      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
+    );
+    const [x] = xs;
+    const stream2 = await sql2.unsafe(
+      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
+    ).writable();
+    const state2 = {
+      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
+    };
+    stream2.on("data", data);
+    stream2.on("error", error);
+    stream2.on("close", sql2.close);
+    return { stream: stream2, state: xs.state };
+    function error(e) {
+      console.error("Unexpected error during logical streaming - reconnecting", e);
+    }
+    __name(error, "error");
+    function data(x2) {
+      if (x2[0] === 119) {
+        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
+      } else if (x2[0] === 107 && x2[17]) {
+        state2.lsn = x2.subarray(1, 9);
+        pong();
+      }
+    }
+    __name(data, "data");
+    function handle(a, b2) {
+      const path = b2.relation.schema + "." + b2.relation.table;
+      call("*", a, b2);
+      call("*:" + path, a, b2);
+      b2.relation.keys.length && call("*:" + path + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call(b2.command, a, b2);
+      call(b2.command + ":" + path, a, b2);
+      b2.relation.keys.length && call(b2.command + ":" + path + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+    }
+    __name(handle, "handle");
+    function pong() {
+      const x2 = Buffer6.alloc(34);
+      x2[0] = "r".charCodeAt(0);
+      x2.fill(state2.lsn, 1);
+      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
+      stream2.write(x2);
+    }
+    __name(pong, "pong");
+  }
+  __name(init, "init");
+  function call(x, a, b2) {
+    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
+  }
+  __name(call, "call");
+}
+__name(Subscribe, "Subscribe");
+function Time(x) {
+  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
+}
+__name(Time, "Time");
+function parse(x, state, parsers2, handle, transform) {
+  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
+  Object.entries({
+    R: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const r = state[x2.readUInt32BE(i)] = {
+        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
+        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
+        columns: Array(x2.readUInt16BE(i += 2)),
+        keys: []
+      };
+      i += 2;
+      let columnIndex = 0, column;
+      while (i < x2.length) {
+        column = r.columns[columnIndex++] = {
+          key: x2[i++],
+          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
+          type: x2.readUInt32BE(i += 1),
+          parser: parsers2[x2.readUInt32BE(i)],
+          atttypmod: x2.readUInt32BE(i += 4)
+        };
+        column.key && r.keys.push(column);
+        i += 4;
+      }
+    }, "R"),
+    Y: /* @__PURE__ */ __name(() => {
+    }, "Y"),
+    // Type
+    O: /* @__PURE__ */ __name(() => {
+    }, "O"),
+    // Origin
+    B: /* @__PURE__ */ __name((x2) => {
+      state.date = Time(x2.readBigInt64BE(9));
+      state.lsn = x2.subarray(1, 9);
+    }, "B"),
+    I: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      const { row } = tuples(x2, relation.columns, i += 7, transform);
+      handle(row, {
+        command: "insert",
+        relation
+      });
+    }, "I"),
+    D: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key = x2[i] === 75;
+      handle(
+        key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
+        {
+          command: "delete",
+          relation,
+          key
+        }
+      );
+    }, "D"),
+    U: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key = x2[i] === 75;
+      const xs = key || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      xs && (i = xs.i);
+      const { row } = tuples(x2, relation.columns, i + 3, transform);
+      handle(row, {
+        command: "update",
+        relation,
+        key,
+        old: xs && xs.row
+      });
+    }, "U"),
+    T: /* @__PURE__ */ __name(() => {
+    }, "T"),
+    // Truncate,
+    C: /* @__PURE__ */ __name(() => {
+    }, "C")
+    // Commit
+  }).reduce(char, {})[x[0]](x);
+}
+__name(parse, "parse");
+function tuples(x, columns, xi, transform) {
+  let type, column, value;
+  const row = transform.raw ? new Array(columns.length) : {};
+  for (let i = 0; i < columns.length; i++) {
+    type = x[xi++];
+    column = columns[i];
+    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
+    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+  }
+  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
+}
+__name(tuples, "tuples");
+function parseEvent(x) {
+  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
+  if (!xs)
+    throw new Error("Malformed subscribe pattern: " + x);
+  const [, command, path, key] = xs;
+  return (command || "*") + (path ? ":" + (path.indexOf(".") === -1 ? "public." + path : path) : "") + (key ? "=" + key : "");
+}
+__name(parseEvent, "parseEvent");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
+import Stream2 from "node:stream";
+function largeObject(sql, oid, mode = 131072 | 262144) {
+  return new Promise(async (resolve, reject3) => {
+    await sql.begin(async (sql2) => {
+      let finish;
+      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
+      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
+      const lo = {
+        writable,
+        readable,
+        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
+        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
+        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
+        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
+        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
+        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
+        size: /* @__PURE__ */ __name(() => sql2`
+          select
+            lo_lseek64(${fd}, location, 0) as position,
+            seek.size
+          from (
+            select
+              lo_lseek64($1, 0, 2) as size,
+              tell.location
+            from (select lo_tell64($1) as location) tell
+          ) seek
+        `, "size")
+      };
+      resolve(lo);
+      return new Promise(async (r) => finish = r);
+      async function readable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0,
+        end = Infinity
+      } = {}) {
+        let max = end - start2;
+        start2 && await lo.seek(start2);
+        return new Stream2.Readable({
+          highWaterMark,
+          async read(size2) {
+            const l = size2 > max ? size2 - max : size2;
+            max -= size2;
+            const [{ data }] = await lo.read(l);
+            this.push(data);
+            if (data.length < size2)
+              this.push(null);
+          }
+        });
+      }
+      __name(readable, "readable");
+      async function writable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0
+      } = {}) {
+        start2 && await lo.seek(start2);
+        return new Stream2.Writable({
+          highWaterMark,
+          write(chunk, encoding, callback) {
+            lo.write(chunk).then(() => callback(), callback);
+          }
+        });
+      }
+      __name(writable, "writable");
+    }).catch(reject3);
+  });
+}
+__name(largeObject, "largeObject");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
+Object.assign(Postgres, {
+  PostgresError,
+  toPascal,
+  pascal,
+  toCamel,
+  camel,
+  toKebab,
+  kebab,
+  fromPascal,
+  fromCamel,
+  fromKebab,
+  BigInt: {
+    to: 20,
+    from: [20],
+    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
+    // eslint-disable-line
+    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
+  }
+});
+var src_default = Postgres;
+function Postgres(a, b2) {
+  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
+  let ending = false;
+  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open2 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open2, busy, full };
+  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
+  const sql = Sql(handler);
+  Object.assign(sql, {
+    get parameters() {
+      return options.parameters;
+    },
+    largeObject: largeObject.bind(null, sql),
+    subscribe,
+    CLOSE,
+    END: CLOSE,
+    PostgresError,
+    options,
+    reserve,
+    listen,
+    begin,
+    close,
+    end
+  });
+  return sql;
+  function Sql(handler2) {
+    handler2.debug = options.debug;
+    Object.entries(options.types).reduce((acc, [name, type]) => {
+      acc[name] = (x) => new Parameter(x, type.to);
+      return acc;
+    }, typed);
+    Object.assign(sql2, {
+      types: typed,
+      typed,
+      unsafe,
+      notify,
+      array,
+      json: json3,
+      file
+    });
+    return sql2;
+    function typed(value, type) {
+      return new Parameter(value, type);
+    }
+    __name(typed, "typed");
+    function sql2(strings, ...args) {
+      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
+      return query2;
+    }
+    __name(sql2, "sql");
+    function unsafe(string, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([string], args, handler2, cancel, {
+        prepare: false,
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(unsafe, "unsafe");
+    function file(path, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([], args, (query3) => {
+        fs.readFile(path, "utf8", (err, string) => {
+          if (err)
+            return query3.reject(err);
+          query3.strings = [string];
+          handler2(query3);
+        });
+      }, cancel, {
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(file, "file");
+  }
+  __name(Sql, "Sql");
+  async function listen(name, fn, onlisten) {
+    const listener = { fn, onlisten };
+    const sql2 = listen.sql || (listen.sql = Postgres({
+      ...options,
+      max: 1,
+      idle_timeout: null,
+      max_lifetime: null,
+      fetch_types: false,
+      onclose() {
+        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
+          delete listen.channels[name2];
+          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
+          })));
+        });
+      },
+      onnotify(c, x) {
+        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
+      }
+    }));
+    const channels = listen.channels || (listen.channels = {}), exists = name in channels;
+    if (exists) {
+      channels[name].listeners.push(listener);
+      const result2 = await channels[name].result;
+      listener.onlisten && listener.onlisten();
+      return { state: result2.state, unlisten };
+    }
+    channels[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
+    const result = await channels[name].result;
+    listener.onlisten && listener.onlisten();
+    return { state: result.state, unlisten };
+    async function unlisten() {
+      if (name in channels === false)
+        return;
+      channels[name].listeners = channels[name].listeners.filter((x) => x !== listener);
+      if (channels[name].listeners.length)
+        return;
+      delete channels[name];
+      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
+    }
+    __name(unlisten, "unlisten");
+  }
+  __name(listen, "listen");
+  async function notify(channel, payload) {
+    return await sql`select pg_notify(${channel}, ${"" + payload})`;
+  }
+  __name(notify, "notify");
+  async function reserve() {
+    const queue = queue_default();
+    const c = open2.length ? open2.shift() : await new Promise((resolve, reject3) => {
+      const query2 = { reserve: resolve, reject: reject3 };
+      queries.push(query2);
+      closed.length && connect(closed.shift(), query2);
+    });
+    move(c, reserved);
+    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
+    c.reserved.release = true;
+    const sql2 = Sql(handler2);
+    sql2.release = () => {
+      c.reserved = null;
+      onopen(c);
+    };
+    return sql2;
+    function handler2(q) {
+      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
+    }
+    __name(handler2, "handler");
+  }
+  __name(reserve, "reserve");
+  async function begin(options2, fn) {
+    !fn && (fn = options2, options2 = "");
+    const queries2 = queue_default();
+    let savepoints = 0, connection2, prepare = null;
+    try {
+      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
+      return await Promise.race([
+        scope(connection2, fn),
+        new Promise((_, reject3) => connection2.onclose = reject3)
+      ]);
+    } catch (error) {
+      throw error;
+    }
+    async function scope(c, fn2, name) {
+      const sql2 = Sql(handler2);
+      sql2.savepoint = savepoint;
+      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
+      let uncaughtError, result;
+      name && await sql2`savepoint ${sql2(name)}`;
+      try {
+        result = await new Promise((resolve, reject3) => {
+          const x = fn2(sql2);
+          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve, reject3);
+        });
+        if (uncaughtError)
+          throw uncaughtError;
+      } catch (e) {
+        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
+        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
+      }
+      if (!name) {
+        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
+      }
+      return result;
+      function savepoint(name2, fn3) {
+        if (name2 && Array.isArray(name2.raw))
+          return savepoint((sql3) => sql3.apply(sql3, arguments));
+        arguments.length === 1 && (fn3 = name2, name2 = null);
+        return scope(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
+      }
+      __name(savepoint, "savepoint");
+      function handler2(q) {
+        q.catch((e) => uncaughtError || (uncaughtError = e));
+        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
+      }
+      __name(handler2, "handler");
+    }
+    __name(scope, "scope");
+    function onexecute(c) {
+      connection2 = c;
+      move(c, reserved);
+      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
+    }
+    __name(onexecute, "onexecute");
+  }
+  __name(begin, "begin");
+  function move(c, queue) {
+    c.queue.remove(c);
+    queue.push(c);
+    c.queue = queue;
+    queue === open2 ? c.idleTimer.start() : c.idleTimer.cancel();
+    return c;
+  }
+  __name(move, "move");
+  function json3(x) {
+    return new Parameter(x, 3802);
+  }
+  __name(json3, "json");
+  function array(x, type) {
+    if (!Array.isArray(x))
+      return array(Array.from(arguments));
+    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
+  }
+  __name(array, "array");
+  function handler(query2) {
+    if (ending)
+      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
+    if (open2.length)
+      return go(open2.shift(), query2);
+    if (closed.length)
+      return connect(closed.shift(), query2);
+    busy.length ? go(busy.shift(), query2) : queries.push(query2);
+  }
+  __name(handler, "handler");
+  function go(c, query2) {
+    return c.execute(query2) ? move(c, busy) : move(c, full);
+  }
+  __name(go, "go");
+  function cancel(query2) {
+    return new Promise((resolve, reject3) => {
+      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve, reject3) : query2.cancelled = { resolve, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve());
+    });
+  }
+  __name(cancel, "cancel");
+  async function end({ timeout = null } = {}) {
+    if (ending)
+      return ending;
+    await 1;
+    let timer2;
+    return ending = Promise.race([
+      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
+      Promise.all(connections.map((c) => c.end()).concat(
+        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+      ))
+    ]).then(() => clearTimeout(timer2));
+  }
+  __name(end, "end");
+  async function close() {
+    await Promise.all(connections.map((c) => c.end()));
+  }
+  __name(close, "close");
+  async function destroy(resolve) {
+    await Promise.all(connections.map((c) => c.terminate()));
+    while (queries.length)
+      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
+    resolve();
+  }
+  __name(destroy, "destroy");
+  function connect(c, query2) {
+    move(c, connecting);
+    c.connect(query2);
+    return c;
+  }
+  __name(connect, "connect");
+  function onend(c) {
+    move(c, ended);
+  }
+  __name(onend, "onend");
+  function onopen(c) {
+    if (queries.length === 0)
+      return move(c, open2);
+    let max = Math.ceil(queries.length / (connecting.length + 1)), ready = true;
+    while (ready && queries.length && max-- > 0) {
+      const query2 = queries.shift();
+      if (query2.reserve)
+        return query2.reserve(c);
+      ready = c.execute(query2);
+    }
+    ready ? move(c, busy) : move(c, full);
+  }
+  __name(onopen, "onopen");
+  function onclose(c, e) {
+    move(c, closed);
+    c.reserved = null;
+    c.onclose && (c.onclose(e), c.onclose = null);
+    options.onclose && options.onclose(c.id);
+    queries.length && connect(c, queries.shift());
+  }
+  __name(onclose, "onclose");
+}
+__name(Postgres, "Postgres");
+function parseOptions(a, b2) {
+  if (a && a.shared)
+    return a;
+  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
+  o.no_prepare && (o.prepare = false);
+  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
+  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
+  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
+  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
+  const defaults = {
+    max: 10,
+    ssl: false,
+    idle_timeout: null,
+    connect_timeout: 30,
+    max_lifetime,
+    max_pipeline: 100,
+    backoff,
+    keep_alive: 60,
+    prepare: true,
+    debug: false,
+    fetch_types: true,
+    publications: "alltables",
+    target_session_attrs: null
+  };
+  return {
+    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
+    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
+    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
+    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
+    user,
+    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
+    ...Object.entries(defaults).reduce(
+      (acc, [k, d]) => {
+        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
+        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
+        return acc;
+      },
+      {}
+    ),
+    connection: {
+      application_name: env.PGAPPNAME || "postgres.js",
+      ...o.connection,
+      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
+    },
+    types: o.types || {},
+    target_session_attrs: tsa(o, url, env),
+    onnotice: o.onnotice,
+    onnotify: o.onnotify,
+    onclose: o.onclose,
+    onparameter: o.onparameter,
+    socket: o.socket,
+    transform: parseTransform(o.transform || { undefined: void 0 }),
+    parameters: {},
+    shared: { retries: 0, typeArrayMap: {} },
+    ...mergeUserTypes(o.types)
+  };
+}
+__name(parseOptions, "parseOptions");
+function tsa(o, url, env) {
+  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
+  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
+    return x;
+  throw new Error("target_session_attrs " + x + " is not supported");
+}
+__name(tsa, "tsa");
+function backoff(retries) {
+  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
+}
+__name(backoff, "backoff");
+function max_lifetime() {
+  return 60 * (30 + Math.random() * 30);
+}
+__name(max_lifetime, "max_lifetime");
+function parseTransform(x) {
+  return {
+    undefined: x.undefined,
+    column: {
+      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
+      to: x.column && x.column.to
+    },
+    value: {
+      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
+      to: x.value && x.value.to
+    },
+    row: {
+      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
+      to: x.row && x.row.to
+    }
+  };
+}
+__name(parseTransform, "parseTransform");
+function parseUrl(url) {
+  if (!url || typeof url !== "string")
+    return { url: { searchParams: /* @__PURE__ */ new Map() } };
+  let host = url;
+  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
+  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
+  const urlObj = new URL(url.replace(host, host.split(",")[0]));
+  return {
+    url: {
+      username: decodeURIComponent(urlObj.username),
+      password: decodeURIComponent(urlObj.password),
+      host: urlObj.host,
+      hostname: urlObj.hostname,
+      port: urlObj.port,
+      pathname: urlObj.pathname,
+      searchParams: urlObj.searchParams
+    },
+    multihost: host.indexOf(",") > -1 && host
+  };
+}
+__name(parseUrl, "parseUrl");
+function osUsername() {
+  try {
+    return os.userInfo().username;
+  } catch (_) {
+    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
+  }
+}
+__name(osUsername, "osUsername");
+
+// worker/pg/hyperdrive.ts
+var numbers = {
+  to: 20,
+  from: [20, 1700],
+  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
+  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
+};
+function hyperdrivePool(connectionString) {
+  return {
+    async transaction(fn) {
+      const sql = src_default(connectionString, {
+        max: 1,
+        // Hyperdrive caches type lookups; skip the extra round trip.
+        fetch_types: false,
+        types: { bigint: numbers }
+      });
+      try {
+        return await sql.begin(
+          async (tx) => fn(async (text6, params) => {
+            const rows2 = await tx.unsafe(
+              text6,
+              params
+            );
+            return {
+              rows: [...rows2],
+              // D1 counts changed rows; a SELECT changes none.
+              count: rows2.command === "SELECT" ? 0 : rows2.count
+            };
+          })
+        );
+      } finally {
+        await sql.end({ timeout: 5 });
+      }
+    }
+  };
+}
+__name(hyperdrivePool, "hyperdrivePool");
+
+// worker/data.ts
+function consoleData(env) {
+  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
+    const claws = env.CLAWS;
+    let list3;
+    const pools = {
+      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
+      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
+    };
+    return pgData(pools, async (account2) => {
+      if (!claws) return [];
+      list3 ??= claws.get("claws").then(parseClaws);
+      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+    });
+  }
+  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
+}
+__name(consoleData, "consoleData");
+
 // worker/credits.ts
 function creditsMode(env) {
   const key = env.STRIPE_SECRET_KEY || "";
@@ -21478,11 +24210,12 @@ function configured(env) {
     mc = null;
   }
   const live = creditsMode(env);
-  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
+  const data = consoleData(env);
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
-    db: env.CHECKOUT_DB,
+    db: data.system(),
     mc,
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
       httpClient: stripe_esm_worker_default.createFetchHttpClient(),
@@ -21592,7 +24325,7 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
   try {
     owner2 = await c.db.prepare("SELECT account_id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
     if (!owner2?.account_id) return "skipped";
-    const ids = await ensureContract(
+    const ids2 = await ensureContract(
       c.db,
       c.metronome,
       c.mc,
@@ -21601,7 +24334,7 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
     );
     const amount2 = allowanceDue(env, c.mc, owner2.sku);
     if (month && amount2)
-      await addAllowance(c.metronome, c.mc, ids, month, amount2);
+      await addAllowance(c.metronome, c.mc, ids2, month, amount2);
     return "made";
   } catch {
     if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
@@ -21614,13 +24347,13 @@ function allowanceDue(env, mc, sku) {
   return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
 }
 __name(allowanceDue, "allowanceDue");
-async function addAllowance(metronome, mc, ids, month, amount2) {
+async function addAllowance(metronome, mc, ids2, month, amount2) {
   const start2 = hour(month.start);
   const end = hour(month.end);
   if (end <= start2) reject(502, "The paid month has no period");
   const edit = await metronome("POST", "/v2/contracts/edit", {
-    customer_id: ids.customer,
-    contract_id: ids.contract,
+    customer_id: ids2.customer,
+    contract_id: ids2.contract,
     uniqueness_key: "allowance-" + month.invoice,
     add_credits: [
       {
@@ -21909,11 +24642,11 @@ function scrubEvent(event) {
   const crumbs = event.breadcrumbs;
   const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
   if (Array.isArray(list3))
-    out.breadcrumbs = list3.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
-      const data = isObject3(b.data) ? b.data : {};
+    out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
+      const data = isObject3(b2.data) ? b2.data : {};
       return {
         category: "navigation",
-        timestamp: num(b.timestamp),
+        timestamp: num(b2.timestamp),
         data: { from: pathOnly(data.from), to: pathOnly(data.to) }
       };
     });
@@ -21963,18 +24696,18 @@ async function readCapped(request, max) {
   if (!request.body) return "";
   const reader = request.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   for (; ; ) {
     const { done: done2, value } = await reader.read();
     if (done2) break;
-    size += value.byteLength;
-    if (size > max) {
+    size2 += value.byteLength;
+    if (size2 > max) {
       await reader.cancel();
       return null;
     }
     chunks.push(value);
   }
-  const all = new Uint8Array(size);
+  const all = new Uint8Array(size2);
   let at2 = 0;
   for (const c of chunks) {
     all.set(c, at2);
@@ -22198,11 +24931,12 @@ async function requireGst(env, stripe, live, coupon) {
 __name(requireGst, "requireGst");
 function configured2(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
-  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+  const data = consoleData(env);
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
     reject2(503, "Checkout is not configured");
   return {
     live,
-    db: env.CHECKOUT_DB,
+    db: data.system(),
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
       httpClient: stripe_esm_worker_default.createFetchHttpClient(),
       maxNetworkRetries: 0,
@@ -22215,18 +24949,18 @@ async function bounded(request, max) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   for (; ; ) {
     const { done: done2, value } = await reader.read();
     if (done2) break;
-    size += value.byteLength;
-    if (size > max) {
+    size2 += value.byteLength;
+    if (size2 > max) {
       await reader.cancel();
       reject2(413, "Request too large");
     }
     chunks.push(value);
   }
-  const bytes = new Uint8Array(size);
+  const bytes = new Uint8Array(size2);
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
@@ -22251,7 +24985,7 @@ async function hash(value) {
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
     ),
-    (b) => b.toString(16).padStart(2, "0")
+    (b2) => b2.toString(16).padStart(2, "0")
   ).join("");
 }
 __name(hash, "hash");
@@ -22390,9 +25124,10 @@ async function status(order, stripe, live) {
 }
 __name(status, "status");
 async function flushCheckoutOutbox(env) {
-  if (!env.CHECKOUT_DB) throw new Error("Checkout outbox unavailable");
+  const db = consoleData(env)?.system();
+  if (!db) throw new Error("Checkout outbox unavailable");
   if (!env.PROVISIONING_QUEUE) return;
-  const rows2 = await env.CHECKOUT_DB.prepare(
+  const rows2 = await db.prepare(
     "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
   ).all();
   for (const row of rows2.results) {
@@ -22403,9 +25138,7 @@ async function flushCheckoutOutbox(env) {
       order_id: row.order_id,
       subscription_id: row.subscription_id
     });
-    await env.CHECKOUT_DB.prepare(
-      "UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?"
-    ).bind(Date.now(), row.event_id).run();
+    await db.prepare("UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?").bind(Date.now(), row.event_id).run();
   }
 }
 __name(flushCheckoutOutbox, "flushCheckoutOutbox");
@@ -22560,7 +25293,7 @@ async function handleCheckout(request, env, accounts) {
       const id = crypto.randomUUID();
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
-        (b) => b.toString(16).padStart(2, "0")
+        (b2) => b2.toString(16).padStart(2, "0")
       ).join("");
       await db.prepare(
         "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
@@ -22628,9 +25361,9 @@ function publishableKey(env) {
   return key;
 }
 __name(publishableKey, "publishableKey");
-async function buyerLimit(env, uid) {
+async function buyerLimit(env, uid2) {
   if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid) })).success)
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid2) })).success)
     reject2(429, "Too many requests. Try again later.");
 }
 __name(buyerLimit, "buyerLimit");
@@ -22707,12 +25440,12 @@ async function createAccountOrder(env, input2) {
   return { order_id: saved.id };
 }
 __name(createAccountOrder, "createAccountOrder");
-async function resumeAccountOrder(env, uid, orderId, accountId) {
+async function resumeAccountOrder(env, uid2, orderId, accountId) {
   const { db, stripe, live } = configured2(env);
-  await buyerLimit(env, uid);
+  await buyerLimit(env, uid2);
   const order = await db.prepare(
     accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
-  ).bind(orderId, accountId || uid).first();
+  ).bind(orderId, accountId || uid2).first();
   if (!order) reject2(404, "Order not found");
   const version = order.request_version ?? 1;
   const embedded = version === 2;
@@ -22766,9 +25499,9 @@ async function accountOrderStatus(env, accountId, orderId) {
   };
 }
 __name(accountOrderStatus, "accountOrderStatus");
-async function firstBoxStatus(env, uid, orderId) {
+async function firstBoxStatus(env, uid2, orderId) {
   const { db, stripe, live } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid2).first();
   if (!order) reject2(404, "Order not found");
   return {
     ...await status(order, stripe, live),
@@ -22811,43 +25544,24 @@ async function accountProducts(env, accountId = null) {
 }
 __name(accountProducts, "accountProducts");
 
-// worker/claws.ts
-var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw) {
-  if (!raw) return [];
-  const value = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter(
-    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
-  );
-}
-__name(parseClaws, "parseClaws");
-function clawsFor(email, records, on = []) {
-  const address = email.trim().toLowerCase();
-  const at2 = address.lastIndexOf("@");
-  if (at2 < 1) return [];
-  const domain = address.slice(at2 + 1);
-  return records.filter(
-    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
-  ).concat(on).map((c) => ({
-    name: c.name,
-    label: c.label || c.name,
-    url: `https://${c.hostname}/`,
-    ...c.account ? { account: c.account } : {},
-    status: c.status,
-    version: c.version
-  })).sort((a, b) => a.label.localeCompare(b.label));
-}
-__name(clawsFor, "clawsFor");
-
 // worker/audit.ts
 async function audit(ctx, accountId, action2, target) {
-  if (!ctx.db) return;
-  await ctx.db.prepare(
-    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(accountId, ctx.identity.uid ?? "", action2, target, Date.now()).run();
+  if (!ctx.data) return;
+  await auditIn(
+    await ctx.data.forAccount(accountId),
+    ctx.identity.uid ?? "",
+    accountId,
+    action2,
+    target
+  );
 }
 __name(audit, "audit");
+async function auditIn(db, actor, accountId, action2, target) {
+  await db.prepare(
+    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(accountId, actor, action2, target, Date.now()).run();
+}
+__name(auditIn, "auditIn");
 
 // worker/support-tickets.ts
 var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
@@ -22859,7 +25573,7 @@ var MESSAGES_MAX = 200;
 var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes].map((b) => ALPHABET[b % 32]).join("");
+  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
 }
 __name(newId, "newId");
 var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
@@ -23025,7 +25739,7 @@ var RANK = { none: 0, read: 1, write: 2 };
 var LEVELS = Object.keys(RANK);
 var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var MAX_BOXES = 50;
-var higher = /* @__PURE__ */ __name((a, b) => RANK[b] > RANK[a] ? b : a, "higher");
+var higher = /* @__PURE__ */ __name((a, b2) => RANK[b2] > RANK[a] ? b2 : a, "higher");
 var atLeast = /* @__PURE__ */ __name((have, need) => RANK[have] >= RANK[need], "atLeast");
 function levelFor(access, self, t) {
   let level3 = access.account;
@@ -23064,12 +25778,12 @@ function parseAccess(value, accountBoxes2, self) {
   const entries = Object.entries(raw);
   if (entries.length > MAX_BOXES)
     throw new HttpError(400, `Name at most ${MAX_BOXES} boxes.`);
-  for (const [box3, b] of entries) {
+  for (const [box3, b2] of entries) {
     if (!BOX_ID.test(box3) || box3 === self || !accountBoxes2.has(box3))
       throw new HttpError(400, `${box3} is not another box of this account`);
-    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "opened" && k !== "for"))
+    if (!b2 || typeof b2 !== "object" || Array.isArray(b2) || Object.keys(b2).some((k) => k !== "opened" && k !== "for"))
       throw new HttpError(400, "each box is {opened, for}");
-    const e = b;
+    const e = b2;
     const entry = {
       opened: level(e.opened, "opened"),
       for: level(e.for, "for")
@@ -23138,12 +25852,7 @@ async function route(request, db, self, claws) {
   const account2 = record.account;
   const access = await readAccess(db, self);
   const name = record.label || self;
-  const log = /* @__PURE__ */ __name((action2, target) => audit(
-    { db, identity: { uid: `agent:${self}` } },
-    account2,
-    action2,
-    target
-  ), "log");
+  const log = /* @__PURE__ */ __name((action2, target) => auditIn(db, `agent:${self}`, account2, action2, target), "log");
   if (!m[1]) {
     if (request.method === "GET") {
       const all = await listTickets(db, { account: account2 });
@@ -23423,7 +26132,8 @@ __name(publicWanted, "publicWanted");
 // worker/connector-api.ts
 var MAX_REPORT2 = 16 * 1024;
 async function handleConnector(request, env, deps = {}) {
-  if (!env.CONNECTOR_ACCESS_AUD || !env.CHECKOUT_DB)
+  const data = consoleData(env);
+  if (!env.CONNECTOR_ACCESS_AUD || !data)
     return json({ error: "not found" }, 404);
   let clientId;
   try {
@@ -23435,10 +26145,14 @@ async function handleConnector(request, env, deps = {}) {
     if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
     throw e;
   }
-  const db = env.CHECKOUT_DB;
-  const row = await db.prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
+  const row = await data.system().prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
   if (!row) return json({ error: "forbidden" }, 403);
   const box3 = row.box_id;
+  const account2 = parseClaws(await env.CLAWS.get("claws")).find(
+    (r) => r.name === box3
+  )?.account;
+  if (!account2) return json({ error: "forbidden" }, 403);
+  const db = await data.forAccount(account2);
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/connector/tickets"))
     return handleConnectorTickets(request, db, box3, env.CLAWS);
@@ -23587,10 +26301,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body8) {
-    if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
+  async roleMappings(method, uid2, available = false, body8) {
+    if (!USER_ID.test(uid2)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
-      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
+      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid2}/role-mappings/realm${available ? "/available" : ""}`,
       {
         method,
         headers: {
@@ -23665,10 +26379,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "group members"
     );
   }
-  async memberGroups(org, uid) {
+  async memberGroups(org, uid2) {
     const res = await this.call(
       "GET",
-      `/${org.id}/members/${encodeURIComponent(uid)}/groups?briefRepresentation=true`
+      `/${org.id}/members/${encodeURIComponent(uid2)}/groups?briefRepresentation=true`
     );
     if (res.status === 404) return null;
     return this.json(res, "member groups");
@@ -23683,15 +26397,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // that, an account with no Owner gets its creator as Owner. An adopted
   // account (createAccountFor) has no creator: the member whose checked
   // email is its owner_email becomes Owner instead.
-  async heal(org, uid) {
+  async heal(org, uid2) {
     const ownerEmail = org.attributes?.owner_email?.[0];
-    if (org.attributes?.created_by?.[0] !== uid && !ownerEmail) return false;
+    if (org.attributes?.created_by?.[0] !== uid2 && !ownerEmail) return false;
     const owners = await this.ensureGroup(org, "owners");
-    if (org.attributes?.created_by?.[0] !== uid) {
+    if (org.attributes?.created_by?.[0] !== uid2) {
       if ((await this.groupMembers(org, owners)).length > 0) return false;
       const res = await this.call(
         "GET",
-        `/${org.id}/members/${encodeURIComponent(uid)}`
+        `/${org.id}/members/${encodeURIComponent(uid2)}`
       );
       if (res.status === 404) return false;
       const person = await this.json(res, "member");
@@ -23702,86 +26416,86 @@ var KeycloakDirectory = class _KeycloakDirectory {
     await this.ok(
       await this.call(
         "PUT",
-        `/${org.id}/groups/${owners.id}/members/${encodeURIComponent(uid)}`
+        `/${org.id}/groups/${owners.id}/members/${encodeURIComponent(uid2)}`
       ),
       "heal owner"
     );
     return true;
   }
-  async roleOf(accountId, uid) {
+  async roleOf(accountId, uid2) {
     const org = await this.org(accountId);
     if (!org) return null;
-    return this.roleIn(org, uid);
+    return this.roleIn(org, uid2);
   }
   async groupMemberIds(accountId, path) {
     const org = await this.mustOrg(accountId);
     const g = await this.group(org, path);
     return g ? (await this.groupMembers(org, g)).map((u) => u.id) : [];
   }
-  async setInGroup(accountId, uid, path, on) {
-    if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
+  async setInGroup(accountId, uid2, path, on) {
+    if (!USER_ID.test(uid2)) throw new KeycloakError(404, "no such person");
     const org = await this.mustOrg(accountId);
     const g = on ? await this.ensureGroup(org, path) : await this.group(org, path);
     if (!g) return;
     await this.ok(
       await this.call(
         on ? "PUT" : "DELETE",
-        `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`
+        `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`
       ),
       on ? "add to group" : "take from group"
     );
   }
-  async inGroup(accountId, uid, path) {
+  async inGroup(accountId, uid2, path) {
     const org = await this.org(accountId);
     if (!org) return false;
-    const groups = await this.memberGroups(org, uid);
+    const groups = await this.memberGroups(org, uid2);
     return !!groups?.some((g) => g.path === `/${path}`);
   }
-  async roleIn(org, uid) {
-    const groups = await this.memberGroups(org, uid);
+  async roleIn(org, uid2) {
+    const groups = await this.memberGroups(org, uid2);
     if (!groups) return null;
     const role = _KeycloakDirectory.roleFrom(groups);
-    if (role === "member" && await this.heal(org, uid)) return "owner";
+    if (role === "member" && await this.heal(org, uid2)) return "owner";
     return role;
   }
-  async orgsOf(uid) {
+  async orgsOf(uid2) {
     const res = await this.call(
       "GET",
-      `/members/${encodeURIComponent(uid)}/organizations?briefRepresentation=false`
+      `/members/${encodeURIComponent(uid2)}/organizations?briefRepresentation=false`
     );
     if (res.status === 404) return [];
     return this.json(res, "accounts of");
   }
-  async membershipsOf(uid) {
-    return (await this.orgsOf(uid)).filter((org) => ACCOUNT_ID2.test(org.alias)).map((org) => ({ id: org.alias, name: accountName(org) })).sort((a, b) => a.name.localeCompare(b.name));
+  async membershipsOf(uid2) {
+    return (await this.orgsOf(uid2)).filter((org) => ACCOUNT_ID2.test(org.alias)).map((org) => ({ id: org.alias, name: accountName(org) })).sort((a, b2) => a.name.localeCompare(b2.name));
   }
   // Read through one of the person's accounts: the admin route carries only
   // the Organizations path family (tofu/keycloak-host admin-api.tf).
-  async nameOf(uid) {
-    const org = (await this.orgsOf(uid))[0];
+  async nameOf(uid2) {
+    const org = (await this.orgsOf(uid2))[0];
     if (!org) return null;
     const res = await this.call(
       "GET",
-      `/${org.id}/members/${encodeURIComponent(uid)}`
+      `/${org.id}/members/${encodeURIComponent(uid2)}`
     );
     if (!res.ok) return null;
     const u = await res.json();
     return { first: u.firstName ?? "", last: u.lastName ?? "" };
   }
-  async accountsOf(uid) {
-    const orgs = await this.orgsOf(uid);
+  async accountsOf(uid2) {
+    const orgs = await this.orgsOf(uid2);
     const out = [];
     for (const org of orgs) {
       if (!ACCOUNT_ID2.test(org.alias)) continue;
-      const role = await this.roleIn(org, uid);
+      const role = await this.roleIn(org, uid2);
       if (role) out.push({ id: org.alias, name: accountName(org), role });
     }
     try {
-      await this.applyRule(uid, orgs);
+      await this.applyRule(uid2, orgs);
     } catch (e) {
-      console.error("sign-in rule not applied", uid, e);
+      console.error("sign-in rule not applied", uid2, e);
     }
-    return out.sort((a, b) => a.name.localeCompare(b.name));
+    return out.sort((a, b2) => a.name.localeCompare(b2.name));
   }
   async account(accountId) {
     const org = await this.org(accountId);
@@ -23857,23 +26571,23 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   // Gives the person the role of the strictest rule among their accounts,
   // and takes away the other rule role.
-  async applyRule(uid, orgs) {
+  async applyRule(uid2, orgs) {
     const rules = orgs.filter((o) => ACCOUNT_ID2.test(o.alias)).map(ruleOf);
     const want = rules.includes("security-key") ? RULE_ROLES["security-key"] : rules.includes("second-step") ? RULE_ROLES["second-step"] : null;
     const ruleNames = Object.values(RULE_ROLES);
     const held2 = (await this.json(
-      await this.roleMappings("GET", uid),
+      await this.roleMappings("GET", uid2),
       "rule roles"
     )).filter((r) => ruleNames.includes(r.name));
     const drop = held2.filter((r) => r.name !== want);
     if (want && !held2.some((r) => r.name === want)) {
       const role = (await this.json(
-        await this.roleMappings("GET", uid, true),
+        await this.roleMappings("GET", uid2, true),
         "rule roles available"
       )).find((r) => r.name === want);
       if (!role) throw new KeycloakError(500, "rule role missing");
       await this.ok(
-        await this.roleMappings("POST", uid, false, [
+        await this.roleMappings("POST", uid2, false, [
           { id: role.id, name: role.name }
         ]),
         "give rule"
@@ -23883,7 +26597,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.ok(
         await this.roleMappings(
           "DELETE",
-          uid,
+          uid2,
           false,
           drop.map((r) => ({ id: r.id, name: r.name }))
         ),
@@ -23899,20 +26613,20 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (res.status === 409) throw new ConflictError("that name is taken");
     await this.ok(res, "rename account");
   }
-  async createAccount(uid, name) {
+  async createAccount(uid2, name) {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
     const mine = await this.json(
       await this.call(
         "GET",
-        `?q=${encodeURIComponent(`created_by:${uid}`)}&briefRepresentation=false`
+        `?q=${encodeURIComponent(`created_by:${uid2}`)}&briefRepresentation=false`
       ),
       "find pending"
     );
     for (const org of mine) {
-      if (org.attributes?.created_by?.[0] !== uid) continue;
-      if (await this.memberGroups(org, uid) === null) {
-        await this.inviteSelf(org, uid);
+      if (org.attributes?.created_by?.[0] !== uid2) continue;
+      if (await this.memberGroups(org, uid2) === null) {
+        await this.inviteSelf(org, uid2);
         return { id: org.alias, name: accountName(org), pending: true };
       }
     }
@@ -23924,7 +26638,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
-          created_by: [uid],
+          created_by: [uid2],
           created_at: [new Date(this.now()).toISOString()]
         }
       });
@@ -23933,7 +26647,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const org = await this.mustOrg(id);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
-      await this.inviteSelf(org, uid);
+      await this.inviteSelf(org, uid2);
       return { id, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
@@ -23981,14 +26695,14 @@ var KeycloakDirectory = class _KeycloakDirectory {
     );
     return true;
   }
-  async inviteSelf(org, uid) {
+  async inviteSelf(org, uid2) {
     if (await this.resendOpen(org)) return;
     await this.ok(
       await this.call(
         "POST",
         `/${org.id}/members/invite-existing-user`,
         void 0,
-        { id: uid }
+        { id: uid2 }
       ),
       "invite creator"
     );
@@ -24002,14 +26716,14 @@ var KeycloakDirectory = class _KeycloakDirectory {
       ),
       "members"
     );
-    const ids = /* @__PURE__ */ __name(async (path) => {
+    const ids2 = /* @__PURE__ */ __name(async (path) => {
       const g = await this.group(org, path);
       return new Set(
         g ? (await this.groupMembers(org, g)).map((u) => u.id) : []
       );
     }, "ids");
-    const owners = await ids("owners");
-    const admins = await ids("admins");
+    const owners = await ids2("owners");
+    const admins = await ids2("admins");
     return all.map((u) => ({
       uid: u.id,
       email: u.email ?? "",
@@ -24017,16 +26731,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       role: owners.has(u.id) ? "owner" : admins.has(u.id) ? "admin" : "member"
     }));
   }
-  async setRole(accountId, uid, role) {
+  async setRole(accountId, uid2, role) {
     const org = await this.mustOrg(accountId);
-    const current2 = await this.roleIn(org, uid);
+    const current2 = await this.roleIn(org, uid2);
     if (!current2) throw new KeycloakError(404, "not a member");
     if (current2 === role) return;
     const owners = await this.ensureGroup(org, "owners");
     const admins = await this.ensureGroup(org, "admins");
     if (current2 === "owner" && (await this.groupMembers(org, owners)).length < 2)
       throw new ConflictError("an account keeps one Owner");
-    const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`, "member");
+    const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`, "member");
     if (role === "owner")
       await this.ok(await this.call("PUT", member(owners)), "set owner");
     if (role === "admin")
@@ -24125,17 +26839,17 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const group = await this.group(org, `boxes/${boxId}`, true);
     return group?.attributes?.support_grants ?? [];
   }
-  async setSupportGrants(accountId, boxId, values) {
+  async setSupportGrants(accountId, boxId, values2) {
     if (boxId !== null && !BOX_ID2.test(boxId))
       throw new KeycloakError(404, "no such box");
-    if (values.some((v) => typeof v !== "string" || v.length > 255))
+    if (values2.some((v) => typeof v !== "string" || v.length > 255))
       throw new ConflictError("a grant line is too long");
     const org = await this.mustOrg(accountId);
     if (boxId === null) {
       await this.ok(
         await this.call("PUT", `/${org.id}`, {
           ...org,
-          attributes: { ...org.attributes, support_grants: values }
+          attributes: { ...org.attributes, support_grants: values2 }
         }),
         "set account support grants"
       );
@@ -24146,7 +26860,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.call("PUT", `/${org.id}/groups/${group.id}`, {
         name: group.name,
         description: group.description,
-        attributes: { ...group.attributes, support_grants: values }
+        attributes: { ...group.attributes, support_grants: values2 }
       }),
       "set box support grants"
     );
@@ -24191,16 +26905,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       for (const u of await this.groupMembers(org, blocked)) out.delete(u.id);
     return [...out.values()];
   }
-  async setBoxUser(accountId, boxId, uid, level3) {
+  async setBoxUser(accountId, boxId, uid2, level3) {
     if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
-    const groups = await this.memberGroups(org, uid);
+    const groups = await this.memberGroups(org, uid2);
     if (!groups) throw new KeycloakError(404, "not a member");
     const inside = new Set(groups.map((g) => g.path));
     for (const l of ["operate", "administer"]) {
       const path = `boxes/${boxId}/${l}`;
       const g = await this.ensureGroup(org, path);
-      const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
+      const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid2)}`;
       if (l === level3) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
         await this.ok(await this.call("DELETE", at2), "unset box user");
@@ -24218,7 +26932,7 @@ function accountName(org) {
 }
 __name(accountName, "accountName");
 function newAccountId(random = randomBytes) {
-  return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
+  return "c" + [...random(5)].map((b2) => ID_LETTERS[b2 % ID_LETTERS.length]).join("");
 }
 __name(newAccountId, "newAccountId");
 function randomBytes(n) {
@@ -24261,12 +26975,12 @@ function needsStepUp(action2) {
   return MATRIX2[action2].stepUp;
 }
 __name(needsStepUp, "needsStepUp");
-async function staffRoleOf(dir, staffAccount, uid) {
-  if (!uid) return null;
-  const role = await dir.roleOf(staffAccount, uid);
+async function staffRoleOf(dir, staffAccount, uid2) {
+  if (!uid2) return null;
+  const role = await dir.roleOf(staffAccount, uid2);
   if (role === "owner") return "admin";
   if (!role) return null;
-  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
+  return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
 }
 __name(staffRoleOf, "staffRoleOf");
 async function authorizeStaff(dir, staffAccount, identity, action2) {
@@ -24295,10 +27009,10 @@ __name(accountName2, "accountName");
 function ordersFrom(env) {
   return {
     products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
-    resume: /* @__PURE__ */ __name((uid, orderId, accountId) => resumeAccountOrder(env, uid, orderId, accountId), "resume"),
+    resume: /* @__PURE__ */ __name((uid2, orderId, accountId) => resumeAccountOrder(env, uid2, orderId, accountId), "resume"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
     status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
-    firstStatus: /* @__PURE__ */ __name((uid, orderId) => firstBoxStatus(env, uid, orderId), "firstStatus")
+    firstStatus: /* @__PURE__ */ __name((uid2, orderId) => firstBoxStatus(env, uid2, orderId), "firstStatus")
   };
 }
 __name(ordersFrom, "ordersFrom");
@@ -24365,8 +27079,8 @@ async function emptyAccount(request, ctx) {
     return json({ error: "Only a name is accepted" }, 400);
   const name = accountName2(input2.name);
   if (!name) return json({ error: NAME_ERROR }, 400);
-  const uid = ctx.identity.uid;
-  const owned = (await ctx.dir.accountsOf(uid)).filter(
+  const uid2 = ctx.identity.uid;
+  const owned = (await ctx.dir.accountsOf(uid2)).filter(
     (a) => a.role === "owner"
   );
   if (owned.length >= MAX_OWNED)
@@ -24374,19 +27088,19 @@ async function emptyAccount(request, ctx) {
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     );
-  const made = await ctx.dir.createAccount(uid, name);
+  const made = await ctx.dir.createAccount(uid2, name);
   await audit(ctx, made.id, "account.create", made.id);
   return json(made, 201);
 }
 __name(emptyAccount, "emptyAccount");
 var NAME_ERROR = "Name the account with 1 to 60 letters, digits, spaces or simple punctuation";
 async function firstBox(request, ctx, orders, orderId) {
-  const uid = ctx.identity.uid;
+  const uid2 = ctx.identity.uid;
   if (orderId !== void 0) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     if (!ORDER_ID.test(orderId)) return json({ error: "Order not found" }, 404);
-    return json(await orders.firstStatus(uid, orderId));
+    return json(await orders.firstStatus(uid2, orderId));
   }
   if (request.method === "GET")
     return json({ products: await orders.products(null) });
@@ -24408,7 +27122,7 @@ async function firstBox(request, ctx, orders, orderId) {
   if (typeof input2.sku !== "string" || !input2.sku)
     return json({ error: "Select an available product" }, 400);
   if (!agentName) return json({ error: AGENT_ERROR }, 400);
-  const owned = (await ctx.dir.accountsOf(uid)).filter(
+  const owned = (await ctx.dir.accountsOf(uid2)).filter(
     (a) => a.role === "owner"
   );
   if (owned.length >= MAX_OWNED)
@@ -24420,7 +27134,7 @@ async function firstBox(request, ctx, orders, orderId) {
     await orders.create({
       accountId: null,
       accountName: name,
-      uid,
+      uid: uid2,
       sku: input2.sku,
       agentName,
       requestId: input2.request_id
@@ -24551,8 +27265,9 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const role = await authorize(ctx.dir, ctx.identity, id, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  if (!ctx.db) return json({ activity: [] });
-  const rows2 = (await ctx.db.prepare(
+  if (!ctx.data) return json({ activity: [] });
+  const db = await ctx.data.forAccount(id);
+  const rows2 = (await db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
   ).bind(id).all()).results;
   const hidden = /* @__PURE__ */ new Set();
@@ -24573,7 +27288,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
         /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
-        (uid) => names2.get(uid) ?? uid
+        (uid2) => names2.get(uid2) ?? uid2
       );
       return {
         at: r.at,
@@ -24605,15 +27320,15 @@ var ADOPT = "/api/staff/high/adoptions";
 var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   if (path !== LIST && path !== ADOPT) return null;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data || !ctx.checkout)
     return json({ error: "not found" }, 404);
   if (path === LIST) {
     await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
-    const rows2 = await ctx.db.prepare(
+    const rows2 = await ctx.data.system().prepare(
       `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
-                o.created_by IS NOT NULL AS owner_joined, o.paid_at,
+                CASE WHEN o.created_by IS NOT NULL THEN 1 ELSE 0 END AS owner_joined, o.paid_at,
                 e.subscription_id, r.state, r.box_id
            FROM checkout_orders o
            JOIN stripe_events e ON e.event_id = 'adopt_' || o.id
@@ -24668,7 +27383,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!sub.active) return json({ error: "The subscription is not active" }, 409);
   if (sub.items !== 1 || sub.quantity !== 1)
     return json({ error: "The subscription must hold one price, once" }, 409);
-  const taken = await ctx.db.prepare(
+  const taken = await ctx.data.system().prepare(
     "SELECT order_id FROM stripe_events WHERE subscription_id = ? LIMIT 1"
   ).bind(sub.id).first();
   if (taken || sub.orderId)
@@ -24685,8 +27400,8 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   } else account2 = await ctx.dir.createAccountFor(email, name);
   const orderId = crypto.randomUUID();
   const now = Date.now();
-  await ctx.db.batch([
-    ctx.db.prepare(
+  await ctx.data.system().batch([
+    ctx.data.system().prepare(
       "INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
       orderId,
@@ -24701,7 +27416,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
       existing === null ? name : null,
       sub.paid ? now : null
     ),
-    ctx.db.prepare(
+    ctx.data.system().prepare(
       "INSERT INTO stripe_events (event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?)"
     ).bind("adopt_" + orderId, orderId, sub.id, now)
   ]);
@@ -24718,7 +27433,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
     201
   );
 }, "handleAdoptions");
-async function claimAdoptedOrders(db, uid, accounts, dir) {
+async function claimAdoptedOrders(db, uid2, accounts, dir) {
   if (!db) return;
   const owned = accounts.filter((a) => a.role === "owner");
   for (const a of owned) {
@@ -24731,13 +27446,13 @@ async function claimAdoptedOrders(db, uid, accounts, dir) {
     try {
       for (const o of open2.results)
         if (dir && o.box_id)
-          await dir.setBoxUser(a.id, o.box_id, uid, "administer");
+          await dir.setBoxUser(a.id, o.box_id, uid2, "administer");
     } catch {
       continue;
     }
     await db.prepare(
       "UPDATE checkout_orders SET created_by = ? WHERE account_id = ? AND origin = ? AND created_by IS NULL"
-    ).bind(uid, a.id, ORIGIN).run();
+    ).bind(uid2, a.id, ORIGIN).run();
   }
 }
 __name(claimAdoptedOrders, "claimAdoptedOrders");
@@ -24751,7 +27466,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === m[1] && r.account
   );
@@ -24763,6 +27478,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
     record.name,
     "boxes.appearance.manage"
   );
+  const db = await ctx.data.forAccount(record.account);
   let value;
   try {
     value = await request.json();
@@ -24781,7 +27497,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
         400
       );
     const saved = label || null;
-    const done3 = await ctx.db.prepare("UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2").bind(saved, record.name).run();
+    const done3 = await db.prepare("UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2").bind(saved, record.name).run();
     if (!done3.meta.changes) return json({ error: "not found" }, 404);
     await audit(ctx, record.account, "box.label", record.name);
     return json({ label: saved ?? record.label ?? record.name });
@@ -24789,30 +27505,30 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   const mascot = one.mascot;
   if (typeof mascot !== "string" || !names.has(mascot))
     return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400);
-  const done2 = await ctx.db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
+  const done2 = await db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
   if (!done2.meta.changes) return json({ error: "not found" }, 404);
   await audit(ctx, record.account, "box.mascot", `${record.name}/${mascot}`);
   return json({ mascot });
 }, "handleAppearance");
 
 // worker/routes/backups.ts
-var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST2 = /^\/api\/backups$/;
-var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
-var NOW2 = new RegExp(`^/api/backups/${BOX}/now$`);
-var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
-var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
-var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
-var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
-var UPDATE = new RegExp(`^/api/claws/${BOX}/update$`);
-var IMPORT = new RegExp(`^/api/claws/${BOX}/import$`);
+var SCHEDULE = new RegExp(`^/api/backups/${BOX2}$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX2}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX2}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX2}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX2}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX2}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX2}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX2}/import$`);
 var IMPORT_PART = new RegExp(
-  `^/api/claws/${BOX}/import/${UUID2}/(\\d{1,5})$`
+  `^/api/claws/${BOX2}/import/${UUID2}/(\\d{1,5})$`
 );
-var IMPORT_DONE = new RegExp(`^/api/claws/${BOX}/import/${UUID2}/done$`);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX2}/import/${UUID2}/done$`);
 var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
 var IMPORT_PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
@@ -25004,7 +27720,7 @@ function points(text6) {
   }
 }
 __name(points, "points");
-async function list(ctx, db) {
+async function list(ctx, data) {
   if (!ctx.dir || !ctx.identity.uid) return json({ error: "not found" }, 404);
   const managed = new Set(
     (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
@@ -25015,9 +27731,10 @@ async function list(ctx, db) {
   const blocked = await Promise.all(
     mine.map((r) => blockedFrom(ctx.dir, r.account, r.name, ctx.identity.uid))
   );
-  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b2) => (a.label || a.name).localeCompare(b2.label || b2.name));
   const out = [];
   for (const r of boxes) {
+    const db = await data.forAccount(r.account);
     const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
     const recent = await db.prepare(
       `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
@@ -25121,20 +27838,25 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     impDone: IMPORT_DONE.exec(path)
   };
   if (!Object.values(m).some(Boolean)) return null;
-  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
-  const db = ctx.db;
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
+  const data = ctx.data;
+  const managed = /* @__PURE__ */ __name(async (boxId) => {
+    const record = await managedBox(ctx, boxId);
+    return { record, db: await data.forAccount(record.account) };
+  }, "managed");
   const method = request.method;
   try {
     if (m.list) {
       if (method !== "GET") return json({ error: "method not allowed" }, 405);
-      return await list(ctx, db);
+      return await list(ctx, data);
     }
     if (m.dl) {
       if (method !== "GET") return json({ error: "method not allowed" }, 405);
-      return await download(ctx, db, await managedBox(ctx, m.dl[1]), m.dl[2]);
+      const { record, db } = await managed(m.dl[1]);
+      return await download(ctx, db, record, m.dl[2]);
     }
     if (m.schedule) {
-      const record = await managedBox(ctx, m.schedule[1]);
+      const { record, db } = await managed(m.schedule[1]);
       if (method === "DELETE") return notYet();
       if (method !== "POST") return json({ error: "method not allowed" }, 405);
       const value = await body3(request);
@@ -25150,7 +27872,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     if (m.part) {
       if (method !== "PUT") return json({ error: "method not allowed" }, 405);
-      const record = await managedBox(ctx, m.part[1]);
+      const { record, db } = await managed(m.part[1]);
       return await putImportPart(
         ctx,
         db,
@@ -25162,11 +27884,11 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     if (method !== "POST") return json({ error: "method not allowed" }, 405);
     if (m.imp) {
-      const record = await managedBox(ctx, m.imp[1]);
+      const { record, db } = await managed(m.imp[1]);
       return await startImport(ctx, db, record, await body3(request));
     }
     if (m.impDone) {
-      const record = await managedBox(ctx, m.impDone[1]);
+      const { record, db } = await managed(m.impDone[1]);
       return await finishImport(
         ctx,
         db,
@@ -25175,11 +27897,16 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
         await body3(request)
       );
     }
-    if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
-    if (m.exp)
-      return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
-    if (m.update)
-      return await ask(ctx, db, await managedBox(ctx, m.update[1]), "update");
+    const asked = m.now ?? m.exp ?? m.update;
+    if (asked) {
+      const { record, db } = await managed(asked[1]);
+      return await ask(
+        ctx,
+        db,
+        record,
+        m.now ? "now" : m.exp ? "export" : "update"
+      );
+    }
     await managedBox(ctx, m.restore[1]);
     return json(
       {
@@ -25232,7 +27959,7 @@ function billingRoute(portal) {
     if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+    if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
     await authorize(ctx.dir, ctx.identity, accountId, "billing.manage");
     const port = portal(ctx);
     if (!port) return json({ error: "Billing is not connected yet" }, 503);
@@ -25246,7 +27973,8 @@ function billingRoute(portal) {
     const wanted = input2?.order_id;
     if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || keys.some((k) => k !== "order_id") || wanted !== void 0 && typeof wanted !== "string")
       return json({ error: "Only a box is accepted" }, 400);
-    const orders = (await ctx.db.prepare(
+    const db = await ctx.data.forAccount(accountId);
+    const orders = (await db.prepare(
       "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at"
     ).bind(accountId).all()).results;
     if (!orders.length) return json({ error: "No paid box yet" }, 404);
@@ -25283,28 +28011,28 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 ), "handleBilling");
 
 // worker/routes/boxes.ts
-var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes$`);
 var USER = new RegExp(
-  `^/api/accounts/${ACCOUNT}/boxes/${BOX2}/(users|blocked)/${UID2}$`
+  `^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/(users|blocked)/${UID2}$`
 );
 var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
-  return records.filter((r) => r.account === accountId).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  return records.filter((r) => r.account === accountId).sort((a, b2) => (a.label || a.name).localeCompare(b2.label || b2.name));
 }
 __name(accountBoxes, "accountBoxes");
-async function boxesOn(dir, uid, records) {
-  const accounts = new Set((await dir.accountsOf(uid)).map((a) => a.id));
+async function boxesOn(dir, uid2, records) {
+  const accounts = new Set((await dir.accountsOf(uid2)).map((a) => a.id));
   const mine = records.filter((r) => r.account && accounts.has(r.account));
   const lists = await Promise.all(
     mine.map((r) => dir.boxUsers(r.account, r.name))
   );
-  const on = mine.filter((_, i) => lists[i].some((u) => u.uid === uid));
+  const on = mine.filter((_, i) => lists[i].some((u) => u.uid === uid2));
   const blocked = await Promise.all(
-    on.map((r) => dir.inGroup(r.account, uid, blockedPath(r.name)))
+    on.map((r) => dir.inGroup(r.account, uid2, blockedPath(r.name)))
   );
   return on.filter((_, i) => !blocked[i]);
 }
@@ -25370,16 +28098,16 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
         )
       ]);
       const me = ctx.identity.uid;
-      const open2 = records.map((r, i) => ({ r, users: lists[i], blocked: blocked[i] })).filter((b) => role === "owner" || !b.blocked.includes(me));
+      const open2 = records.map((r, i) => ({ r, users: lists[i], blocked: blocked[i] })).filter((b2) => role === "owner" || !b2.blocked.includes(me));
       if (role === "owner" || role === "admin")
         return json({
-          boxes: open2.map((b) => view(b.r, b.users, b.blocked))
+          boxes: open2.map((b2) => view(b2.r, b2.users, b2.blocked))
         });
       return json({
-        boxes: open2.filter((b) => b.users.some((u) => u.uid === me)).map((b) => view(b.r))
+        boxes: open2.filter((b2) => b2.users.some((u) => u.uid === me)).map((b2) => view(b2.r))
       });
     }
-    const [, accountId, boxId, list22, uid] = user;
+    const [, accountId, boxId, list22, uid2] = user;
     if (request.method !== "PUT" && request.method !== "DELETE")
       return json({ error: "method not allowed" }, 405);
     const caller = await authorizeBox(
@@ -25394,35 +28122,35 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
     const blockedGroup = blockedPath(boxId);
     if (list22 === "blocked") {
       const on = request.method === "PUT";
-      const target = await dir.roleOf(accountId, uid);
+      const target = await dir.roleOf(accountId, uid2);
       if (!target) throw new HttpError(404, "not found");
-      if (!mayBlock(caller, target, uid === ctx.identity.uid))
+      if (!mayBlock(caller, target, uid2 === ctx.identity.uid))
         throw new HttpError(403, "forbidden");
-      if (on) await dir.setBoxUser(accountId, boxId, uid, null);
-      await dir.setInGroup(accountId, uid, blockedGroup, on);
+      if (on) await dir.setBoxUser(accountId, boxId, uid2, null);
+      await dir.setInGroup(accountId, uid2, blockedGroup, on);
       await audit(
         ctx,
         accountId,
         on ? "box.block" : "box.unblock",
-        `${boxId}/${uid}`
+        `${boxId}/${uid2}`
       );
       await queueUsers(ctx, accountId, boxId);
-      return json({ box: boxId, uid, blocked: on, applied: false });
+      return json({ box: boxId, uid: uid2, blocked: on, applied: false });
     }
     const level3 = request.method === "PUT" ? await readLevel(request) : null;
-    if (level3 && await dir.inGroup(accountId, uid, blockedGroup))
+    if (level3 && await dir.inGroup(accountId, uid2, blockedGroup))
       throw new ConflictError(
         "This person is on the box no-access list. Unblock them first."
       );
-    await dir.setBoxUser(accountId, boxId, uid, level3);
+    await dir.setBoxUser(accountId, boxId, uid2, level3);
     await audit(
       ctx,
       accountId,
       level3 ? `box.user.${level3}` : "box.user.remove",
-      `${boxId}/${uid}`
+      `${boxId}/${uid2}`
     );
     await queueUsers(ctx, accountId, boxId);
-    return json({ box: boxId, uid, level: level3, applied: false });
+    return json({ box: boxId, uid: uid2, level: level3, applied: false });
   } catch (e) {
     if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
@@ -25430,9 +28158,9 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBoxes");
 
 // worker/routes/connector.ts
-var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
+var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -25515,14 +28243,15 @@ __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
   const hit = PATH5.exec(ctx.url.pathname);
   if (!hit) return null;
-  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
   try {
     const record = await box(ctx, accountId, boxId);
+    const db = await ctx.data.forAccount(accountId);
     if (request.method === "GET")
       return json(
         await view2(
-          ctx.db,
+          db,
           record.name,
           await viewer(ctx, accountId, boxId),
           Date.now()
@@ -25539,7 +28268,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
       const fields = await change(request);
       try {
         await changeWanted(
-          ctx.db,
+          db,
           accountId,
           record.name,
           fields,
@@ -25560,7 +28289,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         "box.settings",
         `${record.name}/${Object.keys(fields).sort().join(",")}`
       );
-      return json(await view2(ctx.db, record.name, role, Date.now()));
+      return json(await view2(db, record.name, role, Date.now()));
     }
     return json({ error: "method not allowed" }, 405);
   } catch (e) {
@@ -25626,11 +28355,11 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/devices.ts
-var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/devices`;
+var BASE = `^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/devices`;
 var LIST4 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
@@ -25667,7 +28396,7 @@ async function viewer2(ctx, accountId, boxId) {
   return role;
 }
 __name(viewer2, "viewer");
-function parse(text6) {
+function parse2(text6) {
   if (!text6) return null;
   try {
     const value = JSON.parse(text6);
@@ -25676,7 +28405,7 @@ function parse(text6) {
     return null;
   }
 }
-__name(parse, "parse");
+__name(parse2, "parse");
 async function lastRead(db, boxId) {
   return db.prepare(
     `SELECT report, updated_at FROM backup_requests
@@ -25718,7 +28447,7 @@ async function list2(db, record, role) {
     lastDecision(db, record.name),
     refusals(db, record.name)
   ]);
-  const report2 = parse(read2?.report ?? null);
+  const report2 = parse2(read2?.report ?? null);
   const no = new Set(refused.map((r) => r.device_id));
   const manage = allowed(role, "boxes.devices.manage");
   return json({
@@ -25734,7 +28463,7 @@ async function list2(db, record, role) {
       kind: decision.kind,
       state: decision.state,
       at: decision.updated_at,
-      ...decision.kind === "device-auto" ? { approved: parse(decision.report)?.approved ?? null } : {}
+      ...decision.kind === "device-auto" ? { approved: parse2(decision.report)?.approved ?? null } : {}
     } : null
   });
 }
@@ -25802,11 +28531,11 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
   };
   const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow;
   if (!hit) return null;
-  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
-  const db = ctx.db;
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
   try {
     const record = await box2(ctx, accountId, boxId);
+    const db = await ctx.data.forAccount(accountId);
     if (m.list) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
@@ -25831,7 +28560,7 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       const id = m.decide[3];
       if (!REQUEST_ID.test(id)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
-      const report3 = parse((await lastRead(db, record.name))?.report ?? null);
+      const report3 = parse2((await lastRead(db, record.name))?.report ?? null);
       const asked = report3?.requests.find((r) => r.id === id);
       if (!asked) throw new HttpError(404, "not found");
       const answer = await ask2(
@@ -25880,7 +28609,7 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
     const device = m.remove[3];
-    const report2 = parse((await lastRead(db, record.name))?.report ?? null);
+    const report2 = parse2((await lastRead(db, record.name))?.report ?? null);
     if (!report2?.devices.some((d) => d.id === device))
       throw new HttpError(404, "not found");
     return await ask2(ctx, db, record, "device-remove", device);
@@ -25944,7 +28673,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   );
   if (!match) return null;
   const [, high, accountId, sku] = match;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorizeStaff(
     ctx.dir,
@@ -25956,7 +28685,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!high) {
     if (sku !== void 0 || request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
-    const rows2 = await ctx.db.prepare(
+    const rows2 = await ctx.data.system().prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
     return json({ grants: rows2.results });
@@ -25964,7 +28693,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (sku === void 0 || !NAME3.test(sku))
     throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
-    await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
+    await ctx.data.system().prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
     return json({ ok: true });
   }
@@ -25982,7 +28711,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const known = coupons(ctx.checkout ?? {})[promotion];
   if (!known || !known.products.includes(sku))
     throw new HttpError(400, "That promotion does not cover this product");
-  await ctx.db.prepare(
+  await ctx.data.system().prepare(
     "INSERT INTO account_grants (account_id, sku, promotion, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, sku) DO UPDATE SET promotion = excluded.promotion, granted_by = excluded.granted_by, granted_at = excluded.granted_at"
   ).bind(accountId, sku, promotion, ctx.identity.uid ?? "", Date.now()).run();
   await audit(ctx, accountId, "grant.set", sku + " " + promotion);
@@ -25991,13 +28720,13 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/local-gateways.ts
 var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
-function decode2(value, size) {
+function decode2(value, size2) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
   const bytes = Uint8Array.from(
     atob(value.replaceAll("-", "+").replaceAll("_", "/")),
     (char) => char.charCodeAt(0)
   );
-  if (bytes.length !== size || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+  if (bytes.length !== size2 || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
     throw new Error("invalid encoding");
   return bytes;
 }
@@ -26006,10 +28735,12 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
   const [, account2, id] = match;
-  const { db, dir, identity } = ctx;
-  if (!db || !dir || !identity.uid) return json({ error: "not found" }, 404);
+  const { data, dir, identity } = ctx;
+  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2))
+    return json({ error: "not found" }, 404);
   if (request.method === "GET" && !id) {
     await authorize(dir, identity, account2, "boxes.read");
+    const db = await data.forAccount(account2);
     const { results } = await db.prepare(
       "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
     ).bind(account2).all();
@@ -26017,6 +28748,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   if (request.method === "POST" && !id) {
     await authorize(dir, identity, account2, "local-gateways.manage");
+    const db = await data.forAccount(account2);
     const now = Date.now();
     const pairing = crypto.randomUUID();
     await db.prepare(
@@ -26029,6 +28761,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   if (request.method === "PUT" && id) {
     await authorize(dir, identity, account2, "local-gateways.manage");
+    const db = await data.forAccount(account2);
     let key;
     let name;
     try {
@@ -26059,10 +28792,11 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     const now = Date.now();
     const result = await db.prepare(
-      `INSERT OR IGNORE INTO local_gateways
+      `INSERT INTO local_gateways
         (id, account_id, name, connector_key, paired_at)
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
-       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?`
+       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
+       ON CONFLICT DO NOTHING`
     ).bind(name, key, now, id, account2, identity.uid, now).run();
     if (!result.meta.changes)
       return json(
@@ -26075,6 +28809,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   if (request.method === "DELETE" && id) {
     await authorize(dir, identity, account2, "local-gateways.manage");
+    const db = await data.forAccount(account2);
     const result = await db.prepare(
       "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
     ).bind(Date.now(), id, account2).run();
@@ -26089,13 +28824,13 @@ var enc = new TextEncoder();
 var dec = new TextDecoder();
 function b64url(bytes) {
   let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
+  for (const b2 of bytes) s += String.fromCharCode(b2);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 __name(b64url, "b64url");
 function fromB64url(s) {
-  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  const b2 = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b2, (c) => c.charCodeAt(0));
 }
 __name(fromB64url, "fromB64url");
 async function cookieKey(source) {
@@ -26502,9 +29237,9 @@ function freshSignIn(identity, now = Date.now()) {
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS;
 }
 __name(freshSignIn, "freshSignIn");
-var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var STATE = new RegExp(`^/api/claws/${BOX5}/removal$`);
-var ASK = new RegExp(`^/api/high/claws/${BOX5}/removal$`);
+var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var STATE = new RegExp(`^/api/claws/${BOX6}/removal$`);
+var ASK = new RegExp(`^/api/high/claws/${BOX6}/removal$`);
 var READY = "/api/high/ready";
 var BACK = /^\/[a-z0-9/-]{0,80}$/;
 async function boxRecord(ctx, box3) {
@@ -26539,8 +29274,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
   const read2 = STATE.exec(path);
   const ask3 = ASK.exec(path);
   if (!read2 && !ask3) return null;
-  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
-  const db = ctx.db;
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
+  const data = ctx.data;
   if (read2) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -26552,7 +29287,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       record2.name,
       "boxes.read"
     );
-    return json({ removal: await latest(db, record2.name) });
+    const db2 = await data.forAccount(record2.account);
+    return json({ removal: await latest(db2, record2.name) });
   }
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
@@ -26564,6 +29300,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     record.name,
     "boxes.remove"
   );
+  const db = await data.forAccount(record.account);
   if (!ctx.identity.fresh)
     return json(
       {
@@ -26640,8 +29377,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleRemovals");
 
 // worker/routes/resizes.ts
-var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/claws/${BOX6}/resize$`);
+var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/claws/${BOX7}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -26689,9 +29426,8 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH6.exec(ctx.url.pathname);
   if (!m) return null;
   const sizes = boxSizes(ctx.resizeSizes);
-  if (!sizes.length || !ctx.db || !ctx.dir)
+  if (!sizes.length || !ctx.data || !ctx.dir)
     return json({ error: "not found" }, 404);
-  const db = ctx.db;
   const record = await boxRecord2(ctx, m[1]);
   const account2 = record.account;
   if (request.method === "GET") {
@@ -26702,7 +29438,8 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       record.name,
       "boxes.read"
     );
-    const now2 = await current(db, record.name, account2);
+    const db2 = await ctx.data.forAccount(account2);
+    const now2 = await current(db2, record.name, account2);
     return json({
       sku: now2?.sku ?? null,
       sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
@@ -26710,7 +29447,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
         label,
         price_aud_month
       })) : [],
-      resize: await latest2(db, record.name)
+      resize: await latest2(db2, record.name)
     });
   }
   if (request.method !== "POST")
@@ -26722,6 +29459,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     record.name,
     "boxes.resize"
   );
+  const db = await ctx.data.forAccount(account2);
   let value;
   try {
     value = await request.json();
@@ -26737,10 +29475,10 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       },
       409
     );
-  const size = sizes.find(
+  const size2 = sizes.find(
     (s) => s.sku === one.sku && s.grows_from.includes(now.sku)
   );
-  if (!size)
+  if (!size2)
     return json({ error: "Choose one of the bigger sizes of this box." }, 400);
   const removal = await db.prepare("SELECT 1 AS n FROM box_removals WHERE box_id = ?").bind(record.name).first();
   if (removal) return json({ error: "This box is being deleted." }, 409);
@@ -26763,7 +29501,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       record.name,
       now.order,
       now.sku,
-      size.sku,
+      size2.sku,
       ctx.identity.uid,
       at2
     ).run();
@@ -26784,7 +29522,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
   return json(
     {
       resize: {
-        to_sku: size.sku,
+        to_sku: size2.sku,
         state: "requested",
         stage: 0,
         requested_at: at2
@@ -26853,14 +29591,14 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
   }));
   let orders = [];
   let activity = [];
-  if (ctx.db) {
-    const [o, a] = await ctx.db.batch([
-      ctx.db.prepare(
+  if (ctx.data) {
+    const [o, a] = await ctx.data.system().batch([
+      ctx.data.system().prepare(
         `SELECT id, sku, agent_name, origin, created_at, paid_at
              FROM checkout_orders WHERE account_id = ?
             ORDER BY created_at DESC LIMIT 20`
       ).bind(accountId),
-      ctx.db.prepare(
+      ctx.data.system().prepare(
         `SELECT actor_uid, action, target, at FROM account_audit
             WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 20`
       ).bind(accountId)
@@ -26885,9 +29623,9 @@ var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
 async function body4(request) {
   try {
-    const b = await request.json();
-    if (b && typeof b === "object" && !Array.isArray(b))
-      return b;
+    const b2 = await request.json();
+    if (b2 && typeof b2 === "object" && !Array.isArray(b2))
+      return b2;
   } catch {
   }
   throw new HttpError(400, "body must be a JSON object");
@@ -26954,18 +29692,18 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "DELETE supporter": {
       await staff("staff.support.manage");
       const all = ctx.staffAccount;
-      const uid = m[1];
-      const role = await ctx.dir.roleOf(all, uid);
+      const uid2 = m[1];
+      const role = await ctx.dir.roleOf(all, uid2);
       if (!role) throw new HttpError(404, "not on the staff roster");
       if (role === "owner")
         throw new ConflictError("A staff admin is not also Support");
       const on = request.method === "PUT";
-      await ctx.dir.setInGroup(all, uid, SUPPORT_GROUP, on);
+      await ctx.dir.setInGroup(all, uid2, SUPPORT_GROUP, on);
       await audit(
         ctx,
         all,
         on ? "staff.support.add" : "staff.support.remove",
-        uid
+        uid2
       );
       return json({ ok: true });
     }
@@ -27001,7 +29739,7 @@ var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = PATH7.exec(ctx.url.pathname);
   if (!match) return null;
-  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === match[1] && r.account
   );
@@ -27013,7 +29751,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     record.name,
     "boxes.support.manage"
   );
-  const db = ctx.db;
+  const db = await ctx.data.forAccount(record.account);
   if (request.method === "GET") {
     const grant2 = await ctx.dir.supportGrant(record.account, record.name);
     const events = await db.prepare(
@@ -27096,8 +29834,8 @@ var MAX_MS = {
   breakglass: 4 * HOUR
 };
 var ROLES2 = ["support", "support-deep"];
-var ACCOUNT4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX7 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX8 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -27134,8 +29872,8 @@ function checkGrant(g, now = Date.now()) {
   if (g.lane !== level3.lane) fail("the level is not in this lane");
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
-  if (!text5(g.scope.account, ACCOUNT4)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text5(g.scope.box, BOX7)) fail("invalid box id");
+  if (!text5(g.scope.account, ACCOUNT5)) fail("invalid account id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX8)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -27217,7 +29955,7 @@ function decodeGrant(value, scope, now = Date.now()) {
   const parts = value.split("|");
   if (parts.length < 7 || parts[0] !== "1")
     throw new GrantError("invalid stored grant");
-  const [, level3, source, until, at2, uid] = parts;
+  const [, level3, source, until, at2, uid2] = parts;
   const reason2 = parts.slice(6).join("|");
   if (!STORED_SOURCES.includes(source))
     throw new GrantError("invalid stored grant");
@@ -27235,7 +29973,7 @@ function decodeGrant(value, scope, now = Date.now()) {
     until: until === "" ? null : until,
     at: at2,
     reason: reason2,
-    approval: { kind: "customer", uid }
+    approval: { kind: "customer", uid: uid2 }
   };
   return checkGrant(grant, now);
 }
@@ -27317,7 +30055,7 @@ function reason(value) {
   return r;
 }
 __name(reason, "reason");
-function build(scope, lvl, until, why, uid, now) {
+function build(scope, lvl, until, why, uid2, now) {
   let end = null;
   if (until !== null) {
     const t = typeof until === "string" ? Date.parse(until) : NaN;
@@ -27335,7 +30073,7 @@ function build(scope, lvl, until, why, uid, now) {
     until: end,
     at: new Date(now).toISOString(),
     reason: why,
-    approval: { kind: "customer", uid }
+    approval: { kind: "customer", uid: uid2 }
   };
   try {
     checkGrant(g, now);
@@ -27360,14 +30098,14 @@ async function scoped(request, ctx, scope, allowedLevels) {
       levels: allowedLevels
     });
   }
-  const uid = ctx.identity.uid;
-  if (!uid) throw new HttpError(404, "not found");
+  const uid2 = ctx.identity.uid;
+  if (!uid2) throw new HttpError(404, "not found");
   if (request.method === "PUT") {
     const v = await body5(request);
     if (Object.keys(v).some((k) => !["level", "until", "reason"].includes(k)))
       throw new HttpError(400, "send {level, until, reason}");
     const lvl = level2(v.level, allowedLevels);
-    const g = build(scope, lvl, v.until, reason(v.reason), uid, Date.now());
+    const g = build(scope, lvl, v.until, reason(v.reason), uid2, Date.now());
     await change2(
       ctx,
       scope,
@@ -27394,8 +30132,8 @@ __name(scoped, "scoped");
 async function bigSwitch(request, ctx, account2) {
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const uid = ctx.identity.uid;
-  if (!uid) throw new HttpError(404, "not found");
+  const uid2 = ctx.identity.uid;
+  if (!uid2) throw new HttpError(404, "not found");
   const v = await body5(request);
   if (Object.keys(v).some((k) => !["on", "level", "reason"].includes(k)))
     throw new HttpError(400, "send {on, level, reason}");
@@ -27406,7 +30144,7 @@ async function bigSwitch(request, ctx, account2) {
   const why = v.on ? reason(v.reason) : "";
   for (const box3 of boxes) {
     const scope = { kind: "box", account: account2, box: box3 };
-    const g = lvl ? build(scope, lvl, null, why, uid, now) : null;
+    const g = lvl ? build(scope, lvl, null, why, uid2, now) : null;
     await change2(
       ctx,
       scope,
@@ -27428,14 +30166,14 @@ async function bigSwitch(request, ctx, account2) {
 __name(bigSwitch, "bigSwitch");
 var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const b = BOX_PATH.exec(path);
+  const b2 = BOX_PATH.exec(path);
   const a = ACCOUNT_PATH.exec(path);
   const s = SWITCH_PATH.exec(path);
-  if (!b && !a && !s) return null;
+  if (!b2 && !a && !s) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
-  if (b) {
+  if (b2) {
     const record = parseClaws(await ctx.claws.get("claws")).find(
-      (r) => r.name === b[1] && r.account
+      (r) => r.name === b2[1] && r.account
     );
     if (!record?.account) throw new HttpError(404, "not found");
     await authorizeBox(
@@ -27474,9 +30212,9 @@ var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES3 = ["owner", "admin", "member"];
 async function body6(request) {
   try {
-    const b = await request.json();
-    if (b && typeof b === "object" && !Array.isArray(b))
-      return b;
+    const b2 = await request.json();
+    if (b2 && typeof b2 === "object" && !Array.isArray(b2))
+      return b2;
   } catch {
   }
   throw new HttpError(400, "body must be a JSON object");
@@ -27484,7 +30222,7 @@ async function body6(request) {
 __name(body6, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
-  return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
+  return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
 }
 __name(boxesOf, "boxesOf");
 async function team(ctx, id) {
@@ -27503,18 +30241,18 @@ async function team(ctx, id) {
   }
   const all = await boxesOf(ctx, id);
   const blockedOf = /* @__PURE__ */ new Map();
-  for (const b of all)
-    blockedOf.set(b.id, await dir.groupMemberIds(id, blockedPath(b.id)));
+  for (const b2 of all)
+    blockedOf.set(b2.id, await dir.groupMemberIds(id, blockedPath(b2.id)));
   const boxes = all.filter(
-    (b) => role === "owner" || !blockedOf.get(b.id).includes(ctx.identity.uid)
+    (b2) => role === "owner" || !blockedOf.get(b2.id).includes(ctx.identity.uid)
   );
   const onBox = /* @__PURE__ */ new Map();
   const noAccess = /* @__PURE__ */ new Map();
-  for (const b of boxes) {
-    for (const u of await dir.boxUsers(id, b.id))
-      onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b.id]);
-    for (const uid of blockedOf.get(b.id))
-      noAccess.set(uid, [...noAccess.get(uid) ?? [], b.id]);
+  for (const b2 of boxes) {
+    for (const u of await dir.boxUsers(id, b2.id))
+      onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b2.id]);
+    for (const uid2 of blockedOf.get(b2.id))
+      noAccess.set(uid2, [...noAccess.get(uid2) ?? [], b2.id]);
   }
   const invites = await dir.invitations(id);
   return json({
@@ -27620,7 +30358,7 @@ var PATH8 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH8.exec(ctx.url.pathname);
   if (!m) return null;
-  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const box3 = m[1];
   const all = parseClaws(await ctx.claws.get("claws"));
   const account2 = all.find((r) => r.name === box3 && r.account)?.account;
@@ -27633,9 +30371,10 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
     box3,
     "boxes.tickets.manage"
   );
+  const db = await ctx.data.forAccount(account2);
   const boxes = records.filter((r) => r.name !== box3).map((r) => ({ id: r.name, label: r.label }));
   if (request.method === "GET")
-    return json({ access: await readAccess(ctx.db, box3), boxes });
+    return json({ access: await readAccess(db, box3), boxes });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
   let value;
@@ -27644,15 +30383,15 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   } catch {
     throw new HttpError(400, "send {own, for, boxes, anyBox, account}");
   }
-  const access = parseAccess(value, new Set(boxes.map((b) => b.id)), box3);
-  await saveAccess(ctx.db, account2, box3, access, ctx.identity.uid);
+  const access = parseAccess(value, new Set(boxes.map((b2) => b2.id)), box3);
+  await saveAccess(db, account2, box3, access, ctx.identity.uid);
   await audit(ctx, account2, "box.ticket-access", box3);
   return json({ access, boxes });
 }, "handleTicketAccess");
 
 // worker/routes/tickets.ts
 var T = "s[0-9a-hjkmnp-tv-z]{9}";
-var ACCOUNT5 = new RegExp(
+var ACCOUNT6 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
 );
 var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
@@ -27673,34 +30412,34 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const staff = STAFF.exec(path);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2]);
-  const m = ACCOUNT5.exec(path);
+  const m = ACCOUNT6.exec(path);
   if (!m) return null;
   return customerRoute(request, ctx, m[1], m[2], !!m[3]);
 }, "handleTickets");
-async function customerRoute(request, ctx, account2, ticketId, messages) {
-  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+async function customerRoute(request, ctx, account2, ticketId, messages2) {
+  if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
     ctx.identity,
     account2,
     "support.tickets"
   );
-  const uid = ctx.identity.uid;
-  const db = ctx.db;
+  const uid2 = ctx.identity.uid;
+  const db = await ctx.data.forAccount(account2);
   const blocked = /* @__PURE__ */ new Map();
   const hidden = /* @__PURE__ */ __name(async (box3) => {
     if (!box3 || role === "owner") return false;
     if (!blocked.has(box3))
-      blocked.set(box3, await blockedFrom(ctx.dir, account2, box3, uid));
+      blocked.set(box3, await blockedFrom(ctx.dir, account2, box3, uid2));
     return blocked.get(box3);
   }, "hidden");
   const gone = /* @__PURE__ */ __name(async (t) => await hidden(t.box) || await hidden(t.originBox), "gone");
-  const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid) && !await gone(t), "mayRead");
+  const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid2) && !await gone(t), "mayRead");
   if (!ticketId) {
     if (request.method === "GET") {
       const all = await listTickets(db, {
         account: account2,
-        by: role === "member" ? uid : void 0
+        by: role === "member" ? uid2 : void 0
       });
       const tickets = [];
       for (const t of all) if (!await gone(t)) tickets.push(t);
@@ -27721,7 +30460,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages) {
       originBox: null,
       title: text3(v2.title, TITLE_MAX, "a title"),
       body: text3(v2.body, BODY_MAX, "the details"),
-      by: uid,
+      by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer"
     });
@@ -27730,12 +30469,12 @@ async function customerRoute(request, ctx, account2, ticketId, messages) {
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
-  if (messages) {
+  if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(request, ["body"], "send {body}");
     await reply(db, ticket, {
-      by: uid,
+      by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
       body: text3(v2.body, BODY_MAX, "a reply"),
@@ -27764,10 +30503,10 @@ async function customerRoute(request, ctx, account2, ticketId, messages) {
   return json({ ok: true });
 }
 __name(customerRoute, "customerRoute");
-async function staffRoute(request, ctx, ticketId, messages) {
+async function staffRoute(request, ctx, ticketId, messages2) {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
-  if (!ctx.db) return json({ error: "not connected" }, 404);
-  const db = ctx.db;
+  if (!ctx.data) return json({ error: "not connected" }, 404);
+  const db = ctx.data.system();
   if (!ticketId) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -27783,7 +30522,7 @@ async function staffRoute(request, ctx, ticketId, messages) {
     if (!state2) throw new HttpError(400, "state is open, waiting or closed");
     return state2;
   }, "pickState");
-  if (messages) {
+  if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
@@ -27848,7 +30587,7 @@ var RESIZE_MOVES = {
   resized: []
 };
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
-var PART = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
+var PART2 = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
 var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID4}/import$`);
 var MAX_REPORT3 = 8 * 1024;
@@ -27874,17 +30613,18 @@ async function supportReceipt(db, requestId) {
         FROM backup_requests
         WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
           AND requested_at >= ?1 AND requested_at < ?2
-          AND (?3 IS NULL OR id = ?3)
+          AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
         LIMIT 2
       )
       SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
-             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+             CASE WHEN COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant'
+                  THEN 1 ELSE 0 END AS grant_matches
       FROM candidates c
       LEFT JOIN account_audit a
         ON a.account_id = c.account_id AND a.target = c.box_id
         AND a.actor_uid = c.requested_by AND a.at = c.requested_at
         AND a.action IN ('support.grant', 'support.end')
-      GROUP BY c.request_id`
+      GROUP BY c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at`
   ).bind(RECEIPT_START, RECEIPT_END, requestId).all();
   if (results.length === 0) return json({ lookup: "not_found" });
   if (results.length > 1) return json({ lookup: "ambiguous" });
@@ -27922,7 +30662,8 @@ function only2(value, keys) {
 }
 __name(only2, "only");
 async function handleRunner(request, env, deps = {}) {
-  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
+  const db = consoleData(env)?.system();
+  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
     return json({ error: "not found" }, 404);
   try {
     await (deps.verify ?? verifyService)(request, {
@@ -27934,7 +30675,6 @@ async function handleRunner(request, env, deps = {}) {
     if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
     throw e;
   }
-  const db = env.CHECKOUT_DB;
   const url = new URL(request.url);
   const path = url.pathname;
   try {
@@ -28034,7 +30774,7 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_LIST_BODY * 16)
       );
     }
-    const part = PART.exec(path);
+    const part = PART2.exec(path);
     if (part) {
       if (request.method !== "PUT")
         return json({ error: "method not allowed" }, 405);
@@ -28231,7 +30971,7 @@ async function setHalt(db, clear, value) {
     await db.prepare("DELETE FROM runner_halt WHERE id = 1 AND tag = ?").bind(tag2).run();
   else
     await db.prepare(
-      "INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)"
+      "INSERT INTO runner_halt (id, tag, at) VALUES (1, ?, ?) ON CONFLICT DO NOTHING"
     ).bind(tag2, Date.now()).run();
   return json(await latch(db));
 }
@@ -28260,7 +31000,7 @@ async function reportOrder(db, orderId, value) {
     `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
-         state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
+         state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
        WHERE (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
@@ -28539,20 +31279,20 @@ function deskOrigin(env) {
   return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
 }
 __name(deskOrigin, "deskOrigin");
-async function supportChat(env, uid) {
+async function supportChat(env, uid2) {
   const url = deskOrigin(env);
   const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
   const key = env.CHATWOOT_IDENTITY_KEY ?? "";
-  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid) return null;
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid2) return null;
   return {
     url,
     websiteToken: token,
-    identifier: uid,
-    identifierHash: await hmac2(key, uid)
+    identifier: uid2,
+    identifierHash: await hmac3(key, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text6) {
+async function hmac3(key, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -28562,9 +31302,9 @@ async function hmac2(key, text6) {
     ["sign"]
   );
   const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
-  return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
-__name(hmac2, "hmac");
+__name(hmac3, "hmac");
 function withDesk(csp, origin) {
   if (!origin) return csp;
   return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
@@ -28685,11 +31425,12 @@ function withCookie(res, cookie) {
 __name(withCookie, "withCookie");
 async function routeApi(request, env, url, identity, deps) {
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
+  const data = consoleData(env);
   const ctx = {
     url,
     identity,
     dir,
-    db: env.CHECKOUT_DB,
+    data,
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -28724,12 +31465,17 @@ async function builtIn(url, env, ctx) {
     case "/api/me": {
       const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir);
+        await claimAdoptedOrders(
+          ctx.data?.system(),
+          identity.uid,
+          accounts,
+          dir
+        );
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
       const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity.uid) : null;
       if (staff)
         accounts.sort(
-          (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
+          (a, b2) => Number(b2.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
       const kc = dir?.nameOf && identity.uid ? await dir.nameOf(identity.uid).catch(() => null) : null;
       const full = kc ? `${kc.first} ${kc.last}`.trim() : "";
@@ -28761,8 +31507,11 @@ async function builtIn(url, env, ctx) {
         claws.map((c) => c.name)
       );
       return json({
+        // System scope on a person's path: the names are already only
+        // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
+        // account to scope to (data.test.ts lists this file).
         claws: await withAppearances(
-          env.CHECKOUT_DB,
+          ctx.data?.system(),
           claws.map((c) => {
             const box3 = live.get(c.name);
             return box3 ? { ...c, status: box3.status, checks: box3.checks } : c;
@@ -28837,7 +31586,7 @@ var index_default = {
     return out;
   },
   async scheduled(_event, env) {
-    if (env.CHECKOUT_DB) await flushCheckoutOutbox(env);
+    if (consoleData(env)) await flushCheckoutOutbox(env);
   }
 };
 export {

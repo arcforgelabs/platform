@@ -20,6 +20,7 @@
 import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
+import type { ConsoleDb } from '../db'
 import { json, type Route, type RouteContext } from './context'
 
 // The path prefix of the customer fresh sign-in.
@@ -61,7 +62,7 @@ async function boxRecord(ctx: RouteContext, box: string): Promise<ClawRecord> {
   return record
 }
 
-async function latest(db: D1Database, box: string) {
+async function latest(db: ConsoleDb, box: string) {
   return db
     .prepare(
       `SELECT state, stage, requested_at FROM box_removals
@@ -90,8 +91,8 @@ export const handleRemovals: Route = async (request, ctx) => {
   const read = STATE.exec(path)
   const ask = ASK.exec(path)
   if (!read && !ask) return null
-  if (!ctx.db || !ctx.dir) return json({ error: 'not connected' }, 404)
-  const db = ctx.db
+  if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
+  const data = ctx.data
 
   if (read) {
     if (request.method !== 'GET')
@@ -104,6 +105,7 @@ export const handleRemovals: Route = async (request, ctx) => {
       record.name,
       'boxes.read'
     )
+    const db = await data.forAccount(record.account!)
     return json({ removal: await latest(db, record.name) })
   }
 
@@ -117,6 +119,7 @@ export const handleRemovals: Route = async (request, ctx) => {
     record.name,
     'boxes.remove'
   )
+  const db = await data.forAccount(record.account!)
   if (!ctx.identity.fresh)
     return json(
       {
