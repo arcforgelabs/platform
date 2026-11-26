@@ -77,7 +77,7 @@ ROLE_REF = "/etc/arcforge/platform/box-users-sync.ref"  # the commit of the last
 LOCK_DIR = "/run/platform-batch"
 MAP = "scripts/gateway/batch-map.toml"
 LANES = "scripts/gateway/lanes.toml"
-RECORD = re.compile(r"[1-9][0-9]{0,6}")
+RECORD = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")  # the journal name on the gateway (job-journal-open)
 FILE_LIMIT = 300  # GitHub's compare lists at most 300 files
 ENV = {"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
 
@@ -309,7 +309,7 @@ def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     if p["current"]:
         return 0
     os.makedirs(os.path.join(STATE, "receipts"), mode=0o700, exist_ok=True)
-    receipt = {"record": int(record), "started_by": started_by, "from": p["from"], "to": sha, "started": now(),
+    receipt = {"record": record, "started_by": started_by, "from": p["from"], "to": sha, "started": now(),
                "steps": [], "outside": p["outside"], "result": "running"}
     name = os.path.join(STATE, "receipts", time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + sha[:12] + ".json")
     write_json(name, receipt)
@@ -330,7 +330,7 @@ def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     receipt.update(result="failed" if code else "good", ended=now())
     write_json(name, receipt)
     if not code:
-        write_json(os.path.join(STATE, "last-good"), {"commit": sha, "at": receipt["ended"], "record": int(record),
+        write_json(os.path.join(STATE, "last-good"), {"commit": sha, "at": receipt["ended"], "record": record,
                                                       "receipt": os.path.basename(name), "role": role_commit()})
         say(f"last good run is now {sha[:12]}; receipt {os.path.basename(name)}")
     print(json.dumps(receipt))
@@ -358,8 +358,8 @@ def timer(state: str, by: str, record: str = "") -> dict:
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     if state == "on":
         if not RECORD.fullmatch(record):
-            raise Refused("timer on needs the journal issue of the order")
-        write_json(path, {"record": int(record), "by": by, "at": now()})
+            raise Refused("timer on needs the journal of the order")
+        write_json(path, {"record": record, "by": by, "at": now()})
     elif os.path.exists(path):
         os.unlink(path)
     return {"timer": read_json(path) or "off"}

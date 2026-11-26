@@ -1299,8 +1299,8 @@ class GoGate(unittest.TestCase):
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
-            "batch-plan " + sha: False, "batch-run 12 " + sha: False, "batch-status": False, "batch-timer-off": False,
-            "batch-timer-on 12": True, "781 device-pickup 4321": False,
+            "batch-plan " + sha: False, "batch-run hubspot-cw42km " + sha: False, "batch-status": False, "batch-timer-off": False,
+            "batch-timer-on hubspot-cw42km": True, "781 device-pickup 4321": False,
         }
 
     def test_the_gate_follows_the_lane_rows(self):
