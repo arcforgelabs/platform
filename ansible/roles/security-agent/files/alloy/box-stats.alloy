@@ -1,0 +1,147 @@
+// Box stats for managed customer boxes (security_agent_box_stats, #1543).
+// Runs next to status.alloy and sends through its remote_write. Two parts,
+// both with collector="alloy-box" and the opaque box id, never a customer
+// name (docs/handover/box-telemetry.md):
+//
+//   1. Host: load, memory and root disk. Six series.
+//   2. OpenClaw: the stock diagnostics-otel plugin pushes OTLP metrics to
+//      127.0.0.1:4318 only. A closed list of names, with every attribute
+//      removed except two closed ones, so the count is fixed by this file. Traces and logs have no pipeline here, so the
+//      receiver drops them even if a person turns them on.
+//
+// Measured 26 Nov 2026 with OpenClaw 2026.11.10 and Alloy 1.21.2 on a
+// throwaway Gateway (#1543): after four chats the plugin sent 2,001 raw
+// series, with host, process and command-line labels; this file kept 17.
+// The most it can send: 25 plugin + 6 host, plus status.alloy's 2.
+
+// 1. Host. Only three node collectors, then six names.
+prometheus.exporter.unix "box" {
+	set_collectors = ["filesystem", "loadavg", "meminfo"]
+}
+
+prometheus.scrape "box_host" {
+	targets         = prometheus.exporter.unix.box.targets
+	scrape_interval = "60s"
+	sample_limit    = 600
+	forward_to      = [prometheus.relabel.box_host.receiver]
+}
+
+prometheus.relabel "box_host" {
+	forward_to = [prometheus.relabel.box.receiver]
+
+	// Root disk only; the team worktree disk is an image file on root.
+	rule {
+		source_labels = ["__name__", "mountpoint"]
+		separator     = ";"
+		regex         = "node_(load1|load5|memory_MemAvailable_bytes|memory_MemTotal_bytes);|node_filesystem_(avail|size)_bytes;/"
+		action        = "keep"
+	}
+}
+
+// 2. OpenClaw. Loopback only: nothing off the box can push here.
+otelcol.receiver.otlp "openclaw" {
+	http {
+		endpoint = "127.0.0.1:4318"
+	}
+
+	output {
+		metrics = [otelcol.processor.filter.openclaw.input]
+	}
+}
+
+// The allowlist. Each name serves one support alert or the usage view:
+//   model_call.duration_ms        model calls failing (count by outcome)
+//   memory.heap_used/total, rss   memory pressure
+//   memory.pressure               memory pressure (OpenClaw's own event)
+//   queue.wait_ms, session.stuck  work stuck
+//   liveness.warning, gateway.event_loop.delay_max_ms  work stuck (event loop)
+//   diagnostic.async_queue.dropped  the counts above are incomplete
+//   tokens, cost.usd              usage, for our own product work
+otelcol.processor.filter "openclaw" {
+	error_mode = "ignore"
+
+	metrics {
+		metric = [
+			`not IsMatch(name, "^openclaw\\.(model_call\\.duration_ms|memory\\.(heap_used_bytes|heap_total_bytes|rss_bytes|pressure)|queue\\.wait_ms|session\\.stuck|liveness\\.warning|gateway\\.event_loop\\.delay_max_ms|diagnostic\\.async_queue\\.dropped|tokens|cost\\.usd)$")`,
+		]
+	}
+
+	output {
+		metrics = [otelcol.processor.transform.openclaw.input]
+	}
+}
+
+// No resource or scope detail leaves the box (host name, process, paths).
+// A model call is "ok" or "error"; tokens keep their type (six values, set
+// by the plugin). Every other attribute goes, and points that now match are
+// summed, so no two series collide.
+otelcol.processor.transform "openclaw" {
+	error_mode = "ignore"
+
+	metric_statements {
+		context    = "resource"
+		statements = [`keep_keys(resource.attributes, [])`]
+	}
+
+	metric_statements {
+		context    = "datapoint"
+		statements = [
+			`set(datapoint.attributes["outcome"], "error") where metric.name == "openclaw.model_call.duration_ms" and datapoint.attributes["openclaw.errorCategory"] != nil`,
+			`set(datapoint.attributes["outcome"], "ok") where metric.name == "openclaw.model_call.duration_ms" and datapoint.attributes["openclaw.errorCategory"] == nil`,
+			`keep_keys(datapoint.attributes, ["outcome", "openclaw.token"])`,
+		]
+	}
+
+	metric_statements {
+		context    = "metric"
+		statements = [`aggregate_on_attributes("sum")`]
+	}
+
+	output {
+		metrics = [otelcol.exporter.prometheus.openclaw.input]
+	}
+}
+
+otelcol.exporter.prometheus "openclaw" {
+	include_target_info = false
+	include_scope_info  = false
+	add_metric_suffixes = false
+	forward_to          = [prometheus.relabel.openclaw.receiver]
+}
+
+// Histograms keep their count and sum only (averages and rates); buckets
+// would be 16 series each.
+prometheus.relabel "openclaw" {
+	forward_to = [prometheus.relabel.box.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "openclaw_.+_bucket"
+		action        = "drop"
+	}
+}
+
+// Both parts: a closed label set, then the box labels.
+prometheus.relabel "box" {
+	forward_to = [prometheus.remote_write.grafana.receiver]
+
+	rule {
+		regex  = "__name__|mountpoint|outcome|openclaw_token"
+		action = "labelkeep"
+	}
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("ARCFORGE_HOST")
+	}
+
+	rule {
+		target_label = "box"
+		replacement  = sys.env("ARCFORGE_BOX")
+	}
+
+	rule {
+		target_label = "collector"
+		replacement  = "alloy-box"
+	}
+}

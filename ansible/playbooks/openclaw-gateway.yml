@@ -80,7 +80,10 @@
 # step 10 yes for every managed box on 23 November 2026 ("Yes, all managed
 # boxes", status only); a customer file sets box_status: false to leave a box
 # out (customers/README.md). The config tag also runs it in the short users
-# and update runs.
+# and update runs. Box stats (#1543, Samuel 25 Nov 2026: stats on every box)
+# add box-stats.alloy: host load, memory and disk, and the closed list of
+# OpenClaw plugin metrics, about 30 series a box; box_stats: false leaves a
+# box on status only.
 - name: Box status for the console
   hosts: customer_gateways
   gather_facts: false
@@ -90,6 +93,7 @@
     security_agent_customer: true
     security_agent_customer_approved: "{{ openclaw_gateway_customer.box_status | default(true) is sameas true }}"
     security_agent_status_only: true
+    security_agent_box_stats: "{{ openclaw_gateway_customer.box_stats | default(true) is sameas true }}"
     security_agent_wazuh: false
     security_agent_box: "{{ openclaw_gateway_customer.id }}"
     security_agent_provider: "{{ 'vultr' if openclaw_gateway_customer.build | default('') in ['team-server', 'team-cloud'] else 'linode' }}"

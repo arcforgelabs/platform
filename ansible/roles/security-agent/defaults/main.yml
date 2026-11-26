@@ -32,6 +32,10 @@ security_agent_wazuh: true             # false on wazuh-1 (the manager watches i
 # logs, no host metrics. security_agent_box is the opaque box id (label box).
 security_agent_status_only: false
 security_agent_box: ""
+# With status only: also files/alloy/box-stats.alloy, the box stats for
+# support (#1543): six host series and a closed list of OpenClaw plugin
+# metrics from 127.0.0.1:4318, about 30 series a box in all.
+security_agent_box_stats: false
 
 # Keycloak boxes (role keycloak, files/alloy/keycloak.alloy). The customer
 # box serves the management port on loopback over http; the staff box binds
