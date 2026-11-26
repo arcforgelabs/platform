@@ -7,6 +7,7 @@
     platform-clawrouter rotate-admin-token
     platform-clawrouter reset-grants [openai|baseten|meta]
     platform-clawrouter refresh-boxes
+    platform-clawrouter probe c0test
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
 router that Arc Forge runs (clawrouter.arcforge.au), one tenant per account and
@@ -44,6 +45,14 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
      router; the whole key goes to
      /etc/arcforge/secrets/customers/<box id>-router.env (root 0600) for the
      box's role run. A key that is already there is kept.
+
+probe (Arc's route 1287 clawrouter-probe-c0test, Deploy #1817 proof):
+  one short call through the router with the test box's own key
+  (<box id>-router.env) for each model of the reviewed template: a chat
+  reply, an embedding, or a 1 second silent WAV for a transcription model.
+  It prints each model's HTTP status and token counts, never the key or
+  the reply text. It spends a few cents of the test box's allowance and
+  changes no policy, grant or key. Exit 0 only when every model answered.
 
 meter (a timer, off until its journal):
   for each box_ policy, the daily cost per UTC day from
@@ -119,6 +128,7 @@ but the admin token, which rotate-admin-token writes):
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
 import contextlib
+import http.client
 import hashlib
 import json
 import os
@@ -429,6 +439,131 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
             raise
     write_key(path, wire_key(credential, secret))
     return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key made"
+
+
+PROBE_BOXES = ("c0test",)
+PROBE_ASK = "Reply with the single word OK."
+
+
+def box_key(box: str, key_env: str = KEY_ENV) -> str:
+    """The box's router key from its root-only env file, never printed."""
+    try:
+        text = private_text(key_env.format(box=box))
+    except FileNotFoundError:
+        raise Refused(f"no router key for {box} (ensure-box makes it)") from None
+    for line in text.splitlines():
+        name, _, value = line.partition("=")
+        if name == "CLAWROUTER_API_KEY" and re.fullmatch(re.escape(f"{KEY_PREFIX}{POLICY_PREFIX}{box}_key-") + "[0-9a-f]{64}", value):
+            return value
+    raise Refused(f"the router key file of {box} is not one key")
+
+
+def silent_wav(seconds: int = 1, rate: int = 16000) -> bytes:
+    """A mono 16-bit PCM WAV of silence: enough for a transcription call."""
+    data = b"\0\0" * rate * seconds
+    return (b"RIFF" + (36 + len(data)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little")
+            + (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + rate.to_bytes(4, "little")
+            + (rate * 2).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+            + b"data" + len(data).to_bytes(4, "little") + data)
+
+
+def multipart(fields: dict, name: str, filename: str, blob: bytes, boundary: str) -> bytes:
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+             for k, v in fields.items()]
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                 f"Content-Type: audio/wav\r\n\r\n".encode() + blob + b"\r\n")
+    return b"".join(parts) + f"--{boundary}--\r\n".encode()
+
+
+def post_raw(url: str, headers: dict, data: bytes):
+    """POST bytes; returns (status, JSON reply or None). A refusal is a status, not an error;
+    a transport failure is status 0 with its type name, so the other models still run."""
+    request = urllib.request.Request(url, data=data, method="POST", headers={
+        **headers, "Accept": "application/json", "User-Agent": "arcforge-platform-clawrouter"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as reply:
+            status, raw = reply.status, reply.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    except (OSError, http.client.HTTPException) as error:
+        return 0, {"error": {"type": "transport", "code": type(error).__name__}}
+    try:
+        return status, json.loads(raw) if raw.strip() else None
+    except ValueError:
+        return status, None
+
+
+def probe_kind(model: str) -> str:
+    name = model.rsplit("/", 1)[-1]
+    if "transcribe" in name:
+        return "transcription"
+    if "embedding" in name:
+        return "embedding"
+    return "chat"
+
+
+def plain(value, limit: int = 40) -> str:
+    """A short word from the router's reply: letters, digits and _ . - only."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", " ", str(value))[:limit].strip()
+
+
+def count(value) -> str:
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else "?"
+
+
+def probe_line(model: str, kind: str, status: int, reply) -> tuple[bool, str]:
+    """One model's result: names, status and counts only, no reply text."""
+    reply = reply if isinstance(reply, dict) else {}
+    if status != 200:
+        error = reply.get("error")
+        code = ""
+        if isinstance(error, dict):
+            code = " ".join(str(error.get(k)) for k in ("type", "code") if isinstance(error.get(k), (str, int)))
+        elif isinstance(error, str):
+            code = error
+        code = plain(code)
+        return False, (f"{model}: HTTP {status}" if status else f"{model}: no answer") + (f" ({code})" if code else "")
+    if kind == "chat":
+        choices = reply.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return False, f"{model}: HTTP 200 but no reply"
+        usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+        finish = choices[0].get("finish_reason") if isinstance(choices[0], dict) else None
+        return True, (f"{model}: ok (finish {plain(finish) or '?'}, tokens in {count(usage.get('prompt_tokens'))} "
+                      f"out {count(usage.get('completion_tokens'))})")
+    if kind == "embedding":
+        data = reply.get("data")
+        ok = isinstance(data, list) and bool(data) and isinstance(data[0], dict) and isinstance(data[0].get("embedding"), list)
+        return ok, f"{model}: " + (f"ok ({len(data[0]['embedding'])} dimensions)" if ok else "HTTP 200 but no embedding")
+    ok = isinstance(reply.get("text"), str)
+    return ok, f"{model}: " + ("ok (text returned)" if ok else "HTTP 200 but no text")
+
+
+def probe(box: str, catalogue: dict, key_env: str = KEY_ENV, post=post_raw, base: str = ROUTER) -> tuple[int, list]:
+    """One short call per template model with the test box's own key."""
+    if box not in PROBE_BOXES:
+        raise Refused("probe runs only on the test box")
+    key = box_key(box, key_env)
+    auth = {"Authorization": "Bearer " + key}
+    lines, answered = [], 0
+    for model in box_template(catalogue).get("models") or []:
+        kind = probe_kind(model)
+        if kind == "chat":
+            body = json.dumps({"model": model, "messages": [{"role": "user", "content": PROBE_ASK}],
+                               "max_tokens": 512}).encode()
+            status, reply = post(base + "/v1/chat/completions", {**auth, "Content-Type": "application/json"}, body)
+        elif kind == "embedding":
+            body = json.dumps({"model": model, "input": "ok"}).encode()
+            status, reply = post(base + "/v1/embeddings", {**auth, "Content-Type": "application/json"}, body)
+        else:
+            boundary = "platform" + secrets.token_hex(12)
+            body = multipart({"model": model}, "file", "probe.wav", silent_wav(), boundary)
+            status, reply = post(base + "/v1/audio/transcriptions",
+                                 {**auth, "Content-Type": f"multipart/form-data; boundary={boundary}"}, body)
+        ok, line = probe_line(model, kind, status, reply)
+        answered += ok
+        lines.append(line)
+    return answered, lines
 
 
 def refresh_boxes(router: Router, catalogue: dict, keys: dict | None = None) -> str:
@@ -941,10 +1076,11 @@ def ensure_from(root: str, token: str, argv: list) -> int:
 def main(argv: list) -> int:
     usage = __doc__.split("\n\n")[1]
     if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants",
-                                        "refresh-boxes") \
+                                        "refresh-boxes", "probe") \
             or (argv[1] == "ensure-box") != (len(argv) == 5) \
             or (argv[1] in ("meter", "snapshot", "rotate-admin-token", "refresh-boxes") and len(argv) != 2) \
-            or (argv[1] == "reset-grants" and (len(argv) > 3 or (len(argv) == 3 and argv[2] not in UPSTREAMS))):
+            or (argv[1] == "reset-grants" and (len(argv) > 3 or (len(argv) == 3 and argv[2] not in UPSTREAMS))) \
+            or (argv[1] == "probe" and (len(argv) != 3 or argv[2] not in PROBE_BOXES)):
         print(usage, file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -966,6 +1102,17 @@ def main(argv: list) -> int:
                 Router({"admin_token": value, **access}).policies()
             print("platform-clawrouter: " + rotate_admin_token(check, batch=lambda steps: Batch(steps, path=rs.PATH)), flush=True)
             return 0
+        if argv[1] == "probe":
+            # No admin token: the box's own key, as the box itself calls.
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                catalogue = load_catalogue(root)
+            answered, lines = probe(argv[2], catalogue)
+            for line in lines:
+                print("platform-clawrouter: probe " + line, flush=True)
+            print(f"platform-clawrouter: probe {answered} of {len(lines)} models answered", flush=True)
+            return 0 if lines and answered == len(lines) else 1
         with open(ADMIN_TOKEN) as f:
             token = admin_token(f.read())
         if argv[1] == "reset-grants":

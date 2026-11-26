@@ -68,7 +68,7 @@ SUPPORT_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
 UNGATED = frozenset((
-    "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.snapshot", "console.migrate",
+    "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.probe", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
@@ -202,6 +202,10 @@ def route(original):
     # makes them for a paid box: its own account, the personal allowance.
     if original == "1287 clawrouter-ensure-box-c0test":
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal")]
+    # The router proof on the test box (Deploy #1817): one short call per
+    # template model with c0test's own key; no admin write.
+    if original == "1287 clawrouter-probe-c0test":
+        return [("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c0test")]
     # The key window opens only as a sitting (sitting_rows): its key jobs are YubiKey
     # jobs too, and a plain key window would spend Samuel's approval on jobs that the
     # YubiKey gate then refuses (#1306 step 1 review).

@@ -840,6 +840,9 @@ class IntegrationTests(unittest.TestCase):
         # #1515: the test box c0test's router policy and key; fixed arguments.
         cases.append(("1287 clawrouter-ensure-box-c0test",
                       ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"), False))
+        # #1817: the router proof with c0test's own key; c0test only.
+        cases.append(("1287 clawrouter-probe-c0test",
+                      ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c0test"), False))
         for wire, row, both in cases:
             self.assertEqual(forced.commands(wire), [row])
             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
@@ -859,7 +862,7 @@ class IntegrationTests(unittest.TestCase):
         for wire in ("1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
                      "1287 clawrouter-ensure-box-c235hc", "1287 clawrouter-ensure-box-c0test " + sha, "1287 clawrouter-ensure-box-c0test team-server",
                      "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
-                     "1287 clawrouter-refresh-boxes c235hc",
+                     "1287 clawrouter-refresh-boxes c235hc", "1287 clawrouter-probe-c235hc", "1287 clawrouter-probe c0test",
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
@@ -919,10 +922,13 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn(step, owner.STEPS)
             self.assertEqual(lanes["keycloak." + step]["lane"], "yubikey")
         self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
+        self.assertEqual(lanes["clawrouter.probe"]["lane"], "no-stop")  # c0test's own key, no admin write
         self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "yubikey")  # changes the live Worker secret
         for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
                     ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c235hc", "c235hc", "team-server"),
-                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha)):
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c235hc"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "cw42km")):
             self.assertFalse(sudo_admits("arc-operator", row))
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
