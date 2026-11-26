@@ -63,6 +63,7 @@
         ansible_ssh_private_key_file: /root/.ssh/customers-deploy
         ansible_become: true
         openclaw_gateway_customer: "{{ item }}"
+        openclaw_gateway_other_box_ids: "{{ customer_boxes | map(attribute='id') | reject('equalto', item.id) | list }}"
         openclaw_gateway_box_users: "{{ box_users if (box_users is defined and customer is defined and item.id == customer) else {} }}"
       loop: "{{ customer_boxes if customer is not defined else customer_boxes | selectattr('id', 'equalto', customer) | list }}"
       loop_control:

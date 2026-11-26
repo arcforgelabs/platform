@@ -208,6 +208,17 @@ openclaw_gateway_hubspot_files: [package.json, package-lock.json, tsconfig.json,
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false
 
+# The customer isolation gate in sandbox-test (checks.yml): the other boxes'
+# ids (the playbook sets them from customers/), and the Arc Forge R2 buckets a
+# box key must never reach: console exports, the team and internal backups,
+# and the customers OpenTofu state.
+openclaw_gateway_other_box_ids: []
+openclaw_gateway_isolation_buckets:
+  - arcforge-box-exports
+  - arcforge-team-backups
+  - arcforge-aegis-backups
+  - arcforge-platform-tfstate-customers
+
 # true runs the restore gate in checks.yml (platform-customer-gateway
 # restore-test): a fresh offsite backup, restored and started as a throwaway
 # Gateway on this loopback port (1000 above the stock 18789), then removed.
