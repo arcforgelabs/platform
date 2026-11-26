@@ -1200,6 +1200,12 @@ class WarpSession(unittest.TestCase):
                           and k != "warp_auth_session_duration"})
         self.assertNotIn("created_at", body)
 
+    def test_an_unknown_field_stops_before_a_write(self):
+        call, state = org_api(dict(ORG, new_cloudflare_field=True))
+        with self.assertRaisesRegex(ra.Refused, "new_cloudflare_field"):
+            ra.warp_session(call)
+        self.assertEqual(state["puts"], [])
+
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
         self.assertEqual(ra.warp_session(call), 0)
@@ -1208,6 +1214,9 @@ class WarpSession(unittest.TestCase):
     def test_a_field_that_moved_stops_after_the_write(self):
         call, _ = org_api(ORG, after=dict(ORG, warp_auth_session_duration="24h", is_ui_read_only=True))
         with self.assertRaisesRegex(ra.Applied, "is_ui_read_only"):
+            ra.warp_session(call)
+        call, _ = org_api(ORG, after=dict(ORG, warp_auth_session_duration="24h", strict_service_token_auth=True))
+        with self.assertRaisesRegex(ra.Applied, "strict_service_token_auth"):
             ra.warp_session(call)
         call, _ = org_api(ORG, after=dict(ORG))
         with self.assertRaisesRegex(ra.Applied, "session duration"):
