@@ -12,6 +12,11 @@ import { LOGINS, setup, type Passwords } from './setup'
 
 const url = process.env.CONSOLE_PG_TEST_URL
 
+// CI always has the server: a CI run without it must fail, not skip green.
+it('has its Postgres in CI', () => {
+  if (process.env.CI) expect(url, 'CONSOLE_PG_TEST_URL in CI').toBeTruthy()
+})
+
 describe.skipIf(!url)('postgres.js on a real server', () => {
   const passwords = Object.fromEntries(
     LOGINS.map((l, i) => [l, String(i).repeat(40)])
