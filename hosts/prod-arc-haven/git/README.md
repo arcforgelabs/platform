@@ -33,14 +33,17 @@ GitHub profile passed (exit 0).
 
 ## Fix
 
-`managed-repo-github-auth.sh` adds a repository-local credential helper to each
-managed project repository under `~/.openclaw/projects/` whose origin is
-`https://github.com/...`. The helper finds Arc's managed GitHub profile at run
+`managed-repo-github-auth.sh` adds a repository-local credential helper to the
+managed project repositories under `~/.openclaw/projects/` whose origin is a
+named GitHub repository (`REPOS`, default `arcforgelabs/platform`, Arc's
+project). Other repositories, and other agents' projects, never get Arc's
+sign-in. The helper finds Arc's managed GitHub profile at run
 time (`~/.openclaw/credentials/github/agents/<sha256(agent id)>/*/hosts.yml`)
 and runs `gh auth git-credential` with that `GH_CONFIG_DIR`.
 
 - No token and no profile name is written to git or to this repo.
-- A GitHub reconnect that renames the profile keeps working.
+- A GitHub reconnect that renames the profile keeps working. The script stops
+  unless the agent has exactly one managed profile, so it never guesses.
 - Only those repositories change. The Gateway environment, the global Git
   config and other agents stay as they are. No restart is needed.
 - The Gateway reads repository-local `credential.*` keys for this fetch
@@ -59,7 +62,8 @@ hosts/prod-arc-haven/git/managed-repo-github-auth.sh apply   # write, then verif
 ```
 
 Each repository line ends `gateway-fetch=ok` when a clean-environment
-`git ls-remote` (as the Gateway runs Git) passes. Then open one new Arc
+`git ls-remote` with the Gateway service's `PATH` passes. It does not rebuild
+OpenClaw's isolated transport config; the new-session test below covers that. Then open one new Arc
 session and send one message. Undo: `git -C <repo> config --local --unset-all
 credential.https://github.com.helper`.
 
@@ -74,4 +78,11 @@ no default `gh` login, one managed profile) and uses the real `git` and `gh`
 with a fake token. It checks: no sign-in before apply, `check` writes nothing,
 a clean-environment `git credential fill` returns the agent token after apply,
 no token or profile name lands in the repository config, apply is idempotent,
-a renamed profile still works, and no profile stops the script.
+a repository outside `REPOS` is unchanged, a renamed profile still works, and
+two profiles or none stop the script.
+
+Independent review (a separate Claude reviewer) rebuilt the Gateway's isolated
+transport config from upstream `withIsolatedWorktreeGitTransport` and
+`quoteGitConfig`; a `credential fill` under that environment returned the
+agent token. Its scope, multi-profile, `PATH` and variable-name findings are
+fixed here.

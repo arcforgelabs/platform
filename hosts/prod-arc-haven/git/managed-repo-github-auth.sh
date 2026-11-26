@@ -19,7 +19,10 @@
 # Usage (as the Gateway user, deploy):
 #   managed-repo-github-auth.sh check   # read only (default)
 #   managed-repo-github-auth.sh apply   # write the helper, then verify
-# Env: OPENCLAW_HOME (default ~/.openclaw), AGENT_ID (default arc).
+# Env: OPENCLAW_STATE_DIR (default ~/.openclaw), AGENT_ID (default arc),
+#      REPOS (space-separated owner/name, default arcforgelabs/platform).
+# Only the named repositories get the agent's sign-in, so other agents'
+# projects never authenticate as this agent.
 set -euo pipefail
 
 mode=${1:-check}
@@ -29,7 +32,8 @@ case "$mode" in check | apply) ;; *)
   ;;
 esac
 
-openclaw_home=${OPENCLAW_HOME:-$HOME/.openclaw}
+openclaw_home=${OPENCLAW_STATE_DIR:-$HOME/.openclaw}
+repos_wanted=${REPOS:-arcforgelabs/platform}
 agent_id=${AGENT_ID:-arc}
 agent_hash=$(printf %s "$agent_id" | sha256sum | cut -d' ' -f1)
 profiles="$openclaw_home/credentials/github/agents/$agent_hash"
@@ -41,14 +45,20 @@ for d in "$profiles"/*/; do
   [ -f "${d}hosts.yml" ] && profile_count=$((profile_count + 1))
 done
 echo "agent $agent_id: $profile_count managed GitHub profile(s) with hosts.yml"
-if [ "$profile_count" -eq 0 ]; then
-  echo "stop: no managed GitHub profile for $agent_id; connect GitHub for the agent first" >&2
+if [ "$profile_count" -ne 1 ]; then
+  echo "stop: need exactly one managed GitHub profile for $agent_id (found $profile_count); reconnect GitHub for the agent" >&2
   exit 1
 fi
 
+# Verify with the Gateway service's PATH when systemd knows it, so the check
+# fails if gh is only on the operator's login PATH.
+gateway_path=$(systemctl --user show openclaw-gateway -p Environment --value 2>/dev/null |
+  tr ' ' '\n' | sed -n 's/^PATH=//p' | head -n 1 || true)
+gateway_path=${gateway_path:-$PATH}
+
 # The fetch as the Gateway runs it: a clean environment, no prompt.
 clean_ls_remote() {
-  env -i HOME="$HOME" PATH="$PATH" GIT_TERMINAL_PROMPT=0 \
+  env -i HOME="$HOME" PATH="$gateway_path" GIT_TERMINAL_PROMPT=0 \
     git -C "$1" ls-remote --exit-code origin HEAD >/dev/null 2>&1
 }
 
@@ -58,10 +68,13 @@ shopt -s nullglob
 for gitdir in "$openclaw_home"/projects/*/*/.git; do
   repo=${gitdir%/.git}
   url=$(git -C "$repo" config --get remote.origin.url || true)
+  slug=${url#https://github.com/}
+  slug=${slug%.git}
   case "$url" in https://github.com/*) ;; *) continue ;; esac
+  case " $repos_wanted " in *" $slug "*) ;; *) continue ;; esac
   repos=$((repos + 1))
-  current=$(git -C "$repo" config --local --get-all "$key" | tail -n 1 || true)
-  if [ "$current" = "$helper" ]; then state=set; else state=absent; fi
+  current=$(git -C "$repo" config --local --get-all "$key" || true)
+  if [ "$current" = "$(printf '\n%s' "$helper")" ]; then state=set; else state=absent; fi
   if [ "$mode" = apply ] && [ "$state" != set ]; then
     # An empty value resets the helpers from global config, then ours is the only one.
     git -C "$repo" config --local --replace-all "$key" ''
@@ -76,5 +89,5 @@ for gitdir in "$openclaw_home"/projects/*/*/.git; do
 done
 
 echo "repositories: $repos, gateway-fetch failures: $failed"
-[ "$repos" -gt 0 ] || { echo "stop: no managed github.com project repository found" >&2; exit 1; }
+[ "$repos" -gt 0 ] || { echo "stop: no managed project repository for: $repos_wanted" >&2; exit 1; }
 [ "$failed" -eq 0 ]

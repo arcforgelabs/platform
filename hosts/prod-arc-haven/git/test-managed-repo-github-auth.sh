@@ -23,6 +23,9 @@ printf 'github.com:\n    user: test-user\n    oauth_token: %s\n    git_protocol:
 repo="$HOME/.openclaw/projects/0123456789abcdef/platform"
 git init -q "$repo"
 git -C "$repo" remote add origin https://github.com/arcforgelabs/platform.git
+other="$HOME/.openclaw/projects/fedcba9876543210/other"
+git init -q "$other"
+git -C "$other" remote add origin https://github.com/someone/other.git
 
 fill() {
   printf 'protocol=https\nhost=github.com\n\n' |
@@ -43,6 +46,8 @@ grep -q 'helper=absent' <<<"$out" || fail "check did not report absent: $out"
 grep -q "$fake_token" "$repo/.git/config" && fail "token written to repo config"
 grep -q 'profile-one' "$repo/.git/config" && fail "profile name written to repo config"
 
+[ -z "$(git -C "$other" config --local --get-all credential.https://github.com.helper || true)" ] || fail "repo outside REPOS was changed"
+
 # Idempotent: a second apply leaves one reset and one helper.
 "$script" apply >/dev/null 2>&1 || true
 [ "$(git -C "$repo" config --local --get-all credential.https://github.com.helper | wc -l)" -eq 2 ] || fail "apply not idempotent"
@@ -50,6 +55,11 @@ grep -q 'profile-one' "$repo/.git/config" && fail "profile name written to repo 
 # A reconnect that renames the profile still works.
 mv "$profile" "${profile%/*}/profile-two"
 [ "$(fill)" = "$fake_token" ] || fail "renamed profile not found"
+
+# Two profiles: stop, the choice would be a guess.
+mkdir -p "${profile%/*}/profile-three" && cp "${profile%/*}/profile-two/hosts.yml" "${profile%/*}/profile-three/"
+if "$script" check >/dev/null 2>&1; then fail "check passed with two profiles"; fi
+rm -rf "${profile%/*}/profile-three"
 
 # No profile: stop before any write.
 rm -rf "$HOME/.openclaw/credentials"
