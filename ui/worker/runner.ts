@@ -12,6 +12,9 @@
 //   POST /api/runner/orders/:id/progress  {progress}  the runner's own state
 //   POST /api/runner/halt         {tag}  set the halt latch
 //   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
+//   GET  /api/runner/removals     box delete asks not yet done
+//                                 (routes/removals.ts)
+//   POST /api/runner/removals/:id {state, stage}
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
@@ -64,6 +67,15 @@ const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 export const MAX_PROGRESS = 24 * 1024
 const HALT_TAGS = ['console', 'orders', 'manual'] as const
 const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
+const REMOVAL = new RegExp(`^/api/runner/removals/${UUID}$`)
+// What the runner may write over each removal state. A removed box stays
+// removed; a halted one goes back to removing only on a resume.
+const REMOVAL_MOVES: Record<string, readonly string[]> = {
+  requested: ['removing', 'halted'],
+  removing: ['removing', 'removed', 'halted'],
+  halted: ['removing', 'halted'],
+  removed: [],
+}
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
 const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
@@ -212,6 +224,17 @@ export async function handleRunner(
         return json({ error: 'method not allowed' }, 405)
       return await setHalt(db, path.endsWith('/clear'), await body(request))
     }
+    if (path === '/api/runner/removals') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return json({ removals: await openRemovals(db) })
+    }
+    const removal = REMOVAL.exec(path)
+    if (removal) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportRemoval(db, removal[1], await body(request))
+    }
     if (path === '/api/runner/backups') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
@@ -324,6 +347,73 @@ async function openOrders(db: D1Database) {
         : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
     progress: r.progress ?? null,
   }))
+}
+
+// Box delete asks the runner has not finished, oldest first, halted ones
+// last. Each names the box, its account, the Owner who asked and the order
+// that built the box, with that order's subscription, so the runner asks
+// Stripe and Keycloak again itself. Nothing here is the authority.
+async function openRemovals(db: D1Database) {
+  const rows = await db
+    .prepare(
+      `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
+              d.requested_by, d.requested_at, o.sku,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_removals d JOIN checkout_orders o ON o.id = d.order_id
+        WHERE d.state IN ('requested', 'removing', 'halted')
+        ORDER BY d.state = 'halted', d.requested_at, d.id LIMIT ?`
+    )
+    .bind(PAGE)
+    .all()
+  return rows.results.map((r) => ({
+    removal_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    sku: r.sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage,
+  }))
+}
+
+async function reportRemoval(
+  db: D1Database,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'stage'])
+  const { state, stage } = value
+  if (
+    typeof state !== 'string' ||
+    !['removing', 'removed', 'halted'].includes(state)
+  )
+    throw new BadRequest('state is removing, removed or halted')
+  if (
+    typeof stage !== 'number' ||
+    !Number.isInteger(stage) ||
+    stage < 0 ||
+    stage > 9
+  )
+    throw new BadRequest('stage is a whole number from 0 to 9')
+  const row = await db
+    .prepare('SELECT state FROM box_removals WHERE id = ?')
+    .bind(id)
+    .first<{ state: string }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  if (!REMOVAL_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409)
+  await db
+    .prepare(
+      'UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5'
+    )
+    .bind(state, stage, Date.now(), id, row.state)
+    .run()
+  return json({ ok: true })
 }
 
 // The halt latch and the count of halted orders: the runner reads both with

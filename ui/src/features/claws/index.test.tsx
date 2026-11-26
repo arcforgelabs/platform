@@ -352,4 +352,60 @@ describe('Agents page', () => {
     await expect.element(s.getByRole('heading').first()).toBeVisible()
     expect(s.getByRole('button', { name: 'Skip' }).elements()).toHaveLength(0)
   })
+
+  it('lets only the Owner delete a box, after typing its ID', async () => {
+    const post = vi.fn(async (url: string, _init?: RequestInit) =>
+      !url.endsWith('/removal')
+        ? Response.json([])
+        : _init?.method === 'POST'
+          ? Response.json({}, { status: 202 })
+          : Response.json({ removal: null })
+    )
+    vi.stubGlobal('fetch', post)
+    const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
+    const owner = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: null,
+      secondStep: true,
+      accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' as const }],
+    }
+    const s = await renderRoute('/agents', { claws: box, me: owner })
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await s.getByRole('menuitem', { name: 'Delete box' }).click()
+    const button = s.getByRole('button', { name: 'Delete this box' })
+    await expect.element(button).toBeDisabled()
+    const input = s.getByLabelText('Type c7k2mq to confirm')
+    await userEvent.fill(input.element(), 'Acme assistant')
+    await expect.element(button).toBeDisabled()
+    await userEvent.fill(input.element(), 'c7k2mq')
+    await expect.element(button).toBeEnabled()
+    await button.click()
+    expect(post).toHaveBeenCalledWith(
+      '/api/high/claws/c7k2mq/removal',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ confirm: 'c7k2mq' }),
+      })
+    )
+  })
+
+  it('shows no Delete box to an Admin', async () => {
+    const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
+    const admin = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: null,
+      secondStep: true,
+      accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'admin' as const }],
+    }
+    const s = await renderRoute('/agents', { claws: box, me: admin })
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Contact support' }))
+      .toBeVisible()
+    expect(
+      s.getByRole('menuitem', { name: 'Delete box' }).elements()
+    ).toHaveLength(0)
+  })
 })

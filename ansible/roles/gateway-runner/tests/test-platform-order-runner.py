@@ -2445,5 +2445,241 @@ class CutPointer(unittest.TestCase):
         self.assertIn("APPLIED_DIR=" + os.path.dirname(r.CONSOLE_APPLIED) + "\n", tofu)
 
 
+
+
+# ---- Box delete (platform#819) ----------------------------------------------
+
+REMOVAL = "44444444-4444-4444-8444-444444444444"
+OWNER_UID = "55555555-5555-4555-8555-555555555555"
+MAIN = "a" * 40
+
+
+def team_file(boxes=None, removed=None):
+    return r.emit("c7k2mq", boxes if boxes is not None else
+                  {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud"},
+                   "b4x9tz": {"agent_name": "Sales", "order": ORDER_B}}, removed=removed)
+
+
+def removal_row(**kw):
+    row = {"removal_id": REMOVAL, "account_id": "c7k2mq", "box_id": "c7k2mq", "order_id": ORDER_A,
+           "sku": "team", "subscription_id": "sub_12345678", "requested_by": OWNER_UID,
+           "requested_at": 1, "state": "requested", "stage": 0}
+    row.update(kw)
+    return row
+
+
+def delete_plan(box="c7k2mq", module="team_cloud", bucket=True, extra=()):
+    p = f'module.{module}["{box}"].'
+    found = [
+        change(p + "vultr_instance.gateway", ["delete"], "vultr_instance"),
+        change(p + "vultr_block_storage.worktrees", ["delete"], "vultr_block_storage"),
+        change(p + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway", ["delete"],
+               "cloudflare_zero_trust_tunnel_cloudflared"),
+    ]
+    if bucket:
+        found.append(change(p + "module.edge.cloudflare_r2_bucket.backups", ["delete"], "cloudflare_r2_bucket"))
+    return {"resource_changes": found + list(extra)}
+
+
+class RemovedBoxesInTheFile(unittest.TestCase):
+    def test_a_file_with_no_removed_box_is_byte_for_byte_as_before(self):
+        text = team_file()
+        self.assertNotIn("removed:", text)
+        self.assertEqual(r.parse_full(text, "c7k2mq")[1], {})
+
+    def test_render_moves_the_box_to_removed_and_reads_back(self):
+        text, changed = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        self.assertTrue(changed)
+        boxes, removed = r.parse_full(text, "c7k2mq")
+        self.assertEqual(list(boxes), ["b4x9tz"])
+        self.assertEqual(removed, {"c7k2mq": {"order": ORDER_A, "removal": REMOVAL, "build": "team-cloud"}})
+        # The ID stays in use: no later order gets it again.
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "c7k2mq.yaml").write_text(text)
+            self.assertIn("c7k2mq", r.used_box_ids(d))
+        # Again: no change.
+        self.assertEqual(r.render_removal(text, "c7k2mq", "c7k2mq", ORDER_A, REMOVAL), (text, False))
+
+    def test_the_last_box_leaves_an_empty_boxes_map(self):
+        one = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+        text, _ = r.render_removal(one, "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        self.assertIn("boxes: {}\nremoved:\n", text)
+        self.assertEqual(r.parse_full(text, "c7k2mq"), ({}, {"c7k2mq": {"order": ORDER_A, "removal": REMOVAL}}))
+
+    def test_a_new_order_keeps_the_removed_boxes(self):
+        text, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        new = "66666666-6666-4666-8666-666666666666"
+        box, rendered, made = r.render_file(order(order_id=new), text, {"c7k2mq", "b4x9tz"}, lambda: "zzzzz")
+        self.assertTrue(made)
+        self.assertEqual(box, "bzzzzz")
+        self.assertIn("c7k2mq", r.parse_full(rendered, "c7k2mq")[1])
+
+    def test_refuses_another_order_or_another_ask(self):
+        with self.assertRaises(Refused):
+            r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_B, REMOVAL)
+        text, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        with self.assertRaises(Refused):
+            r.render_removal(text, "c7k2mq", "c7k2mq", ORDER_A, "77777777-7777-4777-8777-777777777777")
+
+
+class RemovalPlans(unittest.TestCase):
+    def test_a_delete_of_the_box_only(self):
+        gone = r.check_removal_plan(delete_plan(bucket=False), "c7k2mq", "team-cloud")
+        self.assertEqual(len(gone), 3)
+
+    def test_never_the_backup_bucket(self):
+        with self.assertRaises(Refused):
+            r.check_removal_plan(delete_plan(), "c7k2mq", "team-cloud")
+
+    def test_nothing_of_another_box_and_no_create(self):
+        for extra in (change('module.team_cloud["bzzzzz"].vultr_instance.gateway', ["delete"], "vultr_instance"),
+                      change('module.team_cloud["c7k2mq"].vultr_instance.other', ["create"], "vultr_instance"),
+                      change("cloudflare_zero_trust_access_group.support", ["update"])):
+            with self.subTest(extra=extra["address"]), self.assertRaises(Refused):
+                r.check_removal_plan(delete_plan(bucket=False, extra=[extra]), "c7k2mq", "team-cloud")
+
+    def test_the_host_must_go(self):
+        p = 'module.team_cloud["c7k2mq"].'
+        plan = {"resource_changes": [change(p + "vultr_block_storage.worktrees", ["delete"], "vultr_block_storage")]}
+        with self.assertRaises(Refused):
+            r.check_removal_plan(plan, "c7k2mq", "team-cloud")
+
+    def test_console_takes_out_only_the_box(self):
+        a = {"name": "c7k2mq", "account": "c7k2mq"}
+        b = {"name": "bzzzzz", "account": "c9other"}
+        kv = lambda before, after: {"resource_changes": [change(
+            r.CLAWS_KV, ["update"], "cloudflare_workers_kv", {"value": json.dumps(before)}, {"value": json.dumps(after)})]}
+        self.assertTrue(r.check_console_unlist(kv([a, b], [b]), "c7k2mq", "c7k2mq"))
+        for bad in (kv([a, b], []), kv([a], [b]), kv([b], [b, a])):
+            with self.assertRaises(Refused):
+                r.check_console_unlist(bad, "c7k2mq", "c7k2mq")
+        empty = {"resource_changes": [change(r.CLAWS_KV, ["no-op"], "cloudflare_workers_kv",
+                                             {"value": json.dumps([b])}, {"value": json.dumps([b])})]}
+        self.assertFalse(r.check_console_unlist(empty, "c7k2mq", "c7k2mq"))
+
+
+class RemovalAPI(FakeAPI):
+    def __init__(self, removals=()):
+        super().__init__()
+        self.rows_removal = list(removals)
+        self.removal_reports = []
+
+    def removals(self):
+        return self.rows_removal
+
+    def report_removal(self, rid, state, stage):
+        self.removal_reports.append((state, stage))
+
+
+class RemoveBox(unittest.TestCase):
+    def deps(self, gh, tofu, api, sub=None, owner=True):
+        self.cancelled, self.ran = [], []
+        sub = sub or {"status": "active", "metadata": {"order_id": ORDER_A}}
+
+        def checkout(sha):
+            import contextlib
+
+            @contextlib.contextmanager
+            def tree():
+                yield f"/tree/{sha}"
+            return tree()
+
+        return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(),
+                "stripe": lambda path: sub, "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
+                "cancel": lambda sid: self.cancelled.append(sid),
+                "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
+                "checkout": checkout}
+
+    def test_the_whole_delete(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        before = [{"name": "c7k2mq", "account": "c7k2mq"}, {"name": "b4x9tz", "account": "c7k2mq"}]
+        console = {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                                               {"value": json.dumps(before)}, {"value": json.dumps(before[1:])})]}
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [delete_plan(), delete_plan(bucket=False)],
+                         "tofu/console": [console]})
+        api = RemovalAPI()
+        r.remove_box(removal_row(), self.deps(gh, tofu, api), MAIN)
+        self.assertEqual(self.ran, [("backup-now", "c7k2mq", MAIN)])
+        self.assertEqual(self.cancelled, ["sub_12345678"])
+        self.assertTrue(gh.merged)
+        merged = gh.files[(MERGE, "customers/c7k2mq.yaml")]
+        self.assertEqual(list(r.parse_full(merged, "c7k2mq")[1]), ["c7k2mq"])
+        self.assertEqual(gh.pr["branch"], f"order-runner/removal-{REMOVAL}")
+        cmds = [c for c in tofu.calls if c[0] == "tofu/customers@box-c7k2mq"]
+        # The bucket leaves the state before the only apply.
+        self.assertLess(cmds.index(("tofu/customers@box-c7k2mq", "state")),
+                        cmds.index(("tofu/customers@box-c7k2mq", "apply")))
+        self.assertEqual(sum(1 for c in cmds if c[1] == "apply"), 1)
+        self.assertIn(("tofu/console", "apply"), tofu.calls)
+        self.assertEqual(api.removal_reports[-1], ("removed", 8))
+        # Nothing else of the box is touched after the delete: the order's commit in each tree.
+        self.assertTrue(all(d == f"/tree/{MERGE}" for s, a, d in tofu.trees))
+
+    def test_a_replay_after_the_merge_takes_no_second_backup_or_cancel(self):
+        moved, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = moved
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [], "tofu/console": []},
+                        listed=[{"name": "b4x9tz", "account": "c7k2mq"}])
+        api = RemovalAPI()
+        r.remove_box(removal_row(stage=6), self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}}), MAIN)
+        self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+        self.assertEqual(api.removal_reports[-1], ("removed", 8))
+
+    def test_refuses_before_any_change(self):
+        cases = {
+            "not an Owner now": dict(owner=False),
+            "another order in Stripe": dict(sub={"status": "active", "metadata": {"order_id": ORDER_B}}),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), RemovalAPI()
+                with self.assertRaises(Refused):
+                    r.remove_box(removal_row(), self.deps(gh, tofu, api, **kw), MAIN)
+                self.assertEqual((self.ran, self.cancelled, tofu.calls, gh.pr), ([], [], [], None))
+        for name, row in {"a box of another order": removal_row(order_id=ORDER_B),
+                          "a person-written file": removal_row(account_id="c0test", box_id="c0test")}.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                gh.files[(MAIN, "customers/c0test.yaml")] = "id: c0test\n"
+                tofu, api = FakeTofu({}), RemovalAPI()
+                with self.assertRaises(Refused):
+                    r.remove_box(row, self.deps(gh, tofu, api), MAIN)
+                self.assertEqual((self.ran, self.cancelled, tofu.calls), ([], [], []))
+
+    def test_a_stop_is_reported_halted_and_other_work_goes_on(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        api = RemovalAPI([removal_row(requested_by="66666666-6666-4666-8666-666666666666"),
+                          removal_row(removal_id="77777777-7777-4777-8777-777777777777", state="halted")])
+        deps = self.deps(gh, FakeTofu({}), api)
+        self.assertEqual(r.removal_tick(deps, MAIN), 1)
+        self.assertEqual(api.removal_reports, [("halted", 1)])
+
+
+class TofuAdmitsTheBucketStateRemove(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        PlatformTofuAdmitsOnlyTheRunnersCommands.setUpClass.__func__(cls)
+
+    def allowed(self, *args):
+        return PlatformTofuAdmitsOnlyTheRunnersCommands.allowed(self, *args)
+
+    def test_only_the_own_box_bucket_in_its_own_state(self):
+        ok = 'module.team_cloud["b4x9tz"].module.edge.cloudflare_r2_bucket.backups'
+        self.assertTrue(self.allowed("tofu/customers@box-b4x9tz", "state", "rm", ok))
+        for stack, address in (
+                ("tofu/customers@box-b4x9tz", 'module.team_cloud["bzzzzz"].module.edge.cloudflare_r2_bucket.backups'),
+                ("tofu/customers@box-b4x9tz", 'module.team_cloud["b4x9tz"].vultr_instance.gateway'),
+                ("tofu/console", ok)):
+            with self.subTest(stack=stack, address=address):
+                self.assertFalse(self.allowed(stack, "state", "rm", address))
+        self.assertFalse(self.allowed("tofu/customers@box-b4x9tz", "state", "mv", ok, ok))
+
 if __name__ == "__main__":
     unittest.main()
