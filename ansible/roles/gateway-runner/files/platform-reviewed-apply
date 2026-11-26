@@ -109,6 +109,8 @@ PLAN = "reviewed.tfplan"
 # first apply makes the box, its firewall group, its join key, the tunnel
 # and its rule, the Access app and policy and the DNS record. The box has
 # prevent_destroy, so a replace stops at the plan.
+# tofu/tailscale is the tailnet policy, DNS, settings and device tags; its
+# apply had only the operator account until Citadel step 7 (tag:chatwoot).
 # tofu/website is arcforge.au on Cloudflare: Worker, D1, Actions secrets and
 # custom domains; the D1 has prevent_destroy.
 # tofu/edge-rules is the zone custom and rate-limit rules (#1399): first use
@@ -118,7 +120,7 @@ PLAN = "reviewed.tfplan"
 # (c0test) keep their hosts, tunnels and buckets out of this job.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
           "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities",
-          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/website", "tofu/edge-rules", "tofu/customers")
+          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/customers")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # #1534: one existing own state, one existing SSH app; never the UI or host.
 SUPPORT_STACK = "tofu/customers@box-c235hc"

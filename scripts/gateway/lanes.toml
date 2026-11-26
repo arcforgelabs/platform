@@ -517,6 +517,10 @@ why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 N
 lane = "yubikey"
 why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its journal"
 
+[job."reviewed-apply.apply-tailscale"]
+lane = "yubikey"
+why = "applies the tailnet policy, DNS, settings and device tags of tofu/tailscale at a reviewed main commit; first use adds the tag:chatwoot owner and the gateway's SSH grant to chatwoot-1 (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
+
 [job."reviewed-apply.apply-website"]
 lane = "yubikey"
 why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its journal"
@@ -630,6 +634,10 @@ why = "root copies tofu/grafana's box status read token (metrics read, status se
 [job."order-setup.vultr-keys"]
 lane = "yubikey"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
+
+[job."order-setup.vultr-keys-chatwoot-host"]
+lane = "yubikey"
+why = "root copies the two tofu/chatwoot-host Vultr keys from state to their env files after the tofu/vultr-identities apply; no person sees them (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
 
 [job."order-setup.stripe-state-key"]
 lane = "no-stop"

@@ -133,11 +133,26 @@ class Job(unittest.TestCase):
 
     def test_the_identities_are_the_customers_keys_of_the_stack(self):
         text = (FILES.parents[3] / "tofu/vultr-identities/variables.tf").read_text()
-        for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env")):
+        for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env"),
+                                   ("chatwoot-host-read", "plan/chatwoot-host.env"),
+                                   ("chatwoot-host", "apply/chatwoot-host.env")):
             block = re.search(r"\n    " + re.escape(identity) + r" = \{(.*?)\n    \}", text, re.DOTALL)
             self.assertIsNotNone(block, identity)
             self.assertIn('"' + env_file + '"', block[1])
-        self.assertEqual(m.VULTR_IDENTITIES, ("customers-read", "customers"))
+        self.assertEqual(m.VULTR_IDENTITIES, {"vultr-keys": ("customers-read", "customers"),
+                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host")})
+
+    def test_the_chatwoot_mode_places_only_the_chatwoot_keys_dry_run_first(self):
+        ran = []
+
+        def run(cmd, **kwargs):
+            ran.append(cmd[1:])
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
+             patch.object(m.subprocess, "run", side_effect=run):
+            m.vultr_keys("/trusted", "vultr-keys-chatwoot-host")
+        self.assertEqual(ran, [["--dry-run", "--only", "chatwoot-host-read"], ["--dry-run", "--only", "chatwoot-host"],
+                               ["--only", "chatwoot-host-read"], ["--only", "chatwoot-host"]])
 
 
 class Install(unittest.TestCase):
@@ -156,14 +171,14 @@ class Install(unittest.TestCase):
         from jinja2 import Template
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA),
-                "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
+                "platform-order-setup": ("vultr-keys " + SHA, "vultr-keys-chatwoot-host " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
                                          "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
                                          "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
-               "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "runner-token " + "B" * 40,
+               "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "vultr-keys-chatwoot-host main", "runner-token " + "B" * 40,
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
                "minter-check main", "minter-check " + SHA + " --bucket c0test-gw-backups", "minter-check c0test " + SHA,
