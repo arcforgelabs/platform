@@ -96,5 +96,8 @@ No customer write is used as a release test. Requires OpenClaw 2026.9.3 or newer
 npm install
 npm test
 npm run build
-npm run plugin:validate
 ```
+
+`openclaw.plugin.json` is written by hand. `src/index.test.ts` fails when its tool list,
+id or config keys differ from the entry. The entry uses `openclaw/plugin-sdk/plugin-entry`,
+not the deprecated `openclaw/plugin-sdk/tool-plugin`, because it also serves the webhook route.
