@@ -295,6 +295,38 @@ CREATE TABLE box_connectors (
   created_at BIGINT NOT NULL
 );
 
+-- Delete a box (migration 0024): one removal for each box, ever.
+CREATE TABLE box_removals (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'removing', 'removed', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_removals_box ON box_removals (box_id);
+CREATE INDEX box_removals_state ON box_removals (state, requested_at);
+
+-- Grow a box (migration 0025): one open resize for each box at a time.
+CREATE TABLE box_resizes (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  from_sku TEXT NOT NULL,
+  to_sku TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'resizing', 'resized', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_resizes_open ON box_resizes (box_id) WHERE state IN ('requested', 'resizing', 'halted');
+CREATE INDEX box_resizes_state ON box_resizes (state, requested_at);
+
 -- Row-level security. Three kinds of rule:
 --   account: the row's account_id is the current account.
 --   parent:  the parent row is visible (the parent's own rule applies).
@@ -309,7 +341,8 @@ DECLARE
     'local_gateway_pairings', 'local_gateways'];
   -- Account rows that name a box: the box must be one of the account's too.
   account_box_tables text[] := ARRAY[
-    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state'];
+    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
+    'box_removals', 'box_resizes'];
   box_tables text[] := ARRAY[
     'box_backups', 'box_device_refusals', 'box_reported_state', 'box_connectors'];
 BEGIN
@@ -369,4 +402,6 @@ REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox
   credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
   runner_halt FROM console_app;
 REVOKE UPDATE, DELETE ON account_audit FROM console_app;
+-- An Owner asks for a removal or resize; only the runner moves it on.
+REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
 RESET ROLE;
