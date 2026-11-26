@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -281,6 +282,76 @@ class RefreshBoxes(unittest.TestCase):
 def start(d, mode):
     Path(d, "start").write_text(mode + "\n")
 
+
+class Probe(unittest.TestCase):
+    MODELS = ["baseten/moonshotai/Kimi-K3.1-Pro", "openai/gpt-4o-transcribe", "openai/text-embedding-3-large"]
+    KEY = "clawrouter-live-box_c0test_key-" + "cd" * 32  # synthetic
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.env = self.dir.name + "/{box}-router.env"
+        path = self.env.format(box="c0test")
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("CLAWROUTER_API_KEY=" + self.KEY + "\n")
+        self.catalogue = {"_router": {"box_template": {"providers": ["openai", "baseten"], "models": self.MODELS}}}
+        self.sent = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def post(self, replies):
+        def call(url, headers, data):
+            self.sent.append((url, headers, data))
+            return replies[len(self.sent) - 1]
+        return call
+
+    def test_one_call_per_model_with_the_box_key_and_no_reply_text(self):
+        replies = [(200, {"choices": [{"finish_reason": "stop", "message": {"content": "OK hidden words"}}],
+                          "usage": {"prompt_tokens": 9, "completion_tokens": 2}}),
+                   (200, {"text": ""}),
+                   (200, {"data": [{"embedding": [0.1, 0.2, 0.3]}]})]
+        answered, lines = c.probe("c0test", self.catalogue, key_env=self.env, post=self.post(replies), base="https://r")
+        self.assertEqual(answered, 3)
+        self.assertEqual([u for u, _, _ in self.sent],
+                         ["https://r/v1/chat/completions", "https://r/v1/audio/transcriptions", "https://r/v1/embeddings"])
+        for _, headers, _ in self.sent:
+            self.assertEqual(headers["Authorization"], "Bearer " + self.KEY)
+        self.assertEqual(json.loads(self.sent[0][2])["model"], self.MODELS[0])
+        self.assertIn(b'name="model"\r\n\r\nopenai/gpt-4o-transcribe', self.sent[1][2])
+        self.assertIn(b"RIFF", self.sent[1][2])
+        out = "\n".join(lines)
+        self.assertNotIn("hidden words", out)
+        self.assertNotIn(self.KEY, out)
+        self.assertIn("Kimi-K3.1-Pro: ok (finish stop, tokens in 9 out 2)", out)
+        self.assertIn("text-embedding-3-large: ok (3 dimensions)", out)
+
+    def test_a_refused_model_names_its_status_and_error_code_only(self):
+        replies = [(403, {"error": {"type": "model_not_allowed", "code": 403, "message": "key " + self.KEY}}),
+                   (200, {"text": "hi"}), (200, {"data": []})]
+        answered, lines = c.probe("c0test", self.catalogue, key_env=self.env, post=self.post(replies), base="https://r")
+        self.assertEqual(answered, 1)
+        self.assertEqual(lines[0], "baseten/moonshotai/Kimi-K3.1-Pro: HTTP 403 (model_not_allowed 403)")
+        self.assertEqual(lines[2], "openai/text-embedding-3-large: HTTP 200 but no embedding")
+        self.assertNotIn(self.KEY, "\n".join(lines))
+
+    def test_only_the_test_box_and_only_a_key_of_the_form(self):
+        with self.assertRaises(c.Refused):
+            c.probe("c235hc", self.catalogue, key_env=self.env, post=self.post([]))
+        with open(self.env.format(box="c0test"), "w") as f:
+            f.write("CLAWROUTER_API_KEY=sk-other\n")
+        with self.assertRaises(c.Refused):
+            c.probe("c0test", self.catalogue, key_env=self.env, post=self.post([]))
+        self.assertEqual(self.sent, [])
+
+    def test_the_silent_wav_is_one_second_of_16_bit_mono(self):
+        wav = c.silent_wav()
+        self.assertEqual(wav[:4] + wav[8:12], b"RIFFWAVE")
+        self.assertEqual(len(wav), 44 + 32000)
+
+    def test_main_takes_probe_c0test_only(self):
+        for argv in (["x", "probe"], ["x", "probe", "c235hc"], ["x", "probe", "c0test", "more"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(c.main(argv), 2)
 
 class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC

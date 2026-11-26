@@ -477,6 +477,12 @@ why = "read-only record of the router's policies, tenants and sanitized grants, 
 owner = "Samuel"
 control = "read-only; the record is root-only on the gateway"
 
+[job."clawrouter.probe"]
+lane = "no-stop"
+why = "one short call per box template model with the test box c0test's own router key (a few cents of its allowance), the proof after a template change (Deploy #1817); no admin write, prints no key or reply text"
+owner = "Samuel"
+control = "c0test only (sudo and the tool); the box key stays root-only"
+
 [job."clawrouter.ensure-box"]
 lane = "yubikey"
 why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's order names it"
