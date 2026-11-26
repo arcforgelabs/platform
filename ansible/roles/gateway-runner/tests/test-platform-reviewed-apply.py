@@ -1238,6 +1238,71 @@ class WarpSession(unittest.TestCase):
                     self.assertRaises(urllib.error.HTTPError):
                 call(body)
 
+    def test_an_off_token_inactivity_goes_back_as_the_full_object(self):
+        # #1867 05w: Cloudflare 12062 refuses {"enabled": false} alone on the PUT (both bodies).
+        live = dict(ORG, service_token_inactivity={"enabled": False})
+        state = {"now": dict(live), "puts": []}
+
+        def strict(body=None):
+            if body is None:
+                return dict(state["now"])
+            state["puts"].append(body)
+            if set(body.get("service_token_inactivity", {})) != {"enabled", "action", "inactivity_threshold_days"}:
+                raise ra.WriteRefused("HTTP 400, codes 12062: access.api.error.invalid_org_config")
+            # The read may give back only enabled, as before the write.
+            state["now"] = dict(live, warp_auth_session_duration=body["warp_auth_session_duration"])
+            return dict(state["now"])
+        self.assertEqual(ra.warp_session(strict), 0)
+        [body] = state["puts"]
+        self.assertEqual(body["service_token_inactivity"],
+                         {"enabled": False, "action": "disable", "inactivity_threshold_days": 90})
+        # The read-back may also show the full object: still off, so not a moved field.
+        call, _ = org_api(live)
+        self.assertEqual(ra.warp_session(call), 0)
+        # The retry body keeps the full object; values that were read win over the defaults.
+        call, state = org_api(live, refuse=1)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][1]["service_token_inactivity"], state["puts"][0]["service_token_inactivity"])
+        part = dict(ORG, service_token_inactivity={"enabled": False, "action": "notify", "inactivity_threshold_days": None})
+        call, state = org_api(part)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][0]["service_token_inactivity"],
+                         {"enabled": False, "action": "notify", "inactivity_threshold_days": 90})
+        # An off rule that comes back with other values than were sent is a moved field.
+        call, _ = org_api(live, after=dict(live, warp_auth_session_duration="24h", service_token_inactivity={
+            "enabled": False, "action": "notify", "inactivity_threshold_days": 30}))
+        with self.assertRaisesRegex(ra.Applied, "service_token_inactivity"):
+            ra.warp_session(call)
+        # A missing or other-shaped field is left alone.
+        for other in ("x", None):
+            call, state = org_api(dict(ORG, service_token_inactivity=other))
+            self.assertEqual(ra.warp_session(call), 0)
+            self.assertEqual(state["puts"][0].get("service_token_inactivity"), other)
+        # An inactivity rule that is on is never filled in, and turning it on is a moved field.
+        on = dict(ORG, service_token_inactivity={"enabled": True, "action": "notify", "inactivity_threshold_days": 30})
+        call, state = org_api(on)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][0]["service_token_inactivity"], on["service_token_inactivity"])
+        call, _ = org_api(live, after=dict(on, warp_auth_session_duration="24h"))
+        with self.assertRaisesRegex(ra.Applied, "service_token_inactivity"):
+            ra.warp_session(call)
+
+    def test_a_refusal_names_cloudflares_own_reason(self):
+        import io, urllib.error
+        reply = {"errors": [{"code": 12062, "message": "access.api.error.invalid_org_config", "error_chain": [
+            {"message": "service_token_inactivity must include enabled, inactivity_threshold_days, and action"}]}]}
+
+        def urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 400, "x", {}, io.BytesIO(json.dumps(reply).encode()))
+        with patch.object(ra.urllib.request, "urlopen", urlopen), \
+                self.assertRaisesRegex(ra.WriteRefused, "12062: access.api.error.invalid_org_config: "
+                                       "service_token_inactivity must include"):
+            ra.cloudflare_org("tok")({"name": "x"})
+        self.assertEqual(ra.api_reasons({"errors": [{"code": 1, "message": "a\x1bb" + "c" * 300}]}), "1: ab" + "c" * 198)
+        self.assertEqual(ra.api_reasons({"errors": [{"code": "a\nb", "error_chain": None, "message": 5}, "x"]}), "ab")
+        for bad in ({}, {"errors": "x"}, {"errors": {}}, []):
+            self.assertEqual(ra.api_reasons(bad), "none")
+
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
         self.assertEqual(ra.warp_session(call), 0)
