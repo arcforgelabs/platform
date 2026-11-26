@@ -102,6 +102,18 @@
   loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
   when: item.stat.exists | default(false)
 
+- name: Give a dock button a plainer icon where the dock list names one
+  ansible.builtin.lineinfile:
+    path: "{{ openclaw_gateway_home }}/.config/xfce4/panel/launcher-{{ item.item.id }}/{{ item.item.app }}.desktop"
+    regexp: '^Icon='
+    line: "Icon={{ item.item.icon }}"
+    firstmatch: true
+  loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
+  when:
+    - item.stat.exists | default(false)
+    - item.item.icon is defined
+    - not ansible_check_mode
+
 # Root-owned units that run as the service user, like the box role watch.
 # The X server is upstream's managed-mode command (src/gateway/desktop/
 # managed-linux.ts) on a fixed display and port: loopback only, no TCP X.

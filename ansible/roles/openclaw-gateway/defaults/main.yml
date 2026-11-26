@@ -134,7 +134,7 @@ openclaw_gateway_google_ipv4: "{{ (openclaw_gateway_customer | default({})).goog
 openclaw_gateway_desktop: "{{ (openclaw_gateway_customer | default({})).desktop | default(true) | bool }}"
 openclaw_gateway_desktop_display: 1
 openclaw_gateway_desktop_port: 5900
-openclaw_gateway_desktop_geometry: 1920x1080
+openclaw_gateway_desktop_geometry: 1600x900
 openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # Upstream's list for a TigerVNC/XFCE desktop (docs/gateway/config-browser-ui-desktop.md),
 # with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
@@ -142,7 +142,7 @@ openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
 openclaw_gateway_desktop_dock:
   - {id: 1, app: google-chrome}
-  - {id: 2, app: thunar}
+  - {id: 2, app: thunar, icon: folder}
   - {id: 3, app: xfce4-terminal}
 openclaw_gateway_desktop_packages:
   - tigervnc-standalone-server

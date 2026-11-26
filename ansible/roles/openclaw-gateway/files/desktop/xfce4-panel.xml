@@ -12,8 +12,8 @@
       <property name="length" type="uint" value="1"/>
       <property name="length-adjust" type="bool" value="true"/>
       <property name="position-locked" type="bool" value="true"/>
-      <property name="size" type="uint" value="36"/>
-      <property name="icon-size" type="uint" value="24"/>
+      <property name="size" type="uint" value="52"/>
+      <property name="icon-size" type="uint" value="36"/>
       <property name="enter-opacity" type="uint" value="100"/>
       <property name="leave-opacity" type="uint" value="100"/>
       <property name="background-style" type="uint" value="1"/>
