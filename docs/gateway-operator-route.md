@@ -137,7 +137,7 @@ credentials). That waits for Samuel's decision on the residual risk on #781.
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
 SHA-bound execution only when SSH_ORIGINAL_COMMAND matches exactly two space-separated identifiers:
 one job below, then a full lowercase 40-character reviewed main SHA. The job is not tied to a queue
-number; its gate is the Deploy record and reviewed main (decision framework case C). No main alias,
+number; its gate is reviewed main. No main alias,
 options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
 
 | Job | Installed owner invoked with the validated literal SHA |

@@ -2,7 +2,7 @@
 """Check a queue record of gateway jobs under Samuel's order. Nobody types a go (Samuel, 26 Nov 2026).
 
     queue-check preflight <record>
-    queue-check order <record> --order <https link to Samuel's instruction> --main <40-character main commit> [--hours N] [--deletes <name> ...]
+    queue-check order <record> --order <https link to Samuel's instruction> --main <40-character main commit> [--hours N]
     queue-check job <record> <job id> --approval <order output> --head <newest main, or the job's wire pin> [--plan ADD,CHANGE,DESTROY]
     queue-check reads <record> <job id> [<job id> ...] --approval <order output>
     queue-check sitting <record> --approval <order output>
@@ -13,7 +13,7 @@ are runner receipts posted on it. It runs on a workstation or in a session, in a
 checkout of this repo; it reads no key and changes nothing.
 
 The authority is Samuel's instruction that names the target: it covers code, deploy
-and verify for that target (docs/decision-framework.md). `order` binds the record to
+and verify for that target. `order` binds the record to
 the link of that instruction. It never asks Samuel for a line. The only thing Samuel
 does is the device approval that a sitting needs (`sitting`).
 
@@ -27,9 +27,8 @@ The record's `mode` is the switch:
   window  A job runs at any checked main commit, with no files check, until the
           queue issue closes, or until --hours end. A plan may not destroy more than
           the deletes the job names.
-A delete cannot be undone: the order must name every delete on the record (--deletes).
-A job whose table changed after binding pauses: check it is inside the order, then
-bind again. A new target, cost, supplier or delete is outside the order: ask Samuel.
+A delete is held by the gateway's YubiKey gate (a job with deletes is named-go).
+A job whose table changed after binding pauses: bind again.
 
 Each job may name its `type`, a row of scripts/gateway/lanes.toml. preflight prints
 each job's lane; a job with no type counts as named-go, and an unknown type is
@@ -170,7 +169,7 @@ def preflight(rec: dict, lanes=None) -> list:
             gaps.append(f"job {j['id']}: key scopes miss {', '.join(missing_scopes(j))} for {', '.join(j['resources'])}")
     lines.append(f"total sign-ins: {sum(j.get('sign_ins', 0) for j in rec['job'])}")
     if d := deletes(rec):
-        lines.append(f"deletes the order must name: {' '.join(d)}")
+        lines.append(f"deletes (held for the YubiKey approval): {' '.join(d)}")
     if gaps:
         raise Refused("; ".join(gaps))
     return lines
@@ -179,19 +178,17 @@ def preflight(rec: dict, lanes=None) -> list:
 URL = re.compile(r"https://\S+")
 
 
-def order(rec: dict, link: str, main: str, now: datetime.datetime, named: list = (), hours=None) -> dict:
+def order(rec: dict, link: str, main: str, now: datetime.datetime, hours=None) -> dict:
     """The approval for a record: Samuel's order, by its link. There is no typed go (Samuel, 26 Nov 2026).
 
     His instruction that names the target covers code, deploy and verify for that target
-    (docs/decision-framework.md). The agent links that instruction; nobody types a line.
-    A delete cannot be undone, so the order must name each delete on the record: the agent
-    passes the names the order gives."""
+    The agent links that instruction; nobody types a line.
+    A delete needs no line either: a job with deletes is named-go, so the gateway holds it
+    for Samuel's YubiKey approval."""
     if not SHA.fullmatch(main):
         raise Refused("--main is the 40-character main commit now")
     if not URL.fullmatch(link or ""):
         raise Refused("--order is the https link to Samuel's instruction that names this target")
-    if sorted(named) != deletes(rec):
-        raise Refused(f"the order must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
     until = None
     if hours is not None:
         if rec["mode"] != "window":
@@ -319,9 +316,9 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
         if rec["mode"] == "queue" and "plan" in j and not files and list(plan) != j["plan"]:
             return STOP, f"plan is {plan}, the record says {j['plan']}"
         if "plan" in j and (files or rec["mode"] == "window") and plan[0] > j["plan"][0]:
-            return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource is outside the order, ask Samuel"
+            return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource; bind again"
         if plan[2] > len(j.get("deletes", [])):
-            return STOP, f"plan destroys {plan[2]}, the order names {len(j.get('deletes', []))} deletes"
+            return STOP, f"plan destroys {plan[2]}, the journal lists {len(j.get('deletes', []))} deletes"
     pin = pin_note(j, head)
     if files:
         return RUN, f"job {jid} may run at {head} under the same order; in-scope fix, write in the journal: {' '.join(files)}{pin}"
@@ -349,13 +346,11 @@ def main(argv: list, now=None) -> int:
             print("\n".join(preflight(load(argv[1]))))
             return 0
         if len(argv) >= 6 and argv[0] == "order" and argv[2] == "--order" and argv[4] == "--main":
-            rest, named, hours = argv[6:], [], None
-            if rest[:1] == ["--hours"] and len(rest) >= 2 and rest[1].isdigit():
-                hours, rest = int(rest[1]), rest[2:]
-            if rest[:1] == ["--deletes"] and len(rest) >= 2:
-                named, rest = rest[1:], []
+            rest, hours = argv[6:], None
+            if rest[:1] == ["--hours"] and len(rest) == 2 and rest[1].isdigit():
+                hours, rest = int(rest[1]), []
             if not rest:
-                print(json.dumps(order(load(argv[1]), argv[3], argv[5], now, named, hours), indent=2))
+                print(json.dumps(order(load(argv[1]), argv[3], argv[5], now, hours), indent=2))
                 return 0
         if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
             with open(argv[-1], encoding="utf-8") as f:

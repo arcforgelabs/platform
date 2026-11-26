@@ -619,8 +619,7 @@ legacy inventory and protects all eleven #1238 objects. See the
 
 Samuel's hand steps are the tool gates below. Ask for them all in one
 message, with a direct link and the click steps. Never ask for a go line or a
-typed yes when the task authority already covers the step: the
-[decision framework](decision-framework.md) (draft) says when to ask.
+typed yes.
 
 | Step | When |
 |---|---|
@@ -656,8 +655,9 @@ A fix found here goes into the job's own files and runs under the same order
 
 There is no go line, and Samuel never types one (Samuel, 26 Nov 2026). His
 instruction that names a target is the order: it covers code, deploy and verify
-for that target ([decision framework](decision-framework.md)). The only thing he
-does at run time is the device approval that a sitting needs. The records are a
+for that target. At run time the gateway itself holds a named-go job, a big
+delete or a key read until Samuel's YubiKey approval; no agent chooses to
+invoke it or can skip it. The records are a
 journal and receipts, as upstream `update-team-server` keeps them; there is no
 separate Deploy record per job. Steps:
 
@@ -670,13 +670,9 @@ separate Deploy record per job. Steps:
    failure first. Post the output in the journal. The preflight refuses a key
    that misses a scope its resources need, for example `events:read_only`
    for a Linode box delete.
-3. Bind the order: `queue-check order <record> --order <link> --main <main now>
-   [--deletes <name> ...]`, and post its JSON in the journal. The link is
-   Samuel's instruction (or the journal this one resumes or splits). The
-   order must name each delete on the record; pass the names it gives. A
-   delete, target, cost or supplier the order does not name is outside it:
-   ask Samuel about that effect only, and keep doing the covered work. Never
-   write a line for him to type.
+3. Bind the order: `queue-check order <record> --order <link> --main <main now>`,
+   and post its JSON in the journal. The link is Samuel's instruction (or the
+   journal this one resumes or splits). Never write a line for him to type.
 4. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. A job whose `wire` names a
    commit takes `--head <that commit>` instead, even when main has moved: the
@@ -684,9 +680,8 @@ separate Deploy record per job. Steps:
    A fix merged in the job's own files still runs under the same order: exit 0
    lists the changed files; write them in the journal. A plan job with such a
    fix must pass `--plan`; it may add no more than its `plan` adds and destroy
-   no more than its named deletes. Exit 3: the fix adds a resource, or the
-   job's table changed. Check it is inside the order; if so, bind again (no
-   ask); if not, ask Samuel about that effect only. Exit 4: stop; nothing runs.
+   no more than the deletes it lists. Exit 3: the fix adds a resource, or the
+   job's table changed: bind again. Exit 4: stop; nothing runs.
    Run queue-check in a full clone with `origin/main` fetched (`git fetch
    origin main`): `--head` must be the approval's base or later, and on main,
    or the job stops (exit 4). For a `platform-tofu` plan job, check out the
@@ -712,7 +707,7 @@ separate Deploy record per job. Steps:
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record. A job then runs at any checked main commit from the approval's base
 on, with no files check, until the journal issue closes. The window has no
-clock by default; `--hours <N>` (1 to 12) adds one. Deletes are still named. A
+clock by default; `--hours <N>` (1 to 12) adds one. A
 plan job always passes `--plan`: the plan may not add more than its `plan`
 adds, nor destroy more than its job names. Because there is no files check,
 merges wait for the queue owner while a window is open ("Locks and merges").

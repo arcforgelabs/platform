@@ -48,7 +48,7 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 ## Deploys
 
-The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify ([decision framework](decision-framework.md)). Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate Deploy record per change.
+The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify. Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate Deploy record per change.
 
 - **Journal:** one **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`) for each run of jobs. It links the order and lists the jobs in TOML (`docs/gateway-access.md`, "The order and the journal").
 - **Receipts:** the runner's output for each job (job, commit, result, check), posted in the journal as it runs. Close the journal when every job is verified.

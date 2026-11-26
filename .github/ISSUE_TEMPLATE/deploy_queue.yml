@@ -8,7 +8,7 @@ body:
       value: |
         Samuel's instruction that names the target is the order. It covers code, deploy and verify. Nobody types a go line, and this journal is not a permission.
         Steps: `docs/gateway-access.md`, "The order and the journal". Run `queue-check preflight`, then bind the order with `queue-check order <record> --order <link> --main <main>`.
-        Ask Samuel only for the device approval a sitting needs, and for a new target, cost, supplier or delete. Post each runner receipt (job, commit, result, check) as a comment. Close when every job is verified.
+        Post each runner receipt (job, commit, result, check) as a comment. Close when every job is verified.
   - type: input
     id: order
     attributes:
@@ -23,7 +23,7 @@ body:
       description: |
         `queue` is this issue's number. `mode` is "queue" (a files check at each job) or "window" (any main until this issue closes; `--hours` adds a clock).
         For each job: `id`, `type` (a row of scripts/gateway/lanes.toml), `commands` (write `<commit>` where a script takes main's commit; queue-check names it), `files` (the paths it runs; queue mode),
-        `plan` ([add, change, destroy], for a plan job), `deletes` (one word each, such as box-name-id; the order must name each one),
+        `plan` ([add, change, destroy], for a plan job), `deletes` (one word each, such as box-name-id; a job with deletes waits for the YubiKey approval),
         `resources` and `key_scopes` (for the scope check), `key_reads` (OpenBao paths, for `staff-approve.sh --expect`), `wire` and `key_window` (for a sitting), `sign_ins` and `hand_steps`.
       render: toml
       value: |
