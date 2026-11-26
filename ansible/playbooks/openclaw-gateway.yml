@@ -43,7 +43,7 @@
           {%- set out = [] -%}
           {%- for f in customer_files -%}
           {%- for b, box in (f.boxes | default({f.id: {}})).items() -%}
-          {%- set _ = out.append((f | dict2items | rejectattr('key', 'equalto', 'boxes') | items2dict)
+          {%- set _ = out.append((f | dict2items | rejectattr('key', 'in', ['boxes', 'removed']) | items2dict)
                 | combine(box | default({}, true), {'id': b, 'account': f.id})) -%}
           {%- endfor -%}
           {%- endfor -%}

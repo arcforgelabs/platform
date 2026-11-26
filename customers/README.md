@@ -101,6 +101,23 @@ boxes:
   groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`, less
   anyone on the box's no-access list `/boxes/<box id>/blocked`).
 
+A box that the account Owner deleted in the console (platform#819) moves
+from `boxes` to a top-level `removed` map, written by the order runner:
+
+```yaml
+boxes:
+  b4x9tz:
+    agent_name: Sales
+removed:
+  c7k2mq:                      # the deleted box: never built again, never reused
+    order: "<the order that made it>"
+    removal: "<the delete ask>"
+```
+
+No tool builds a box under `removed`; it stays as the record, so its ID is
+never used again (its backup bucket `<box id>-gw-backups` still exists). A
+file whose every box is deleted has `boxes: {}`.
+
 Version 2 is being built in steps. `tofu/customers`, `tofu/estate`, the host
 role and `platform-customer-gateway <mode> <box id>` read it now. An
 `arcforge` box's user list comes from Keycloak at each run. The console and
@@ -112,6 +129,7 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 | `form` | Nothing outside the checks. The form of the file: one top-level line. The code accepts the current form and the one before it; a file with no line is form 0 ([code and data contract](../docs/code-data-contract.md)). A tool refuses a file whose form its code does not accept |
 | `id` | Every resource name and both host names (version 2: the account ID; names take the box ID) |
 | `boxes` | Version 2 only: one Gateway per entry, keyed by box ID |
+| `removed` | Version 2 only, written by the order runner: the boxes an Owner deleted, as the record. Nothing is built from it |
 | `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |
 | `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |

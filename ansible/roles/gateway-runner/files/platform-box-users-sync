@@ -94,11 +94,15 @@ def arcforge_boxes(client: str, text: str) -> list[str]:
 
     Plain text, as platform-customer-gateway reads it: the top-level login:
     line, then the keys at two spaces under boxes:. A file with no boxes: map
-    is one box, its client ID.
+    is one box, its client ID; boxes: {} is none.
     """
     lines = text.splitlines()
     logins = [m.group(1) for m in (re.fullmatch(r"login:\s*([a-z_]+)\s*(#.*)?", line) for line in lines) if m]
     if logins != ["arcforge"]:
+        return []
+    # boxes: {} is a file whose every box an Owner deleted (platform#819):
+    # no box. The deleted boxes under removed: are not boxes either.
+    if any(re.fullmatch(r"boxes:\s*\{\}\s*(#.*)?", line) for line in lines):
         return []
     start = next((i for i, line in enumerate(lines) if re.fullmatch(r"boxes:\s*(#.*)?", line)), None)
     if start is None:
