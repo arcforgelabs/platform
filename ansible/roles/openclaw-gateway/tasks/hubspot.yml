@@ -18,6 +18,16 @@
     openclaw_gateway_hubspot_version: >-
       {{ (lookup('ansible.builtin.file', openclaw_gateway_hubspot_source ~ '/package.json') | from_json).version }}
 
+# A check run never builds, so it says here what an apply would do.
+- name: HubSpot plugin version (installed, this commit)
+  ansible.builtin.debug:
+    msg: >-
+      HubSpot plugin: installed {{ openclaw_gateway_hubspot_installed[0].version | default('none') if openclaw_gateway_hubspot_installed | length > 0 else 'none' }},
+      this commit {{ openclaw_gateway_hubspot_version }};
+      {{ 'an apply builds and installs it'
+         if openclaw_gateway_hubspot_installed | length == 0 or openclaw_gateway_hubspot_installed[0].version != openclaw_gateway_hubspot_version
+         else 'no change' }}
+
 - name: Build and install the reviewed HubSpot package when absent or changed
   when:
     - openclaw_gateway_hubspot_installed | length == 0
