@@ -35,3 +35,5 @@ The Open Graph image of arcforge.au: the A and F of the logo start "ARC" and "FO
 
 - `3a-dark` (the live one), `3b-red` and `3c-light` (black on white).
 - Each at 1200×630 (the share size) and 300×157 (the small chat size), plus `arc-forge-link-preview-comparison-sheet.png`.
+
+Box desktop photos (the four agent desktop backgrounds and the numbered comparison): [box-desktop/](box-desktop/README.md).

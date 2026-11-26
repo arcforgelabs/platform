@@ -113,11 +113,8 @@ class Wallpaper(unittest.TestCase):
         v['openclaw_gateway_desktop_wallpaper'] = trust_as_template(v['openclaw_gateway_desktop_wallpaper'])
         return Templar(loader=DataLoader(), variables=v).template(trust_as_template('{{ openclaw_gateway_desktop_wallpaper }}'))
 
-    def test_box_id_picks_one_and_the_file_can_choose(self):
-        photos = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_desktop_wallpapers']
-        picked = self.pick('prod-gw-c235hc-01', {'id': 'c235hc'})
-        self.assertIn(picked, photos)
-        self.assertEqual(picked, self.pick('prod-gw-c235hc-01', {'id': 'c235hc'}))
+    def test_mountain_by_default_and_the_file_can_choose(self):
+        self.assertEqual(self.pick('prod-gw-c235hc-01', {'id': 'c235hc'}), 'mountain')
         self.assertEqual(self.pick('prod-gw-c235hc-01', {'id': 'c235hc', 'wallpaper': 'pines'}), 'pines')
 
 
