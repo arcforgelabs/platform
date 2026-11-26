@@ -18,8 +18,11 @@ const backups = [
 describe('Settings > Agents > Support access', () => {
   it('allows support for a chosen time, then ends it, and says the box job must run', async () => {
     const writes: { method: string; path: string; body: unknown }[] = []
-    let grant: { until: string; reason: string; granted_by: string } | null =
-      null
+    let grant: {
+      until: string | null
+      reason: string
+      granted_by: string
+    } | null = null
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       if (init?.method) {
         const body = JSON.parse(String(init.body))
@@ -27,7 +30,8 @@ describe('Settings > Agents > Support access', () => {
         grant =
           init.method === 'PUT'
             ? { until: body.until, reason: body.reason, granted_by: 'u1' }
-            : null
+            : // The Worker keeps an ended grant with no end time.
+              { until: null, reason: '', granted_by: 'u1' }
         return Response.json({ state: 'queued' }, { status: 202 })
       }
       return Response.json({
@@ -43,7 +47,7 @@ describe('Settings > Agents > Support access', () => {
     const s = await renderRoute('/settings/agents', { backups })
     await expect.element(s.getByText('Closed')).toBeVisible()
     await s
-      .getByRole('button', { name: 'Support access for Team server' })
+      .getByRole('button', { name: 'Allow support access for Team server' })
       .click()
     const dialog = s.getByRole('dialog', {
       name: 'Support access — Team server',
@@ -95,7 +99,7 @@ describe('Settings > Agents > Support access', () => {
     })
     const s = await renderRoute('/settings/agents', { backups })
     await s
-      .getByRole('button', { name: 'Support access for Team server' })
+      .getByRole('button', { name: 'Allow support access for Team server' })
       .click()
     await userEvent.click(s.getByRole('button', { name: '7 days' }))
     await userEvent.fill(s.getByLabelText('Reason (no private details)'), 'x')

@@ -1,0 +1,1 @@
+import{E as e}from"./index-GvOsC4lJ.js";var t=e;export{t as component};

@@ -30,12 +30,12 @@ type Support = {
 
 const HOUR = 60 * 60 * 1000
 // The Worker refuses an end more than 7 days away. The longest choice ends
-// one minute before that, so a short delay never makes it too long.
+// 10 minutes before that, so a delay or a fast clock never makes it too long.
 const LENGTHS = [
   { label: '4 hours', ms: 4 * HOUR },
   { label: '1 day', ms: 24 * HOUR },
   { label: '3 days', ms: 72 * HOUR },
-  { label: '7 days', ms: 168 * HOUR - 60_000 },
+  { label: '7 days', ms: 168 * HOUR - 10 * 60_000 },
 ] as const
 
 const path = (box: string) =>
@@ -49,8 +49,16 @@ function useSupport(box: string, often: boolean) {
         ? Promise.resolve<Support>({ grant: null, job: null, events: [] })
         : getJson<Support>(path(box)),
     // While the dialog is open, or a job waits, look again every 5 seconds.
+    // While a grant is open, look every minute, so the row turns Closed
+    // soon after the end.
     refetchInterval: (q) =>
-      !demo && (often || pending(q.state.data?.job)) ? 5000 : false,
+      demo
+        ? false
+        : often || pending(q.state.data?.job)
+          ? 5000
+          : openUntil(q.state.data)
+            ? 60_000
+            : false,
   })
 }
 
@@ -254,7 +262,9 @@ function AgentSupport({ box }: { box: ClawBackups }) {
       <Button
         variant='outline'
         size='sm'
-        aria-label={'Support access for ' + box.label}
+        aria-label={
+          (end ? 'Change or end' : 'Allow') + ' support access for ' + box.label
+        }
         onClick={() => setOpen(true)}
       >
         {end ? 'Change or end' : 'Allow'}
@@ -267,7 +277,7 @@ function AgentSupport({ box }: { box: ClawBackups }) {
 // One row per agent the person manages: the Backups list holds only the
 // agents where they are an Owner or Admin.
 export function SupportAccess() {
-  const { data, isPending } = useBackups()
+  const { data, isPending, isError } = useBackups()
   return (
     <div>
       <SettingRow
@@ -277,6 +287,10 @@ export function SupportAccess() {
       />
       {isPending ? (
         <p className='border-t px-5 py-3 text-sm text-muted-foreground'>—</p>
+      ) : isError ? (
+        <p role='alert' className='border-t px-5 py-3 text-sm'>
+          Cannot read your agents. Try again.
+        </p>
       ) : !data?.length ? (
         <p className='border-t px-5 py-3 text-sm text-muted-foreground'>
           No agents you manage.
