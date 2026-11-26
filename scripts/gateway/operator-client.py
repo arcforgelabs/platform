@@ -225,6 +225,7 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1722 hooks-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
     # #1842: the WARP sign-in switch of one built box, in its own state, Haven only.
     apply = apply or re.fullmatch(r"1842 warp-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
+    apply = apply or re.fullmatch(r"1842 warp-session [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host|grafana) [0-9a-f]{40}", command_checked)
     receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)
