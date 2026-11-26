@@ -242,7 +242,7 @@ def request(command, config, data=None):
     order = order or keyed or invite or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
-    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
+    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on " + JOURNAL_NAME + r"|batch-plan [0-9a-f]{40}|batch-run " + JOURNAL_NAME + r" [0-9a-f]{40}", command_checked)
     # #1676: the key window's phase, and a close of the one window of a process; Haven only.
     window = re.fullmatch(r"key-window-(status|close [1-9][0-9]{0,6})", command_checked)
     if window and started:

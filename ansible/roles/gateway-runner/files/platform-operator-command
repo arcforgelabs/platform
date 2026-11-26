@@ -315,7 +315,7 @@ def route(original):
     # gate (GO_CLAIM) runs it only in a sitting that lists it.
     if original in ("batch-status", "batch-timer-off"):
         return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
-    batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run ([1-9][0-9]{0,6}) ([0-9a-f]{40})|batch-timer-on ([1-9][0-9]{0,6})", original)
+    batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run (" + JOURNAL_NAME + r") ([0-9a-f]{40})|batch-timer-on (" + JOURNAL_NAME + r")", original)
     if batch and batch[1]:
         return [("/usr/local/sbin/platform-batch", "plan", batch[1])]
     if batch and batch[2]:

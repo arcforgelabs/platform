@@ -3,7 +3,7 @@
 
     testbox check                      check every file in testboxes/
     testbox plan [--only <id>]         list the enabled plans and the cost of one sweep
-    sudo -n platform-testbox sweep --deploy <issue> [--only <id>] [--dry-run]
+    sudo -n platform-testbox sweep --deploy <journal> [--only <id>] [--dry-run]
 
 `sweep` runs on prod-forge-gateway, as root, from a commit on main. For each
 enabled plan it runs Crabbox (versions.yaml pins our fork build) (`crabbox run --provider <vultr|linode>`)
@@ -238,8 +238,8 @@ def sweep(args) -> int:
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     total = sum(run_cost(p) for p in plans)
     if not args.dry_run and not args.deploy:
-        raise Bad("a sweep makes paid boxes: name its journal issue with --deploy <issue>")
-    print(f"testbox: run {run_id}, journal #{args.deploy or '-'}, commit {commit()[:12]}")
+        raise Bad("a sweep makes paid boxes: name its journal with --deploy <journal>")
+    print(f"testbox: run {run_id}, journal {args.deploy or '-'}, commit {commit()[:12]}")
     for p in plans:
         print(f"  {p['id']}: {p['plan']} in {p['region']}, about US${run_cost(p):.2f}")
     print(f"testbox: about US${total:.2f} for this sweep")
@@ -300,7 +300,7 @@ def main(argv=None) -> int:
     pl = sub.add_parser("plan")
     pl.add_argument("--only", action="append")
     sw = sub.add_parser("sweep")
-    sw.add_argument("--deploy", type=int, default=0, help="the Deploy journal issue number (needed unless --dry-run)")
+    sw.add_argument("--deploy", default="", help="the journal name on the gateway (needed unless --dry-run)")
     sw.add_argument("--only", action="append")
     sw.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
