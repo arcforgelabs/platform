@@ -631,8 +631,8 @@ typed yes when the task authority already covers the step: the
 
 ### Rehearsal before the ask
 
-Run each job's rehearsal before you ask Samuel for a go, and write the results
-in the Deploy record's **Rehearsal** section. A fault then shows before the go,
+Run each job's rehearsal before the device approval, and write the results
+in a comment on the Deploy record. A fault then shows before the approval,
 not in the live run.
 
 1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
