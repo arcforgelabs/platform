@@ -7,7 +7,8 @@ sandbox tool additions" on synthetic saved configurations:
 2. a box whose person turned the sandbox off keeps off, and the other
    recommended sandbox settings still apply;
 3. a box that added a sandbox tool (cw42km: skill_library) keeps it, and every
-   recommended entry is still there, once.
+   recommended entry is still there, once; the gateway tool never stays, and
+   an odd saved shape (null, a string) changes nothing.
 No Gateway, network or credentials. Run: python3 -I tests/test-sandbox-choice.py (Ansible on PATH).
 """
 import json
@@ -72,6 +73,15 @@ class SandboxChoice(unittest.TestCase):
         saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': ['group:web', 'skill_library']}}}}
         allow = self.want(saved)['tools']['sandbox']['tools']['alsoAllow']
         self.assertEqual(allow, floor + ['skill_library'])
+
+    def test_the_gateway_tool_never_stays_and_odd_shapes_change_nothing(self):
+        floor = self.want({'gateway': {'auth': {}}})['tools']['sandbox']['tools']['alsoAllow']
+        saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': [
+            'gateway', 'group:automation', 'skill_library', 'skill_library', 7]}}}}
+        self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['alsoAllow'], floor + ['skill_library'])
+        for odd in [None, 'skill_library', {'skill_library': True}]:
+            saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': odd}}}}
+            self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['alsoAllow'], floor)
 
 
 if __name__ == '__main__':
