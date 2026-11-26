@@ -140,14 +140,13 @@ openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
 # display manager and Xorg, which a VNC desktop does not need.
 # Desktop photos (files/desktop/wallpapers, Unsplash License: free, no credit
-# needed). Every box gets all four; its first background is one of them, the
-# same for a box every run (its id picks it). A customer file line
-# `wallpaper: <name>` chooses one. The box owner can change it in the desktop.
-openclaw_gateway_desktop_wallpapers: [water, forest, pines, mountain]
+# needed). Every box gets all four. Its first background is mountain (Samuel's
+# number 1, 26 Nov 2026). A customer file line `wallpaper: <name>` chooses
+# another. The box owner can change it in the desktop.
+openclaw_gateway_desktop_wallpapers: [mountain, water, forest, pines]
 openclaw_gateway_desktop_wallpaper_dir: /usr/share/backgrounds/arcforge
 openclaw_gateway_desktop_wallpaper: >-
-  {{ (openclaw_gateway_customer | default({})).wallpaper
-     | default(openclaw_gateway_desktop_wallpapers[(inventory_hostname | hash('md5'))[:8] | int(base=16) % (openclaw_gateway_desktop_wallpapers | length)]) }}
+  {{ (openclaw_gateway_customer | default({})).wallpaper | default('mountain') }}
 # The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
 openclaw_gateway_desktop_dock:
   - {id: 1, app: google-chrome}
