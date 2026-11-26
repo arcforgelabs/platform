@@ -3,9 +3,43 @@
 `@arcforgelabs/openclaw-connector`, plugin ID `arcforgelabs-connector`.
 
 The box's line to the Arc Forge console. The box dials out to the console;
-the console never calls into the box. This first part gives the agent one
-tool, `arcforge_support_ticket`. The box connector design adds the
-wanted/reported settings loop to this package later.
+the console never calls into the box. It has two parts: the settings line,
+and the support ticket tool `arcforge_support_ticket`.
+
+All talk between the console and a box goes through this one plugin.
+Integrations (HubSpot, Xero and others) stay separate plugins.
+
+## Settings line
+
+Once a minute the connector reads the console's wanted settings for this box
+(`GET /api/connector/wanted`), applies them through stock OpenClaw config,
+and reports what the box really has (`POST /api/connector/report`). It runs
+only when the box has its console token.
+
+Only these fields exist (contract version 1). A console change can reach
+nothing else on the box:
+
+| Field | OpenClaw config | Owner |
+| --- | --- | --- |
+| `agent.picture` | `agents.entries.<agent>.identity.avatar` | user |
+| `agent.name` | `agents.entries.<agent>.identity.name` | user |
+| `update.channel` | `update.channel` | Arc Forge (the box's plan) |
+| `update.auto` | `update.auto.enabled` | user |
+| `telemetry.metrics` | `diagnostics.otel.metrics` | Arc Forge |
+
+- **Users own their config.** If a user changes a user field in the box after
+  the connector set it, the connector keeps the user's value and reports it
+  as `kept`. The console then takes it as its own wish and never sets it back.
+- **Arc Forge fields** always return to the console's value.
+- **The agent** is the box's default agent. With several agents and none
+  marked default, the connector leaves the picture and name alone.
+- **The picture.** A mascot is written as a PNG data URI: the console's pixel
+  mascot, small with space at the edges, a gap between pixels, and the accent
+  at 10% on a clear background, so it follows light and dark mode. A custom
+  picture from the console needs the picture upload, a later step; until then
+  it reports `failed` and changes nothing.
+- **State.** The connector keeps the last wanted state and the values it set
+  in `connector-sync.json` in its state folder.
 
 ## Support ticket tool
 
@@ -32,7 +66,7 @@ token. The console finds the box from the token, never from the request.
 | Key | What it is |
 | --- | --- |
 | `consoleUrl` | The console, default `https://platform.arcforge.au`. |
-| `accessClientId` | This box's connector Access service token ID. Arc Forge sets it. |
+| `accessClientId` | This box's connector Access service token ID. Arc Forge sets it. Without it, nothing runs. |
 | `accessClientSecret` | Its secret, as a SecretRef. Arc Forge sets it. |
 | `tickets.enabled` | Turns the ticket tool on. |
 | `tickets.limit` | Optional. Gives the agent less ticket access than the console allows. |

@@ -1,8 +1,8 @@
 {
   "id": "arcforgelabs-connector",
   "name": "Arc Forge connector",
-  "description": "The box line to the Arc Forge console. Gives the agent a support ticket tool that files tickets with Arc Forge for this box or account.",
-  "version": "0.1.0",
+  "description": "The box line to the Arc Forge console. Applies the console's agent picture, name, update and telemetry settings, and gives the agent a support ticket tool.",
+  "version": "0.2.0",
   "configSchema": {
     "type": "object",
     "properties": {
