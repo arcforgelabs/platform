@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Check, ChevronsUpDown, Plus } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
@@ -14,7 +13,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { AddOrgDialog } from './add-org-dialog'
 
 function Initials({ name }: { name: string }) {
   return (
@@ -24,18 +22,17 @@ function Initials({ name }: { name: string }) {
   )
 }
 
-// The organisation switcher under the word mark, as the Blacksmith console:
-// only organisations, a tick on the current one, then "Add an
-// organisation" (Samuel, 24 Nov 2026). The person's own items live in the
-// Settings menu in the rail (settings-menu.tsx). The console works on the
-// first organisation for now; the others are listed.
+// The organisation menu under the word mark, as the Blacksmith console.
+// v0 has one organisation only (Samuel, 26 Nov 2026): the menu shows the
+// current one with a tick and "Add or switch organisations" as Coming soon.
+// Real switching, a second organisation and workspaces are V1, issue #1871
+// (the earlier "Add an organisation" dialog is in git history there). The person's own items live in
+// the Settings menu in the rail (settings-menu.tsx).
 export function OrgSwitcher() {
   const { isMobile } = useSidebar()
   const { data: me } = useMe()
-  const accounts = me?.accounts ?? []
-  const current = accounts[0]
+  const current = me?.accounts?.[0]
   const name = current?.name ?? me?.name ?? ''
-  const [adding, setAdding] = useState(false)
 
   return (
     <SidebarMenu>
@@ -57,27 +54,29 @@ export function OrgSwitcher() {
             align='start'
             sideOffset={4}
           >
-            <DropdownMenuItem onSelect={() => setAdding(true)}>
-              <Plus />
-              Add an organisation
+            {current && (
+              <>
+                <DropdownMenuItem className='justify-between'>
+                  <span className='flex min-w-0 items-center gap-2'>
+                    <Initials name={current.name} />
+                    <span className='truncate font-medium'>{current.name}</span>
+                  </span>
+                  <Check className='text-strong' />
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem disabled className='justify-between'>
+              <span className='flex items-center gap-2'>
+                <Plus />
+                Add or switch organisations
+              </span>
+              <span className='rounded-sm border px-1.5 text-[10px] font-medium text-muted-foreground'>
+                Coming soon
+              </span>
             </DropdownMenuItem>
-            {accounts.length > 0 && <DropdownMenuSeparator />}
-            {accounts.map((a) => (
-              <DropdownMenuItem
-                key={a.id}
-                disabled={a.id !== current?.id}
-                className='justify-between'
-              >
-                <span className='flex min-w-0 items-center gap-2'>
-                  <Initials name={a.name} />
-                  <span className='truncate font-medium'>{a.name}</span>
-                </span>
-                {a.id === current?.id && <Check className='text-strong' />}
-              </DropdownMenuItem>
-            ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <AddOrgDialog open={adding} onOpenChange={setAdding} />
       </SidebarMenuItem>
     </SidebarMenu>
   )
