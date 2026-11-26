@@ -9,7 +9,7 @@ The gateway tools do not write a repo name into each tool. They read three setti
 | Setting | Role variable | What it holds | Today |
 |---|---|---|---|
 | `repo` | `platform_runner_repo` | The code that the gateway runs | this repo |
-| `tracker_repo` | `platform_tracker_repo` | journals and Deploy queues, as issues | this repo |
+| `tracker_repo` | `platform_tracker_repo` | order-runner journals, as issues (deploy journals are on the gateway) | this repo |
 | `data_repo` | `platform_data_repo` | `customers/`, the customer files | this repo |
 
 `platform-github-token repos()` reads them. A missing key is the code repo, so a `runner.json` from before this contract still works. All three repos have one owner, because one GitHub App installation serves them. A bad name or another owner is refused.

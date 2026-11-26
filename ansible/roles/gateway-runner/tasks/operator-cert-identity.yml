@@ -44,12 +44,12 @@
     # #1170: detached jobs keep their output on tmpfs, one private folder per
     # account, so any session of that machine can read a job live by its id.
     # The deploy journal (job-journal-*) is on disk, one private folder per
-    # account, and is never cleaned (no age field).
+    # account, and is never cleaned (no age field). tmpfiles makes the parent
+    # /var/lib/platform-operator-journal (root, 0755).
     - name: Make the operator's job and journal folders at every boot
       ansible.builtin.copy:
         content: |
           d /run/platform-operator-jobs/{{ platform_cert_operator.account }} 0700 {{ platform_cert_operator.account }} {{ platform_cert_operator.account }} -
-          d /var/lib/platform-operator-journal 0755 root root -
           d /var/lib/platform-operator-journal/{{ platform_cert_operator.account }} 0700 {{ platform_cert_operator.account }} {{ platform_cert_operator.account }} -
         dest: /etc/tmpfiles.d/platform-{{ platform_cert_operator.file }}-jobs.conf
         owner: root

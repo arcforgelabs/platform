@@ -141,6 +141,33 @@ class Selector(unittest.TestCase):
         self.account("aegis-operator")
         self.assertEqual(self.wire("job-journal-read 2026-11-26-hubspot-cw42km"), (2, None))
 
+    def test_a_full_journal_starts_no_job_and_a_running_job_holds_the_close(self):
+        order = "https://github.com/arcforgelabs/platform/issues/1"
+        self.assertEqual(self.wire("job-journal-open full-one " + order)[0], 0)
+        with patch.object(forced, "JOURNAL_LIMIT", 1):
+            self.assertEqual(self.wire("job-start in full-one tofu-plan-console " + SHA), (2, None))
+        self.assertEqual(list((self.jobs / "arc-operator").iterdir()), [])  # no job folder left behind
+        # A job that is still running holds the close; once it ends, the close goes in.
+        release = self.journal / "release"
+        real = subprocess.Popen
+        def slow(argv, **kwargs):
+            return real(["/bin/sh", "-c", f"while [ ! -e {release} ]; do sleep 0.02; done; echo done"], **kwargs)
+        with patch.object(forced.subprocess, "Popen", side_effect=slow):
+            code, started = self.wire("job-start in full-one tofu-plan-console " + SHA)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.wire("job-journal-close full-one done"), (2, None))
+        release.touch()
+        self.finish(started["job"])
+        self.assertEqual(self.wire("job-journal-close full-one done")[0], 0)
+
+    def test_past_the_limit_only_an_end_line_goes_in(self):
+        with patch.object(forced, "JOURNAL_LIMIT", 1):
+            forced.journal_append("arc-operator", {"journal": "x-one", "event": "open", "order": "https://a.example"})
+            with self.assertRaisesRegex(ValueError, "full"):
+                forced.journal_append("arc-operator", {"journal": "x-one", "event": "start", "job": "j"})
+            forced.journal_append("arc-operator", {"journal": "x-one", "event": "end", "job": "j", "exit": 0, "tail": []})
+        self.assertEqual([e["event"] for e in forced.journal_entries("arc-operator")], ["open", "end"])
+
     def test_journal_routes_refuse_bad_names_links_and_unopened_journals(self):
         for command in ("job-journal-open Big-Name https://x.example/1", "job-journal-open ab https://x.example/1",
                         "job-journal-open good-name http://x.example/1", "job-journal-open good-name https://x y",
