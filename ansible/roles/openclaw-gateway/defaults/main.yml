@@ -113,6 +113,14 @@ openclaw_gateway_clawrouter_audio: true
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# Reach Google over IPv4 only (26 Nov 2026). Google refuses work (Workspace)
+# account sign-ins from our hosting IPv6 ranges after the password and MFA
+# pass; the same sign-in over IPv4 works. tasks/google-ipv4.yml loads an
+# nftables rule that refuses IPv6 to Google's published ranges, so clients
+# fall back to IPv4 at once (no browser flag). On for every box; a customer
+# file line `google_ipv4: false` turns it off.
+openclaw_gateway_google_ipv4: "{{ (openclaw_gateway_customer | default({})).google_ipv4 | default(true) | bool }}"
+
 # The agent desktop (Samuel 26 Nov 2026: every box gets a desktop he can see
 # and click, with the agent's browser on it). On every box unless its customer
 # file says `desktop: false`. tasks/desktop.yml installs TigerVNC and XFCE and
