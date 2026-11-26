@@ -1,0 +1,165 @@
+// The console's one door to its database (#1909).
+//
+// Today the console uses Cloudflare D1. The move is to PlanetScale Postgres,
+// where row-level security (worker/pg/schema.sql) keeps accounts apart. This
+// file gives both the same small shape, the part of D1 the console uses:
+// prepare(sql).bind(...).first() / .all() / .run(), and batch([...]).
+//
+// pgDatabase() runs every statement in its own transaction (a batch in one
+// transaction) and first sets who is asking:
+//   app scope:    SET LOCAL ROLE console_app, and the account and its boxes.
+//                 RLS then shows only those rows, even when a query forgets
+//                 its "WHERE account_id = ?".
+//   system scope: SET LOCAL ROLE console_system (runner, webhooks, staff).
+// The settings are LOCAL, so Hyperdrive's shared connections never carry
+// one request's account into another.
+
+export type Row = Record<string, unknown>
+
+export type RunResult = { success: true; meta: { changes: number } }
+export type AllResult<T> = RunResult & { results: T[] }
+
+export interface Statement {
+  bind(...values: unknown[]): Statement
+  first<T = Row>(column?: string): Promise<T | null>
+  all<T = Row>(): Promise<AllResult<T>>
+  run(): Promise<RunResult>
+}
+
+export interface ConsoleDb {
+  prepare(sql: string): Statement
+  batch(statements: Statement[]): Promise<AllResult<Row>[]>
+}
+
+// One query inside an open transaction.
+export type Query = (
+  text: string,
+  params: unknown[]
+) => Promise<{ rows: Row[]; count: number }>
+
+// A Postgres connection that can run a function in one transaction. The
+// implementation parses BIGINT and NUMERIC to numbers, as D1 returns them.
+export interface Pool {
+  transaction<T>(fn: (query: Query) => Promise<T>): Promise<T>
+}
+
+export type Scope =
+  | { role: 'system' }
+  | { role: 'app'; account: string; boxes: readonly string[] }
+
+const ACCOUNT = /^[a-z0-9]{6}$/
+const BOX = /^[a-z0-9]{6}$/
+
+// SQLite "?" and "?N" placeholders to Postgres "$N". Text in quotes and
+// comments is left as it is.
+export function toPostgres(sql: string): string {
+  let out = ''
+  let next = 0
+  let numbered: boolean | null = null
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i]
+    if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1)
+      if (end < 0) throw new Error('unclosed quote in SQL')
+      out += sql.slice(i, end + 1)
+      i = end
+    } else if (c === '-' && sql[i + 1] === '-') {
+      const end = sql.indexOf('\n', i)
+      const stop = end < 0 ? sql.length : end
+      out += sql.slice(i, stop)
+      i = stop - 1
+    } else if (c === '?') {
+      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0]
+      const isNumbered = digits !== undefined
+      if (numbered !== null && numbered !== isNumbered)
+        throw new Error('SQL mixes "?" and "?N" placeholders')
+      numbered = isNumbered
+      out += `$${isNumbered ? digits : ++next}`
+      if (digits) i += digits.length
+    } else out += c
+  }
+  return out
+}
+
+const ROLE = { app: 'console_app', system: 'console_system' } as const
+
+async function enter(query: Query, scope: Scope) {
+  // The role name comes from the fixed map above, never from input.
+  await query(`SET LOCAL ROLE ${ROLE[scope.role]}`, [])
+  await query("SELECT set_config('search_path', 'console', true)", [])
+  if (scope.role === 'app')
+    await query(
+      "SELECT set_config('app.account_id', $1, true), set_config('app.box_ids', $2, true)",
+      [scope.account, scope.boxes.join(',')]
+    )
+}
+
+class PgStatement implements Statement {
+  constructor(
+    private readonly db: PgDatabase,
+    readonly sql: string,
+    readonly params: unknown[] = []
+  ) {}
+
+  bind(...values: unknown[]): Statement {
+    return new PgStatement(this.db, this.sql, values)
+  }
+
+  async first<T = Row>(column?: string): Promise<T | null> {
+    const [row] = (await this.all<Row>()).results
+    if (!row) return null
+    return (column === undefined ? row : (row[column] ?? null)) as T
+  }
+
+  async all<T = Row>(): Promise<AllResult<T>> {
+    const [result] = await this.db.batch([this])
+    return result as AllResult<T>
+  }
+
+  async run(): Promise<RunResult> {
+    const { success, meta } = await this.all()
+    return { success, meta }
+  }
+}
+
+class PgDatabase implements ConsoleDb {
+  constructor(
+    private readonly pool: Pool,
+    private readonly scope: Scope
+  ) {}
+
+  prepare(sql: string): Statement {
+    return new PgStatement(this, toPostgres(sql))
+  }
+
+  batch(statements: Statement[]): Promise<AllResult<Row>[]> {
+    for (const s of statements)
+      if (!(s instanceof PgStatement))
+        throw new Error('batch takes statements from this database only')
+    return this.pool.transaction(async (query) => {
+      await enter(query, this.scope)
+      const results: AllResult<Row>[] = []
+      for (const s of statements as PgStatement[]) {
+        const { rows, count } = await query(s.sql, s.params.map(param))
+        results.push({ success: true, meta: { changes: count }, results: rows })
+      }
+      return results
+    })
+  }
+}
+
+// D1 binds undefined as an error; Postgres would send NULL. Keep D1's rule so
+// a missing value fails loudly on both.
+function param(value: unknown) {
+  if (value === undefined) throw new Error('SQL parameter is undefined')
+  return value
+}
+
+export function pgDatabase(pool: Pool, scope: Scope): ConsoleDb {
+  if (scope.role === 'app') {
+    if (!ACCOUNT.test(scope.account)) throw new Error('bad account id')
+    for (const box of scope.boxes)
+      if (!BOX.test(box)) throw new Error('bad box id')
+  }
+  return new PgDatabase(pool, scope)
+}
