@@ -113,6 +113,23 @@ openclaw_gateway_clawrouter_audio: true
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# Box stats (platform#1543; Samuel approved 25 Nov 2026: stats on every box,
+# critical for support and our own product work). On for every managed box
+# that sends box status, unless its customer file says `box_stats: false`.
+# On, the box gets the stock diagnostics-otel plugin at its own OpenClaw
+# version, metrics only, sent to Grafana Alloy on the same box
+# (127.0.0.1:4318). Traces, logs and content capture stay off. Alloy keeps a
+# closed list of about 30 series and sends them to our Grafana stack with the
+# box id (security-agent files/alloy/box-stats.alloy). No prompt, answer,
+# model name, tool name or file path leaves the box.
+openclaw_gateway_box_stats: >-
+  {{ openclaw_gateway_profile | default('customer') == 'customer'
+     and (openclaw_gateway_customer | default({})).box_status | default(true) is sameas true
+     and (openclaw_gateway_customer | default({})).box_stats | default(true) is sameas true }}
+# The stock @openclaw plugins tasks/plugins.yml installs on this box.
+openclaw_gateway_stock_plugins: >-
+  {{ (openclaw_gateway_meeting_plugins if openclaw_gateway_meeting_capture | bool else [])
+     + (['diagnostics-otel'] if openclaw_gateway_box_stats | bool else []) }}
 # Reach Google over IPv4 only (26 Nov 2026). Google refuses work (Workspace)
 # account sign-ins from our hosting IPv6 ranges after the password and MFA
 # pass; the same sign-in over IPv4 works. tasks/google-ipv4.yml loads an
@@ -300,6 +317,13 @@ openclaw_gateway_enforced_settings:
     reason: Only the voice host on this box's tunnel.
   - path: plugins.entries.voice-call.config.fromNumber
     reason: The number bought for this box.
+  # Box stats (openclaw_gateway_box_stats), where the box sends them.
+  - path: diagnostics.enabled
+    reason: Box stats for Arc Forge support need the diagnostic events on.
+  - path: diagnostics.otel
+    reason: Metrics only, to Alloy on this box; traces, logs and content capture stay off.
+  - path: plugins.entries.diagnostics-otel.enabled
+    reason: The stock plugin that sends the box stats to Alloy on this box.
   # Plan switches.
   - path: update.channel
     reason: The release channel the box's plan sets.

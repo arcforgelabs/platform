@@ -3,8 +3,8 @@
 // series a box, about US$0.013 a month (docs/handover/box-telemetry.md):
 //   up{collector="alloy-status"}            Alloy on the box reports
 //   probe_success{collector="alloy-status"} the OpenClaw Gateway answers /healthz
-// No logs, no host metrics, no customer content. The fuller set (#1543)
-// replaces this file later. collector="alloy-status" keeps these series out
+// No logs, no host metrics, no customer content. Box stats (#1543) are
+// in box-stats.alloy, which a box with security_agent_box_stats adds. collector="alloy-status" keeps these series out
 // of the internal host rules (Host silent pages a phone; customer boxes must
 // not, box-telemetry.md section 5).
 

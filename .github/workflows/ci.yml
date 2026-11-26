@@ -1269,6 +1269,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
@@ -1382,6 +1383,13 @@ jobs:
           KEYCLOAK_MANAGEMENT=127.0.0.1:9000 KEYCLOAK_MANAGEMENT_SCHEME=http KEYCLOAK_CERT_URL=https://kc.example/
         for set in "" wazuh-manager openbao keycloak; do
           d="$(mktemp -d)"; cp "$a/base.alloy" "$d/"
+          [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
+          alloy validate "$d"
+        done
+        # A managed customer box: status only, and status with box stats.
+        export ARCFORGE_BOX=t
+        for set in "" box-stats; do
+          d="$(mktemp -d)"; cp "$a/status.alloy" "$d/"
           [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
           alloy validate "$d"
         done
