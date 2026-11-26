@@ -170,7 +170,7 @@ class Install(unittest.TestCase):
         self.assertIn("  - src: ansible/roles/gateway-runner/files/platform-order-setup\n    dest: platform-order-setup\n", defaults)
         from jinja2 import Template
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
-        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA),
+        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA, "pg-setup " + SHA, "pg-count " + SHA, "pg-copy " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "vultr-keys-chatwoot-host " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
                                          "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
@@ -1078,7 +1078,7 @@ class ConsoleFirstKeys(RealMint):
     BOTH = ["Access: Apps and Policies Read", "Access: Apps and Policies Write"]
     BASE = ["Access: Organizations, Identity Providers, and Groups Read", "Workers KV Storage Read", "Workers KV Storage Write",
             "Workers Scripts Read", "Workers Scripts Write", "Access: Service Tokens Read", "D1 Read", "D1 Write",
-            "Turnstile Read", "Turnstile Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
+            "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
     ZONE = ["Zone Read", "Workers Routes Write"]
 
     def setUp(self):
@@ -1178,7 +1178,7 @@ class ConsoleFirstKeys(RealMint):
         self.assertEqual(account["resources"], {"com.cloudflare.api.account." + m.ACCOUNT: "*"})
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write"), self.gid("Hyperdrive Write")])
         self.assertEqual(bucket_policy["resources"], {"com.cloudflare.edge.r2.bucket." + m.ACCOUNT + "_default_arcforge-platform-tfstate-console": "*"})
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-write"}])
         self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})  # arcforge.au only
@@ -1199,7 +1199,7 @@ class ConsoleFirstKeys(RealMint):
         account, bucket_policy, zone = body["policies"]
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Read", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read")])
+            "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read", "Hyperdrive Read")])
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-read"}])
         self.assertEqual(zone["permission_groups"], [{"id": self.gid("Zone Read")}])
 
@@ -1230,7 +1230,7 @@ class ConsoleFirstKeys(RealMint):
         account, zone = body["policies"]
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write"), self.gid("Hyperdrive Write")])
         self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
         self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
 
@@ -1322,7 +1322,7 @@ class KeyScopes(RealMint):
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
-        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write",
+        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write",
                  "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
@@ -1404,10 +1404,10 @@ class ConsoleKeyScopes(KeyScopes):
         day = r"20[0-9]{6}"
         self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/console\.env now holds the token platform-console-apply-" + day
                          + r" in place of platform-console-apply-20261104, which is deleted; added: Access: Service Tokens Write; "
-                         r"D1 Write; Turnstile Write; it expires 20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
+                         r"D1 Write; Turnstile Write; Hyperdrive Write; it expires 20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
         self.assertRegex(self.out, r"(?m)^platform-order-setup: plan/console\.env now holds the token platform-console-plan-" + day
                          + r" in place of platform-console-plan-20261104, which is deleted; added: Access: Service Tokens Read; "
-                         r"D1 Read; Turnstile Read; it expires ")
+                         r"D1 Read; Turnstile Read; Hyperdrive Read; it expires ")
         self.assertTrue(self.out.endswith("platform-order-setup: the console keys hold their permission groups (2 replaced, 0 left as they are)\n"))
         self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
         for kind in ("plan", "apply"):
@@ -1423,8 +1423,8 @@ class ConsoleKeyScopes(KeyScopes):
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
 
     def test_a_second_run_changes_nothing(self):
-        held = {"plan": ["Access: Service Tokens Read", "D1 Read", "Turnstile Read"],
-                "apply": ["Access: Service Tokens Write", "D1 Write", "Turnstile Write"]}
+        held = {"plan": ["Access: Service Tokens Read", "D1 Read", "Turnstile Read", "Hyperdrive Read"],
+                "apply": ["Access: Service Tokens Write", "D1 Write", "Turnstile Write", "Hyperdrive Write"]}
         for token in self.tokens[:2]:
             kind = token["id"][4:]
             token["policies"] = token["policies"] + [{"id": "p2", "effect": "allow", "resources": {},

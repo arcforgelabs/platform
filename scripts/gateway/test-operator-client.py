@@ -729,6 +729,9 @@ class IntegrationTests(unittest.TestCase):
                  "console-account-values": ("/usr/local/sbin/platform-console", "account-values"),
                  "console-metronome-values": ("/usr/local/sbin/platform-console", "metronome-values"),
                  "console-box-status-values": ("/usr/local/sbin/platform-console", "box-status-values"),
+                 "console-pg-setup": ("/usr/local/sbin/platform-console", "pg-setup"),
+                 "console-pg-count": ("/usr/local/sbin/platform-console", "pg-count"),
+                 "console-pg-copy": ("/usr/local/sbin/platform-console", "pg-copy"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
                  # Citadel step 7: the two tofu/chatwoot-host Vultr keys.
                  "order-vultr-keys-chatwoot-host": ("/usr/local/sbin/platform-order-setup", "vultr-keys-chatwoot-host"),

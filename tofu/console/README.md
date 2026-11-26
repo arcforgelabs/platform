@@ -165,6 +165,33 @@ token, gives the Worker the two values, and outputs the token as
 runner-token` places it on the gateway. The routes answer 404 until the Worker also has the
 D1 order database (`order_db_bound`, below).
 
+## PlanetScale Postgres (#1909)
+
+```text
+Worker arcforge-console
+  CONSOLE_PG         -> Hyperdrive arcforge-console-app    -> console_app_login_<slot>
+  CONSOLE_PG_SYSTEM  -> Hyperdrive arcforge-console-system -> console_system_login_<slot>
+  CONSOLE_PG_ADMIN   -> Hyperdrive arcforge-console-admin  (only while setting up)
+                        -> PlanetScale "arcforge-console", Sydney, HA PS-5
+```
+
+`postgres.tf`, plan [docs/plans/planetscale-postgres.md](../../docs/plans/planetscale-postgres.md).
+Both flags are off by default: no Hyperdrive config, no password, and the
+Worker stays on D1.
+
+| Variable | Effect |
+| --- | --- |
+| `console_pg_setup` | The admin config (Cloudflare-managed PlanetScale credentials, needs `planetscale_organization`) and the four login passwords as Worker secrets `PG_APP_A_PASSWORD`, `PG_APP_B_PASSWORD`, `PG_SYSTEM_A_PASSWORD`, `PG_SYSTEM_B_PASSWORD`. Then the jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and `console-pg-copy-back` work. Turn it off 14 days after the cutover. |
+| `console_write_freeze` | The cutover's write freeze: plain var `CONSOLE_WRITE_FREEZE = true`. The console reads only, every write answers 503 with Retry-After, and `console-pg-copy` may write. On only for the minutes of the cutover. |
+| `console_pg` | The two login configs (needs `console_pg_host`), with connection limits (app 20, system 10; admin 5). `ui/worker/data.ts` then uses Postgres. The rollback is freeze, `console-pg-copy-back`, then off (plan, Cutover). D1 stays bound. With both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
+| `console_pg_slot` | `a` (default) or `b`: which login of each scope the two configs use. Rotation: taint the idle slot's `random_password`, apply, `console-pg-setup`, then flip the slot and apply. |
+
+The passwords are `random_password` in this stack's encrypted state
+(register rows `console-pg-app-login`, `console-pg-system-login`; two
+slots each). The
+Hyperdrive configs need the console keys' Hyperdrive groups
+(`docs/secrets/cloudflare-rotation.toml`, job `console-key-scopes`).
+
 ## Order database
 
 ```text

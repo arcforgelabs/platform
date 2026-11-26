@@ -6,7 +6,7 @@ import {
   Response as RuntimeResponse,
 } from 'miniflare'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import Stripe from 'stripe'
@@ -117,6 +117,13 @@ beforeAll(async () => {
     ],
     { stdio: 'pipe', timeout: 60000 }
   )
+  // tofu/console uploads only index.js: the bundle must be one module.
+  expect(
+    readdirSync(dir).filter(
+      (f) =>
+        !/^(index\.js(\.map)?|README\.md|wrangler\.json|\.wrangler)$/.test(f)
+    )
+  ).toEqual([])
   const options: { workers: LegacyWorkerOptions[] } = {
     workers: [
       {

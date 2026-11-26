@@ -1,23 +1,44 @@
 // Which console database a request uses (#1909). D1 today. When both
 // Hyperdrive bindings exist (tofu/console, step 3 of
 // docs/plans/planetscale-postgres.md), PlanetScale Postgres with row-level
-// security instead: CONSOLE_PG logs in as console_app_login,
-// CONSOLE_PG_SYSTEM as console_system_login. This is the only file that
+// security instead: CONSOLE_PG logs in as console_app_login_<slot>,
+// CONSOLE_PG_SYSTEM as console_system_login_<slot>. This is the only file that
 // reads those bindings or CHECKOUT_DB; everything else asks it for
 // system() or forAccount().
 import { parseClaws } from './claws'
-import { d1Data, pgData, type ConsoleData } from './db'
-import { hyperdrivePool } from './pg/hyperdrive'
+import {
+  d1Data,
+  frozenData,
+  pgData,
+  type ConsoleData,
+  type ConsoleDb,
+} from './db'
+import { hyperdriveAdmin, hyperdrivePool } from './pg/hyperdrive'
+import type { AdminPool, Passwords } from './pg/setup'
 
 export type DataEnv = {
   CHECKOUT_DB?: D1Database
   CONSOLE_PG?: Hyperdrive
   CONSOLE_PG_SYSTEM?: Hyperdrive
   CLAWS?: KVNamespace
+  // Only while tofu/console has console_pg_setup on (pg/setup.ts).
+  CONSOLE_PG_ADMIN?: Hyperdrive
+  PG_APP_A_PASSWORD?: string
+  PG_APP_B_PASSWORD?: string
+  PG_SYSTEM_A_PASSWORD?: string
+  PG_SYSTEM_B_PASSWORD?: string
+  // "true" during the cutover's write freeze (tofu/console
+  // console_write_freeze): reads only, on D1 or Postgres.
+  CONSOLE_WRITE_FREEZE?: string
 }
 
 // One per request: the box list is read once for it.
 export function consoleData(env: DataEnv): ConsoleData | undefined {
+  const data = chosen(env)
+  return data && env.CONSOLE_WRITE_FREEZE === 'true' ? frozenData(data) : data
+}
+
+function chosen(env: DataEnv): ConsoleData | undefined {
   if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
     const claws = env.CLAWS
     let list: Promise<ReturnType<typeof parseClaws>> | undefined
@@ -34,4 +55,30 @@ export function consoleData(env: DataEnv): ConsoleData | undefined {
     })
   }
   return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : undefined
+}
+
+// The set-up and copy routes (pg/setup.ts): the admin pool, D1 as the copy
+// source, and whether the Worker already uses Postgres.
+export function pgSetupData(env: DataEnv):
+  | {
+      admin: AdminPool
+      d1?: ConsoleDb
+      passwords: Passwords
+      onPostgres: boolean
+      frozen: boolean
+    }
+  | undefined {
+  if (!env.CONSOLE_PG_ADMIN) return undefined
+  return {
+    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
+    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : undefined,
+    passwords: {
+      app_a: env.PG_APP_A_PASSWORD ?? '',
+      app_b: env.PG_APP_B_PASSWORD ?? '',
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? '',
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? '',
+    },
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === 'true',
+  }
 }

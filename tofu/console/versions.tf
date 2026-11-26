@@ -6,6 +6,11 @@ terraform {
       source  = "cloudflare/cloudflare"
       version = "5.29.0"
     }
+    # The two console database login passwords (postgres.tf).
+    random = {
+      source  = "hashicorp/random"
+      version = "3.7.2"
+    }
   }
 
   # State in its own R2 bucket (tofu/bootstrap/README.md, Add a stack).

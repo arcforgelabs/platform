@@ -256,10 +256,10 @@ function validateCrit(Err, recognizedDefault, recognizedOption, protectedHeader,
 __name(validateCrit, "validateCrit");
 function validateB64(protectedHeader, extensions) {
   if (extensions.includes("b64")) {
-    const b64 = protectedHeader.b64;
-    if (typeof b64 != "boolean")
+    const b642 = protectedHeader.b64;
+    if (typeof b642 != "boolean")
       throw new JWSInvalid('The "b64" (base64url-encode payload) Header Parameter must be a boolean');
-    return b64;
+    return b642;
   }
   return true;
 }
@@ -514,17 +514,17 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   const { protected: encodedProtectedHeader, header, payload: inputPayload } = jws, protectedHeader = parsedProtected ?? parseProtectedHeader(encodedProtectedHeader);
   if (!isDisjoint(protectedHeader, header))
     throw new JWSInvalid("JWS Protected and JWS Unprotected Header Parameter names must be disjoint");
-  const joseHeader = { ...protectedHeader, ...header }, b64 = validateB64(protectedHeader, validateCrit(JWSInvalid, JWS_RECOGNIZED, shared[1], protectedHeader, joseHeader)), { alg } = joseHeader;
+  const joseHeader = { ...protectedHeader, ...header }, b642 = validateB64(protectedHeader, validateCrit(JWSInvalid, JWS_RECOGNIZED, shared[1], protectedHeader, joseHeader)), { alg } = joseHeader;
   if (typeof alg != "string" || !alg)
     throw new JWSInvalid('JWS "alg" (Algorithm) Header Parameter missing or invalid');
   if (shared[0] && !shared[0].has(alg))
     throw new JOSEAlgNotAllowed('"alg" (Algorithm) Header Parameter value not allowed');
-  if (b64) {
+  if (b642) {
     if (typeof inputPayload != "string")
       throw new JWSInvalid("JWS Payload must be a string");
   } else if (typeof inputPayload != "string" && !(inputPayload instanceof Uint8Array))
     throw new JWSInvalid("JWS Payload must be a string or an Uint8Array instance");
-  const signingPayload = b64 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
+  const signingPayload = b642 || typeof inputPayload != "string" ? inputPayload : encodeUnencodedPayload(inputPayload);
   let resolvedKey = false;
   typeof key == "function" && (key = await key(protectedHeader, jws), resolvedKey = true);
   const entry = jwsAlgorithm(alg), signingInput = concat(encodedProtectedHeader !== void 0 ? encode(encodedProtectedHeader) : new Uint8Array(), encode("."), typeof signingPayload == "string" ? shared[2] ??= encodeAsciiMember(signingPayload, "payload", JWSInvalid) : signingPayload), signature = decodeBase64url(jws.signature, "signature", JWSInvalid), verificationKey = await prepareKey(entry, key, "verify"), cryptoKey = await rawKey(verificationKey, entry.subtle, "verify");
@@ -538,7 +538,7 @@ async function verifySignature(jws, shared, key, encodeUnencodedPayload, parsedP
   if (!verified)
     throw new JWSSignatureVerificationFailed();
   const result = { payload: typeof signingPayload == "string" ? decodeBase64url(signingPayload, "payload", JWSInvalid) : signingPayload };
-  return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b64] : [result, b64];
+  return encodedProtectedHeader !== void 0 && (result.protectedHeader = protectedHeader), header !== void 0 && (result.unprotectedHeader = header), resolvedKey ? [{ ...result, key: verificationKey }, b642] : [result, b642];
 }
 __name(verifySignature, "verifySignature");
 async function verifyCompact(jws, shared, key) {
@@ -646,8 +646,8 @@ __name(validateClaimsSet, "validateClaimsSet");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/jwt/verify.js
 async function jwtVerify(jwt, key, options) {
-  const [verified, b64] = await verifyCompact(jwt, prepareVerify(options), key);
-  if (!b64)
+  const [verified, b642] = await verifyCompact(jwt, prepareVerify(options), key);
+  if (!b642)
     throw new JWTInvalid("JWTs MUST NOT use unencoded payload");
   const payload = validateClaimsSet(verified.protectedHeader, verified.payload, options);
   return { ...verified, payload };
@@ -1306,9 +1306,9 @@ async function withAppearances(db, claws, records) {
       const count = /* @__PURE__ */ __name((v) => m?.get(v) ?? 0, "count");
       const least = Math.min(...from.map(count));
       const options = from.filter((v) => count(v) === least);
-      const chosen = options[Math.floor(Math.random() * options.length)];
-      tally(acct, kind, chosen);
-      return chosen;
+      const chosen2 = options[Math.floor(Math.random() * options.length)];
+      tally(acct, kind, chosen2);
+      return chosen2;
     }, "pick");
     await db.batch([
       ...missing.map((claw) => {
@@ -21621,6 +21621,37 @@ function pgDatabase(pool, scope) {
   return new PgDatabase(pool, scope);
 }
 __name(pgDatabase, "pgDatabase");
+var WritesPaused = class extends Error {
+  static {
+    __name(this, "WritesPaused");
+  }
+  constructor() {
+    super("Saving is paused for a few minutes.");
+  }
+};
+function readsOnly(sql) {
+  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
+  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
+}
+__name(readsOnly, "readsOnly");
+function frozenDb(db) {
+  return {
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused();
+      return db.prepare(sql);
+    },
+    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
+  };
+}
+__name(frozenDb, "frozenDb");
+function frozenData(data) {
+  return {
+    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
+  };
+}
+__name(frozenData, "frozenData");
 function d1Data(db) {
   const shaped = db;
   return {
@@ -24121,39 +24152,83 @@ var numbers = {
   serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
   parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
 };
+var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
+  const rows2 = await tx.unsafe(
+    text6,
+    params
+  );
+  return {
+    rows: [...rows2],
+    // D1 counts changed rows; a SELECT changes none.
+    count: rows2.command === "SELECT" ? 0 : rows2.count
+  };
+}, "asQuery");
+async function inTransaction(connectionString, fn) {
+  for (let attempt = 0; ; attempt++) {
+    const sql = src_default(connectionString, {
+      max: 1,
+      connect_timeout: 10,
+      // Hyperdrive caches type lookups; skip the extra round trip.
+      fetch_types: false,
+      types: { bigint: numbers }
+    });
+    let started = false;
+    try {
+      return await sql.begin((tx) => {
+        started = true;
+        return fn(tx);
+      });
+    } catch (e) {
+      if (started || attempt > 0 || !connectionLost(e)) throw e;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+}
+__name(inTransaction, "inTransaction");
+var LOST = /* @__PURE__ */ new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT"
+]);
+function connectionLost(e) {
+  const code = e?.code;
+  return typeof code === "string" && LOST.has(code);
+}
+__name(connectionLost, "connectionLost");
 function hyperdrivePool(connectionString) {
   return {
-    async transaction(fn) {
-      const sql = src_default(connectionString, {
-        max: 1,
-        // Hyperdrive caches type lookups; skip the extra round trip.
-        fetch_types: false,
-        types: { bigint: numbers }
-      });
-      try {
-        return await sql.begin(
-          async (tx) => fn(async (text6, params) => {
-            const rows2 = await tx.unsafe(
-              text6,
-              params
-            );
-            return {
-              rows: [...rows2],
-              // D1 counts changed rows; a SELECT changes none.
-              count: rows2.command === "SELECT" ? 0 : rows2.count
-            };
-          })
-        );
-      } finally {
-        await sql.end({ timeout: 5 });
-      }
-    }
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
   };
 }
 __name(hyperdrivePool, "hyperdrivePool");
+function hyperdriveAdmin(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
+      connectionString,
+      (tx) => fn({
+        query: asQuery(tx),
+        exec: /* @__PURE__ */ __name(async (text6) => {
+          await tx.unsafe(text6).simple();
+        }, "exec")
+      })
+    ), "transaction")
+  };
+}
+__name(hyperdriveAdmin, "hyperdriveAdmin");
 
 // worker/data.ts
 function consoleData(env) {
+  const data = chosen(env);
+  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
+}
+__name(consoleData, "consoleData");
+function chosen(env) {
   if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
     const claws = env.CLAWS;
     let list3;
@@ -24169,7 +24244,23 @@ function consoleData(env) {
   }
   return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
 }
-__name(consoleData, "consoleData");
+__name(chosen, "chosen");
+function pgSetupData(env) {
+  if (!env.CONSOLE_PG_ADMIN) return void 0;
+  return {
+    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
+    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
+    passwords: {
+      app_a: env.PG_APP_A_PASSWORD ?? "",
+      app_b: env.PG_APP_B_PASSWORD ?? "",
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
+    },
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === "true"
+  };
+}
+__name(pgSetupData, "pgSetupData");
 
 // worker/credits.ts
 function creditsMode(env) {
@@ -30561,6 +30652,840 @@ async function staffRoute(request, ctx, ticketId, messages2) {
 }
 __name(staffRoute, "staffRoute");
 
+// worker/pg/schema.ts
+var schema_default = (
+  /* sql */
+  `
+-- The console database on PlanetScale Postgres (#1909). It holds the same
+-- tables as the D1 migrations 0001 to 0025 (ui/worker/migrations), and
+-- row-level security keeps each account's rows apart. pg/setup runs it as
+-- console_owner with search_path console, both for this transaction only.
+--
+-- Roles (made by roles.ts, which runs once as the database owner):
+--   console_owner   owns every table and runs this file. It never serves a page.
+--   console_app     an account's pages. RLS shows it only rows of the account
+--                   and boxes the console set for this transaction.
+--   console_system  the runner, the Stripe and Metronome webhooks, staff
+--                   pages and the checkout before an account exists. It
+--                   sees every row. The console picks it only in db.ts.
+--   console_app_login_a/_b, console_system_login_a/_b
+--                   the Hyperdrive logins, two slots per scope. NOINHERIT: no
+--                   table rights until db.ts sets the role in a transaction.
+--
+-- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
+-- A query that forgets "WHERE account_id = ?" gets only the current
+-- account's rows, never another account's.
+--
+-- Times stay integer milliseconds (BIGINT), as in D1.
+
+-- The account and boxes db.ts set for this transaction. Empty outside one.
+CREATE FUNCTION app_account() RETURNS text
+  LANGUAGE sql STABLE
+  AS $$ SELECT nullif(current_setting('app.account_id', true), '') $$;
+
+CREATE FUNCTION app_boxes() RETURNS text[]
+  LANGUAGE sql STABLE
+  AS $$ SELECT coalesce(string_to_array(nullif(current_setting('app.box_ids', true), ''), ','), '{}') $$;
+
+-- True for console_system and the owner (console_app is not a member).
+CREATE FUNCTION app_system() RETURNS boolean
+  LANGUAGE sql STABLE
+  AS $$ SELECT pg_has_role(current_user, 'console_system', 'USAGE') $$;
+
+-- Orders precede provider effects. Capabilities are hashed, never stored in clear.
+CREATE TABLE checkout_orders (
+  id TEXT PRIMARY KEY,
+  capability_hash TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  price_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  origin TEXT NOT NULL,
+  session_id TEXT UNIQUE,
+  account_id TEXT,
+  created_by TEXT,
+  agent_name TEXT,
+  paid_at BIGINT,
+  account_name TEXT,
+  coupon TEXT,
+  request_version BIGINT NOT NULL DEFAULT 1,
+  request_params TEXT,
+  request_id TEXT,
+  selection TEXT,
+  request_livemode BIGINT
+);
+CREATE INDEX checkout_orders_account ON checkout_orders (account_id);
+CREATE UNIQUE INDEX checkout_orders_request ON checkout_orders (created_by, request_id);
+
+CREATE FUNCTION checkout_request_immutable() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$ BEGIN RAISE EXCEPTION 'checkout request is immutable'; END $$;
+CREATE TRIGGER checkout_request_immutable
+  BEFORE UPDATE OF request_version, request_params, request_id, selection, request_livemode
+  ON checkout_orders FOR EACH ROW EXECUTE FUNCTION checkout_request_immutable();
+
+CREATE TABLE stripe_events (
+  event_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  subscription_id TEXT NOT NULL,
+  received_at BIGINT NOT NULL
+);
+
+-- Receipt and outbox are inserted in one transaction.
+CREATE TABLE checkout_outbox (
+  event_id TEXT PRIMARY KEY REFERENCES stripe_events (event_id),
+  sent_at BIGINT
+);
+
+CREATE TABLE account_audit (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  at BIGINT NOT NULL
+);
+CREATE INDEX account_audit_by_account ON account_audit (account_id, at);
+
+CREATE TABLE credit_topups (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  price_id TEXT NOT NULL,
+  -- What the person pays, GST included, and the commit (price less GST).
+  price_cents BIGINT NOT NULL,
+  commit_cents BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  session_id TEXT UNIQUE,
+  paid_at BIGINT,
+  failed_at BIGINT,
+  commit_id TEXT
+);
+CREATE INDEX credit_topups_account ON credit_topups (account_id);
+
+CREATE TABLE credit_accounts (
+  account_id TEXT PRIMARY KEY,
+  metronome_customer_id TEXT NOT NULL,
+  metronome_contract_id TEXT
+);
+
+CREATE TABLE credit_events (
+  event_id TEXT PRIMARY KEY,
+  topup_id TEXT NOT NULL REFERENCES credit_topups (id),
+  type TEXT NOT NULL,
+  received_at BIGINT NOT NULL
+);
+
+CREATE TABLE runner_orders (
+  order_id TEXT PRIMARY KEY REFERENCES checkout_orders (id),
+  state TEXT NOT NULL,
+  stage BIGINT NOT NULL,
+  box_id TEXT,
+  updated_at BIGINT NOT NULL,
+  progress TEXT
+);
+CREATE UNIQUE INDEX runner_orders_box ON runner_orders (box_id) WHERE box_id IS NOT NULL;
+
+CREATE TABLE credit_usage (
+  transaction_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  -- The cost against the credit, GST excluded, as the commit is.
+  cents BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  sent_at BIGINT
+);
+CREATE INDEX credit_usage_account ON credit_usage (account_id);
+
+CREATE TABLE account_grants (
+  account_id TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  promotion TEXT NOT NULL,
+  granted_by TEXT NOT NULL,
+  granted_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, sku)
+);
+
+CREATE TABLE cancel_feedback (
+  subscription_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  account_id TEXT,
+  feedback TEXT,
+  comment TEXT,
+  reason TEXT,
+  requested_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  event_id TEXT NOT NULL
+);
+CREATE INDEX cancel_feedback_requested ON cancel_feedback (requested_at);
+
+CREATE TABLE backup_requests (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('on', 'off', 'now', 'restore', 'delete', 'export', 'update', 'import', 'support',
+                                     'devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')),
+  point TEXT,
+  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('uploading', 'queued', 'running', 'done', 'failed')),
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  object TEXT,
+  report TEXT
+);
+CREATE INDEX backup_requests_box ON backup_requests (box_id, requested_at);
+CREATE INDEX backup_requests_open ON backup_requests (state, requested_at);
+
+CREATE TABLE box_backups (
+  box_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('on', 'off')),
+  points TEXT NOT NULL,
+  reported_at BIGINT NOT NULL
+);
+
+CREATE TABLE agent_appearance (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  palette TEXT NOT NULL,
+  style TEXT NOT NULL DEFAULT 'lobster' CHECK (style IN ('lobster', 'pixel')),
+  mascot TEXT,
+  label TEXT
+);
+CREATE INDEX agent_appearance_account ON agent_appearance (account_id, palette);
+CREATE INDEX agent_appearance_mascot ON agent_appearance (account_id, mascot);
+
+CREATE TABLE local_gateway_pairings (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+
+CREATE TABLE local_gateways (
+  id TEXT PRIMARY KEY REFERENCES local_gateway_pairings (id),
+  account_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  connector_key TEXT NOT NULL,
+  paired_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+CREATE INDEX local_gateways_account ON local_gateways (account_id, revoked_at);
+CREATE UNIQUE INDEX local_gateways_active_key ON local_gateways (connector_key) WHERE revoked_at IS NULL;
+
+CREATE TABLE box_device_refusals (
+  box_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  refused_by TEXT NOT NULL,
+  refused_at BIGINT NOT NULL,
+  PRIMARY KEY (box_id, device_id)
+);
+
+CREATE TABLE runner_halt (
+  id BIGINT PRIMARY KEY CHECK (id = 1),
+  tag TEXT NOT NULL CHECK (tag IN ('console', 'orders', 'manual')),
+  at BIGINT NOT NULL
+);
+
+CREATE TABLE support_tickets (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  -- The box the ticket is for, or NULL for the whole account.
+  box_id TEXT,
+  -- The box whose agent opened the ticket, or NULL when a person opened it.
+  origin_box TEXT,
+  title TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'waiting', 'closed')),
+  opened_by TEXT NOT NULL,
+  opened_name TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('console', 'agent')),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX support_tickets_account ON support_tickets (account_id, updated_at);
+CREATE INDEX support_tickets_state ON support_tickets (state, updated_at);
+CREATE INDEX support_tickets_box ON support_tickets (box_id);
+CREATE INDEX support_tickets_origin ON support_tickets (origin_box);
+
+CREATE TABLE support_messages (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets (id),
+  author_uid TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('customer', 'staff', 'agent')),
+  body TEXT NOT NULL,
+  at BIGINT NOT NULL
+);
+CREATE INDEX support_messages_ticket ON support_messages (ticket_id, id);
+
+CREATE TABLE ticket_agent_access (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  -- JSON, ticket-access.ts parseAccess: {own, for, boxes, anyBox, account}.
+  access TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_wanted_state (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  version BIGINT NOT NULL CHECK (version > 0),
+  fields TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_reported_state (
+  box_id TEXT PRIMARY KEY,
+  applied_version BIGINT NOT NULL CHECK (applied_version >= 0),
+  fields TEXT NOT NULL,
+  results TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reported_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_connectors (
+  client_id TEXT PRIMARY KEY,
+  box_id TEXT NOT NULL UNIQUE,
+  created_at BIGINT NOT NULL
+);
+
+-- Delete a box (migration 0024): one removal for each box, ever.
+CREATE TABLE box_removals (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'removing', 'removed', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_removals_box ON box_removals (box_id);
+CREATE INDEX box_removals_state ON box_removals (state, requested_at);
+
+-- Grow a box (migration 0025): one open resize for each box at a time.
+CREATE TABLE box_resizes (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  from_sku TEXT NOT NULL,
+  to_sku TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'resizing', 'resized', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_resizes_open ON box_resizes (box_id) WHERE state IN ('requested', 'resizing', 'halted');
+CREATE INDEX box_resizes_state ON box_resizes (state, requested_at);
+
+-- Row-level security. Three kinds of rule:
+--   account: the row's account_id is the current account.
+--   parent:  the parent row is visible (the parent's own rule applies).
+--   box:     the row's box is one of the current account's boxes.
+-- runner_halt has no account rule: only console_system sees it.
+DO $$
+DECLARE
+  t text;
+  account_tables text[] := ARRAY[
+    'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
+    'credit_usage', 'account_grants', 'cancel_feedback',
+    'local_gateway_pairings', 'local_gateways'];
+  -- Account rows that name a box: a page reads every row of its account,
+  -- and writes only rows of the account's boxes.
+  account_box_tables text[] := ARRAY[
+    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
+    'box_removals', 'box_resizes'];
+  box_tables text[] := ARRAY[
+    'box_backups', 'box_device_refusals', 'box_reported_state', 'box_connectors'];
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'console' LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY system_all ON %I USING (app_system()) WITH CHECK (app_system())', t);
+  END LOOP;
+  FOREACH t IN ARRAY account_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account())', t);
+  END LOOP;
+  FOREACH t IN ARRAY account_box_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
+  END LOOP;
+  FOREACH t IN ARRAY box_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY box_rows ON %I TO console_app USING (box_id = ANY (app_boxes())) WITH CHECK (box_id = ANY (app_boxes()))', t);
+  END LOOP;
+END $$;
+
+-- A ticket can be for the whole account (no box), or name boxes of the account.
+CREATE POLICY account_rows ON support_tickets TO console_app
+  USING (account_id = app_account())
+  WITH CHECK (account_id = app_account()
+         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
+         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
+
+CREATE POLICY parent_rows ON stripe_events TO console_app
+  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
+CREATE POLICY parent_rows ON checkout_outbox TO console_app
+  USING (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id));
+CREATE POLICY parent_rows ON credit_events TO console_app
+  USING (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id));
+CREATE POLICY parent_rows ON runner_orders TO console_app
+  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
+CREATE POLICY parent_rows ON support_messages TO console_app
+  USING (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id));
+
+GRANT USAGE ON SCHEMA console TO console_app, console_system;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA console TO console_app, console_system;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA console TO console_app, console_system;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
+-- Least rights for account pages. Orders, payments, credit and the runner's
+-- rows are written only by system code (checkout, webhooks, the runner).
+-- The activity log and billable usage are never changed or removed by an
+-- account page. No hard delete of orders and payments (tofu/console/d1.tf).
+REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
+  credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
+  runner_halt FROM console_app;
+-- runner_halt has no account rule: an account page has no right on it.
+REVOKE ALL ON runner_halt FROM console_app;
+REVOKE UPDATE, DELETE ON account_audit FROM console_app;
+-- An Owner asks for a removal or resize; only the runner moves it on.
+REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
+`
+);
+
+// worker/pg/migrations.ts
+var range = /* @__PURE__ */ __name((from, to2, skip = []) => Array.from({ length: to2 - from + 1 }, (_, i) => from + i).filter((n) => !skip.includes(n)).map((n) => String(n).padStart(4, "0")), "range");
+var migrations = [
+  // D1 has no 0019.
+  { version: 1, d1: range(1, 25, [19]), sql: schema_default }
+];
+
+// worker/pg/roles.ts
+var roles_default = (
+  /* sql */
+  `
+-- Console roles on PlanetScale Postgres (#1909). Run before schema.ts, as
+-- the PlanetScale default role, by the runner API's pg/setup (pg/setup.ts).
+-- It can run again: it makes only what is missing. The login passwords are
+-- never in this file: pg/setup sets them from the Worker's secrets.
+--
+-- Two logins per scope, slots a and b (tofu/console console_pg_slot), so a
+-- password changes with no outage. Each has NOINHERIT and is a member of
+-- one scope role only: it holds no table rights until db.ts sets that role
+-- in the transaction, and an app login can never become console_system.
+-- Time limits stop a slow query or an open transaction from holding locks
+-- or a connection.
+--
+-- Limit: row-level security here stops a query that forgets its account
+-- filter. SQL injected into an app statement could still change
+-- app.account_id; parameters (never string-built SQL) are the guard there.
+
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['console_owner', 'console_app', 'console_system'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I NOLOGIN', r);
+    END IF;
+  END LOOP;
+  FOREACH r IN ARRAY ARRAY['console_app_login_a', 'console_app_login_b',
+                           'console_system_login_a', 'console_system_login_b'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT', r);
+    END IF;
+    EXECUTE format('GRANT %I TO %I',
+      CASE WHEN r LIKE 'console_app_%' THEN 'console_app' ELSE 'console_system' END, r);
+    EXECUTE format('ALTER ROLE %I SET search_path = console', r);
+    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r,
+      CASE WHEN r LIKE 'console_app_%' THEN '10s' ELSE '30s' END);
+    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', r, '5s');
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r, '15s');
+  END LOOP;
+END $$;
+-- The owner's rows are filtered like the app's (FORCE ROW LEVEL SECURITY),
+-- except through console_system.
+GRANT console_system TO console_owner;
+-- The setup role runs schema.ts as the owner (SET ROLE console_owner).
+GRANT console_owner TO CURRENT_USER;
+CREATE SCHEMA IF NOT EXISTS console AUTHORIZATION console_owner;
+-- The schema version (pg/migrations.ts), outside console so the parity
+-- test still sees only D1's tables. The logins never read it.
+CREATE SCHEMA IF NOT EXISTS console_meta AUTHORIZATION console_owner;
+REVOKE ALL ON SCHEMA console_meta FROM PUBLIC;
+-- No login makes tables or temporary tables outside console. Only the
+-- owner can take a PUBLIC right away: where the setup role is not the
+-- owner, pg/setup reports what is still open.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'public'
+              AND pg_has_role(current_user, nspowner, 'USAGE')) THEN
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  END IF;
+END $$;
+-- TEMPORARY ON DATABASE: pg/setup, as its own statement.
+`
+);
+
+// worker/pg/setup.ts
+var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
+var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
+var b64 = /* @__PURE__ */ __name((bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))), "b64");
+async function hmac3(key, text6) {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    key,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text6));
+}
+__name(hmac3, "hmac");
+async function scram(password, iterations = 4096) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const salted = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256
+  );
+  const stored = await crypto.subtle.digest(
+    "SHA-256",
+    await hmac3(salted, "Client Key")
+  );
+  const server = await hmac3(salted, "Server Key");
+  return `SCRAM-SHA-256$${iterations}:${b64(salt)}$${b64(stored)}:${b64(server)}`;
+}
+__name(scram, "scram");
+async function setup(admin, passwords) {
+  if (!LOGINS.every((l) => PASSWORD.test(passwords[l] ?? "")))
+    throw new Error(
+      "login passwords are missing or not 32 to 128 letters and digits"
+    );
+  await admin.transaction(async ({ query: query2, exec }) => {
+    const [db] = (await query2(
+      `SELECT quote_ident(datname) AS name,
+                pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
+           FROM pg_database WHERE datname = current_database()`,
+      []
+    )).rows;
+    if (db.owner)
+      await exec(`REVOKE TEMPORARY ON DATABASE ${db.name} FROM PUBLIC`);
+  });
+  const result = await admin.transaction(async ({ query: query2, exec }) => {
+    await exec(roles_default);
+    await exec(`CREATE TABLE IF NOT EXISTS console_meta.schema_version (
+                  version integer PRIMARY KEY,
+                  applied_at bigint NOT NULL)`);
+    const done2 = new Set(
+      (await query2("SELECT version FROM console_meta.schema_version", [])).rows.map((r) => Number(r.version))
+    );
+    const applied = [];
+    for (const m of migrations) {
+      if (done2.has(m.version)) continue;
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+      await exec(m.sql);
+      await exec("RESET ROLE; RESET search_path");
+      await query2(
+        `INSERT INTO console_meta.schema_version (version, applied_at) VALUES ($1, $2)`,
+        [m.version, Date.now()]
+      );
+      applied.push(m.version);
+    }
+    for (const l of LOGINS) {
+      const verifier = await scram(passwords[l]);
+      await exec(
+        `ALTER ROLE console_${l.replace("_", "_login_")} PASSWORD '${verifier}'`
+      );
+    }
+    return {
+      roles: "ok",
+      schema: applied.length ? "migrated" : "present",
+      version: migrations[migrations.length - 1].version,
+      applied,
+      passwords: "set"
+    };
+  });
+  return { ...result, open: await stillOpen(admin) };
+}
+__name(setup, "setup");
+async function stillOpen(admin) {
+  return admin.transaction(async ({ query: query2 }) => {
+    const [r] = (await query2(
+      `SELECT has_schema_privilege('console_app_login_a', 'public', 'CREATE') AS public_create,
+                has_database_privilege('console_app_login_a', current_database(), 'TEMPORARY') AS temp`,
+      []
+    )).rows;
+    return { public_create: Boolean(r.public_create), temp: Boolean(r.temp) };
+  });
+}
+__name(stillOpen, "stillOpen");
+async function tables(query2) {
+  const names2 = (await query2(
+    `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'console' ORDER BY 1`,
+    []
+  )).rows.map((r) => r.t);
+  const links = (await query2(
+    `SELECT c.relname AS child, p.relname AS parent
+         FROM pg_constraint k
+         JOIN pg_class c ON c.oid = k.conrelid
+         JOIN pg_class p ON p.oid = k.confrelid
+        WHERE k.contype = 'f' AND k.connamespace = 'console'::regnamespace`,
+    []
+  )).rows;
+  const order = [];
+  const visit = /* @__PURE__ */ __name((t, path = []) => {
+    if (order.includes(t)) return;
+    if (path.includes(t)) throw new Error("foreign key loop");
+    for (const l of links)
+      if (l.child === t && l.parent !== t) visit(l.parent, [...path, t]);
+    order.push(t);
+  }, "visit");
+  names2.forEach((t) => visit(t));
+  return order;
+}
+__name(tables, "tables");
+var NAME4 = /^[a-z_][a-z0-9_]*$/;
+async function checksum(rows2) {
+  const lines = rows2.map(
+    (r) => JSON.stringify(
+      Object.keys(r).sort().map((k) => [k, r[k] ?? null])
+    )
+  ).sort();
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(lines.join("\n"))
+  );
+  return [...new Uint8Array(digest)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(checksum, "checksum");
+async function pgRows(query2, table2) {
+  return (await query2(`SELECT * FROM console.${table2}`, [])).rows;
+}
+__name(pgRows, "pgRows");
+var CopyRefused = class extends Error {
+  static {
+    __name(this, "CopyRefused");
+  }
+};
+var Mismatch = class extends Error {
+  constructor(report2) {
+    super("copy did not match");
+    this.report = report2;
+  }
+  report;
+  static {
+    __name(this, "Mismatch");
+  }
+};
+var PART2 = 500;
+var STAMP = /^copy:[0-9a-f]{64}$/;
+async function sha2562(text6) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text6)
+  );
+  return [...new Uint8Array(digest)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(sha2562, "sha256");
+var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
+async function stampNow(query2) {
+  return String(
+    (await query2(
+      `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
+      []
+    )).rows[0].c
+  );
+}
+__name(stampNow, "stampNow");
+async function stamp(query2, sums) {
+  const value = await stampOf(sums);
+  if (!STAMP.test(value)) throw new Error("bad stamp");
+  await query2(`COMMENT ON SCHEMA console IS '${value}'`, []);
+}
+__name(stamp, "stamp");
+var D1_OWN = /^(d1_migrations$|_cf_|sqlite_)/;
+async function sameTables(d1, order) {
+  const names2 = (await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map((r) => r.name).filter((n) => !D1_OWN.test(n));
+  const missing = names2.filter((n) => !order.includes(n));
+  if (missing.length)
+    throw new CopyRefused(
+      `D1 has tables Postgres lacks (a Postgres migration is missing): ${missing.map((n) => NAME4.test(n) ? n : "?").join(", ")}`
+    );
+}
+__name(sameTables, "sameTables");
+async function copy(admin, d1, options) {
+  if (options.write && options.onPostgres)
+    throw new CopyRefused(
+      "the Worker is on Postgres (CONSOLE_PG bound): copy would overwrite newer rows"
+    );
+  if (options.write && !options.frozen)
+    throw new CopyRefused(
+      "copy writes only during the write freeze (tofu/console console_write_freeze)"
+    );
+  try {
+    return await admin.transaction(async ({ query: query2 }) => {
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+      const order = await tables(query2);
+      await sameTables(d1, order);
+      const source = /* @__PURE__ */ new Map();
+      for (const t of order) {
+        if (!NAME4.test(t)) throw new Error("bad table name");
+        source.set(t, (await d1.prepare(`SELECT * FROM ${t}`).all()).results);
+      }
+      if (options.write) {
+        const before = [];
+        let held2 = 0;
+        for (const t of order) {
+          const now = await pgRows(query2, t);
+          held2 += now.length;
+          before.push(await checksum(now));
+        }
+        if (held2 > 0 && await stampNow(query2) !== await stampOf(before))
+          throw new CopyRefused(
+            "Postgres has rows the last copy did not write: copy would overwrite them"
+          );
+        await query2(`TRUNCATE ${order.join(", ")}`, []);
+        for (const t of order) {
+          const rows2 = source.get(t);
+          try {
+            for (let i = 0; i < rows2.length; i += PART2)
+              await query2(
+                `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+                [JSON.stringify(rows2.slice(i, i + PART2))]
+              );
+          } catch {
+            throw new CopyRefused(
+              `a row of ${t} did not fit its Postgres table`
+            );
+          }
+        }
+        const identities = (await query2(
+          `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+              WHERE table_schema = 'console' AND is_identity = 'YES'`,
+          []
+        )).rows;
+        for (const { t, c } of identities) {
+          if (!NAME4.test(t) || !NAME4.test(c)) throw new Error("bad column name");
+          await query2(
+            `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
+                           coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
+            []
+          );
+        }
+      }
+      const report2 = [];
+      const after = [];
+      for (const t of order) {
+        const from = source.get(t);
+        const to2 = await pgRows(query2, t);
+        const sum = await checksum(to2);
+        after.push(sum);
+        report2.push({
+          table: t,
+          d1: from.length,
+          postgres: to2.length,
+          match: from.length === to2.length && await checksum(from) === sum
+        });
+      }
+      const match = report2.every((r) => r.match);
+      if (options.write) {
+        if (!match) throw new Mismatch(report2);
+        await stamp(query2, after);
+      }
+      return { written: options.write, match, tables: report2 };
+    });
+  } catch (e) {
+    if (e instanceof Mismatch)
+      return { written: false, match: false, tables: e.report };
+    throw e;
+  }
+}
+__name(copy, "copy");
+var D1_PART = 200;
+async function copyBack(admin, d1, options) {
+  if (options.write && !(options.onPostgres && options.frozen))
+    throw new CopyRefused(
+      "copy-back writes only while the Worker is on Postgres and frozen (console_pg and console_write_freeze)"
+    );
+  return admin.transaction(async ({ query: query2 }) => {
+    await query2(
+      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+      []
+    );
+    const order = await tables(query2);
+    await sameTables(d1, order);
+    const source = /* @__PURE__ */ new Map();
+    for (const t of order) {
+      if (!NAME4.test(t)) throw new Error("bad table name");
+      source.set(t, await pgRows(query2, t));
+    }
+    if (options.write) {
+      const statements = [...order].reverse().map((t) => d1.prepare(`DELETE FROM ${t}`));
+      for (const t of order) {
+        const rows2 = source.get(t);
+        if (!rows2.length) continue;
+        const columns = (await d1.prepare(`PRAGMA table_info(${t})`).all()).results.map((c) => c.name);
+        if (!columns.every((c) => NAME4.test(c)))
+          throw new Error("bad column name");
+        const insert = `INSERT INTO ${t} (${columns.join(", ")})
+          SELECT ${columns.map((c) => `json_extract(value, '$.${c}')`).join(", ")}
+            FROM json_each(?)`;
+        for (let i = 0; i < rows2.length; i += D1_PART)
+          statements.push(
+            d1.prepare(insert).bind(JSON.stringify(rows2.slice(i, i + D1_PART)))
+          );
+      }
+      try {
+        await d1.batch(statements);
+      } catch {
+        throw new CopyRefused("a Postgres row did not fit its D1 table");
+      }
+    }
+    const report2 = [];
+    const sums = [];
+    for (const t of order) {
+      const from = source.get(t);
+      const to2 = (await d1.prepare(`SELECT * FROM ${t}`).all()).results;
+      const sum = await checksum(from);
+      sums.push(sum);
+      report2.push({
+        table: t,
+        d1: to2.length,
+        postgres: from.length,
+        match: from.length === to2.length && await checksum(to2) === sum
+      });
+    }
+    const match = report2.every((r) => r.match);
+    if (options.write && match) await stamp(query2, sums);
+    return { written: options.write, match, tables: report2 };
+  });
+}
+__name(copyBack, "copyBack");
+
 // worker/runner.ts
 var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
@@ -30587,7 +31512,7 @@ var RESIZE_MOVES = {
   resized: []
 };
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
-var PART2 = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
+var PART3 = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
 var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID4}/import$`);
 var MAX_REPORT3 = 8 * 1024;
@@ -30707,6 +31632,12 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_PROGRESS + MAX_BODY2)
       );
     }
+    const pgMode = PG_ROUTES[path];
+    if (pgMode) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await pgRoute(env, pgMode, await body7(request));
+    }
     if (path === "/api/runner/halt" || path === "/api/runner/halt/clear") {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
@@ -30774,7 +31705,7 @@ async function handleRunner(request, env, deps = {}) {
         await body7(request, MAX_LIST_BODY * 16)
       );
     }
-    const part = PART2.exec(path);
+    const part = PART3.exec(path);
     if (part) {
       if (request.method !== "PUT")
         return json({ error: "method not allowed" }, 405);
@@ -31195,6 +32126,33 @@ async function finishUpload(db, exports, id, value) {
   return json({ object: key });
 }
 __name(finishUpload, "finishUpload");
+var PG_ROUTES = {
+  "/api/runner/pg/setup": "setup",
+  "/api/runner/pg/copy": "copy",
+  "/api/runner/pg/copy-back": "copy-back"
+};
+async function pgRoute(env, mode, value) {
+  const pg = pgSetupData(env);
+  if (!pg) return json({ error: "not found" }, 404);
+  only2(value, mode === "setup" ? [] : ["write"]);
+  if (mode === "setup") return json(await setup(pg.admin, pg.passwords));
+  if (value.write !== void 0 && typeof value.write !== "boolean")
+    throw new BadRequest5("write is true or false");
+  if (!pg.d1) return json({ error: "no D1 database to copy" }, 409);
+  try {
+    return json(
+      await (mode === "copy" ? copy : copyBack)(pg.admin, pg.d1, {
+        write: value.write === true,
+        onPostgres: pg.onPostgres,
+        frozen: pg.frozen
+      })
+    );
+  } catch (e) {
+    if (e instanceof CopyRefused) return json({ error: e.message }, 409);
+    throw e;
+  }
+}
+__name(pgRoute, "pgRoute");
 
 // worker/session.ts
 var SESSION_COOKIE = "__Host-af-session";
@@ -31288,11 +32246,11 @@ async function supportChat(env, uid2) {
     url,
     websiteToken: token,
     identifier: uid2,
-    identifierHash: await hmac3(key, uid2)
+    identifierHash: await hmac4(key, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac3(key, text6) {
+async function hmac4(key, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -31304,7 +32262,7 @@ async function hmac3(key, text6) {
   const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
   return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
-__name(hmac3, "hmac");
+__name(hmac4, "hmac");
 function withDesk(csp, origin) {
   if (!origin) return csp;
   return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
@@ -31316,6 +32274,20 @@ function framedByDesk(csp, origin) {
 __name(framedByDesk, "framedByDesk");
 
 // worker/index.ts
+var frozen = /* @__PURE__ */ __name((env) => env.CONSOLE_WRITE_FREEZE === "true", "frozen");
+var FROZEN_OPEN = /^\/api\/(runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)|errors)$/;
+function refusedByFreeze(request, url, env) {
+  if (!frozen(env)) return false;
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  return !FROZEN_OPEN.test(url.pathname);
+}
+__name(refusedByFreeze, "refusedByFreeze");
+function paused() {
+  const res = json({ error: new WritesPaused().message, reason: "paused" }, 503);
+  res.headers.set("retry-after", "300");
+  return res;
+}
+__name(paused, "paused");
 var routes = [
   handleStepUp,
   handleAccounts,
@@ -31449,6 +32421,7 @@ async function routeApi(request, env, url, identity, deps) {
     return await builtIn(url, env, ctx);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof WritesPaused) return paused();
     if (e instanceof ConflictError) return json({ error: e.message }, 409);
     if (e instanceof KeycloakError)
       return json(
@@ -31459,12 +32432,21 @@ async function routeApi(request, env, url, identity, deps) {
   }
 }
 __name(routeApi, "routeApi");
+async function looks(...args) {
+  try {
+    return await withAppearances(...args);
+  } catch (e) {
+    if (e instanceof WritesPaused) return args[1];
+    throw e;
+  }
+}
+__name(looks, "looks");
 async function builtIn(url, env, ctx) {
   const { identity, dir } = ctx;
   switch (url.pathname) {
     case "/api/me": {
       const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
-      if (identity.uid)
+      if (identity.uid && !frozen(env))
         await claimAdoptedOrders(
           ctx.data?.system(),
           identity.uid,
@@ -31510,7 +32492,7 @@ async function builtIn(url, env, ctx) {
         // System scope on a person's path: the names are already only
         // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
         // account to scope to (data.test.ts lists this file).
-        claws: await withAppearances(
+        claws: await looks(
           ctx.data?.system(),
           claws.map((c) => {
             const box3 = live.get(c.name);
@@ -31548,16 +32530,19 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0
       ) : await env.ASSETS.fetch(request);
     } catch (e) {
-      const sent = reportWorkerError(e, url.pathname, env);
-      if (ctx) ctx.waitUntil(sent);
-      else await sent;
-      res = json({ error: "internal error" }, 500);
+      if (e instanceof WritesPaused) res = paused();
+      else {
+        const sent = reportWorkerError(e, url.pathname, env);
+        if (ctx) ctx.waitUntil(sent);
+        else await sent;
+        res = json({ error: "internal error" }, 500);
+      }
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
@@ -31586,7 +32571,7 @@ var index_default = {
     return out;
   },
   async scheduled(_event, env) {
-    if (consoleData(env)) await flushCheckoutOutbox(env);
+    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env);
   }
 };
 export {

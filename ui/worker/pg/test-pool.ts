@@ -1,26 +1,42 @@
 // Pools for tests: PGlite, a real Postgres in WebAssembly, with the console
-// roles, schema and row-level security from roles.sql and schema.sql. Each
-// transaction runs as its login (console_app_login or console_system_login),
+// roles, schema and row-level security from roles.ts and schema.ts. Each
+// transaction runs as its login (console_app_login_a or console_system_login_a),
 // as the Worker does through its two Hyperdrive configs.
 import { PGlite } from '@electric-sql/pglite'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import type { Pool, Query } from '../db'
-
-const here = (file: string) =>
-  readFileSync(path.join(import.meta.dirname, file), 'utf8')
+import { LOGINS, setup, type AdminPool, type Passwords } from './setup'
 
 export type TestPools = {
   pg: PGlite
   app: Pool
   system: Pool
+  // The PlanetScale default role's stand-in (PGlite's superuser).
+  admin: AdminPool
   reset(): Promise<void>
 }
 
 export async function testPools(): Promise<TestPools> {
   const pg = new PGlite({ parsers: { 20: Number, 1700: Number } })
-  await pg.exec(here('./roles.sql'))
-  await pg.exec(here('./schema.sql'))
+  const admin: AdminPool = {
+    transaction: (fn) =>
+      pg.transaction((tx) =>
+        fn({
+          query: async (text, params) => {
+            const r = await tx.query<Record<string, unknown>>(text, params)
+            return { rows: r.rows, count: r.affectedRows ?? 0 }
+          },
+          exec: async (text) => {
+            await tx.exec(text)
+          },
+        })
+      ),
+  }
+  // As the live database is made: the runner API's pg/setup.
+  await setup(
+    admin,
+    Object.fromEntries(LOGINS.map((l) => [l, 'a'.repeat(48)])) as Passwords
+  )
+  await pg.exec('RESET ALL')
   const as = (login: string): Pool => ({
     async transaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
       try {
@@ -39,8 +55,9 @@ export async function testPools(): Promise<TestPools> {
   })
   return {
     pg,
-    app: as('console_app_login'),
-    system: as('console_system_login'),
+    admin,
+    app: as('console_app_login_a'),
+    system: as('console_system_login_a'),
     async reset() {
       await pg.exec(`DO $$ DECLARE t text; BEGIN
           FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'console' LOOP
