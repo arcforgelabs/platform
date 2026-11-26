@@ -81,6 +81,16 @@ class Desktop(unittest.TestCase):
         chrome = next(t for t in main if t.get('ansible.builtin.import_tasks') == 'chrome.yml')
         self.assertIn('openclaw_gateway_desktop | bool', chrome['when'])
 
+    def test_first_layout_is_clean_and_kept(self):
+        tasks = yaml.safe_load((ROLE / 'tasks/desktop.yml').read_text())
+        layout = next(t for t in tasks if t['name'] == 'Give the desktop its first layout')
+        self.assertIs(layout['ansible.builtin.copy']['force'], False)
+        names = [t['name'] for t in tasks]
+        self.assertLess(names.index('Give the desktop its first layout'), names.index('Start the desktop now and at boot'))
+        for item in layout['loop']:
+            self.assertTrue((ROLE / 'files/desktop' / f'{item}.xml').is_file(), item)
+        self.assertIn('name="use_compositing" type="bool" value="false"', (ROLE / 'files/desktop/xfwm4.xml').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

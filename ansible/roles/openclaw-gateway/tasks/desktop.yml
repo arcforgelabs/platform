@@ -44,6 +44,33 @@
   no_log: true
   when: not ansible_check_mode
 
+# A clean, fast first layout (files/desktop/): one slim dark panel, no desktop
+# icons or wallpaper, no compositing or animations (fewer changed pixels for
+# VNC to send), and a written panel config so XFCE asks no first-run question.
+# Written only when the file is absent: a person's own layout stays.
+- name: Make the XFCE settings folders
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/{{ item }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0755"
+  loop:
+    - .config
+    - .config/xfce4
+    - .config/xfce4/xfconf
+    - .config/xfce4/xfconf/xfce-perchannel-xml
+
+- name: Give the desktop its first layout
+  ansible.builtin.copy:
+    src: "desktop/{{ item }}.xml"
+    dest: "{{ openclaw_gateway_home }}/.config/xfce4/xfconf/xfce-perchannel-xml/{{ item }}.xml"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0644"
+    force: false
+  loop: [xfwm4, xfce4-desktop, xfce4-panel, xfce4-session, xsettings]
+
 # Root-owned units that run as the service user, like the box role watch.
 # The X server is upstream's managed-mode command (src/gateway/desktop/
 # managed-linux.ts) on a fixed display and port: loopback only, no TCP X.
