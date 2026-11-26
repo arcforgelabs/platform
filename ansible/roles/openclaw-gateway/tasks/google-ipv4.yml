@@ -42,7 +42,8 @@
     enabled: true
     daemon_reload: true
     state: "{{ 'restarted' if (openclaw_gateway_google_ipv4_rules is changed or openclaw_gateway_google_ipv4_unit is changed) else 'started' }}"
-  when: openclaw_gateway_google_ipv4 | bool
+  # A check run on a box without the unit only predicts the file: systemd has no unit to start yet.
+  when: openclaw_gateway_google_ipv4 | bool and (not ansible_check_mode or openclaw_gateway_google_ipv4_unit is not changed)
 
 - name: Read the loaded Google IPv4 rule
   ansible.builtin.command: /usr/sbin/nft list table inet arcforge_google_ipv4
