@@ -134,11 +134,25 @@ openclaw_gateway_google_ipv4: "{{ (openclaw_gateway_customer | default({})).goog
 openclaw_gateway_desktop: "{{ (openclaw_gateway_customer | default({})).desktop | default(true) | bool }}"
 openclaw_gateway_desktop_display: 1
 openclaw_gateway_desktop_port: 5900
-openclaw_gateway_desktop_geometry: 1920x1080
+openclaw_gateway_desktop_geometry: 1600x900
 openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # Upstream's list for a TigerVNC/XFCE desktop (docs/gateway/config-browser-ui-desktop.md),
-# with the XFCE desktop parts and a terminal. No recommends: they pull a
+# with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
 # display manager and Xorg, which a VNC desktop does not need.
+# Desktop photos (files/desktop/wallpapers, Unsplash License: free, no credit
+# needed). Every box gets all four; its first background is one of them, the
+# same for a box every run (its id picks it). A customer file line
+# `wallpaper: <name>` chooses one. The box owner can change it in the desktop.
+openclaw_gateway_desktop_wallpapers: [water, forest, pines, mountain]
+openclaw_gateway_desktop_wallpaper_dir: /usr/share/backgrounds/arcforge
+openclaw_gateway_desktop_wallpaper: >-
+  {{ (openclaw_gateway_customer | default({})).wallpaper
+     | default(openclaw_gateway_desktop_wallpapers[(inventory_hostname | hash('md5'))[:8] | int(base=16) % (openclaw_gateway_desktop_wallpapers | length)]) }}
+# The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
+openclaw_gateway_desktop_dock:
+  - {id: 1, app: google-chrome}
+  - {id: 2, app: thunar, icon: folder}
+  - {id: 3, app: xfce4-terminal}
 openclaw_gateway_desktop_packages:
   - tigervnc-standalone-server
   - tigervnc-tools
@@ -151,6 +165,9 @@ openclaw_gateway_desktop_packages:
   - dbus-daemon
   - dbus-x11
   - fonts-dejavu-core
+  - gnome-themes-extra
+  - adwaita-icon-theme
+  - thunar
 # The deploy lane (tasks/deploy-lane.yml): only a box whose customer file sets
 # deploy_lane: true joins the tailnet, with this one tag. Temporary (Samuel,
 # 26 November 2026), listed in docs/tag-exceptions.md.
