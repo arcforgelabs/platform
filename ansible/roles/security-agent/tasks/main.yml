@@ -248,6 +248,18 @@
   ansible.builtin.include_tasks: alloy.yml
   when: not ansible_check_mode or 'alloy' in ansible_facts.packages
 
+# A dry run that skips a step must not read as "no change": apply installs and
+# configures the package that check mode could not see. The Deploy for
+# ClawRouter preview skipped Alloy and showed no change, then apply wrote it.
+- name: Report the steps this dry run could not check as changes
+  ansible.builtin.debug:
+    msg: "Not checked by this dry run: {{ item }} is not installed. Apply installs and configures it."
+  changed_when: true
+  loop: >-
+    {{ (['wazuh-agent'] if security_agent_wazuh | bool and 'wazuh-agent' not in ansible_facts.packages | default({}) else [])
+       + (['alloy'] if 'alloy' not in ansible_facts.packages | default({}) else []) }}
+  when: ansible_check_mode
+
 # --- Memory floor after start ---------------------------------------------------
 # The services start in the handlers. Run them now, give them a minute, then
 # read MemAvailable again. Under the floor: stop Alloy (the larger one) and fail.
