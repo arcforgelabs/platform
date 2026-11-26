@@ -1,0 +1,17 @@
+[Unit]
+Description=Reach Google over IPv4 only (Workspace sign-in from hosting IPv6 is refused)
+DefaultDependencies=no
+Wants=network-pre.target
+# After nftables.service: its stock /etc/nftables.conf flushes every table.
+After=local-fs.target nftables.service
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/arcforge/google-ipv4.nft
+ExecStop=/usr/sbin/nft delete table inet arcforge_google_ipv4
+
+[Install]
+WantedBy=sysinit.target
