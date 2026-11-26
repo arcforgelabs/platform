@@ -23,6 +23,9 @@ export type RouteContext = {
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
   staffAccount?: string
+  // The Owner's box delete is open (tofu/console box_removals). Unset: the
+  // delete routes answer 404 (routes/removals.ts).
+  removalsOpen?: boolean
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

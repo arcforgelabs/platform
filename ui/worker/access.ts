@@ -27,6 +27,11 @@ export type Identity = {
   // Set by index.ts, never from a claim. Staff big actions need it
   // (staff.ts).
   stepUp?: boolean
+  // This request came through the same step-up Access app on the customer
+  // path /api/high, and Keycloak asked the person to sign in less than 10
+  // minutes ago, with any factor (routes/removals.ts). Set by index.ts,
+  // never from a claim. An Owner's box delete needs it.
+  fresh?: boolean
 }
 
 const AMR = ['pwd', 'otp', 'hwk']

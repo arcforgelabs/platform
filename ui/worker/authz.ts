@@ -20,6 +20,7 @@ export type Permission =
   | 'boxes.support.manage'
   | 'support.account.manage'
   | 'boxes.buy'
+  | 'boxes.remove'
   | 'local-gateways.manage'
   | 'boxes.backups.manage'
   | 'boxes.devices.manage'
@@ -48,6 +49,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Staff support access across the whole account (routes/support-access.ts).
   'support.account.manage': ['owner'],
   'boxes.buy': ['owner'],
+  // Delete a paid box and stop its bill (routes/removals.ts): the Owner
+  // only, as only the Owner buys and pays.
+  'boxes.remove': ['owner'],
   'local-gateways.manage': ['owner'],
   // Back up, restore, delete and export a box (routes/backups.ts).
   'boxes.backups.manage': ['owner', 'admin'],
