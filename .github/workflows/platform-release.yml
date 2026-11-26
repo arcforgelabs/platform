@@ -83,9 +83,7 @@ jobs:
         conclusion="$(gh api "repos/$GH_REPO/commits/$target/check-runs?check_name=platform/ci-gate" \
           --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
         [ "$conclusion" -gt 0 ] || { echo "platform/ci-gate is not green on $target"; exit 1; }
-        echo "tag=$tag" >> "$GITHUB_OUTPUT"
-        echo "branch=$branch" >> "$GITHUB_OUTPUT"
-        echo "target=$target" >> "$GITHUB_OUTPUT"
+        printf 'tag=%s\nbranch=%s\ntarget=%s\n' "$tag" "$branch" "$target" >> "$GITHUB_OUTPUT"
         echo "Release $tag at $target on $branch"
     - name: Make the tag and the release
       if: ${{ !inputs.dry_run }}
