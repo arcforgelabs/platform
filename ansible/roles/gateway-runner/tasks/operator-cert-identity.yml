@@ -93,6 +93,7 @@
         group: root
         mode: "0644"
         validate: /usr/sbin/sshd -t -f %s
+      register: platform_operator_sshd_dropin
       notify: Reload sshd
 
 # Opt-in revocation, never an accidental empty default at an unrelated role run.
@@ -125,22 +126,84 @@
   check_mode: false  # a read; check mode needs it too
   when: platform_cert_operator.enabled | bool or platform_cert_operator.revoke | bool
 
+# A check run does not install a new or changed drop-in (#1876: the first
+# roboforge-operator check failed here, 26 Nov 2026). So in check mode, with a
+# pending drop-in, sshd reads the rendered drop-in in front of the live main
+# config instead, as the live Include of sshd_config.d puts it before the main
+# settings. The same restrictions must hold. An apply always reads the live
+# config after it installs the file.
+- name: Read the operator restrictions as the pending drop-in makes them (check mode)
+  when:
+    - platform_cert_operator.enabled | bool
+    - ansible_check_mode
+    - platform_operator_sshd_dropin is changed
+  block:
+    - name: Make a private folder for the pending SSH settings
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: platform-operator-sshd-
+      register: platform_operator_sshd_tmp
+      check_mode: false
+      changed_when: false
+
+    - name: Render the pending operator drop-in
+      ansible.builtin.template:
+        src: openclaw-operator-sshd.j2
+        dest: "{{ platform_operator_sshd_tmp.path }}/06-{{ platform_cert_operator.file }}.conf"
+        owner: root
+        group: root
+        mode: "0600"
+      check_mode: false
+      changed_when: false
+
+    - name: Put the pending drop-in in front of the live SSH config
+      ansible.builtin.copy:
+        content: |
+          Include {{ platform_operator_sshd_tmp.path }}/06-{{ platform_cert_operator.file }}.conf
+          Include /etc/ssh/sshd_config
+        dest: "{{ platform_operator_sshd_tmp.path }}/sshd_config"
+        owner: root
+        group: root
+        mode: "0600"
+      check_mode: false
+      changed_when: false
+
+    - name: Inspect the pending certificate-operator restrictions
+      ansible.builtin.command: /usr/sbin/sshd -T -f {{ platform_operator_sshd_tmp.path }}/sshd_config -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
+      register: platform_operator_sshd_pending
+      changed_when: false
+      check_mode: false  # a read of a private copy
+  always:
+    - name: Remove the pending SSH settings folder
+      ansible.builtin.file:
+        path: "{{ platform_operator_sshd_tmp.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: platform_operator_sshd_tmp.path is defined
+
 - name: Inspect effective certificate-operator restrictions
   ansible.builtin.command: /usr/sbin/sshd -T -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
   register: platform_operator_sshd_effective
   changed_when: false
   check_mode: false  # a read; check mode needs it too
-  when: platform_cert_operator.enabled | bool
+  when:
+    - platform_cert_operator.enabled | bool
+    - not (ansible_check_mode and platform_operator_sshd_dropin is changed)
 
 - name: Refuse conflicting full-config operator restrictions
+  vars:
+    platform_operator_sshd_seen: >-
+      {{ (platform_operator_sshd_pending if (ansible_check_mode and platform_operator_sshd_dropin is changed)
+          else platform_operator_sshd_effective).stdout_lines }}
   ansible.builtin.assert:
     that:
-      - "'disableforwarding yes' in platform_operator_sshd_effective.stdout_lines"
-      - "'permittty no' in platform_operator_sshd_effective.stdout_lines"
-      - "'passwordauthentication no' in platform_operator_sshd_effective.stdout_lines"
-      - "'pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com' in platform_operator_sshd_effective.stdout_lines"
-      - "('authorizedkeysfile /etc/arcforge/platform/' ~ platform_cert_operator.file ~ '.authorized_keys') in platform_operator_sshd_effective.stdout_lines"
-      - "'forcecommand /usr/local/libexec/platform-runner/platform-operator-command' in platform_operator_sshd_effective.stdout_lines"
+      - "'disableforwarding yes' in platform_operator_sshd_seen"
+      - "'permittty no' in platform_operator_sshd_seen"
+      - "'passwordauthentication no' in platform_operator_sshd_seen"
+      - "'pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com' in platform_operator_sshd_seen"
+      - "('authorizedkeysfile /etc/arcforge/platform/' ~ platform_cert_operator.file ~ '.authorized_keys') in platform_operator_sshd_seen"
+      - "'forcecommand /usr/local/libexec/platform-runner/platform-operator-command' in platform_operator_sshd_seen"
   when: platform_cert_operator.enabled | bool
 
 - name: Inspect effective operator revocation
