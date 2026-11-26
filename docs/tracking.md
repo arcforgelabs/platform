@@ -32,15 +32,17 @@ A step is done when its gate passes and the evidence is in the issue. Close it t
 
 We plan the same way as upstream OpenClaw: priority labels on issues, and releases on a train. We add one thing: a release gate, a loose bundle of the items that must be done before Samuel calls a product step reached.
 
+A priority and a gate are separate choices. The priority says how urgent an item is. The gate says which release it belongs to.
+
 | Priority | Meaning |
 |---|---|
-| `P0` | Must be done before its gate. Samuel's old "v0". |
-| `P1` | Next, after the P0 items. Samuel's old "v1". |
-| `P2` | Later. Samuel's old "v2". |
+| `P0` | Urgent. Do it first. |
+| `P1` | Important. Do it next. |
+| `P2` | Later. |
 
-A gate is a GitHub milestone named for an outcome, one for each priority: **V0 go-live** (P0), **V1 release** (P1) and **V2 release** (P2). A gate is reached when every item in its milestone is closed. An in-between step (such as "V0.5") gets its own gate milestone when Samuel names one. The train does not wait for a gate: merged work ships at the next cut.
+A gate is a GitHub milestone named for an outcome: **V0 go-live**, **V1 release** and **V2 release**. Any priority can go in any gate. A gate is reached when every item in its milestone is closed. An in-between step (such as "V0.5") gets its own gate milestone when Samuel names one. The train does not wait for a gate: merged work ships at the next cut.
 
-**The rule:** when a feature or a fix is deferred, in a thread, a PR, a design page or a chat, open an issue for it (feature form) the same day. Give it one priority label and the milestone of its gate. Do not keep deferred work only in a thread, memory, a page or a PR comment. When Samuel moves an item ("that is v1"), change its label and milestone.
+**The rule:** when a feature or a fix is deferred, in a thread, a PR, a design page or a chat, open an issue for it (feature form) the same day. Give it a priority label and a gate milestone. Do not keep deferred work only in a thread, memory, a page or a PR comment. When Samuel moves an item ("that is v1"), change its milestone. Change its priority only when he says so.
 
 ## Progress
 
