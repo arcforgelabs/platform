@@ -714,13 +714,18 @@ separate journal per job. Steps:
    close the journal when every job is verified.
 7. When a job stops, fails or shows an unexpected change, find the cause
    before you report. "Stopped" or "did not work" is not a report. Use only
-   read-only steps: `job-read` from offset 0, the plan or `--diff` output, a
-   `role-check`, and the source at the job's commit. Do not hand-patch, and do
+   read-only steps that your account admits: the job output (`job-read <id> 0`
+   on a certificate operator route, or the run's own output), the plan, the
+   check or `--diff` output (a role job: `role-check <commit>` for Arc,
+   `sudo -n platform-role-self check <commit>` for staff), and the source at
+   the job's commit. Do not hand-patch, and do
    not run the job again. Post this in the journal, and give it to Samuel:
    - **Step:** the job id, its commit, and the task or command that stopped.
    - **Error:** the first error lines, as printed (names and ids only, never a
      secret value).
-   - **Evidence:** the diff, the file, the key or the count that caused it.
+   - **Evidence:** the diff lines, the file, the key name or the count that
+     caused it. Names and ids only: a diff can print a templated secret, so
+     cut any value.
    - **Cause:** the likely cause, with the source file and line. Say
      "not known" when the evidence does not show it, and say what read would.
    - **Next:** the smallest fix (a pull request) or the next order.
