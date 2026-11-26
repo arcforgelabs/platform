@@ -1222,6 +1222,22 @@ class WarpSession(unittest.TestCase):
             ra.warp_session(call)
         self.assertEqual(state["now"], ORG)
 
+    def test_a_4xx_on_the_put_is_a_refusal_and_other_errors_are_not(self):
+        import io, urllib.error
+        def fail(code, body=b'{"errors": [{"code": 12130}]}'):
+            def urlopen(request, timeout):
+                raise urllib.error.HTTPError(request.full_url, code, "x", {}, io.BytesIO(body))
+            return urlopen
+        call = ra.cloudflare_org("tok")
+        with patch.object(ra.urllib.request, "urlopen", fail(400)), self.assertRaisesRegex(ra.WriteRefused, "HTTP 400, codes 12130"):
+            call({"name": "x"})
+        with patch.object(ra.urllib.request, "urlopen", fail(400, b"not json")), self.assertRaisesRegex(ra.WriteRefused, "codes none"):
+            call({"name": "x"})
+        for code, body in ((500, {"name": "x"}), (403, None)):
+            with self.subTest(code=code), patch.object(ra.urllib.request, "urlopen", fail(code)), \
+                    self.assertRaises(urllib.error.HTTPError):
+                call(body)
+
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
         self.assertEqual(ra.warp_session(call), 0)
