@@ -42,6 +42,8 @@
     enabled: true
     daemon_reload: true
     state: "{{ 'restarted' if (openclaw_gateway_guard_rules is changed or openclaw_gateway_guard_unit is changed) else 'started' }}"
+  # A check run on a box without the unit only predicts the file: systemd has no unit to start yet.
+  when: not ansible_check_mode or openclaw_gateway_guard_unit is not changed
 
 - name: Read the loaded metadata guard
   ansible.builtin.command: /usr/sbin/nft list table inet arcforge_metadata

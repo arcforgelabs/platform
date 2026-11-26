@@ -49,6 +49,18 @@ class GoogleIPv4(unittest.TestCase):
     def test_rules_parse(self):
         subprocess.run(['nft', '-c', '-f', str(ROLE / 'files/google-ipv4.nft')], check=True)
 
+    def test_a_first_check_run_does_not_start_the_predicted_unit(self):
+        # c235hc 26 Nov 2026: the check run predicted the new unit file, then asked
+        # systemd to start a unit that was not there yet. Same guard as box-roles.yml.
+        for path, task in (('tasks/google-ipv4.yml', 'Turn the Google IPv4 rule on'),
+                           ('tasks/metadata-guard.yml', 'Turn the metadata guard on')):
+            on = next(t for t in yaml.safe_load((ROLE / path).read_text()) if t['name'] == task)
+            self.assertIn('not ansible_check_mode or', on['when'], path)
+            self.assertRegex(on['when'], r'_unit is not changed', path)
+        dock = next(t for t in yaml.safe_load((ROLE / 'tasks/desktop.yml').read_text())
+                    if t['name'] == 'Put each application on the dock')
+        self.assertIn('not ansible_check_mode', dock['when'])
+
     def test_role_runs_it_and_off_stops_unit(self):
         main = yaml.safe_load((ROLE / 'tasks/main.yml').read_text())
         self.assertTrue(any(t.get('ansible.builtin.import_tasks') == 'google-ipv4.yml' for t in main))
