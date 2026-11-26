@@ -358,7 +358,7 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
-# Customer hosts have no tailscaled; internal hosts keep it.
+# Customer hosts have no tailscaled; internal hosts and the deploy-lane box keep it.
 # A check run changes nothing, so a customer host built before that change
 # still has tailscaled until its first apply (no-tailnet.yml). A short job
 # (--tags without tunnel, such as users) does not run no-tailnet.yml either.
@@ -368,7 +368,7 @@
       set -o pipefail;
       ss -Htlnp
       | awk '$4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/'
-      {% if openclaw_gateway_profile != 'customer' or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) or ('all' not in ansible_run_tags and 'tunnel' not in ansible_run_tags) %}| grep -v '"tailscaled"'{% endif %}
+      {% if openclaw_gateway_profile != 'customer' or openclaw_gateway_deploy_lane or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) or ('all' not in ansible_run_tags and 'tunnel' not in ansible_run_tags) %}| grep -v '"tailscaled"'{% endif %}
       | grep -v -E ':{{ openclaw_gateway_ssh_port }} .*"(sshd|systemd)"' || true
     executable: /bin/bash
   register: openclaw_gateway_listeners

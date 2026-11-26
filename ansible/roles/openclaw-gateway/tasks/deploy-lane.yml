@@ -1,0 +1,142 @@
+---
+# The deploy lane (Samuel, 26 November 2026): RoboForge on this box is the
+# deploy operator until a separate agent owns that work. Only a box whose
+# customer file sets deploy_lane: true joins the tailnet, with the one tag
+# tag:deploy-lane. tofu/tailscale/policy.hujson lets that tag reach only the
+# OpenBao voters on 8200 and the gateway's operator SSH on 2222, and lets
+# nothing reach the box. It is a dated exception (docs/tag-exceptions.md).
+# Remove deploy_lane from the customer file to leave: the next apply runs
+# no-tailnet.yml, which logs the box out and removes Tailscale.
+#
+# No join key is stored anywhere. The first apply prints a Tailscale sign-in
+# link; an Owner opens it and approves the device. That is the human step.
+- name: Download Tailscale's package key
+  ansible.builtin.get_url:
+    url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg"
+    dest: "{{ openclaw_gateway_cache_dir }}/tailscale-archive-keyring.gpg"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read Tailscale's package key fingerprint
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      GNUPGHOME="$(mktemp -d)" gpg --show-keys --with-colons {{ openclaw_gateway_cache_dir }}/tailscale-archive-keyring.gpg
+      | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; p=0}' | sort
+    executable: /bin/bash
+  register: openclaw_gateway_tailscale_fprs
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Stop unless it is Tailscale's package key
+  ansible.builtin.assert:
+    that: openclaw_gateway_tailscale_fprs.stdout_lines == [openclaw_gateway_tailscale_key_fpr]
+    fail_msg: "Tailscale package key: got {{ openclaw_gateway_tailscale_fprs.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Trust Tailscale's repo
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: [deb]
+    uris: https://pkgs.tailscale.com/stable/ubuntu
+    suites: ["{{ ansible_distribution_release }}"]
+    components: [main]
+    signed_by: "{{ openclaw_gateway_cache_dir }}/tailscale-archive-keyring.gpg"
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+  when: not ansible_check_mode
+
+- name: Read the tailnet state
+  ansible.builtin.command:
+    argv: [tailscale, status, --json]
+  register: openclaw_gateway_tailnet
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Join the tailnet with the deploy-lane tag only
+  when:
+    - not ansible_check_mode
+    - (openclaw_gateway_tailnet.stdout | default('{}') | from_json).BackendState | default('') != 'Running'
+  block:
+    # tailscale up waits for the sign-in, so it runs as its own unit; this run
+    # reads the link from the status and waits for the Owner.
+    - name: Start the sign-in
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --unit=deploy-lane-tailnet-join
+          - --collect
+          - tailscale
+          - up
+          - "--advertise-tags={{ openclaw_gateway_deploy_lane_tag }}"
+          - "--hostname={{ inventory_hostname }}"
+          - --ssh=false
+          - --shields-up
+          - --accept-routes=false
+          - --accept-dns=true
+          - --reset
+      changed_when: true
+
+    - name: Wait for the sign-in link
+      ansible.builtin.command:
+        argv: [tailscale, status, --json]
+      register: openclaw_gateway_tailnet_link
+      changed_when: false
+      until: >-
+        (openclaw_gateway_tailnet_link.stdout | from_json).AuthURL | default('') is match('^https://login\.tailscale\.com/a/[0-9a-z]+$')
+        or (openclaw_gateway_tailnet_link.stdout | from_json).BackendState | default('') == 'Running'
+      retries: 30
+      delay: 2
+
+    - name: Show the sign-in link for the Owner
+      ansible.builtin.debug:
+        msg: >-
+          Tailnet sign-in link for the deploy lane (an Owner opens it, signs in and
+          approves the device; 10 minutes):
+          {{ (openclaw_gateway_tailnet_link.stdout | from_json).AuthURL }}
+      when: (openclaw_gateway_tailnet_link.stdout | from_json).BackendState | default('') != 'Running'
+
+    - name: Wait for the Owner's sign-in and approval
+      ansible.builtin.command:
+        argv: [tailscale, status, --json]
+      register: openclaw_gateway_tailnet_joined
+      changed_when: false
+      until: (openclaw_gateway_tailnet_joined.stdout | from_json).BackendState | default('') == 'Running'
+      retries: 60
+      delay: 10
+
+- name: Read the joined tags
+  ansible.builtin.command:
+    argv: [tailscale, status, --json]
+  register: openclaw_gateway_tailnet_self
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+# Each run puts the safe settings back, even if someone changed them by hand.
+- name: Keep inbound shut and Tailscale SSH and routes off
+  ansible.builtin.command:
+    argv: [tailscale, set, --ssh=false, --shields-up=true, --accept-routes=false, --advertise-exit-node=false, --advertise-routes=]
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Stop unless the box holds the deploy-lane tag and nothing else
+  ansible.builtin.assert:
+    that:
+      - (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) == [openclaw_gateway_deploy_lane_tag]
+    fail_msg: "Tailnet tags: {{ (openclaw_gateway_tailnet_self.stdout | from_json).Self.Tags | default([]) }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Report the join a check run skips
+  ansible.builtin.debug:
+    msg: "Check run: the apply joins the tailnet with {{ openclaw_gateway_deploy_lane_tag }} (sign-in link for an Owner) if it is not joined yet."
+  when: ansible_check_mode

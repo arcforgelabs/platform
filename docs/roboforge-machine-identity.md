@@ -147,6 +147,15 @@ decision to restore enrollment. No receipt is cleared automatically.
 
 ## Remaining private connection
 
+**Chosen route (Samuel, 26 Nov 2026): the tailnet, locked by ACL.** The box
+joins with the one tag `tag:deploy-lane` from `deploy_lane: true` in its
+customer file (role task `deploy-lane.yml`); an Owner signs it in from the
+printed link, so no join key exists. `tofu/tailscale/policy.hujson` lets the
+tag reach only `tag:openbao:8200` and `tag:gateway:2222`, and nothing reaches
+the box. It is a dated exception to #986 in
+[tag exceptions](tag-exceptions.md), ending when a separate agent owns deploys.
+The Cloudflare candidate below is not built.
+
 The existing Team tunnel carries inbound build/support connections. Its
 connector does not carry new connections originating on the Team server.
 Publishing OpenBao or operator SSH as an Access TCP hostname would be a
