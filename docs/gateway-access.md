@@ -378,6 +378,17 @@ grant itself (#1357); `1191 keycloak-management-handoff SHA` puts it back.
 keycloak-host-key-scopes`: the console's key job for the two tofu/keycloak-host
 Cloudflare tokens, which adds the Access groups of the admin route (named go,
 one device approval; the old tokens are deleted).
+`1842 customers-key-scopes SHA` runs `platform-order-setup
+customers-key-scopes`: the same job for the two tofu/customers Cloudflare
+tokens, which adds Zero Trust Read and Write (their `[add_perms]` rows) for the
+WARP device profile and Gateway log setting of Connect a computer (YubiKey
+lane, one device approval; the old tokens are deleted).
+`1842 warp-apply <box id> SHA` runs `platform-reviewed-apply warp
+tofu/customers@box-<box id> SHA`: in the own state of one built box, exactly
+0 add and 1 change, the gateway Access app's `allow_authenticate_via_warp`
+turned on. Any other row or field stops the run. The account-wide WARP rows
+(device profile, Gateway logging, enrol app and policy) are in the shared
+state, through `1118 tofu-apply-customers`.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
 root copies the console's two Keycloak admin keys (the `console-accounts`
 client, output of `tofu/keycloak`, and the admin route's Access service token,
