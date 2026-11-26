@@ -118,7 +118,9 @@ it('opens only with its key and its own name', async () => {
 it('tests a restore without touching the console tables', async () => {
   const { object, dumped } = await fetchBackup(bucket, KEY)
   const before = await count(system, 'support_messages')
-  const r = await restore(pools.admin, object, dumped, { write: false })
+  const r = await restore({ system: pools.system }, object, dumped, {
+    write: false,
+  })
   expect(r).toMatchObject({ object, written: false, match: true })
   expect(r.tables.every((t) => t.match)).toBe(true)
   expect(await count(system, 'support_messages')).toBe(before)
@@ -126,26 +128,29 @@ it('tests a restore without touching the console tables', async () => {
   const bad = structuredClone(dumped)
   bad.tables.find((t) => t.name === 'support_tickets')!.rows[0].title = 'X'
   expect(
-    (await restore(pools.admin, object, bad, { write: false })).match
+    (await restore({ system: pools.system }, object, bad, { write: false }))
+      .match
   ).toBe(false)
 })
 
 it('refuses a restore into a database with rows, or with other columns', async () => {
   const { object, dumped } = await fetchBackup(bucket, KEY)
   await expect(
-    restore(pools.admin, object, dumped, { write: true })
+    restore({ admin: pools.admin }, object, dumped, { write: true })
   ).rejects.toThrow(CopyRefused)
   const other = structuredClone(dumped)
   other.tables[0].columns.push('extra')
   await expect(
-    restore(pools.admin, object, other, { write: false })
+    restore({ system: pools.system }, object, other, { write: false })
   ).rejects.toThrow(CopyRefused)
 })
 
 it('restores into a new database: same rows, and new rows still get ids', async () => {
   const { object, dumped } = await fetchBackup(bucket, KEY)
   const fresh = await testPools()
-  const r = await restore(fresh.admin, object, dumped, { write: true })
+  const r = await restore({ admin: fresh.admin }, object, dumped, {
+    write: true,
+  })
   expect(r).toMatchObject({ written: true, match: true })
   const db = pgDatabase(fresh.system, { role: 'system' })
   expect(
@@ -177,10 +182,15 @@ it('restores an older copy after a later migration added columns and a table', a
     ALTER TABLE console.support_tickets ADD COLUMN priority text NOT NULL DEFAULT 'normal';
     ALTER TABLE console.support_messages ADD COLUMN edited_at bigint;
     CREATE TABLE console.later_table (id text PRIMARY KEY);
+    GRANT SELECT ON console.later_table TO console_system;
     RESET ROLE;`)
-  const check = await restore(fresh.admin, object, dumped, { write: false })
+  const check = await restore({ system: fresh.system }, object, dumped, {
+    write: false,
+  })
   expect(check.match).toBe(true)
-  const r = await restore(fresh.admin, object, dumped, { write: true })
+  const r = await restore({ admin: fresh.admin }, object, dumped, {
+    write: true,
+  })
   expect(r).toMatchObject({ written: true, match: true })
   const db = pgDatabase(fresh.system, { role: 'system' })
   expect(
@@ -193,6 +203,6 @@ it('restores an older copy after a later migration added columns and a table', a
     ALTER TABLE console.support_tickets ADD COLUMN owner_uid text NOT NULL;
     RESET ROLE;`)
   await expect(
-    restore(strict.admin, object, dumped, { write: false })
+    restore({ system: strict.system }, object, dumped, { write: false })
   ).rejects.toThrow(/required column/)
 }, 60000)

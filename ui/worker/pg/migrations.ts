@@ -6,6 +6,15 @@
 // A migration lands in the same PR as its D1 one. The new Worker runs
 // before console-pg-setup applies it, so a migration only adds (a table, a
 // column with a default, an index); a removal waits for a later PR.
+//
+// The nightly copies (pg/backup.ts) restore into a newer schema only when
+// each later column has a default or allows NULL, and each later table
+// starts empty. A migration that renames or removes a column, or fills a
+// new column from other data, breaks the older copies (refused, or
+// restored with the default instead of the computed value). Prefer
+// add-only migrations; after one that is not, take a fresh copy at once
+// (the nightly job, or console-pg-backups to see it) and a restore test.
+// Each new table also needs its grants to console_app and console_system.
 import base from './schema'
 
 export type Migration = { version: number; d1: string[]; sql: string }

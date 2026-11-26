@@ -27568,15 +27568,16 @@ async function setup(admin, passwords) {
     throw new Error(
       "login passwords are missing or not 32 to 128 letters and digits"
     );
-  await admin.transaction(async ({ query: query2, exec }) => {
-    const [db] = (await query2(
+  const db = await admin.transaction(async ({ query: query2, exec }) => {
+    const [db2] = (await query2(
       `SELECT quote_ident(datname) AS name,
                 pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
            FROM pg_database WHERE datname = current_database()`,
       []
     )).rows;
-    if (db.owner)
-      await exec(`REVOKE TEMPORARY ON DATABASE ${db.name} FROM PUBLIC`);
+    if (db2.owner)
+      await exec(`REVOKE TEMPORARY ON DATABASE ${db2.name} FROM PUBLIC`);
+    return db2;
   });
   const result = await admin.transaction(async ({ query: query2, exec }) => {
     await exec(roles_default);
@@ -27615,6 +27616,10 @@ async function setup(admin, passwords) {
       passwords: "set"
     };
   });
+  if (db.owner)
+    await admin.transaction(async ({ exec }) => {
+      await exec(`GRANT TEMPORARY ON DATABASE ${db.name} TO console_system`);
+    });
   return { ...result, open: await stillOpen(admin) };
 }
 __name(setup, "setup");
@@ -28097,13 +28102,17 @@ async function fetchBackup(bucket, key, name) {
   };
 }
 __name(fetchBackup, "fetchBackup");
-async function restore(admin, object, dumped, options) {
-  const result = await admin.transaction(async ({ query: query2 }) => {
+async function restore(target, object, dumped, options) {
+  if (options.write && !("admin" in target))
+    throw new Error("a restore that writes needs the admin pool");
+  const run = /* @__PURE__ */ __name((fn) => "admin" in target ? target.admin.transaction(({ query: query2 }) => fn(query2)) : target.system.transaction(fn), "run");
+  const result = await run(async (query2) => {
     if (options.write)
       await query2(
         `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
         []
       );
+    else if ("system" in target) await enter(query2, { role: "system" });
     else await query2(`SELECT set_config('search_path', 'console', true)`, []);
     const order = await tables(query2);
     const names2 = dumped.tables.map((t) => t.name);
@@ -32511,16 +32520,18 @@ async function pgRoute(env, mode, value) {
 __name(pgRoute, "pgRoute");
 var BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/;
 async function restoreRoute(env, value) {
-  const pg = pgSetupData(env);
-  if (!pg || !env.PG_BACKUPS || !env.PG_BACKUP_KEY)
-    return json({ error: "not found" }, 404);
   only2(value, ["write", "object"]);
   if (value.write !== void 0 && typeof value.write !== "boolean")
     throw new BadRequest5("write is true or false");
   if (value.object !== void 0 && (typeof value.object !== "string" || !BACKUP_NAME.test(value.object)))
     throw new BadRequest5("object is a backup name from pg/backups");
+  const write2 = value.write === true;
+  const backup = pgBackupData(env);
+  const pg = write2 ? pgSetupData(env) : void 0;
+  if (!env.PG_BACKUPS || !env.PG_BACKUP_KEY || (write2 ? !pg : !backup))
+    return json({ error: "not found" }, 404);
   try {
-    if (value.write === true && !pg.frozen)
+    if (write2 && !pg.frozen)
       throw new CopyRefused(
         "restore writes only during the write freeze (tofu/console console_write_freeze)"
       );
@@ -32530,7 +32541,12 @@ async function restoreRoute(env, value) {
       value.object
     );
     return json(
-      await restore(pg.admin, object, dumped, { write: value.write === true })
+      await restore(
+        write2 ? { admin: pg.admin } : { system: backup.system },
+        object,
+        dumped,
+        { write: write2 }
+      )
     );
   } catch (e) {
     if (e instanceof CopyRefused || e instanceof BackupRefused)

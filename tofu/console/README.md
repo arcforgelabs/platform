@@ -193,6 +193,28 @@ slots each). The
 Hyperdrive configs need the console keys' Hyperdrive groups
 (`docs/secrets/cloudflare-rotation.toml`, job `console-key-scopes`).
 
+### Nightly copy
+
+```text
+16:30 UTC  Worker cron -> one REPEATABLE READ copy -> gzip + AES-256-GCM -> R2 arcforge-console-pg-backups (35-day lock)
+18:30 UTC  gateway timer platform-console-pg-watch -> pg/backups + restore test -> Alloy -> Grafana
+```
+
+| Job (`1166 console-<job> SHA`) | Does |
+| --- | --- |
+| `pg-backups` | Lists the newest copies: names, sizes, counts, `key_id`, age. |
+| `pg-restore-test` | Loads the newest copy into temporary tables and rolls back. `console-pg-restore-test-<stamp> SHA` names one copy. Needs `console_pg_backups`. |
+| `pg-restore` | Loads a copy into an empty console database after `console-pg-setup` on a new database. Needs `console_pg_setup` and the write freeze. |
+| `pg-backup-key` | Keeps the copy key (output `console_pg_backup_key`) in OpenBao `secret/console/pg-backup-key` as a second holder. Run it after each apply that makes or replaces the key. Prints the `key_id` only. |
+
+Alerts (`tofu/grafana/console-backups.tf`): no copy in 26 hours, no good
+restore test in 50 hours, the check has not run in 50 hours. A failed copy
+is also a Worker error report.
+
+Before a migration that is not add-only (a column dropped or renamed, a
+required column with no default), take a fresh copy and run
+`pg-restore-test` after the migration: an older copy may then be refused.
+
 ## Order database
 
 ```text

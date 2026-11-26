@@ -964,8 +964,8 @@ run "no_backups_or_schedule_when_off" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_cron_trigger.console) == 0 && length(random_bytes.console_pg_backup) == 0
-    error_message = "Without console_pg_backups there is no copy key and no schedule."
+    condition     = length(cloudflare_workers_cron_trigger.console) == 0 && length(random_bytes.console_pg_backup) == 0 && output.console_pg_backup_key == null
+    error_message = "Without console_pg_backups there is no copy key, no key output and no schedule."
   }
 }
 

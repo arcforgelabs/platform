@@ -20,8 +20,9 @@
 //                                 names, sizes and counts
 //   POST /api/runner/pg/restore   {write?, object?}  the newest copy (or
 //                                 that one): write false is the restore
-//                                 test, write true loads an empty database
-//                                 (only while CONSOLE_PG_ADMIN is bound)
+//                                 test (system scope); write true loads an
+//                                 empty database (CONSOLE_PG_ADMIN bound and
+//                                 the write freeze on)
 //   GET  /api/runner/removals     box delete asks not yet done
 //                                 (routes/removals.ts)
 //   POST /api/runner/removals/:id {state, stage}
@@ -54,7 +55,7 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
-import { consoleData, pgSetupData } from './data'
+import { consoleData, pgBackupData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
@@ -1002,15 +1003,13 @@ async function pgRoute(
 
 const BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/
 
-// A nightly copy into Postgres (pg/backup.ts restore). Needs the admin
-// pool, the bucket and the key; otherwise the route does not exist.
+// A nightly copy into Postgres (pg/backup.ts restore). write false is the
+// restore test, as the system scope, whenever the copy is on. write true
+// loads an empty database: it needs the admin pool and the write freeze.
 async function restoreRoute(
   env: RunnerEnv,
   value: Record<string, unknown>
 ): Promise<Response> {
-  const pg = pgSetupData(env)
-  if (!pg || !env.PG_BACKUPS || !env.PG_BACKUP_KEY)
-    return json({ error: 'not found' }, 404)
   only(value, ['write', 'object'])
   if (value.write !== undefined && typeof value.write !== 'boolean')
     throw new BadRequest('write is true or false')
@@ -1019,9 +1018,14 @@ async function restoreRoute(
     (typeof value.object !== 'string' || !BACKUP_NAME.test(value.object))
   )
     throw new BadRequest('object is a backup name from pg/backups')
+  const write = value.write === true
+  const backup = pgBackupData(env)
+  const pg = write ? pgSetupData(env) : undefined
+  if (!env.PG_BACKUPS || !env.PG_BACKUP_KEY || (write ? !pg : !backup))
+    return json({ error: 'not found' }, 404)
   try {
     // Nothing else may write while the copy goes in (as pg-copy).
-    if (value.write === true && !pg.frozen)
+    if (write && !pg!.frozen)
       throw new CopyRefused(
         'restore writes only during the write freeze (tofu/console console_write_freeze)'
       )
@@ -1031,7 +1035,12 @@ async function restoreRoute(
       value.object as string | undefined
     )
     return json(
-      await restore(pg.admin, object, dumped, { write: value.write === true })
+      await restore(
+        write ? { admin: pg!.admin } : { system: backup!.system },
+        object,
+        dumped,
+        { write }
+      )
     )
   } catch (e) {
     if (e instanceof CopyRefused || e instanceof BackupRefused)

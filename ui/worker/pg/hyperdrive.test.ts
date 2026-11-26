@@ -134,11 +134,12 @@ describe.skipIf(!url)('postgres.js on a real server', () => {
   }, 30000)
 
   it('takes the nightly copy and tests its restore', async () => {
-    const dumped = await dump(
-      hyperdrivePool(as('console_system_login_b', passwords.system_b))
+    const system = hyperdrivePool(
+      as('console_system_login_b', passwords.system_b)
     )
+    const dumped = await dump(system)
     expect(dumped.tables.length).toBeGreaterThan(10)
-    const r = await restore(hyperdriveAdmin(url!), 'test', dumped, {
+    const r = await restore({ system }, 'test', dumped, {
       write: false,
     })
     expect(r).toMatchObject({ written: false, match: true })

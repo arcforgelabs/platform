@@ -502,7 +502,8 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live order. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values|console-pg-setup|console-pg-count|console-pg-copy|console-pg-copy-back SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values|console-pg-setup|console-pg-count|console-pg-copy|console-pg-copy-back|console-pg-backups|console-pg-restore-test|console-pg-restore|console-pg-backup-key SHA`
+(and `1166 console-pg-restore-test-<stamp> SHA`, `console-pg-restore-<stamp> SHA` for one named copy)
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
@@ -513,7 +514,11 @@ a key with a person's device approval, and prints names only. The four
 (#1909) and print table names, row counts and match flags only;
 `console-pg-copy` writes only during the console write freeze, and
 `console-pg-copy-back` (the rollback) only while the console is on Postgres
-and frozen. The state
+and frozen. The nightly copy jobs (#1918) list the copies, run a restore
+test (temporary tables, rolled back) or restore into an empty database
+(only in the write freeze), and print names, counts and match flags only;
+`console-pg-backup-key` keeps the copy key in OpenBao and prints its
+`key_id` only. The state
 bucket job admits only creates of the `stripe` and `clawrouter-access`
 buckets, and its 1 hour token is revoked when it ends. The key input job
 (`1166 order-place-key-<slot>`, `order-replace-key-<slot>`) takes one

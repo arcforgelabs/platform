@@ -68,3 +68,12 @@ resource "cloudflare_workers_cron_trigger" "console" {
   script_name = cloudflare_workers_script.console[each.key].script_name
   schedules   = [{ cron = "30 16 * * *" }]
 }
+
+# The copy key, for `platform-console pg-backup-key` only: root reads it and
+# keeps it in OpenBao secret/console/pg-backup-key, a second holder outside
+# this state (review B2 of #1918). Never printed.
+output "console_pg_backup_key" {
+  description = "The nightly copy's AES-256 key (base64), or null while console_pg_backups is off."
+  sensitive   = true
+  value       = var.console_pg_backups ? random_bytes.console_pg_backup[0].base64 : null
+}
