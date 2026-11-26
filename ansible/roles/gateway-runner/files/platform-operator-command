@@ -22,6 +22,17 @@ import time
 # Detached jobs (#1170): tmpfs, one root-made 0700 folder per account (role task).
 JOBS = Path("/run/platform-operator-jobs")
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
+# The deploy journal on the gateway, as upstream's updater keeps its own: one
+# append-only file per account on disk, made by the role. It replaces the GitHub
+# "Deploy journal" issue (Samuel, 26 Nov 2026). An order opens a journal with the
+# link to Samuel's instruction; each job started in it adds a start line and,
+# when it ends, its exit code and the last lines of its output (the receipt).
+JOURNAL = Path("/var/lib/platform-operator-journal")
+JOURNAL_NAME = r"[a-z0-9][a-z0-9-]{2,63}"
+ORDER_LINK = r"https://[!-~]{1,500}"
+JOURNAL_LIMIT = 16 * 1048576
+TAIL_LINES = 40
+TAIL_BYTES = 8192
 CALLER = r"[a-z0-9][a-z0-9._-]{0,39}"  # A name the caller gives itself: a label, never a permission.
 READ_LIMIT = 65536
 KEEP_SECONDS = 7 * 86400
@@ -453,6 +464,57 @@ def prune(root):
             continue
 
 
+def journal_file(account):
+    return JOURNAL / account / "journal.jsonl"
+
+
+def journal_entries(account):
+    try:
+        fd = os.open(journal_file(account), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return []
+    entries = []
+    with os.fdopen(fd, "rb") as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # A cut last line from a crash hides nothing before it.
+            if isinstance(entry, dict):
+                entries.append(entry)
+    return entries
+
+
+def journal_append(account, entry):
+    path = journal_file(account)
+    if path.exists() and path.stat().st_size >= JOURNAL_LIMIT:
+        raise ValueError("the journal is full; archive it")
+    entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "ab", buffering=0) as stream:
+        stream.write((json.dumps(entry, sort_keys=True) + "\n").encode())
+
+
+def journal_state(account, name):
+    """open, closed or None (never opened) for one journal name."""
+    state = None
+    for entry in journal_entries(account):
+        if entry.get("journal") == name and entry.get("event") in ("open", "close"):
+            state = "open" if entry["event"] == "open" else "closed"
+    return state
+
+
+def output_tail(directory):
+    """The receipt: the last lines of a job's output."""
+    try:
+        with open(directory / "output", "rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - TAIL_BYTES))
+            data = stream.read()
+    except OSError:
+        return []
+    return data.decode("utf-8", "replace").splitlines()[-TAIL_LINES:]
+
+
 def run_job(directory, rows, claim=None):
     """The detached child: all output to the job's file, then the exit code."""
     out = os.open(directory / "output", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
@@ -469,6 +531,13 @@ def run_job(directory, rows, claim=None):
                     stream.write(b"\n[job output limit reached; the job runs on, later output is not kept]\n")
         code = run_rows(rows, sink, claim)
     write_file(directory / "exit", str(code))
+    journal = directory / "journal"
+    if journal.exists():
+        try:
+            journal_append(directory.parent.name, {"journal": journal.read_text(), "event": "end", "job": directory.name,
+                                                   "exit": code, "tail": output_tail(directory)})
+        except (OSError, ValueError):
+            pass  # The job's own exit file and output still hold the result.
     return code
 
 
@@ -529,8 +598,10 @@ def started_by(directory):
         return {"caller": None, "key_id": None, "serial": None}  # A job from before this record.
 
 
-def start_job(inner, account, caller=None):
+def start_job(inner, account, caller=None, journal=None):
     rows = commands(inner)
+    if journal is not None and journal_state(account, journal) != "open":
+        raise ValueError("no open journal by that name")
     # The receipt and private pickup must not be retained as detached job output.
     foreground = ("/usr/local/sbin/platform-device-pickup", BACKUP_RUNNER)
     if rows[0][0] in foreground or takes_input(rows) or not admitted(rows, account):
@@ -546,12 +617,16 @@ def start_job(inner, account, caller=None):
     directory.mkdir(mode=0o700)
     try:
         write_file(directory / "command", inner)
-        write_file(directory / "caller", json.dumps({"caller": caller, **(certificate_identity() or {"key_id": None, "serial": None})}))
+        who = {"caller": caller, **(certificate_identity() or {"key_id": None, "serial": None})}
+        write_file(directory / "caller", json.dumps(who))
+        if journal is not None:
+            write_file(directory / "journal", journal)
+            journal_append(account, {"journal": journal, "event": "start", "job": job, "command": inner, **who})
         detach(directory, rows, gate(inner, rows))
     except OSError:
         shutil.rmtree(directory)  # Nothing started: leave no job that reads as lost.
         raise
-    return {"job": job, "command": inner, "caller": caller}
+    return {"job": job, "command": inner, "caller": caller, "journal": journal}
 
 
 def read_job(job, offset, account):
@@ -589,11 +664,52 @@ def list_jobs(account):
     return {"jobs": rows}
 
 
+def journal_route(original, account):
+    """job-journal-open <name> <order link>, -close <name> done|stopped, -read <name>, -list."""
+    opened = re.fullmatch(r"job-journal-open (" + JOURNAL_NAME + r") (" + ORDER_LINK + r")", original)
+    if opened:
+        if journal_state(account, opened[1]) is not None:
+            raise ValueError("that journal name is taken")
+        journal_append(account, {"journal": opened[1], "event": "open", "order": opened[2],
+                                 **(certificate_identity() or {"key_id": None, "serial": None})})
+        return {"journal": opened[1], "state": "open", "order": opened[2]}
+    closed = re.fullmatch(r"job-journal-close (" + JOURNAL_NAME + r") (done|stopped)", original)
+    if closed:
+        if journal_state(account, closed[1]) != "open":
+            raise ValueError("no open journal by that name")
+        journal_append(account, {"journal": closed[1], "event": "close", "result": closed[2]})
+        return {"journal": closed[1], "state": "closed", "result": closed[2]}
+    reading = re.fullmatch(r"job-journal-read (" + JOURNAL_NAME + r")", original)
+    if reading:
+        entries = [e for e in journal_entries(account) if e.get("journal") == reading[1]]
+        if not entries:
+            raise ValueError("no journal by that name")
+        return {"journal": reading[1], "state": journal_state(account, reading[1]), "entries": entries[-500:]}
+    if original == "job-journal-list":
+        names = {}
+        for entry in journal_entries(account):
+            row = names.setdefault(entry.get("journal"), {"journal": entry.get("journal"), "opened": None, "order": None,
+                                                          "state": None, "jobs": 0, "failed": 0})
+            if entry.get("event") == "open":
+                row.update(opened=entry.get("at"), order=entry.get("order"), state="open")
+            elif entry.get("event") == "close":
+                row["state"] = "closed"
+            elif entry.get("event") == "start":
+                row["jobs"] += 1
+            elif entry.get("event") == "end" and entry.get("exit"):
+                row["failed"] += 1
+        return {"journals": list(names.values())[::-1][:50]}
+    return None
+
+
 def job_route(original, account):
-    """job-start <command>, job-start-as <caller> <command>, job-read <id> <offset>, job-list. None if not a job route."""
-    started = re.fullmatch(r"job-start(?:-as (" + CALLER + r"))? (\S.*)", original)
+    """job-start[-as <caller>][ in <journal>] <command>, job-read <id> <offset>, job-list,
+    and the journal routes. None if not a job route."""
+    if original.startswith("job-journal-"):
+        return journal_route(original, account)
+    started = re.fullmatch(r"job-start(?:-as (" + CALLER + r"))?(?: in (" + JOURNAL_NAME + r"))? (\S.*)", original)
     if started:
-        return start_job(started[2], account, started[1])
+        return start_job(started[3], account, started[1], started[2])
     reading = re.fullmatch(r"job-read (" + JOB_ID + r") (0|[1-9][0-9]{0,11})", original)
     if reading:
         return read_job(reading[1], int(reading[2]), account)

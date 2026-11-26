@@ -277,7 +277,7 @@ ansible-playbook playbooks/gateway-runner.yml --diff
 ```
 
 Plans need the gateway's SOPS key (below). Every run on the live host gets a
-journal issue (docs/tracking.md).
+journal on the gateway (docs/tracking.md).
 
 A merge does not update the files this role installs. The live
 `platform-tofu` and the job scripts are the ones from the last role run,

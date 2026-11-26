@@ -72,7 +72,7 @@ joins group 3, when their key files exist. `apply/testbox.env` is not a
 
 Copy into the Deploy queue form as TOML and replace each placeholder:
 
-    queue = 0 # the real queue issue; not ready for preflight
+    queue = "stack-keys-756" # the journal name on the gateway
     mode = "queue"
     [[job]]
     id = "stack-keys-install"

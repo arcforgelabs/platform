@@ -670,7 +670,7 @@ that OpenClaw starts with its own data folder.
   `docs/tools/browser/remote.md` ("Node browser proxy") and
   `docs/nodes/computer-use.md` ("Browser profiles").
 
-Three more wire forms on the same certificate route. None adds a sudo rule:
+More wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
 |---|---|
@@ -678,6 +678,11 @@ Three more wire forms on the same certificate route. None adds a sudo rule:
 | `job-read <id> <offset>` | Answers the job's state (`starting`, `running`, `done` or `lost`), its exit code when done, and up to 64 KiB of new output from `offset`, in whole lines. `next` is the offset for the next read. |
 | `job-start-as <caller> <fixed command>` | The same as `job-start`, and the job record keeps `<caller>`: a short name (`[a-z0-9][a-z0-9._-]`, at most 40) that the agent or sub-agent gives itself. |
 | `job-list` | The newest 50 jobs of this account: id, command, who started it, state, exit code. |
+| `job-journal-open <name> <https link>` | Opens a deploy journal on disk (`/var/lib/platform-operator-journal/<account>/journal.jsonl`, `0600`, owned by the account) with the link to Samuel's order and the certificate's key id. A name (`[a-z0-9][a-z0-9-]`, 3 to 64) is used once. It replaces the GitHub deploy issue. |
+| `job-start[-as <caller>] in <name> <fixed command>` | The same as `job-start`, in an open journal. The journal gets the job's start (command and who), then its exit code and the last 40 lines of its output (the receipt). A closed or unknown journal is refused. |
+| `job-journal-read <name>` | The journal's state and its entries (at most the last 500). |
+| `job-journal-list` | The newest 50 journals: name, order, state, jobs, failed jobs. |
+| `job-journal-close <name> done\|stopped` | Closes it. A closed journal takes no more jobs. |
 
 Rules:
 

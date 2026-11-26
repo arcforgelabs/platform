@@ -50,8 +50,8 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify. Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate journal per change.
 
-- **Journal:** one **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`) for each run of jobs. It links the order and lists the jobs in TOML (`docs/gateway-access.md`, "The order and the journal").
-- **Receipts:** the runner's output for each job (job, commit, result, check), posted in the journal as it runs. Close the journal when every job is verified.
+- **Journal:** on the gateway, one per order (`job-journal-open <name> <order link>`), as upstream's updater keeps its own. There is no GitHub deploy issue. The job list is a TOML record in the operator's scratch (`docs/gateway-access.md`, "The order and the journal").
+- **Receipts:** the gateway writes each job's start, exit code and last output lines in the journal (`job-start in <name> ...`). Read them with `job-journal-read <name>`, and give Samuel the result in the chat. Close the journal when every job is verified.
 - **A stop or a failure:** the receipt also gives the cause: step, error, evidence, cause and next fix, found with read-only steps ([gateway-access.md](gateway-access.md), "The order and the journal", step 7).
 
 Merge never deploys. Open the journal before each explicit operator cut. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its queue, lock and admission gates. Failed or uncertain effects keep the journal open for reconciliation, not an automatic retry on the next merge. No workflow creates or closes journals.

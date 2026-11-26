@@ -17,10 +17,7 @@ loader.exec_module(qc)
 
 MAIN, NEW = "a" * 40, "b" * 40
 NOW = datetime.datetime(2026, 11, 4, 1, 0, tzinfo=datetime.timezone.utc)
-RECORD = """Queue body text from the issue form.
-
-```toml
-queue = 700
+RECORD = """queue = "hubspot-cw42km"
 mode = "%s"
 
 [[job]]
@@ -39,7 +36,6 @@ hand_steps = ["YubiKey sign-in"]
 id = "unseal-playbook"
 commands = ["sudo -n platform-openbao unseal-playbook <commit>"]
 files = ["ansible/playbooks/openbao-unseal.yml", "ansible/roles/openbao-unseal/"]
-```
 """
 
 
@@ -57,7 +53,7 @@ def job(*args, **kw):
 
 def record(mode="queue"):
     text = RECORD % mode
-    f = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False)
+    f = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
     f.write(text)
     f.close()
     return qc.load(f.name)
