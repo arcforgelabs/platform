@@ -46,13 +46,13 @@ through gateway jobs, after their staff Keycloak sign-in with a security key.
 
 ## Apply
 
-Class `main`, from prod-forge-gateway, with a Deploy record and Samuel's go
+Class `main`, from prod-forge-gateway, with a journal and Samuel's order
 line:
 
 1. `platform-tofu new-state-key tofu/clawrouter-access`, then its plan and
    apply tokens (register row `clawrouter-access-stack`).
 2. `sudo -n platform-tofu plan tofu/clawrouter-access`; the plan must match
-   the Deploy record.
+   the journal.
 3. `sudo -n platform-tofu apply tofu/clawrouter-access <main commit>`.
 4. No hand step for the service token: `platform-clawrouter` reads
    `gateway_access_client_id` and `gateway_access_client_secret` from this

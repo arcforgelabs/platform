@@ -85,7 +85,7 @@ pull request that changes ui/
      tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
   -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
      runner and requires the same files
-  -> merge, then a separate Deploy record: the gateway applies the commit
+  -> merge, then a separate journal: the gateway applies the commit
      (console_bundle_dir = "bundle" is the default)
 ```
 
@@ -253,7 +253,7 @@ November 2026: AI use is shown as a percentage of the allowance).
 `TF_VAR_metronome_api_key` (register row `metronome-sandbox-console-key`) is
 in the apply env only, placed with `place-key`, so a hand plan shows that
 binding removed, as with the Stripe values. Without it the credits routes
-answer 503. Sandbox only: live needs Samuel's go and its own change.
+answer 503. Sandbox only: live needs Samuel's order and its own change.
 
 ## Stripe Tax
 
@@ -291,7 +291,7 @@ The key comes from the inbox's settings in Chatwoot:
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
-exists), by Deploy record from the gateway: apply `tofu/bootstrap` for the
+exists), by journal from the gateway: apply `tofu/bootstrap` for the
 `console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
 two tokens, then
 `platform-tofu apply tofu/console <main commit>`.

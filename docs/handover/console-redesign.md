@@ -58,7 +58,7 @@ In a likely order. Each one: draft as screenshots first, then a draft PR after S
 - Checks before a push: `pnpm exec tsc -b`, `pnpm exec eslint src`, `pnpm exec prettier --check src`, UI tests `CHROMIUM_PATH=<chromium> pnpm test:ui`, worker tests `pnpm exec vitest run --project worker`, and the demo e2e `pnpm test:demo-state` and `pnpm test:demo-reports`.
 - The sign-in e2e (`ui/e2e/keycloak.ts` `expectConsole`) expects the Home greeting after sign-in. The demo-state e2e reaches Billing through the Usage button. Change them if the landing page or the nav changes.
 - `tofu/console/bundle` is a committed build of `ui/`: run `scripts/console/check-bundle.sh --write`, then the same script without `--write`.
-- A merge never deploys. A console Deploy record holds `tofu-plan-console <sha>`, then `1118 tofu-apply-console <sha> <add> <change>`; add `1166 console-migrate <sha>` first only when `ui/worker/migrations` changed. Samuel types the go line in the Arc relay thread.
+- A merge never deploys. A console journal holds `tofu-plan-console <sha>`, then `1118 tofu-apply-console <sha> <add> <change>`; add `1166 console-migrate <sha>` first only when `ui/worker/migrations` changed. Samuel types the go line in the Arc relay thread.
 
 ## 7. Where things are
 

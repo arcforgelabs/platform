@@ -3,7 +3,7 @@
 # Owner or Admin asks in the console, and this runs the fixed box job
 # (platform-customer-gateway backup-on, backup-off, backup-now, export or
 # restore). Root only, not in any sudo rule. It stays off until its
-# activation Deploy record: a reviewed pull request sets
+# activation journal: a reviewed pull request sets
 # platform_backup_runner_enabled for the gateway (ansible/inventory/hosts.yml,
 # group gateway; this default stays false), and this role run then writes
 # the marker and starts the timer. platform-backup-runner is on the tool

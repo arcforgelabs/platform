@@ -43,7 +43,7 @@ The encrypted file excludes short-lived verifier tokens.
 Live proof passed for two distinct one-hour installation tokens with only
 Members and Metadata read. The exact upstream GraphQL query found the allowed
 organization and numeric user ID. Public read passed; private read returned 404.
-The Deploy record
+The journal
 holds the App-token results. Those short-lived tokens are not the deployed verifier.
 
 Samuel then selected a scoped 90-day fine-grained verifier token.
@@ -92,7 +92,7 @@ D1 timing or atomicity; live migration/acceptance is still required.
 This source PR does **not** activate the relay. An operator plans it by hand on
 the gateway after credentials exist; a plan grants no activation. Each
 deployment is an explicit [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
-from selected reviewed main source, with its Deploy record and coordinator slot.
+from selected reviewed main source, with its journal and coordinator slot.
 Use only the existing admitted wrappers and retain their source/admission limits.
 
 1. Verify existing Workers/D1/DO entitlement without upgrading or accepting spend.

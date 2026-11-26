@@ -186,7 +186,7 @@ class Role(unittest.TestCase):
         self.assertIn("platform_billing_watch_enabled: false", defaults)
         self.assertIn("dest: platform-billing-watch", defaults)
         inventory = (FILES.parents[3] / "ansible" / "inventory" / "hosts.yml").read_text()
-        self.assertIn("platform_billing_watch_enabled: false", inventory, "off until its own Deploy record (Samuel, 23 Nov 2026)")
+        self.assertIn("platform_billing_watch_enabled: false", inventory, "off until its own journal (Samuel, 23 Nov 2026)")
         tasks = (FILES.parent / "tasks" / "billing-watch.yml").read_text()
         self.assertIn("dest: /etc/arcforge/platform/billing-watch.enabled", tasks)
         self.assertIn('enabled: "{{ platform_billing_watch_enabled }}"', tasks)

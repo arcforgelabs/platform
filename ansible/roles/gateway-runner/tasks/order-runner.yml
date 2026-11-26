@@ -1,7 +1,7 @@
 ---
 # The order runner (design review Q1, 11 November 2026): a
 # paid order builds its box with no person. Root only, not in any sudo rule.
-# It stays off until the activation Deploy record: a reviewed pull request
+# It stays off until the activation journal: a reviewed pull request
 # sets platform_order_runner_enabled, and the role run of that record then
 # starts the worker timers and writes /etc/arcforge/platform/order-runner.enabled.
 # The service runs only when that marker exists. Its own preflight then
@@ -102,7 +102,7 @@
     - (platform_order_runner_halt.content | b64decode | trim) == platform_order_runner_resume
 
 # The promoted cut for orders (docs/releasing.md, Order builds): one full main
-# commit that a Deploy record names. Each order pins it before stage 4 and
+# commit that a journal names. Each order pins it before stage 4 and
 # keeps it. Empty: no promoted cut, and orders run the old rule (newest main
 # while the customer file is unchanged).
 - name: Check the promoted cut for orders
@@ -158,7 +158,7 @@
 # halt latch, the two key files and platform-tofu. The runner is in no sudo
 # rule, so this is how an operator reads them. Shown, never enforced here: a
 # role run must not fail because a key file is not placed yet or the latch is
-# set. The activation Deploy record needs the line "preflight: every gate
+# set. The activation journal needs the line "preflight: every gate
 # holds"; exit code 3 with "blocked:" lines names what is missing. It is a
 # read, so a check run does it too (and shows the gates as they are then).
 - name: Read the order runner gates
@@ -177,7 +177,7 @@
     - platform_order_runner_enabled
     - platform_order_runner_gates.stdout_lines is defined
 
-# Why an order stopped before its Deploy record: the runner prints one line
+# Why an order stopped before its journal: the runner prints one line
 # per order it waits on or stops ("<order>: halted: <reason>"), and the
 # operator has no journal read (Deploy #1701, 24 November 2026). Only those
 # summary lines are shown: the reason is a Refused message or an error type,
@@ -254,7 +254,7 @@
 # and platform-order-setup backup-key mint each box's backup key with the
 # standing backup minter (mint-token backup-key). The same reviewed switch:
 # a pull request sets platform_backup_minter_enabled only after minter-check
-# passed under its Deploy record. Off: the attended mint, as before.
+# passed under its journal. Off: the attended mint, as before.
 - name: Write the backup minter enabled marker
   ansible.builtin.copy:
     content: "platform_backup_minter_enabled\n"

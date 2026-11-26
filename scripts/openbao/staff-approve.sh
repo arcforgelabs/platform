@@ -77,7 +77,7 @@ if [ -n "$expect" ]; then
   [ "$(printf '%s\n' "${paths[@]}" | sort)" = "$(grep -v '^$' "$expect" | sort)" ] \
     || fail "the waiting reads are not the reads on the approved queue record ($expect)"
   answer=yes
-  echo "Approved by the queue go: the waiting reads are the reads on its record."
+  echo "Approved by the order: the waiting reads are the reads on its record."
 else
   read -r -p "Approve these $count reads? Type yes: " answer || answer=""
 fi

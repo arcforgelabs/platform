@@ -102,7 +102,7 @@ class Plan(unittest.TestCase):
             self.plan([], status="diverged")
 
     def test_a_step_outside_no_stop_or_that_deletes_is_held(self):
-        p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "named-go"}}))
+        p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "yubikey"}}))
         self.assertEqual(p["held"], ["wazuh-manager"])
         p = self.plan(["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop", "deletes": True}}))
         self.assertEqual(p["held"], ["role-run"])
@@ -226,11 +226,11 @@ class Run(unittest.TestCase):
         with mock.patch.object(batch, "run") as run, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(batch.timer_run(), 0)
             for bad in ("", "0", "12x"):
-                with self.assertRaisesRegex(batch.Refused, "needs the Deploy record"):
+                with self.assertRaisesRegex(batch.Refused, "needs the journal"):
                     batch.timer("on", "arc-operator", bad)
             self.assertFalse((self.state / "timer-on").exists())
             (self.state / "timer-on").write_text('{"by": "x"}')
-            with self.assertRaisesRegex(batch.Refused, "names no Deploy record"):
+            with self.assertRaisesRegex(batch.Refused, "names no journal"):
                 batch.timer_run()
             self.assertEqual(batch.timer("on", "arc-operator", "1203")["timer"]["record"], 1203)
             batch.timer_run()
@@ -363,7 +363,7 @@ class Menu(unittest.TestCase):
         lanes = tomllib.loads(LANES_TEXT)["job"]
         self.assertEqual({k: v["lane"] for k, v in lanes.items() if k.startswith("batch.")},
                          {"batch.plan": "no-stop", "batch.status": "no-stop", "batch.run": "no-stop",
-                          "batch.timer-off": "no-stop", "batch.timer-on": "named-go"})
+                          "batch.timer-off": "no-stop", "batch.timer-on": "yubikey"})
 
 
 if __name__ == "__main__":

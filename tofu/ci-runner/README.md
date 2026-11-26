@@ -70,7 +70,7 @@ the box, only root may read the metadata service.
 
 ## Set up and apply (gateway)
 
-All of these run from a merged main commit, with a Deploy record
+All of these run from a merged main commit, with a journal
 (`docs/tracking.md`).
 
 1. Role run: `sudo -n platform-role-self <main SHA>` installs the new job lists.
@@ -111,7 +111,7 @@ All of these run from a merged main commit, with a Deploy record
   updates are unattended.
 - **Remove**: set `PLATFORM_CI_BOX` to off, then run
   `sudo -n platform-tofu destroy-target tofu/ci-runner vultr_instance.ci <main commit>`
-  with a Deploy record. Delete the App in the GitHub console.
+  with a journal. Delete the App in the GitHub console.
 
 ## Tests
 

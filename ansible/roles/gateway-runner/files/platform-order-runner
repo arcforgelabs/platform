@@ -8,12 +8,12 @@ Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
 build a paid box and sync its users with no operator, as the one named
 exception to the manual cut. It may change only customers/<account>.yaml,
 apply only an exact one-box plan, and run only the fixed customer jobs. It
-opens and closes its own Deploy record per order. Any surprise stops it and
+opens and closes its own journal per order. Any surprise stops it and
 leaves the record open for Samuel.
 
 NOT LIVE. This file holds every stage (to_merge, build_box) and the host
 wiring (run_once). It is installed off: no timer runs it until the activation
-Deploy record. `run` stops at the preflight until every gate below holds.
+journal. `run` stops at the preflight until every gate below holds.
 
 Many orders at the same time: the role starts a pool of workers
 (platform-order-runner@<n>, platform_order_runner_workers). Each worker runs
@@ -31,9 +31,9 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    ui/worker/runner.ts), then Stripe and Keycloak again (the console row is
    only a hint and never trusted). Each stage reports POST
    /api/runner/orders/<order id> {state, stage, box_id}.
-2. Deploy record: find or open the issue marked order-runner:<order id>.
+2. Journal: find or open the issue marked order-runner:<order id>.
 Which code each stage runs (docs/releasing.md, Order builds): the promoted
-cut. A Deploy record sets platform_order_cut, and the role run writes it to
+cut. A journal sets platform_order_cut, and the role run writes it to
 ORDER_CUT. Stage 4 pins it (state "cut") before it starts, and the order keeps
 it to the end: a merge to main never changes an order that runs. Its data is
 the customer file of its merge commit (the data commit), put over the cut's
@@ -64,17 +64,17 @@ newest main while its customer file is unchanged (build_commit).
 7. The box's backup key. With the standing backup minter on (#812 Route A,
    BACKUP_MINTER_ENABLED), the runner runs platform-order-setup backup-key
    itself: no person (standing_backup_key). Before that, an operator mints it
-   with `mint-token` under this order's Deploy record; the runner asks once on
+   with `mint-token` under this order's journal; the runner asks once on
    the record and waits (attended_backup_key).
 8. The box's Grafana push token (push_token): a plan of tofu/grafana
    that targets only that token, at the live code (GRAFANA_APPLIED). Then
    platform-customer-gateway restore-test: every apply task once, then the
-   restore gate; its security-agent role puts the token on the box. The slowest tasks go on the Deploy record.
-9. Close the Deploy record with the commit, plan addresses, test result and
+   restore gate; its security-agent role puts the token on the box. The slowest tasks go on the journal.
+9. Close the journal with the commit, plan addresses, test result and
    the time of each stage (timing_lines), from the console's paid time.
 
 A surprise at any stage writes the stage and the error type (never a value)
-on the Deploy record, leaves it open, and stops that order (halt_order): no
+on the journal, leaves it open, and stops that order (halt_order): no
 worker takes it again until a reviewed resume names it. Other orders go on.
 The third stopped order sets the halt latch, and so does bad data from the
 console or `halt` by hand: then no order runs until Samuel removes it. A
@@ -143,7 +143,7 @@ HALTED = "halted"
 MAX_HALTED = 3
 ENABLED = "/etc/arcforge/platform/order-runner.enabled"
 # The promoted cut for orders: one full main commit, written by the role run
-# of a Deploy record (platform_order_cut). No file: no promoted cut.
+# of a journal (platform_order_cut). No file: no promoted cut.
 ORDER_CUT = "/etc/arcforge/platform/order-cut"
 # The last commit applied to tofu/console, by platform-tofu apply or
 # platform-reviewed-apply (the floor, #1312). Stage 5 plans that code.
@@ -229,9 +229,9 @@ BUILDS = {
 
 
 class Refused(Exception):
-    """A surprise: stop, leave the Deploy record open, set the halt latch.
+    """A surprise: stop, leave the journal open, set the halt latch.
 
-    detail: short lines for the Deploy record (error_lines), or empty.
+    detail: short lines for the journal (error_lines), or empty.
     """
 
     def __init__(self, message: str = "", detail: str = ""):
@@ -240,7 +240,7 @@ class Refused(Exception):
 
 
 # A word that can name a credential, and a long run that can be one: a line
-# with either is left out of a Deploy record comment.
+# with either is left out of a journal comment.
 SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
                        r"|[A-Za-z0-9+/_=-]{32,}")
 
@@ -763,14 +763,14 @@ def check_grafana_plan(plan: dict, box: str) -> bool:
     raise Refused(f"the tofu/grafana plan is not exactly one new push token for the box: {len(found)} changes")
 
 
-# ---- Stage 2 and 9: the Deploy record --------------------------------------
+# ---- Stage 2 and 9: the journal --------------------------------------
 
 def record_marker(order_id: str) -> str:
     return f"<!-- order-runner:{order_id} -->"
 
 
 def record_body(order: dict, box: str) -> str:
-    """The Deploy record of one order. IDs only: no name, address or secret."""
+    """The journal of one order. IDs only: no name, address or secret."""
     return "\n".join([
         record_marker(order["order_id"]),
         f"Order runner: build box `{box}` for account `{order['account_id']}`.",
@@ -1009,10 +1009,10 @@ def stripe_reader(key: str, call=https):
     return lambda path: call("GET", STRIPE + path, headers)
 
 
-# ---- Stage 2: the Deploy record --------------------------------------------
+# ---- Stage 2: the journal --------------------------------------------
 
 REPO = "arcforgelabs/platform"
-# The tracker repo (Deploy records) and the customer-file repo, from
+# The tracker repo (journals) and the customer-file repo, from
 # runner.json (platform-github-token repos(); #1306 step 7a). The code repo
 # stays REPO above: run_once refuses a runner.json that names another.
 TRACKER = REPO
@@ -1021,7 +1021,7 @@ LABELS = ["deploy", "order-runner"]
 
 
 def find_record(gh, order_id: str) -> int | None:
-    """The number of this order's Deploy record, open or closed, or None."""
+    """The number of this order's journal, open or closed, or None."""
     marker = record_marker(order_id)
     page = 1
     while True:
@@ -1031,7 +1031,7 @@ def find_record(gh, order_id: str) -> int | None:
         found = [i["number"] for i in issues if isinstance(i, dict) and str(i.get("body") or "").startswith(marker)
                  and "pull_request" not in i]
         if len(found) > 1:
-            raise Refused("more than one Deploy record names this order")
+            raise Refused("more than one journal names this order")
         if found:
             return found[0]
         if len(issues) < 100:
@@ -1049,12 +1049,12 @@ def open_record(gh, order: dict, box: str) -> int:
         "labels": LABELS,
     })
     if not isinstance(made, dict) or not isinstance(made.get("number"), int):
-        raise Refused("GitHub did not open the Deploy record")
+        raise Refused("GitHub did not open the journal")
     return made["number"]
 
 
 def pair_line(sha: str, data: str | None = None) -> str:
-    """The commit pair of a Deploy record (docs/code-data-contract.md).
+    """The commit pair of a journal (docs/code-data-contract.md).
 
     With a promoted cut (repin) the code is the cut and the data is the
     order's merge commit; before it, they are one commit of one repo.
@@ -1203,7 +1203,7 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 
 # ---- The runner's own state of each order: the console order record ------
 #
-# The progress of an order (the box, the rendered file, the Deploy record, the
+# The progress of an order (the box, the rendered file, the journal, the
 # commits, the done stages and their times) lives in the order's console row
 # (runner_orders.progress, ui/worker/runner.ts), not on the gateway. So a
 # rebuilt gateway goes on with each order from its last finished stage, and
@@ -1218,7 +1218,7 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 # key. A new token makes old progress fail its check: those orders stop, and
 # a reviewed resume goes on with them. Only resume (a reviewed pull request
 # and a role run) takes a value that fails its check, signs it again with the
-# new key and prints its stage, box and Deploy record (Progress.load trust).
+# new key and prints its stage, box and journal (Progress.load trust).
 #
 # What a signature does not stop: an old signed value sent again. That needs
 # the runner token or the Cloudflare account (the module docstring).
@@ -1376,7 +1376,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     deps: api (RunnerAPI), stripe (stripe_reader), owner (is_owner for
     Keycloak), gh (GitHub call), state (folder), choose (five random
     characters). Returns the saved state:
-    order, box, build, rendered file, Deploy record and merge commit.
+    order, box, build, rendered file, journal and merge commit.
 
     The box and the rendered file are chosen once and kept in the state
     file, so a later tick never picks another box ID for the same order.
@@ -1466,7 +1466,7 @@ def tofu_runner(path: str = TOFU):
     it, in the own state of one box (box_state) or in tofu/console
     (order_runner_args). Output goes to the journal; it holds plan addresses,
     never a secret value (the stacks mark them sensitive). On a failure the
-    error lines also go with the stop (error_lines), so the Deploy record
+    error lines also go with the stop (error_lines), so the journal
     says why (#1459: only the journal knew).
     """
     import subprocess
@@ -1502,7 +1502,7 @@ def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> i
     """One platform-customer-gateway run: 0, or Refused with its failed tasks.
 
     Both streams go on to the journal in full. On a failure the stop carries
-    ansible_error_lines, so the Deploy record says which task failed and why.
+    ansible_error_lines, so the journal says which task failed and why.
     keep, when given, gets the slowest-task lines (task_times).
     """
     import subprocess
@@ -1726,7 +1726,7 @@ def build_box(state: dict, deps: dict) -> dict:
     lets one order at a time run stage 5 and raises Wait when another order
     has it (both optional: one worker, the merge commit).
 
-    Each stage is recorded in the state file and on the Deploy record, so a
+    Each stage is recorded in the state file and on the journal, so a
     later tick goes on from the last finished stage.
     """
     order, box, build = state["order"], state["box"], state["build"]
@@ -1970,7 +1970,7 @@ def standing_backup_key(box: str, sha: str, run, enabled: str = BACKUP_MINTER_EN
 
 
 def mint_ask(box: str) -> str:
-    """The one Deploy record comment that asks an operator for the backup key."""
+    """The one journal comment that asks an operator for the backup key."""
     return "\n".join([
         f"Stage 7 waits: the backup key of `{box}` (no standing minter yet).",
         f"Operator: read the host addresses with `sudo -n platform-tofu list-outputs {box_state(box)}`"
@@ -2067,7 +2067,7 @@ def resume(deps: dict, target: str) -> str:
         # The reviewed resume is the trust step: take the value, sign it again.
         state = deps["progress"].load(target, trust=True)
         note = (f"; took progress that failed its signature check (stage {state.get('stage')}, "
-                f"box {state.get('box')}, Deploy record {state.get('record')})")
+                f"box {state.get('box')}, journal {state.get('record')})")
     state.pop("halted", None)
     if "order" in state:
         state["stopped"] = True
@@ -2133,7 +2133,7 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
     It skips a stopped order, an order (or account) that another worker
     holds, and every order but the oldest of one account. Wait leaves the
     order for the next tick and goes on to the next order. Refused, or any
-    other error, writes the error type on the Deploy record (when there is
+    other error, writes the error type on the journal (when there is
     one), reports halted and stops that order (halt_order). The pass ends
     after the first order it built or stopped: the next one starts from a
     fresh main.
@@ -2267,7 +2267,7 @@ def repo_permissions(repos: dict, repo: str) -> dict:
 
 
 def configure(repos: dict) -> None:
-    """Point the Deploy record and the customer file at runner.json's repos."""
+    """Point the journal and the customer file at runner.json's repos."""
     global TRACKER, DATA
     if repos.get("code") != REPO:
         raise Refused("unexpected source repository")
@@ -2299,12 +2299,12 @@ def run_fixed_grant(req, dest, sha, deps):
             raise Refused("main moved or runner halted")
         grant = json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
         if type(grant["deploy"]) is not int or grant["deploy"] < 1:
-            raise Refused("invalid grant Deploy record")
+            raise Refused("invalid grant journal")
         issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
         if ("pull_request" in issue or issue.get("state") != "open"
                 or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
                 or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
-            raise Refused("missing open grant Deploy record")
+            raise Refused("missing open grant journal")
         return grant
     grant = reviewed(gid)
     def inventory(account):
@@ -2547,7 +2547,7 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
     blocked = []
     if not os.path.exists(at(ENABLED)):
-        blocked.append("not enabled: no activation Deploy record has made " + ENABLED)
+        blocked.append("not enabled: no activation journal has made " + ENABLED)
     if os.path.exists(at(HALT)):
         blocked.append("halted: a surprise or a person set " + HALT)
     if not grant and not os.path.isfile(at(RUNNER_API_TOKEN)):

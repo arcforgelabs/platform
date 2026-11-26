@@ -190,8 +190,8 @@ def request(command, config, data=None):
     tools = re.fullmatch(r"(tools-run|role-check|role-run) (?:[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?)", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
     setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test)", command_checked)
-    # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
-    # The gateway checks that each wire is a named-go route; here only its form.
+    # The YubiKey gate (#1306 step 1): one approval for key entries and YubiKey wires, Haven only.
+    # The gateway checks that each wire is a YubiKey route; here only its form.
     head, *wires = command_checked.split(" | ")
     entry = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
     sitting = re.fullmatch(r"sitting (?P<keys>-|" + entry + r"(," + entry + r"){0,7}) (-|[0-9a-f]{64})", head)
@@ -210,7 +210,7 @@ def request(command, config, data=None):
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
-    # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
+    # #1118: the bounded apply at the journal's exact counts, Haven only.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
@@ -480,10 +480,11 @@ def approval_steps(output):
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    # A sitting names the bound order it is for (queue-check's digest; the gateway still prints "queue go"): at most one line, from the same job.
-    digests = re.findall(r"^" + job + r": this one approval is for the queue go with digest ([0-9a-f]{64})$", text, re.M)
+    # A sitting names the bound order it is for (queue-check's digest): at most one line, from the same job.
+    # A gateway whose tools predate the rename still prints "the queue go".
+    digests = re.findall(r"^" + job + r": this one approval is for the (?:order|queue go) with digest ([0-9a-f]{64})$", text, re.M)
     if len(digests) > 1 or {row[0] for row in digests} - {pids[0][0]}:
-        raise Refused("the job output names more than one queue go")
+        raise Refused("the job output names more than one order")
     return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows], "digest": digests[0][1] if digests else None}
 
 
@@ -499,11 +500,11 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     lists every step. The list must be steps 1 to m in order. It is the job's output as
     the caller read it: the gateway does not check the message, and what one approval
     can do is fixed by the job's code.
-    digest: the queue go's digest that approval_steps read, or None.
+    digest: the order's digest that approval_steps read, or None.
     """
     covers = list(covers)
     if digest is not None and not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
-        raise Refused("unverified queue go digest")
+        raise Refused("unverified order digest")
     if len(covers) > 24 or not all(isinstance(line, str) and re.fullmatch(
             "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199})", line)
             for number, line in enumerate(covers, 1)):
@@ -530,13 +531,13 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
             or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
         raise Refused("pickup does not match expected parent and comparable code")
     try:
-        # A sitting of named-go jobs only reads no key: the sign-in names the parent path only as its flow.
+        # A sitting of YubiKey jobs only reads no key: the sign-in names the parent path only as its flow.
         go_only = bool(covers) and all(line.split(": ", 1)[1].startswith("go ") for line in covers)
-        asks = (" asks you to approve a sitting of named-go jobs. It reads no key (the sign-in names " + expected_path +
+        asks = (" asks you to approve a sitting of YubiKey jobs. It reads no key (the sign-in names " + expected_path +
                 " only as its flow)." if go_only else
                 " asks to read " + expected_path + " (for your record; the Keycloak page does not show it).")
         receipt = send_private(audience=audience, message="Gateway job " + str(pid) + asks +
-                               (" It is for the queue go with digest " + digest[:12] + "." if digest else "") +
+                               (" It is for the order with digest " + digest[:12] + "." if digest else "") +
                                (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
                                " Approve only if the page shows code " +
                                code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)

@@ -32,7 +32,7 @@ continue billing until destroyed. Thus `invoice_type: monthly` does not prove
 whole-month forfeiture. However, 672 × US$0.41 = US$275.52, not the API’s US$295
 monthly field: do not assert a precise probe charge from those fields alone.
 Attach applicable support terms and maximum paid exposure to the reviewed
-Deploy record before spend. Ambiguity is a gate, not authority to raise the
+journal before spend. Ambiguity is a gate, not authority to raise the
 approved budget.
 
 Deploy #794 still names
@@ -76,7 +76,7 @@ root shell. No delete, rebuild or state manipulation is authorized by this doc.
 ## Gates before a build
 
 Use existing approved scope, independent source review, protected merge and a
-Deploy record for every live step. Ask only for missing authority. Privileged
+journal for every live step. Ask only for missing authority. Privileged
 provider writes run only through fixed operations on `prod-forge-gateway`.
 This stack is not in automatic apply; merge does not itself build the server.
 
@@ -91,7 +91,7 @@ This stack is not in automatic apply; merge does not itself build the server.
    `docs/secrets/register.toml` rows. Never print values or copy Haven secrets.
 3. State holds the join key: never hand state or provider write keys to PR
    code. Prove a real operator plan of reviewed main.
-4. Reconcile AMD target and bounded G1 exposure in the Deploy record. Collect
+4. Reconcile AMD target and bounded G1 exposure in the journal. Collect
    actual device layout below before selecting a storage route.
 5. Implement the selected separate mirrored worktree volume in this owner.
    Cloud-init **does not yet create it**. Never partition a whole-device md

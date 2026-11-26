@@ -133,7 +133,7 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
 
 # The commit this host's last role run (full or tools) took, written before its
 # Ansible run. A role run never goes back to an older commit: older source could
-# put back a selector or tool without the go gate (#1306 step 1f). The way back
+# put back a selector or tool without the YubiKey gate (#1306 step 1f). The way back
 # is a revert on main, which is newer.
 INSTALLED = f"{WORK}/installed"
 

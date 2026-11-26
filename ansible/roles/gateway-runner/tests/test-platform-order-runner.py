@@ -1905,7 +1905,7 @@ class BuildBox(unittest.TestCase):
 
 
 class StopErrorLines(unittest.TestCase):
-    """#1459: a failed tofu step says why on the Deploy record, with no secret."""
+    """#1459: a failed tofu step says why on the journal, with no secret."""
 
     TOFU_ERR = (
         "\u2577\n"

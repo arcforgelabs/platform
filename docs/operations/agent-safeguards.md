@@ -35,7 +35,7 @@ approved step. Platform repository rules stay in the root `AGENTS.md`.
 - Privileged provider and billing operations and provider-write credentials use
   the infrastructure deployment server prod-forge-gateway, never a workstation
   or this chat Gateway. Use Platform's admitted platform-tofu and mint routes and
-  Deploy records: https://github.com/arcforgelabs/platform/blob/main/docs/gateway-access.md.
+  journals: https://github.com/arcforgelabs/platform/blob/main/docs/gateway-access.md.
   No root shell, password workaround, hand-built host or setting. Production
   changes come from reviewed merged source through the admitted deployment owner.
 

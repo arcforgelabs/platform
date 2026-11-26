@@ -60,7 +60,7 @@ build, recommended setup with Lossless/Knowledge, CLI/schema, readiness,
 staff/admin sign-in and guest denial, widget rendering, a persisted real turn,
 and the storage/backup/restore gates in the team plan. Record repository origin,
 full SHA, package/Node/pnpm/plugin versions, installer hash, installed CLI and
-actual service ExecStart/cwd plus serving revision in the Deploy record. A clean
+actual service ExecStart/cwd plus serving revision in the journal. A clean
 Git checkout alone does not attest generated build bytes or the serving PID.
 Source tests do not complete these live acceptance gates.
 

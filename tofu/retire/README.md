@@ -2,7 +2,7 @@
 
 Deletes by code, for hand builds with no known job (rule 2:
 "delete it, shred it"). A hand build comes into this stack only to be
-destroyed. The state and the Deploy record then show what was deleted, when,
+destroyed. The state and the journal then show what was deleted, when,
 and from which commit.
 
 Samuel chose "Delete both now" on 26 Oct 2026 14:33:
@@ -10,19 +10,19 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | Item | Vendor | How it is shredded |
 |---|---|---|
 | prod-golden | Linode | `tofu destroy`. Linode wipes the disks when an instance is deleted |
-| prod-forge-postgres | Linode | `tofu destroy` of its target only, after Samuel's go on its own Deploy record (#215 step 3.4). Linode wipes the disks |
-| login-test, operator-agent | Linode | No known purpose (first seen in the estate plan, 27 Oct 2026). Samuel chose "Delete both" on 27 Oct 2026 05:15. `tofu destroy -target='linode_instance.unknown["<id>"]'` for each, after its Deploy record |
-| prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after Deploy record #292 and Samuel's go |
+| prod-forge-postgres | Linode | `tofu destroy` of its target only, after Samuel's order on its own journal (#215 step 3.4). Linode wipes the disks |
+| login-test, operator-agent | Linode | No known purpose (first seen in the estate plan, 27 Oct 2026). Samuel chose "Delete both" on 27 Oct 2026 05:15. `tofu destroy -target='linode_instance.unknown["<id>"]'` for each, after its journal |
+| prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after journal #292 and Samuel's order |
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
 | prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
-| hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its Deploy record. Cloudflare deletes the Durable Object data with the Worker |
-| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026). `destroy-target` on the domain, then the Worker, after its Deploy record and Samuel's go |
+| hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its journal. Cloudflare deletes the Durable Object data with the Worker |
+| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026). `destroy-target` on the domain, then the Worker, after its journal and Samuel's order |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot
 of it (step 1 lists them; each needs its own line here).
 
-## Steps (each live step has a Deploy record)
+## Steps (each live step has a journal)
 
 From a root shell on prod-forge-gateway, in a checkout of main (`apply` and
 `destroy-target` fetch `<main commit>` themselves):
@@ -41,7 +41,7 @@ update or a replacement of the item being deleted.
 
 Arc's certificate operator runs steps 1 to 4 below as one fixed job, with
 no hand step but the three approvals: `1047 retire-worker-hooks <main SHA>`
-(or `retire-worker-connect`, after its own Deploy record and go). The
+(or `retire-worker-connect`, after its own journal and go). The
 installed `platform-retire-worker` takes only the target name and a full main
 SHA. It mints a 1-day state key first (R2 item write on the state bucket
 only, `--fields s3`: the R2 S3 endpoint refused, with 401, a key that also held
@@ -54,30 +54,30 @@ imports, then two plans that are each exactly one delete (custom domain, then
 Worker). Any other change stops it. The zone id must be 32 lower-case hex;
 the custom domain id is a plain string in the API (letters, digits and
 hyphens, 16 to 64), checked by the import's postcondition. A refusal names
-the field and its shape, never the value. The Deploy record lists the three
+the field and its shape, never the value. The journal lists the three
 keys (`platform-retire-<name>-state-<stamp>`, `platform-retire-<name>-read-<stamp>`
 and `platform-retire-<name>-<stamp>`) for revoke; all also expire. Step 5 below stays a check.
 
 ## hooks.arcforge.au
 
 As an operator on prod-forge-gateway (no root shell; `docs/gateway-access.md`),
-after the Deploy record and Samuel's go. Sentry stops calling the Worker first (Deploy
+after the journal and Samuel's order. Sentry stops calling the Worker first (Deploy
 record step 1), so no event is lost in between.
 
 | # | Step |
 |---|---|
 | 1 | Find the ids, read only: the arcforge.au zone id and the id of the `hooks.arcforge.au` Worker custom domain |
 | 2 | `plan/retire.env` and `apply/retire.env` (root 0600): R2 state keys and `CLOUDFLARE_API_TOKEN` (mint-token, 1 day: read in the plan file; Workers Scripts Edit on the account and Workers Routes Edit on arcforge.au in the apply file). The three ids, one line each, with `printf '%s\n' <id> \| sudo -n place-key <plan\|apply>/retire.env <NAME>` for `TF_VAR_cloudflare_account_id`, `TF_VAR_hooks_zone_id` and `TF_VAR_hooks_custom_domain_id` (32 lower-case hex; place-key takes these names only for the retire files). Nothing secret is printed |
-| 3 | `sudo -n platform-tofu plan tofu/retire`, then `sudo -n platform-tofu apply tofu/retire <main commit>`. The plan must show the two imports and no add, update or destroy. The custom domain's postcondition stops the plan if the imported id is not `hooks.arcforge.au` on `arcforge-sentry-clickup` in the arcforge.au zone. If the state still holds `b2_bucket.hub`, the plan also shows it leaves the state (no remote delete, see below); record that in the Deploy record |
+| 3 | `sudo -n platform-tofu plan tofu/retire`, then `sudo -n platform-tofu apply tofu/retire <main commit>`. The plan must show the two imports and no add, update or destroy. The custom domain's postcondition stops the plan if the imported id is not `hooks.arcforge.au` on `arcforge-sentry-clickup` in the arcforge.au zone. If the state still holds `b2_bucket.hub`, the plan also shows it leaves the state (no remote delete, see below); record that in the journal |
 | 4 | `sudo -n platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.hooks["<id>"]' <main commit>`, then `'cloudflare_workers_script.hooks["arcforge-sentry-clickup"]'` |
 | 5 | Check: `hooks.arcforge.au` has no DNS answer and the Worker is not in the account list. Revoke the mint-token key |
 
 If Cloudflare refuses the Worker delete because of its Durable Object, stop
-and note the error in the Deploy record. Do not retry with other flags.
+and note the error in the journal. Do not retry with other flags.
 
 ## connect.arcforge.au
 
-The same steps as hooks.arcforge.au, after its own Deploy record and Samuel's
+The same steps as hooks.arcforge.au, after its own journal and Samuel's
 go. Installations that still use the shared Xero app stop signing in to Xero;
 each one moves to its own Xero app first (`xero auth configure-app`).
 
