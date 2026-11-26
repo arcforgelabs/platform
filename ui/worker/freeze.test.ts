@@ -109,6 +109,7 @@ it('refuses every write request at the door, before any outside effect', async (
   for (const [method, path] of [
     ['POST', '/api/runner/pg/copy'],
     ['POST', '/api/runner/halt/clear'],
+    ['POST', '/api/errors'],
     ['GET', '/agents'],
   ]) {
     const res = await worker.fetch(

@@ -32275,7 +32275,7 @@ __name(framedByDesk, "framedByDesk");
 
 // worker/index.ts
 var frozen = /* @__PURE__ */ __name((env) => env.CONSOLE_WRITE_FREEZE === "true", "frozen");
-var FROZEN_OPEN = /^\/api\/runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)$/;
+var FROZEN_OPEN = /^\/api\/(runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)|errors)$/;
 function refusedByFreeze(request, url, env) {
   if (!frozen(env)) return false;
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;

@@ -86,9 +86,10 @@ const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
 // door, before any outside effect (Keycloak, Stripe, a box): a write route
 // would otherwise call Keycloak first and fail only at its database write.
 // frozenDb (db.ts) stays the second guard. Only the cutover's own runner
-// calls pass: the Postgres jobs and the halt latch.
+// calls pass: the Postgres jobs and the halt latch, and the browser's error
+// reports (errors.ts forwards them to Sentry and keeps nothing).
 const FROZEN_OPEN =
-  /^\/api\/runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)$/
+  /^\/api\/(runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)|errors)$/
 function refusedByFreeze(request: Request, url: URL, env: Env): boolean {
   if (!frozen(env)) return false
   if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return false
