@@ -17,7 +17,7 @@ Arc binds Samuel's order directly. No relay is needed.
    - Samuel's rule: run a role run only when its commit is merged **and** CI passed.
 3. **Read the journal** (`gh issue view <n>`). Do its steps as written: the exact commands, the expected counts and the stop rules.
 4. **One gateway job at a time.** A role run takes the exclusive gateway lock, so it waits for every other gateway job. Jobs on different OpenTofu stacks have their own locks ([gateway-access.md](../gateway-access.md)).
-5. **Stop at the first failure.** Report the failed task and the end of the output. Do not retry. A fix is a pull request. A fix in the job's own files runs under the same order (`queue-check`); only a new target, delete or cost needs Samuel.
+5. **Stop at the first failure.** Report the failed task and the end of the output. Do not retry. A fix is a pull request. A fix in the job's own files runs under the same order (`queue-check`).
 6. **Post the runner receipt** in the journal after each step.
 
 ## 3. YubiKey approval links
