@@ -6,6 +6,11 @@
 # minutes. The Worker checks this app's audience (STEP_UP_AUD) and the
 # security key in amr itself.
 #
+# The same app also holds the customer path /api/high (platform#819): an
+# account Owner's delete of a box needs a sign-in less than 10 minutes old.
+# There the Worker checks only the sign-in time, never the security key,
+# because the account's own sign-in rule decides the factors.
+#
 # Off: no app, no STEP_UP_AUD, and every staff big action answers 404.
 
 variable "staff_step_up" {
@@ -43,10 +48,10 @@ resource "cloudflare_zero_trust_access_application" "step_up" {
   type       = "self_hosted"
   name       = "Platform console staff step-up"
   domain     = "${var.hostname}/api/staff/high"
-  destinations = [{
-    type = "public"
-    uri  = "${var.hostname}/api/staff/high"
-  }]
+  destinations = [
+    { type = "public", uri = "${var.hostname}/api/staff/high" },
+    { type = "public", uri = "${var.hostname}/api/high" },
+  ]
 
   allowed_idps              = [local.step_up_idp]
   auto_redirect_to_identity = true
@@ -60,8 +65,25 @@ resource "cloudflare_zero_trust_access_application" "step_up" {
   ]
 }
 
+# An Owner's box delete (ui/worker/routes/removals.ts). Off: the delete
+# routes answer 404 and the card menu shows no Delete box. Turn it on only
+# after the order runner's delete stages are live (platform#819), so an ask
+# is never left with nothing to take it.
+variable "box_removals" {
+  type        = bool
+  description = "Open the Owner's box delete (Delete box on the agent card). Needs staff_step_up, order_db_bound and the order runner's delete stages."
+  default     = false
+
+  validation {
+    condition     = !var.box_removals || (var.staff_step_up && var.order_db_bound)
+    error_message = "box_removals needs staff_step_up (the fresh sign-in app) and order_db_bound."
+  }
+}
+
 locals {
-  step_up_bindings = var.staff_step_up ? [
+  step_up_bindings = concat(var.staff_step_up ? [
     { type = "plain_text", name = "STEP_UP_AUD", text = cloudflare_zero_trust_access_application.step_up[0].aud },
-  ] : []
+    ] : [], var.box_removals ? [
+    { type = "plain_text", name = "BOX_REMOVALS", text = "on" },
+  ] : [])
 }

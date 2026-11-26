@@ -557,6 +557,12 @@ why = "turns on the WARP sign-in of one built box's gateway Access app in its ow
 owner = "Samuel"
 control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
 
+[job."reviewed-apply.warp-session"]
+lane = "yubikey"
+why = "sets the account's Cloudflare One Client Authentication session duration (24h), which Cloudflare needs before any Access app may take a WARP sign-in (#1842; #1867 stopped on HTTP 400 code 12130, 26 Nov 2026). One account setting, read back with every other organization field unchanged"
+owner = "Samuel"
+control = "reads the organization, writes back the same writable fields with only warp_auth_session_duration set, reads it again; a duration already set is left alone; tofu/customers apply key (Zero Trust Write)"
+
 [job."reviewed-apply.apply-edge-rules"]
 lane = "yubikey"
 why = "changes the zone custom and rate-limit rules for arcforge.au (tofu/edge-rules); first use is the sign-up challenge before self sign-up (#1399); Samuel's order names each apply on its journal"

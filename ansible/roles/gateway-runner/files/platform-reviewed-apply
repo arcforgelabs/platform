@@ -7,6 +7,7 @@
     platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc YubiKey)
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
+    platform-reviewed-apply warp-session <full reviewed main SHA> (#1842)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 
@@ -20,6 +21,18 @@ The #1842 warp apply runs in the own state of one built box, at exactly 0 add
 and 1 change: the box's gateway Access app turns on allow_authenticate_via_warp
 (Connect a computer: a desktop app passes Access with the person's WARP
 sign-in). Every other row, field or value change stops the run.
+
+warp-session (#1842) sets the one account setting that a WARP sign-in on an
+Access app needs: the Cloudflare One Client Authentication session duration
+(warp_auth_session_duration, WARP_SESSION). Cloudflare refuses
+allow_authenticate_via_warp on any app until it is set (#1867, 26 Nov 2026:
+HTTP 400, code 12130). tofu/customers does not manage the account's Zero Trust
+organization: the provider writes it with a full PUT, so a resource would reset
+every field this repo does not declare (tofu/customers/warp.tf). This job
+reads the organization, writes back the same writable fields with only that
+one set, and reads it again: every other field must be unchanged. It uses the
+tofu/customers apply key (Zero Trust Write). A duration already set is left
+as it is, and nothing is written.
 
 The shared tofu/customers apply may also create the hooks DNS record of a box
 in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
@@ -56,6 +69,8 @@ Values are never printed. Errors print only their type.
 import importlib.machinery
 import importlib.util
 import json
+import urllib.error
+import urllib.request
 import os
 import re
 import subprocess
@@ -758,8 +773,139 @@ def repair_roboforge_output(dest: str) -> int:
     return 0
 
 
+# warp-session (#1842): the account, its apply key and the one setting.
+WARP_ACCOUNT = "fdc03af65091401927c0557d895df743"  # tofu/customers var.account_id
+WARP_KEY = ("/etc/arcforge/secrets/platform", "apply/customers.env", "CLOUDFLARE_API_TOKEN")
+WARP_SESSION = "24h"  # the same as the enrolment policy and app (tofu/customers/warp.tf)
+# The organization fields the PUT never sends: the two times, and
+# trusted_accounts (computed only in provider 5.27.0). Every other field the
+# read gave goes back as it was, so a field this job does not know is kept,
+# not reset by the full PUT (#1867 05w: the read had cache_device_posture,
+# has_migrated_private_apps, trusted_accounts and warp_auth_non_browser_401).
+ORG_READ_ONLY = ("created_at", "updated_at", "trusted_accounts")
+# If Cloudflare refuses that body (a 4xx writes nothing), one retry sends only
+# the fields that provider 5.27.0 writes (its organization model), which is
+# the body Cloudflare takes from every provider user. The read-back still
+# compares every field.
+ORG_FIELDS = ("allow_authenticate_via_warp", "auth_domain", "auto_redirect_to_identity", "custom_pages",
+              "deny_unmatched_requests", "deny_unmatched_requests_exempted_zone_names",
+              "disable_end_user_app_creation", "is_ui_read_only", "login_design", "mfa_config",
+              "mfa_configuration_allowed", "mfa_piv_key_requirements", "mfa_required_for_all_apps", "name",
+              "mfa_ssh_piv_key_requirements",  # the provider's name; the API docs say mfa_piv_key_requirements
+              "service_token_inactivity", "session_duration", "strict_service_token_auth",
+              "ui_read_only_toggle_reason", "user_seat_expiration_inactive_time", "warp_auth_non_browser_401",
+              "warp_auth_session_duration")
+
+
+class WriteRefused(Exception):
+    """Cloudflare answered the PUT with a 4xx: nothing was written."""
+
+
+def cloudflare_org(token: str):
+    """GET or PUT of the account's Zero Trust organization; the result object."""
+    url = f"https://api.cloudflare.com/client/v4/accounts/{WARP_ACCOUNT}/access/organizations"
+
+    def call(body=None):
+        request = urllib.request.Request(url, method="GET" if body is None else "PUT",
+                                         data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Authorization": "Bearer " + token,
+                                                  "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                got = json.load(reply)
+        except urllib.error.HTTPError as error:
+            if body is None or not 400 <= error.code < 500:
+                raise
+            try:
+                codes = [str(e.get("code")) for e in json.load(error).get("errors", [])]
+            except Exception:
+                codes = []
+            raise WriteRefused(f"HTTP {error.code}, codes {', '.join(codes) or 'none'}")
+        if not got.get("success") or not isinstance(got.get("result"), dict):
+            raise Refused("Cloudflare did not return the organization")
+        return got["result"]
+    return call
+
+
+def warp_key(folder: str = WARP_KEY[0]) -> str:
+    """The one CLOUDFLARE_API_TOKEN line of the root-only apply key file, never printed."""
+    path = os.path.join(folder, WARP_KEY[1])
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
+        raise Refused(f"{WARP_KEY[1]} is not a root-only file")
+    with open(path) as source:
+        values = [line.split("=", 1)[1] for line in source.read().splitlines() if line.startswith(WARP_KEY[2] + "=")]
+    if len(values) != 1 or not values[0]:
+        raise Refused(f"{WARP_KEY[1]} must hold exactly one {WARP_KEY[2]} line")
+    return values[0]
+
+
+def warp_session(call) -> int:
+    """Set warp_auth_session_duration once, with every other field unchanged."""
+    before = call()
+    if before.get("warp_auth_session_duration"):
+        print(f"platform-reviewed-apply: warp_auth_session_duration is already "
+              f"{before['warp_auth_session_duration']}; nothing was written", file=sys.stderr)
+        return 0
+    body = {name: value for name, value in before.items() if name not in ORG_READ_ONLY and value is not None}
+    body["warp_auth_session_duration"] = WARP_SESSION
+    try:
+        call(body)
+    except WriteRefused as refused:
+        print(f"platform-reviewed-apply: Cloudflare refused the full body ({refused}); nothing was written; "
+              "one retry with the provider's own fields", file=sys.stderr)
+        body = {name: value for name, value in body.items() if name in ORG_FIELDS}
+        try:
+            call(body)
+        except WriteRefused as again:
+            raise Refused(f"Cloudflare refused the write again ({again})")
+        except Exception as error:
+            raise Applied(f"the organization write stopped ({type(error).__name__})")
+    except Exception as error:
+        raise Applied(f"the organization write stopped ({type(error).__name__})")
+    try:
+        after = call()
+    except Exception as error:
+        raise Applied(f"the organization read-back stopped ({type(error).__name__})")
+    moved = sorted(name for name in set(before) | set(after)
+                   if name not in ("warp_auth_session_duration", "created_at", "updated_at")
+                   and after.get(name) != before.get(name))
+    if moved:
+        raise Applied("these organization fields changed too: " + ", ".join(moved))
+    if after.get("warp_auth_session_duration") != WARP_SESSION:
+        raise Applied("the read-back does not show the new session duration")
+    print(f"platform-reviewed-apply: warp_auth_session_duration set to {WARP_SESSION}; "
+          f"{len(body) - 1} other fields written back unchanged", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE
+    if len(argv) == 2 and argv[0] == "warp-session" and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        if os.geteuid() != 0:
+            raise SystemExit("run as root")
+        try:
+            # The same source check as the other modes: the SHA is a commit on main.
+            loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+            RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(RS)
+            with open(RS.CONFIG) as source:
+                if json.load(source)["repo"] != REPO:
+                    raise Refused("unexpected source repository")
+            token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
+            RS.resolve(token_tool.github, REPO, token_tool.installation_token({"contents": "read"}), argv[1])
+            print(f"platform-reviewed-apply: warp-session, reviewed main {argv[1]}", file=sys.stderr)
+            return warp_session(cloudflare_org(warp_key()))
+        except Applied as applied:
+            print(f"platform-reviewed-apply: written, then: {applied}; reconcile on the journal", file=sys.stderr)
+            return 1
+        except Refused as refused:
+            print(f"platform-reviewed-apply: refused: {refused}; nothing was written", file=sys.stderr)
+            return 1
+        except Exception as error:
+            # Transport errors can carry the key. Type only.
+            print(f"platform-reviewed-apply: stopped ({type(error).__name__}); nothing was written", file=sys.stderr)
+            return 1
     repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))

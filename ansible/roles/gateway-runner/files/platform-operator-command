@@ -116,6 +116,8 @@ def lane_key(rows):
             return "reviewed-apply.hooks"
         if args[0] == "warp":
             return "reviewed-apply.warp"
+        if args[0] == "warp-session":
+            return "reviewed-apply.warp-session"
         if "tofu/customers@box-c235hc" in args:
             return "reviewed-apply.support-plan" if args[0] == "support-plan" else "reviewed-apply.support-c235hc"
         return "reviewed-apply.count" if args[0] == "count" else (
@@ -171,6 +173,10 @@ def route(original):
     warp = re.fullmatch(r"1842 warp-apply ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
     if warp:
         return [("/usr/local/sbin/platform-reviewed-apply", "warp", f"tofu/customers@box-{warp[1]}", warp[2])]
+    # #1842: the account's WARP sign-in session duration, the one setting every WARP app needs.
+    warp_session = re.fullmatch(r"1842 warp-session ([0-9a-f]{40})", original)
+    if warp_session:
+        return [("/usr/local/sbin/platform-reviewed-apply", "warp-session", warp_session[1])]
     support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
     if support:
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (

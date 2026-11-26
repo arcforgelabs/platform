@@ -614,6 +614,9 @@ jobs:
       name: Restore gate cleans up and points the throwaway Gateway only at restored data
       run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Isolation gate refuses other customers' buckets and doors, and never prints a key
+      run: python3 -I ansible/roles/openclaw-gateway/tests/test-isolation-test.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: Validate and test
       run: |
         for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
@@ -1105,7 +1108,7 @@ jobs:
     - name: npm ci, test and build each plugin
       run: |
         failed=
-        for plugin in connector coordinator deputy fergus field flow hubspot xero; do
+        for plugin in bitwarden connector coordinator deputy fergus field flow hubspot xero; do
           echo "::group::$plugin"
           (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
           echo "::endgroup::"
@@ -1269,6 +1272,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
@@ -1382,6 +1386,13 @@ jobs:
           KEYCLOAK_MANAGEMENT=127.0.0.1:9000 KEYCLOAK_MANAGEMENT_SCHEME=http KEYCLOAK_CERT_URL=https://kc.example/
         for set in "" wazuh-manager openbao keycloak; do
           d="$(mktemp -d)"; cp "$a/base.alloy" "$d/"
+          [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
+          alloy validate "$d"
+        done
+        # A managed customer box: status only, and status with box stats.
+        export ARCFORGE_BOX=t
+        for set in "" box-stats; do
+          d="$(mktemp -d)"; cp "$a/status.alloy" "$d/"
           [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
           alloy validate "$d"
         done

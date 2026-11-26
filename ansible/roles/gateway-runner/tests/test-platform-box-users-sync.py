@@ -46,6 +46,11 @@ class Boxes(unittest.TestCase):
         self.assertEqual(s.arcforge_boxes("c7k2mq", V2), ["c7k2mq", "b4x9tz"])
         self.assertEqual(s.arcforge_boxes("c7k2mq", "id: c7k2mq\nlogin: arcforge\n"), ["c7k2mq"])
         self.assertEqual(s.arcforge_boxes("c7k2mq", V2.replace("login: arcforge", "login: email_code")), [])
+        # Deleted boxes (platform#819) are not boxes.
+        gone = 'id: c7k2mq\nlogin: arcforge\nboxes: {}\nremoved:\n  c7k2mq:\n    order: "x"\n    removal: "y"\n'
+        self.assertEqual(s.arcforge_boxes("c7k2mq", gone), [])
+        one = 'id: c7k2mq\nlogin: arcforge\nboxes:\n  b4x9tz:\n    agent_name: "S"\nremoved:\n  c7k2mq:\n    order: "x"\n'
+        self.assertEqual(s.arcforge_boxes("c7k2mq", one), ["b4x9tz"])
         self.assertEqual(s.arcforge_boxes("c7k2mq", V2.replace("login: arcforge\n", "")), [])
 
     def test_the_real_customer_files_parse(self):

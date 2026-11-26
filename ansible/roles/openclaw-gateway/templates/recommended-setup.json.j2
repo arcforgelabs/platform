@@ -252,6 +252,19 @@
   },
 }}) -%}
 {%- endif -%}
+{#- Box stats (defaults/main.yml, openclaw_gateway_box_stats): the stock
+    diagnostics-otel plugin, metrics only, to Alloy on this box. The explicit
+    metricsEndpoint wins over any OTEL_EXPORTER_OTLP_* environment value. -#}
+{%- if openclaw_gateway_box_stats | default(false) | bool -%}
+{%- set _ = setup.plugins.entries.update({'diagnostics-otel': {'enabled': true}}) -%}
+{%- set _ = setup.update({'diagnostics': {'enabled': true, 'otel': {
+  'enabled': true, 'metrics': true, 'traces': false, 'logs': false, 'captureContent': false,
+  'protocol': 'http/protobuf',
+  'endpoint': 'http://127.0.0.1:4318',
+  'metricsEndpoint': 'http://127.0.0.1:4318/v1/metrics',
+  'flushIntervalMs': 60000,
+}}}) -%}
+{%- endif -%}
 {#- The same rule as openclaw_gateway_team_storage (defaults/main.yml). -#}
 {%- if openclaw_gateway_profile | default('customer') == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') in ['team-server', 'team-cloud'] -%}
 {%- set _ = setup.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}

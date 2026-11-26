@@ -206,6 +206,28 @@ export const useBackups = () =>
       !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
   })
 
+// A box's delete ask (worker/routes/removals.ts). The query fails (404)
+// while the delete is closed, and then the card menu shows no Delete box.
+export type BoxRemoval = {
+  state: 'requested' | 'removing' | 'removed' | 'halted'
+  stage: number
+  requested_at: number
+}
+export const useBoxRemoval = (box: string, enabled: boolean) =>
+  useQuery<BoxRemoval | null>({
+    queryKey: ['removal', box],
+    enabled,
+    retry: false,
+    queryFn: async () =>
+      demo
+        ? null
+        : (
+            await getJson<{ removal: BoxRemoval | null }>(
+              `/api/claws/${encodeURIComponent(box)}/removal`
+            )
+          ).removal,
+  })
+
 // The Stripe customer portal of one paid box (worker/routes/billing.ts): the
 // card, the invoices and a cancel with a reason step. With more than one
 // paid box the Worker answers with the boxes to pick from.

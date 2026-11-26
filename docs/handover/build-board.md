@@ -18,11 +18,16 @@ The build board ("Platform build progress") is Samuel's one progress page for th
 
 The page source is **not** in this repo. It names private work (customers, other companies, people) and this repo goes public (about 2 December 2026). Keep it out of this repo.
 
-**Home from 18 November 2026: a private repo.** Use `arcforgelabs/artifacts` (private), folder `build-board/`, unless the platform and private data split names another private repo. Put there: `progress.html` (the current page), each `progress-vN.html`, the patch scripts, the fragments and the check scripts. Each new version is one commit: `build board vN: <what changed>`. Never put the board in a public repo.
+**Home: the private repo `arcforgelabs/artifacts`** (from 20 November 2026, pending its pull request #36):
 
-**Start-up for Arc (once):** copy the files below into the private repo, then make the team server serve `progress.html` from that repo (it pulls the newest commit), behind Cloudflare Access. Set this serving up as code, as other team server changes are. Tell Samuel the new link. Then publish one last version to the old claude.ai link that says where the board moved.
+- The board: `artifacts/6SYW9TY3qsWQAgiC4tGkd6/index.html` (v71, the original export byte for byte, with its local assets `exb-patch.css` and `exb-patch.js`).
+- The review and update bundle: `build-progress/`. Its entry point is `build-progress/progress.html`. It holds `README.md` (preview and check commands), `review-items.json` (stable item ids for comments and sessions), and `tools/` (patch and browser-check scripts).
 
-Until the move, the files are here:
+Each new version is one commit: `build board vN: <what changed>`. Never put the board in a public repo.
+
+**Start-up for Arc (once):** make the team server serve `progress.html` from that repo (it pulls the newest commit), behind Cloudflare Access. Set this serving up as code, as other team server changes are. Tell Samuel the new link. Then publish one last version to the old claude.ai link that says where the board moved.
+
+Earlier copies, kept as history:
 
 | What | Where |
 |---|---|

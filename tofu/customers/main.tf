@@ -19,7 +19,7 @@ locals {
   boxes_by_file = {
     for k, c in local.customers : k => {
       for b, box in try(c.boxes, { (k) = {} }) :
-      b => merge({ for f, v in c : f => v if f != "boxes" }, box, { account = k })
+      b => merge({ for f, v in c : f => v if !contains(["boxes", "removed"], f) }, box, { account = k })
     }
   }
   boxes = merge(values(local.boxes_by_file)...)
@@ -304,8 +304,14 @@ check "box_ids" {
   }
   assert {
     condition = alltrue([for c in local.customers : try(c.boxes, null) == null || (
-      try(length(c.boxes), 0) > 0 && length(setintersection(keys(c), ["agent_name", "instance", "backup_prefix", "support_access", "build"])) == 0
+      (try(length(c.boxes), 0) > 0 || try(length(c.removed), 0) > 0) && length(setintersection(keys(c), ["agent_name", "instance", "backup_prefix", "support_access", "build"])) == 0
     )])
-    error_message = "A version 2 file lists at least one box. agent_name, instance, backup_prefix, support_access and build go in each box, not at the top."
+    error_message = "A version 2 file lists at least one box, or only removed boxes (boxes: {}). agent_name, instance, backup_prefix, support_access and build go in each box, not at the top."
+  }
+  # A box an Owner deleted (platform#819) stays under removed as the record.
+  # It is never also a box: this stack builds only boxes.
+  assert {
+    condition     = alltrue([for c in local.customers : length(setintersection(keys(try(c.boxes, {})), keys(try(c.removed, {})))) == 0])
+    error_message = "A box is both in boxes and in removed."
   }
 }

@@ -52,7 +52,10 @@ state and, for a box that the shared state does not list, the box's
 
 To remove a box, remove it from its customer file and apply its own state
 (the same delete rules as before). The empty state object stays in the
-bucket.
+bucket. An Owner's box delete from the console does this through the order
+runner (docs/gateway-access.md, The order runner): the box moves to
+`removed` in its file, and the box's backup bucket leaves its state first
+(`state rm`), so the delete plan never deletes the bucket or its copies.
 
 ## State and class
 

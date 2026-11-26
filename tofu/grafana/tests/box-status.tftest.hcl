@@ -46,3 +46,24 @@ run "the_console_reads_the_status_series_only" {
     error_message = "The console's token reads metrics only, and only collector=\"alloy-status\"."
   }
 }
+
+# Box stats (box.tf, #1543): six support rules for customer boxes. None may
+# page a phone, and each names the box id only.
+run "box_stats_rules_email_only_and_name_the_box" {
+  command = plan
+
+  assert {
+    condition     = length(grafana_rule_group.group["box"].rule) == 6
+    error_message = "The box folder has the six support rules of box-telemetry.md section 5."
+  }
+
+  assert {
+    condition     = alltrue([for r in grafana_rule_group.group["box"].rule : contains(["high", "warning"], r.labels.severity)])
+    error_message = "A customer box rule is email only: high or warning, never critical."
+  }
+
+  assert {
+    condition     = alltrue([for r in grafana_rule_group.group["box"].rule : strcontains(r.annotations.summary, "{{ $labels.box }}")])
+    error_message = "Each box rule names the box id."
+  }
+}
