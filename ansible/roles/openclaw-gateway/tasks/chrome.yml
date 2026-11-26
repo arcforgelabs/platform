@@ -1,7 +1,7 @@
 ---
-# Meeting capture, captions only (defaults/main.yml, openclaw_gateway_meeting_capture).
-# Google Chrome for the stock meeting plugins' browser guest. Headless is the
-# OpenClaw default for a managed profile, so the box needs no desktop or audio.
+# Google Chrome for the agent's browser on the box's desktop (tasks/desktop.yml)
+# and for the stock meeting plugins' browser guest (openclaw_gateway_meeting_capture).
+# OpenClaw finds /usr/bin/google-chrome-stable by itself.
 - name: Google Chrome is built for x86_64 only
   ansible.builtin.assert:
     that: ansible_architecture == 'x86_64'
