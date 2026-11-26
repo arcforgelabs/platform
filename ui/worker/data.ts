@@ -13,6 +13,7 @@ import {
   type ConsoleData,
   type ConsoleDb,
 } from './db'
+import type { BackupEnv } from './pg/backup'
 import { hyperdriveAdmin, hyperdrivePool } from './pg/hyperdrive'
 import type { AdminPool, Passwords } from './pg/setup'
 
@@ -30,6 +31,9 @@ export type DataEnv = {
   // "true" during the cutover's write freeze (tofu/console
   // console_write_freeze): reads only, on D1 or Postgres.
   CONSOLE_WRITE_FREEZE?: string
+  // The nightly copy (pg/backup.ts): tofu/console console_pg_backups.
+  PG_BACKUPS?: R2Bucket
+  PG_BACKUP_KEY?: string
 }
 
 // One per request: the box list is read once for it.
@@ -80,5 +84,17 @@ export function pgSetupData(env: DataEnv):
     },
     onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
     frozen: env.CONSOLE_WRITE_FREEZE === 'true',
+  }
+}
+
+// The nightly copy reads Postgres as the system scope (pg/backup.ts). Only
+// when the Worker is on Postgres and the bucket and key are bound.
+export function pgBackupData(env: DataEnv): BackupEnv | undefined {
+  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return
+  if (!env.PG_BACKUP_KEY) return
+  return {
+    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
+    bucket: env.PG_BACKUPS,
+    key: env.PG_BACKUP_KEY,
   }
 }

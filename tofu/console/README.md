@@ -185,6 +185,7 @@ Worker stays on D1.
 | `console_write_freeze` | The cutover's write freeze: plain var `CONSOLE_WRITE_FREEZE = true`. The console reads only, every write answers 503 with Retry-After, and `console-pg-copy` may write. On only for the minutes of the cutover. |
 | `console_pg` | The two login configs (needs `console_pg_host`), with connection limits (app 20, system 10; admin 5). `ui/worker/data.ts` then uses Postgres. The rollback is freeze, `console-pg-copy-back`, then off (plan, Cutover). D1 stays bound. With both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
 | `console_pg_slot` | `a` (default) or `b`: which login of each scope the two configs use. Rotation: taint the idle slot's `random_password`, apply, `console-pg-setup`, then flip the slot and apply. |
+| `console_pg_backups` | `backups.tf`: the nightly encrypted copy (needs `console_pg`, and the bucket `arcforge-console-pg-backups` from tofu/bootstrap). Binds `PG_BACKUPS` and the key `PG_BACKUP_KEY` (`random_bytes`, register row `console-pg-backup-key`), and the Worker's one schedule, `30 16 * * *`. The runner API's `pg/backups` lists the copies; `pg/restore` (with `console_pg_setup`) tests or loads one. |
 
 The passwords are `random_password` in this stack's encrypted state
 (register rows `console-pg-app-login`, `console-pg-system-login`; two

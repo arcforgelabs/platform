@@ -37,7 +37,7 @@ Nightly: each database ── pg_dump, encrypted ── R2 (our copy, outside Pl
 | A PlanetScale node or zone fails | A replica becomes primary in under 30 s. No data loss for committed rows. |
 | One Keycloak box fails | Its tunnel connector goes with it. Cloudflare sends sign-ins to the other box. Sessions are in the database, so nobody signs in again. |
 | A Keycloak restart for an update | Rolling: stop the tunnel connector on box 1, restart, check `/health/ready`, start the connector, then box 2. No sign-in gap. |
-| PlanetScale loses data or the account | Restore from our own nightly encrypted dump in R2. PlanetScale keeps only 2 days, and its restore resets passwords. |
+| PlanetScale loses data or the account | Restore from our own nightly encrypted copy in R2. PlanetScale keeps only 2 days, and its restore resets passwords. Worst case: the rows of up to 24 hours since the last copy (PlanetScale's own point-in-time restore covers the usual cases). The copies, the Worker and its state are in one Cloudflare account: the copy does not cover the loss of that account. |
 | A console query forgets its account filter | Row-level security returns only the current account's rows. |
 
 ## Console data: how row-level security works
@@ -109,7 +109,7 @@ YubiKey approval link.
 | 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
 | 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
 | 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and (rollback) `console-pg-copy-back`. A third flag, `console_write_freeze`, makes the console read-only for the copy (writes answer 503). Login passwords reach Postgres only as SCRAM verifiers. Register rows. | None until applied |
-| 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
+| 4 | Console: the Worker's nightly copy (`ui/worker/pg/backup.ts`, `tofu/console/backups.tf`, flag `console_pg_backups`). At 16:30 UTC it reads every table as the system scope in one REPEATABLE READ READ ONLY transaction, gzips it, encrypts it with AES-256-GCM (`PG_BACKUP_KEY` from state; the object name is bound in), writes it to R2 `arcforge-console-pg-backups` (tofu/bootstrap: 35-day lock, deleted after 40 days), and reads it back to check every table's count and checksum. A failure is a Worker error report. No new login, box or install. Runner API `pg/backups` (the newest copies) and `pg/restore`: write false is the restore test (temporary tables, always rolled back), write true loads an empty database after `console-pg-setup`. Keycloak's own nightly `pg_dump` moves to PlanetScale in step 6 (its box already has the timer, age and the R2 key). | None until applied |
 | 5 | Done in step 3: `pg/copy` replaces the Postgres rows with D1's in one transaction, compares row counts and a checksum per table, and sets the identity sequences past the highest copied id. | — |
 | 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the Linode private network (JGroups mTLS, firewall peer only), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
 
@@ -132,8 +132,9 @@ Everything after that is gateway jobs.
 ## Cutover (journal)
 
 1. Apply with `console_pg_setup = true` (and `planetscale_organization`).
-   Then `console-pg-setup`, `console-pg-count`, restore test. Each prints
-   counts only.
+   Then `console-pg-setup`, `console-pg-count`. Each prints counts only.
+   The restore test (`pg/restore`, write false) runs after the first
+   nightly copy, once `console_pg_backups` is on (after step 5 below).
 2. Change freeze: the runner halts (`runner_halt`), then apply with
    `console_write_freeze = true`. The console still reads; every write
    answers 503 "Saving is paused for a few minutes" with Retry-After, so
@@ -149,6 +150,10 @@ Everything after that is gateway jobs.
    cannot overwrite newer rows.
 6. Checks: sign-in, Agents, Billing, Activity, a backup request, a support
    ticket, Stripe test webhook. Then the runner halt ends.
+   Then apply with `console_pg_backups = true` (after the tofu/bootstrap
+   apply made the bucket). The next morning: `pg/backups` shows the first
+   copy, and the restore test (`pg/restore`, write false) prints every
+   table matching.
 7. Rollback for 14 days (keep `console_pg_setup` on): the runner halts,
    apply with `console_write_freeze = true`, then `console-pg-copy-back`
    (Postgres rows back to D1 in one D1 batch; it writes only while on
@@ -197,3 +202,21 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
 - Latency: measure a page's statements through Hyperdrive to Sydney on a
   PlanetScale branch before the cutover (one transaction per statement).
 - PlanetScale has no pgaudit. The console activity log stays the audit trail.
+- The nightly copy holds the whole database in the Worker's memory (128 MB).
+  V0 is far below that; when a copy passes 20 MB (`pg/backups` shows the
+  size), write it in parts per table.
+- Before the cutover relies on the copy (review of #1918, B1 and B4): gateway
+  jobs `console-pg-backups` and `console-pg-restore` (write as its own
+  explicit mode) through `platform-console`, with the operator client
+  test; an alert when the newest copy is older than 26 hours; and a weekly
+  restore test (write false) with an alert on a failure. A copy that cannot
+  run (a binding missing) is already a Worker error report.
+- The copy key lives only in tofu/console state (`prevent_destroy`, so a
+  flag change cannot replace it). A second holder in OpenBao is open.
+  Rotation makes the old copies unreadable, so take a fresh copy after one.
+- A second store for the ciphertext with a supplier already in use would
+  cover the loss of the Cloudflare account; the object is encrypted, so
+  that store need not be trusted.
+- Restore takes an older copy after later migrations: a column the copy
+  lacks must have a default or allow NULL, and a table the copy lacks stays
+  empty. Restore with write true needs the write freeze.

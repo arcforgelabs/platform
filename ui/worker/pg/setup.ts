@@ -172,7 +172,7 @@ export type TableReport = {
 }
 
 // The console tables, parents before children (foreign keys).
-async function tables(query: Query): Promise<string[]> {
+export async function tables(query: Query): Promise<string[]> {
   const names = (
     await query(
       `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'console' ORDER BY 1`,
@@ -201,11 +201,11 @@ async function tables(query: Query): Promise<string[]> {
   return order
 }
 
-const NAME = /^[a-z_][a-z0-9_]*$/
+export const NAME = /^[a-z_][a-z0-9_]*$/
 
 // The same rows give the same value on both engines: columns by name,
 // rows sorted, numbers as numbers, NULL as null.
-async function checksum(rows: Row[]): Promise<string> {
+export async function checksum(rows: Row[]): Promise<string> {
   const lines = rows
     .map((r) =>
       JSON.stringify(
@@ -267,7 +267,7 @@ async function stampNow(query: Query) {
   )
 }
 
-async function stamp(query: Query, sums: string[]) {
+export async function stamp(query: Query, sums: string[]) {
   const value = await stampOf(sums)
   if (!STAMP.test(value)) throw new Error('bad stamp')
   await query(`COMMENT ON SCHEMA console IS '${value}'`, [])
@@ -292,6 +292,56 @@ async function sameTables(d1: ConsoleDb, order: string[]) {
         .map((n) => (NAME.test(n) ? n : '?'))
         .join(', ')}`
     )
+}
+
+// Rows into empty console tables, parents first, then each identity column
+// past the highest id. The copy and a restore (pg/backup.ts) share it.
+export async function load(
+  query: Query,
+  order: string[],
+  source: Map<string, Row[]>,
+  identities = true,
+  // Only these columns, by name (a restore of an older copy): the others
+  // take their defaults.
+  named?: Map<string, string[]>
+) {
+  for (const t of order) {
+    const rows = source.get(t) ?? []
+    const cols = named?.get(t)
+    if (cols && !cols.every((c) => NAME.test(c)))
+      throw new Error('bad column name')
+    const list = cols ? cols.join(', ') : '*'
+    const into = cols ? `${t} (${list})` : t
+    try {
+      for (let i = 0; i < rows.length; i += PART)
+        // ::text first: postgres.js would encode a jsonb parameter again.
+        await query(
+          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          [JSON.stringify(rows.slice(i, i + PART))]
+        )
+    } catch {
+      // The database's message can hold a row value: name the table only.
+      throw new CopyRefused(`a row of ${t} did not fit its Postgres table`)
+    }
+  }
+  // An identity column keeps counting from 1 after explicit ids: move
+  // it past the highest copied id, or the first new row fails.
+  if (!identities) return
+  const columns = (
+    await query(
+      `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+          WHERE table_schema = 'console' AND is_identity = 'YES'`,
+      []
+    )
+  ).rows as { t: string; c: string }[]
+  for (const { t, c } of columns) {
+    if (!NAME.test(t) || !NAME.test(c)) throw new Error('bad column name')
+    await query(
+      `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
+                       coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
+      []
+    )
+  }
 }
 
 export async function copy(
@@ -335,39 +385,7 @@ export async function copy(
             'Postgres has rows the last copy did not write: copy would overwrite them'
           )
         await query(`TRUNCATE ${order.join(', ')}`, [])
-        for (const t of order) {
-          const rows = source.get(t)!
-          try {
-            for (let i = 0; i < rows.length; i += PART)
-              // ::text first: postgres.js would encode a jsonb parameter again.
-              await query(
-                `INSERT INTO ${t} SELECT * FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
-                [JSON.stringify(rows.slice(i, i + PART))]
-              )
-          } catch {
-            // The database's message can hold a row value: name the table only.
-            throw new CopyRefused(
-              `a row of ${t} did not fit its Postgres table`
-            )
-          }
-        }
-        // An identity column keeps counting from 1 after explicit ids: move
-        // it past the highest copied id, or the first new row fails.
-        const identities = (
-          await query(
-            `SELECT table_name AS t, column_name AS c FROM information_schema.columns
-              WHERE table_schema = 'console' AND is_identity = 'YES'`,
-            []
-          )
-        ).rows as { t: string; c: string }[]
-        for (const { t, c } of identities) {
-          if (!NAME.test(t) || !NAME.test(c)) throw new Error('bad column name')
-          await query(
-            `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
-                           coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
-            []
-          )
-        }
+        await load(query, order, source)
       }
       const report: TableReport[] = []
       const after: string[] = []

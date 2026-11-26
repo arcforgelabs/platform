@@ -15,3 +15,11 @@ run "maintenance_state_is_separate" {
     error_message = "Do not reuse or rename the customer state bucket."
   }
 }
+
+run "console_copies_are_deleted_only_after_their_lock" {
+  command = plan
+  assert {
+    condition     = cloudflare_r2_bucket_lifecycle.console_pg_backups.rules[0].delete_objects_transition.condition.max_age > cloudflare_r2_bucket_lock.console_pg_backups.rules[0].condition.max_age_seconds
+    error_message = "The console copies' delete rule must come after their lock ends."
+  }
+}

@@ -16,6 +16,12 @@
 //   POST /api/runner/pg/copy      {write?}  D1 to Postgres; counts and matches
 //   POST /api/runner/pg/copy-back {write?}  Postgres to D1, for a rollback
 //                                 (both only while CONSOLE_PG_ADMIN is bound)
+//   GET  /api/runner/pg/backups   the newest nightly copies (pg/backup.ts):
+//                                 names, sizes and counts
+//   POST /api/runner/pg/restore   {write?, object?}  the newest copy (or
+//                                 that one): write false is the restore
+//                                 test, write true loads an empty database
+//                                 (only while CONSOLE_PG_ADMIN is bound)
 //   GET  /api/runner/removals     box delete asks not yet done
 //                                 (routes/removals.ts)
 //   POST /api/runner/removals/:id {state, stage}
@@ -50,6 +56,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { consoleData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
+import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
@@ -237,6 +244,17 @@ export async function handleRunner(
         progress[1],
         await body(request, MAX_PROGRESS + MAX_BODY)
       )
+    }
+    if (path === '/api/runner/pg/backups') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (!env.PG_BACKUPS) return json({ error: 'not found' }, 404)
+      return json({ backups: await listBackups(env.PG_BACKUPS) })
+    }
+    if (path === '/api/runner/pg/restore') {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await restoreRoute(env, await body(request))
     }
     const pgMode = PG_ROUTES[path]
     if (pgMode) {
@@ -978,6 +996,46 @@ async function pgRoute(
     )
   } catch (e) {
     if (e instanceof CopyRefused) return json({ error: e.message }, 409)
+    throw e
+  }
+}
+
+const BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/
+
+// A nightly copy into Postgres (pg/backup.ts restore). Needs the admin
+// pool, the bucket and the key; otherwise the route does not exist.
+async function restoreRoute(
+  env: RunnerEnv,
+  value: Record<string, unknown>
+): Promise<Response> {
+  const pg = pgSetupData(env)
+  if (!pg || !env.PG_BACKUPS || !env.PG_BACKUP_KEY)
+    return json({ error: 'not found' }, 404)
+  only(value, ['write', 'object'])
+  if (value.write !== undefined && typeof value.write !== 'boolean')
+    throw new BadRequest('write is true or false')
+  if (
+    value.object !== undefined &&
+    (typeof value.object !== 'string' || !BACKUP_NAME.test(value.object))
+  )
+    throw new BadRequest('object is a backup name from pg/backups')
+  try {
+    // Nothing else may write while the copy goes in (as pg-copy).
+    if (value.write === true && !pg.frozen)
+      throw new CopyRefused(
+        'restore writes only during the write freeze (tofu/console console_write_freeze)'
+      )
+    const { object, dumped } = await fetchBackup(
+      env.PG_BACKUPS,
+      env.PG_BACKUP_KEY,
+      value.object as string | undefined
+    )
+    return json(
+      await restore(pg.admin, object, dumped, { write: value.write === true })
+    )
+  } catch (e) {
+    if (e instanceof CopyRefused || e instanceof BackupRefused)
+      return json({ error: e.message }, 409)
     throw e
   }
 }

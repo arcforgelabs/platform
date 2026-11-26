@@ -955,6 +955,46 @@ run "postgres_slot_is_a_or_b" {
   expect_failures = [var.console_pg_slot]
 }
 
+run "no_backups_or_schedule_when_off" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_cron_trigger.console) == 0 && length(random_bytes.console_pg_backup) == 0
+    error_message = "Without console_pg_backups there is no copy key and no schedule."
+  }
+}
+
+run "backups_need_postgres" {
+  command = plan
+  variables { console_pg_backups = true }
+  expect_failures = [var.console_pg_backups]
+}
+
+run "backups_bind_the_bucket_key_and_night_schedule" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+    console_pg_backups = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.bucket_name if b.name == "PG_BACKUPS" && b.type == "r2_bucket"]) == "arcforge-console-pg-backups" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "PG_BACKUP_KEY"]) == "secret_text" && random_bytes.console_pg_backup[0].length == 32
+    error_message = "console_pg_backups binds the backup bucket and a 32-byte key as a secret."
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_cron_trigger.console["console"].schedules) == 1 && cloudflare_workers_cron_trigger.console["console"].schedules[0].cron == "30 16 * * *"
+    error_message = "The Worker's one schedule is the nightly copy at 16:30 UTC (pg/backup.ts BACKUP_CRON)."
+  }
+}
+
 run "write_freeze_binds_one_plain_flag" {
   command = plan
   variables {

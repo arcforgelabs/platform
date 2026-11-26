@@ -91,7 +91,7 @@ export function toPostgres(sql: string): string {
 const ROLE = { app: 'console_app', system: 'console_system' } as const
 
 // set_config(..., true) is SET LOCAL: it ends with the transaction.
-async function enter(query: Query, scope: Scope) {
+export async function enter(query: Query, scope: Scope) {
   await query(
     `SELECT set_config('role', $1, true), set_config('search_path', 'console', true),
             set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
