@@ -12,6 +12,9 @@
 //   POST /api/runner/orders/:id/progress  {progress}  the runner's own state
 //   POST /api/runner/halt         {tag}  set the halt latch
 //   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
+//   POST /api/runner/pg/setup     {}  Postgres roles, schema, login passwords
+//   POST /api/runner/pg/copy      {write?}  D1 to Postgres; counts and matches
+//                                 (both only while CONSOLE_PG_ADMIN is bound)
 //   GET  /api/runner/removals     box delete asks not yet done
 //                                 (routes/removals.ts)
 //   POST /api/runner/removals/:id {state, stage}
@@ -44,8 +47,9 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
-import { consoleData } from './data'
+import { consoleData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
+import { copy, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
@@ -232,6 +236,11 @@ export async function handleRunner(
         progress[1],
         await body(request, MAX_PROGRESS + MAX_BODY)
       )
+    }
+    if (path === '/api/runner/pg/setup' || path === '/api/runner/pg/copy') {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await pgRoute(env, path.endsWith('/copy'), await body(request))
     }
     if (path === '/api/runner/halt' || path === '/api/runner/halt/clear') {
       if (request.method !== 'POST')
@@ -935,4 +944,31 @@ async function finishUpload(
   const key = await exportAsk(db, id)
   await exports.resumeMultipartUpload(key, upload).complete(list)
   return json({ object: key })
+}
+
+// The move to Postgres (pg/setup.ts). Only while tofu/console binds
+// CONSOLE_PG_ADMIN; otherwise the routes do not exist.
+async function pgRoute(
+  env: RunnerEnv,
+  isCopy: boolean,
+  value: Record<string, unknown>
+): Promise<Response> {
+  const pg = pgSetupData(env)
+  if (!pg) return json({ error: 'not found' }, 404)
+  only(value, isCopy ? ['write'] : [])
+  if (!isCopy) return json(await setup(pg.admin, pg.passwords))
+  if (value.write !== undefined && typeof value.write !== 'boolean')
+    throw new BadRequest('write is true or false')
+  if (!pg.d1) return json({ error: 'no D1 database to copy' }, 409)
+  try {
+    return json(
+      await copy(pg.admin, pg.d1, {
+        write: value.write === true,
+        onPostgres: pg.onPostgres,
+      })
+    )
+  } catch (e) {
+    if (e instanceof CopyRefused) return json({ error: e.message }, 409)
+    throw e
+  }
 }

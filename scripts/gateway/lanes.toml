@@ -631,6 +631,18 @@ why = "root reads the console Metronome key and finds or makes the AI use metric
 lane = "yubikey"
 why = "root copies tofu/grafana's box status read token (metrics read, status series only) from state to the console apply key file; no person sees it"
 
+[job."console.pg-setup"]
+lane = "yubikey"
+why = "the console Worker makes the Postgres roles, schema and login passwords through its own set-up binding; the job holds no database credential and prints no password. Samuel, 26 Nov 2026: \"move up the planet scale work to go in v0\""
+
+[job."console.pg-count"]
+lane = "yubikey"
+why = "the console Worker compares D1 and Postgres and writes nothing; prints table names, row counts and match flags only"
+
+[job."console.pg-copy"]
+lane = "yubikey"
+why = "the console Worker replaces the Postgres rows with D1's, only while the runner halt latch is set (cutover freeze); prints counts and match flags only"
+
 [job."order-setup.vultr-keys"]
 lane = "yubikey"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"

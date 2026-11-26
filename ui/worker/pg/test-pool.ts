@@ -1,26 +1,39 @@
 // Pools for tests: PGlite, a real Postgres in WebAssembly, with the console
-// roles, schema and row-level security from roles.sql and schema.sql. Each
+// roles, schema and row-level security from roles.ts and schema.ts. Each
 // transaction runs as its login (console_app_login or console_system_login),
 // as the Worker does through its two Hyperdrive configs.
 import { PGlite } from '@electric-sql/pglite'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import type { Pool, Query } from '../db'
-
-const here = (file: string) =>
-  readFileSync(path.join(import.meta.dirname, file), 'utf8')
+import { setup, type AdminPool } from './setup'
 
 export type TestPools = {
   pg: PGlite
   app: Pool
   system: Pool
+  // The PlanetScale default role's stand-in (PGlite's superuser).
+  admin: AdminPool
   reset(): Promise<void>
 }
 
 export async function testPools(): Promise<TestPools> {
   const pg = new PGlite({ parsers: { 20: Number, 1700: Number } })
-  await pg.exec(here('./roles.sql'))
-  await pg.exec(here('./schema.sql'))
+  const admin: AdminPool = {
+    transaction: (fn) =>
+      pg.transaction((tx) =>
+        fn({
+          query: async (text, params) => {
+            const r = await tx.query<Record<string, unknown>>(text, params)
+            return { rows: r.rows, count: r.affectedRows ?? 0 }
+          },
+          exec: async (text) => {
+            await tx.exec(text)
+          },
+        })
+      ),
+  }
+  // As the live database is made: the runner API's pg/setup.
+  await setup(admin, { app: 'a'.repeat(48), system: 's'.repeat(48) })
+  await pg.exec('RESET ALL')
   const as = (login: string): Pool => ({
     async transaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
       try {
@@ -39,6 +52,7 @@ export async function testPools(): Promise<TestPools> {
   })
   return {
     pg,
+    admin,
     app: as('console_app_login'),
     system: as('console_system_login'),
     async reset() {

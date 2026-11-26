@@ -488,5 +488,52 @@ class MetronomeValues(unittest.TestCase):
         self.assertNotIn("mtr-key", out.getvalue())
 
 
+class PostgresJobs(unittest.TestCase):
+    """pg-setup, pg-count, pg-copy: the console runner API answers, counts only (#1909)."""
+
+    def fake(self, answers):
+        calls = []
+
+        def call(method, path, body=None):
+            calls.append((method, path, body))
+            return answers[path]
+        return call, calls
+
+    COPY = {"written": False, "match": False, "tables": [
+        {"table": "account_audit", "d1": 3, "postgres": 0, "match": False}]}
+
+    def test_setup_prints_the_schema_state_only(self):
+        call, calls = self.fake({"/api/runner/pg/setup": {"roles": "ok", "schema": "made", "passwords": "set"}})
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-setup", call, out), 0)
+        self.assertEqual(calls, [("POST", "/api/runner/pg/setup", {})])
+        self.assertIn("schema made", out.getvalue())
+
+    def test_count_writes_nothing_and_a_difference_is_not_a_stop(self):
+        call, calls = self.fake({"/api/runner/pg/copy": self.COPY})
+        out = io.StringIO()
+        self.assertEqual(m.pg_job("pg-count", call, out), 0)
+        self.assertEqual(calls, [("POST", "/api/runner/pg/copy", {"write": False})])
+        self.assertIn("account_audit d1=3 postgres=0 DIFFERENT", out.getvalue())
+
+    def test_copy_only_during_the_freeze(self):
+        call, calls = self.fake({"/api/runner/orders": {"orders": [], "halt": None}})
+        with self.assertRaises(m.Refused):
+            m.pg_job("pg-copy", call, io.StringIO())
+        self.assertEqual([c[1] for c in calls], ["/api/runner/orders"])
+
+    def test_copy_fails_when_a_table_differs(self):
+        done = {"written": True, "match": False, "tables": self.COPY["tables"]}
+        call, calls = self.fake({"/api/runner/orders": {"orders": [], "halt": "manual"}, "/api/runner/pg/copy": done})
+        self.assertEqual(m.pg_job("pg-copy", call, io.StringIO()), 1)
+        self.assertEqual(calls[-1], ("POST", "/api/runner/pg/copy", {"write": True}))
+
+    def test_an_answer_with_rows_or_odd_names_is_refused(self):
+        bad = {"written": False, "match": True, "tables": [{"table": "x; drop", "d1": 1, "postgres": 1, "match": True}]}
+        call, _ = self.fake({"/api/runner/pg/copy": bad})
+        with self.assertRaises(m.Refused):
+            m.pg_job("pg-count", call, io.StringIO())
+
+
 if __name__ == "__main__":
     unittest.main()

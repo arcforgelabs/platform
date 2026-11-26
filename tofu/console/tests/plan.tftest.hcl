@@ -856,3 +856,80 @@ run "support_desk_url_is_an_origin" {
 
   expect_failures = [var.support_desk_url]
 }
+
+# PlanetScale Postgres (postgres.tf, docs/plans/planetscale-postgres.md).
+run "no_postgres_when_off" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = length(cloudflare_hyperdrive_config.console_pg) == 0 && length(cloudflare_hyperdrive_config.console_pg_admin) == 0 && length(random_password.console_pg) == 0
+    error_message = "No Hyperdrive config and no login password until a Postgres flag is on."
+  }
+
+  assert {
+    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"]))) == 0
+    error_message = "The Worker gets no Postgres binding while both flags are off: it stays on D1."
+  }
+}
+
+run "postgres_setup_needs_the_organization" {
+  command = plan
+  variables { console_pg_setup = true }
+  expect_failures = [var.console_pg_setup]
+}
+
+run "postgres_needs_the_host" {
+  command = plan
+  variables { console_pg = true }
+  expect_failures = [var.console_pg]
+}
+
+run "postgres_host_is_only_a_host" {
+  command = plan
+  variables { console_pg_host = "postgres://user:pw@db.example.com:5432" }
+  expect_failures = [var.console_pg_host]
+}
+
+run "postgres_setup_binds_admin_and_passwords" {
+  command = plan
+  variables {
+    console_bundle_dir       = "tests/fixtures/bundle"
+    console_pg_setup         = true
+    planetscale_organization = "arcforge"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg_admin[0].name == "arcforge-console-admin" && jsondecode(cloudflare_hyperdrive_config.console_pg_admin[0].integration).database_name == "arcforge-console" && cloudflare_hyperdrive_config.console_pg_admin[0].caching.disabled
+    error_message = "Setup makes the admin Hyperdrive config on the arcforge-console database, with no read cache."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if contains(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"], b.name)]) == toset(["CONSOLE_PG_ADMIN", "PG_APP_PASSWORD", "PG_SYSTEM_PASSWORD"])
+    error_message = "Setup binds the admin config and the two login passwords, and not the login configs: the Worker stays on D1."
+  }
+
+  assert {
+    condition     = alltrue([for b in cloudflare_workers_script.console["console"].bindings : b.type == "secret_text" if startswith(b.name, "PG_")])
+    error_message = "The login passwords are Worker secrets."
+  }
+}
+
+run "postgres_on_binds_the_two_logins" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login" && alltrue([for c in cloudflare_hyperdrive_config.console_pg : c.caching.disabled && c.origin.host == "aws-ap-southeast-2.pg.psdb.cloud"])
+    error_message = "One Hyperdrive config per login, on the given host, with no read cache."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "hyperdrive"]) == toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM"]) && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "PG_APP_PASSWORD")
+    error_message = "console_pg binds CONSOLE_PG and CONSOLE_PG_SYSTEM; the passwords and admin config go with setup."
+  }
+}

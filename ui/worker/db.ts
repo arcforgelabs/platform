@@ -1,7 +1,7 @@
 // The console's one door to its database (#1909).
 //
 // Today the console uses Cloudflare D1. The move is to PlanetScale Postgres,
-// where row-level security (worker/pg/schema.sql) keeps accounts apart. This
+// where row-level security (worker/pg/schema.ts) keeps accounts apart. This
 // file gives both the same small shape, the part of D1 the console uses:
 // prepare(sql).bind(...).first() / .all() / .run(), and batch([...]).
 //

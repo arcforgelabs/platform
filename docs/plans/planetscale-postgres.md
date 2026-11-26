@@ -42,8 +42,8 @@ Nightly: each database ── pg_dump, encrypted ── R2 (our copy, outside Pl
 
 ## Console data: how row-level security works
 
-Source: [`ui/worker/pg/schema.sql`](../../ui/worker/pg/schema.sql),
-[`ui/worker/pg/roles.sql`](../../ui/worker/pg/roles.sql),
+Source: [`ui/worker/pg/schema.ts`](../../ui/worker/pg/schema.ts),
+[`ui/worker/pg/roles.ts`](../../ui/worker/pg/roles.ts),
 [`ui/worker/db.ts`](../../ui/worker/db.ts).
 
 - The Worker has two logins, each through its own Hyperdrive config:
@@ -81,9 +81,9 @@ YubiKey approval link.
 | --- | --- | --- |
 | 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
 | 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
-| 3 | OpenTofu: Hyperdrive config, `CONSOLE_PG` binding behind a flag (off), secret register rows, spend alert, vendor map row. Gateway job `platform-console pg-setup` (roles, schema, login password from OpenBao). | None until applied |
+| 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count` and `console-pg-copy` (copy only while the runner halt latch is set). Register rows. | None until applied |
 | 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
-| 5 | Copy job `platform-console pg-copy`: D1 export, load as `console_system`, row counts and checksums per table must match. Then `setval` the identity sequences of `account_audit` and `support_messages` to the highest copied id, or the first new row fails. | None until applied |
+| 5 | Done in step 3: `pg/copy` replaces the Postgres rows with D1's in one transaction, compares row counts and a checksum per table, and sets the identity sequences past the highest copied id. | — |
 | 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the Linode private network (JGroups mTLS, firewall peer only), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
 
 ## Samuel's one sitting
@@ -104,14 +104,20 @@ Everything after that is gateway jobs.
 
 ## Cutover (journal)
 
-1. `pg-setup`, `pg-copy` dry run, restore test. Each prints counts only.
+1. Apply with `console_pg_setup = true` (and `planetscale_organization`).
+   Then `console-pg-setup`, `console-pg-count`, restore test. Each prints
+   counts only.
 2. Console change freeze: the runner halts (`runner_halt`), console writes
    show "Saving is paused for a few minutes".
-3. Final `pg-copy`, counts and checksums match.
-4. `CONSOLE_PG` flag on: the Worker uses Postgres. D1 stays bound read-only.
+3. `console-pg-copy`: counts and checksums match.
+4. Apply with `console_pg = true` (and `console_pg_host`): the Worker uses
+   Postgres. D1 stays bound and is not changed. `console-pg-copy` now
+   refuses, so it cannot overwrite newer rows.
 5. Checks: sign-in, Agents, Billing, Activity, a backup request, a support
    ticket, Stripe test webhook. Then the runner halt ends.
-6. Rollback for 14 days: flag off, the Worker uses D1 again. A row written to
+6. Apply with `console_pg_setup = false`: the admin config and the
+   password secrets go.
+7. Rollback for 14 days: `console_pg = false`, the Worker uses D1 again. A row written to
    Postgres after cutover is copied back by `pg-copy --reverse` first.
 
 Keycloak cutover follows the move-data-safety checks in
@@ -131,8 +137,9 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
 ## Open checks
 
 - PlanetScale Postgres: confirm the default role can `CREATE ROLE` with
-  `NOINHERIT` and `GRANT ... TO CURRENT_USER`. Step 3's job stops with the
-  cause if not.
+  `NOINHERIT` and `GRANT ... TO CURRENT_USER`. `console-pg-setup` stops
+  with the runner API's error if not, and nothing is changed (one
+  transaction).
 - Hyperdrive caches reads. Roles, billing and job pages need fresh rows, so
   the console's Hyperdrive config turns the cache off (V0 load is small).
 - PlanetScale has no pgaudit. The console activity log stays the audit trail.

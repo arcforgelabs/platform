@@ -1,8 +1,11 @@
+// The schema SQL as a module, so the Worker bundle stays one file (tofu
+// uploads only index.js). Plain SQL in the template: no backtick, no ${.
+export default /* sql */ `
 -- The console database on PlanetScale Postgres (#1909). It holds the same
 -- tables as the D1 migrations (ui/worker/migrations 0001 to 0023), and
 -- row-level security keeps each account's rows apart.
 --
--- Roles (made by roles.sql, which runs once as the database owner):
+-- Roles (made by roles.ts, which runs once as the database owner):
 --   console_owner   owns every table and runs this file. It never serves a page.
 --   console_app     an account's pages. RLS shows it only rows of the account
 --                   and boxes the console set for this transaction.
@@ -405,3 +408,4 @@ REVOKE UPDATE, DELETE ON account_audit FROM console_app;
 -- An Owner asks for a removal or resize; only the runner moves it on.
 REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
 RESET ROLE;
+`

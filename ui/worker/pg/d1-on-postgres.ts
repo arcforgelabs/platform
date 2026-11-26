@@ -3,7 +3,7 @@
 // PGlite Postgres with the console schema and row-level security. So the
 // same tests prove the console's SQL on both engines (#1909).
 //
-// - The D1 migrations a test runs are skipped: schema.sql made the tables.
+// - The D1 migrations a test runs are skipped: schema.ts made the tables.
 // - consoleData() (data.ts) on such a database gives the system login for
 //   system() and the app login, scoped by row-level security, for
 //   forAccount(), as production will.

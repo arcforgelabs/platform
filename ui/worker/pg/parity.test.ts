@@ -1,52 +1,18 @@
 // The Postgres schema must keep every D1 table and column (#1909). A new D1
-// migration without the same change in schema.sql fails here.
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
-import { readFileSync, readdirSync } from 'node:fs'
+// migration without the same change in schema.ts fails here.
 import { afterAll, expect, it } from 'vitest'
+import { migratedD1 } from './d1-migrated'
 import { testPools } from './test-pool'
 
-let mf: Miniflare | undefined
+let dispose: (() => Promise<void>) | undefined
 afterAll(async () => {
-  await mf?.dispose()
+  await dispose?.()
 })
 
 it('has the same tables and columns as the D1 migrations', async () => {
-  mf = new Miniflare(
-    convertV4MiniflareOptions({
-      workers: [
-        {
-          name: 'parity',
-          modules: true,
-          compatibilityDate: '2026-10-01',
-          script: 'export default { fetch() { return new Response("") } }',
-          d1Databases: { DB: 'parity' },
-        },
-      ],
-    })
-  )
-  const d1 = (await mf.getD1Database('DB', 'parity')) as unknown as D1Database
-  for (const file of readdirSync('worker/migrations')
-    .filter((f) => f.endsWith('.sql'))
-    .sort()) {
-    const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
-      /^\s*--.*$/gm,
-      ''
-    )
-    // A trigger body holds ";" inside BEGIN ... END: keep it as one statement.
-    const parts = sql.split(/;\s*(?=\n|$)/).reduce<string[]>((acc, part) => {
-      const last = acc[acc.length - 1]
-      if (
-        last !== undefined &&
-        /\bBEGIN\b/i.test(last) &&
-        !/\bEND$/i.test(last.trim())
-      )
-        acc[acc.length - 1] = `${last};${part}`
-      else acc.push(part)
-      return acc
-    }, [])
-    for (const part of parts.filter((p) => p.trim()))
-      await d1.prepare(part).run()
-  }
+  const made = await migratedD1('parity')
+  dispose = made.dispose
+  const d1 = made.d1
   const tables = (
     await d1
       .prepare(
