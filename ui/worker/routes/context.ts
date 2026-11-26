@@ -2,6 +2,7 @@
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
 import type { CheckoutEnv } from '../checkout'
+import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
 
 export type RouteContext = {
@@ -9,8 +10,9 @@ export type RouteContext = {
   identity: Identity
   // Null until the Keycloak bindings exist: routes then answer 404.
   dir: AccountsDirectory | null
-  // The account audit table (0003_account_audit.sql); audit.ts writes it.
-  db?: D1Database
+  // The console database (data.ts). Ask it for forAccount(id) once the
+  // person is authorised for that account, or system() on staff routes.
+  data?: ConsoleData
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
   // Plain box exports (routes/backups.ts), written by the gateway's backup

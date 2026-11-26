@@ -1,3 +1,4 @@
+import { ACCOUNT_ID } from '../access'
 import { authorize } from '../authz'
 import { json, type Route } from './context'
 
@@ -25,8 +26,10 @@ export const handleLocalGateways: Route = async (request, ctx) => {
   const match = route.exec(ctx.url.pathname)
   if (!match) return null
   const [, account, id] = match
-  const { db, dir, identity } = ctx
-  if (!db || !dir || !identity.uid) return json({ error: 'not found' }, 404)
+  const { data, dir, identity } = ctx
+  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account))
+    return json({ error: 'not found' }, 404)
+  const db = await data.forAccount(account)
 
   if (request.method === 'GET' && !id) {
     await authorize(dir, identity, account, 'boxes.read')
@@ -97,10 +100,11 @@ export const handleLocalGateways: Route = async (request, ctx) => {
     const now = Date.now()
     const result = await db
       .prepare(
-        `INSERT OR IGNORE INTO local_gateways
+        `INSERT INTO local_gateways
         (id, account_id, name, connector_key, paired_at)
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
-       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?`
+       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
+       ON CONFLICT DO NOTHING`
       )
       .bind(name, key, now, id, account, identity.uid, now)
       .run()

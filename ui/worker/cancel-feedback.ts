@@ -8,6 +8,7 @@
 //                                      recent: [...]}
 import type Stripe from 'stripe'
 import { authorize } from './authz'
+import type { ConsoleDb, Statement } from './db'
 import { json, type Route } from './routes/context'
 
 // Stripe's own values, in the order the cancel step shows them.
@@ -41,10 +42,10 @@ export function cancellationDetails(feedback: unknown, comment: unknown) {
 // not cancelled or set to cancel. A later event fills in what an earlier
 // one did not have, and never clears it.
 export function cancelWrite(
-  db: D1Database,
+  db: ConsoleDb,
   event: Stripe.Event,
   orderId: string
-): D1PreparedStatement | null {
+): Statement | null {
   if (
     event.type !== 'customer.subscription.updated' &&
     event.type !== 'customer.subscription.deleted'
@@ -64,11 +65,11 @@ export function cancelWrite(
       `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
        VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
        ON CONFLICT(subscription_id) DO UPDATE SET
-         feedback = COALESCE(excluded.feedback, feedback),
-         comment = COALESCE(excluded.comment, comment),
-         reason = COALESCE(excluded.reason, reason),
-         account_id = COALESCE(account_id, excluded.account_id),
-         ended_at = COALESCE(ended_at, excluded.ended_at),
+         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
+         comment = COALESCE(excluded.comment, cancel_feedback.comment),
+         reason = COALESCE(excluded.reason, cancel_feedback.reason),
+         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
+         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
          event_id = excluded.event_id`
     )
     .bind(
@@ -88,18 +89,20 @@ export function cancelWrite(
 // Owner of the staff account reads them (the same rule as grants).
 export const handleCancelFeedback: Route = async (request, ctx) => {
   if (ctx.url.pathname !== '/api/staff/cancel-feedback') return null
-  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: 'not found' }, 404)
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, 'owners.manage')
   if (request.method !== 'GET')
     return json({ error: 'method not allowed' }, 405)
-  const counts = await ctx.db
+  const counts = await ctx.data
+    .system()
     .prepare(
       'SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback'
     )
     .all<{ feedback: string | null; count: number }>()
   const by = new Map(counts.results.map((r) => [r.feedback, r.count]))
-  const recent = await ctx.db
+  const recent = await ctx.data
+    .system()
     .prepare(
       'SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50'
     )

@@ -31,6 +31,7 @@
 import { audit } from '../audit'
 import { allowed, authorize, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
+import type { ConsoleDb } from '../db'
 import type { Role } from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
@@ -126,7 +127,7 @@ function parse(text: string | null): DeviceReport | null {
   }
 }
 
-async function lastRead(db: D1Database, boxId: string) {
+async function lastRead(db: ConsoleDb, boxId: string) {
   return db
     .prepare(
       `SELECT report, updated_at FROM backup_requests
@@ -138,7 +139,7 @@ async function lastRead(db: D1Database, boxId: string) {
     .first<{ report: string | null; updated_at: number }>()
 }
 
-async function openJob(db: D1Database, boxId: string) {
+async function openJob(db: ConsoleDb, boxId: string) {
   return db
     .prepare(
       `SELECT id, kind, point, state FROM backup_requests
@@ -150,7 +151,7 @@ async function openJob(db: D1Database, boxId: string) {
 }
 
 // The last device job that ended, so the page can say if a read or an approval failed.
-async function lastDecision(db: D1Database, boxId: string) {
+async function lastDecision(db: ConsoleDb, boxId: string) {
   return db
     .prepare(
       `SELECT kind, point, state, report, updated_at FROM backup_requests
@@ -171,7 +172,7 @@ async function lastDecision(db: D1Database, boxId: string) {
 // The computers an Owner or Admin refused on this box. A refused computer
 // stays refused (Samuel, 24 November 2026): its new requests are hidden
 // here, and the device jobs refuse them on the box (runner.ts).
-export async function refusals(db: D1Database, boxId: string) {
+export async function refusals(db: ConsoleDb, boxId: string) {
   const rows = await db
     .prepare(
       `SELECT device_id, name, refused_at FROM box_device_refusals
@@ -183,7 +184,7 @@ export async function refusals(db: D1Database, boxId: string) {
 }
 
 async function list(
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   role: Role
 ): Promise<Response> {
@@ -220,7 +221,7 @@ async function list(
 
 async function ask(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   kind: DeviceKind,
   point: string | null
@@ -298,11 +299,11 @@ export const handleDevices: Route = async (request, ctx) => {
   const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow
   if (!hit) return null
   // Fail closed until the order database and the Keycloak bindings exist.
-  if (!ctx.db || !ctx.dir) return json({ error: 'not connected' }, 404)
-  const db = ctx.db
+  if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
   const [, accountId, boxId] = hit
   try {
     const record = await box(ctx, accountId, boxId)
+    const db = await ctx.data.forAccount(accountId)
     if (m.list) {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)

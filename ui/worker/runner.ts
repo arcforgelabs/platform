@@ -44,6 +44,8 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
+import { consoleData } from './data'
+import type { ConsoleDb } from './db'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
@@ -120,7 +122,7 @@ const RECEIPT_START = Date.parse('2026-11-19T00:00:00Z')
 // inclusive; its timestamp is not the submission time.
 const RECEIPT_END = Date.parse('2026-11-19T11:59:08Z')
 
-async function supportReceipt(db: D1Database, requestId: string | null) {
+async function supportReceipt(db: ConsoleDb, requestId: string | null) {
   const { results } = await db
     .prepare(
       `WITH candidates AS (
@@ -129,17 +131,18 @@ async function supportReceipt(db: D1Database, requestId: string | null) {
         FROM backup_requests
         WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
           AND requested_at >= ?1 AND requested_at < ?2
-          AND (?3 IS NULL OR id = ?3)
+          AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
         LIMIT 2
       )
       SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
-             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+             CASE WHEN COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant'
+                  THEN 1 ELSE 0 END AS grant_matches
       FROM candidates c
       LEFT JOIN account_audit a
         ON a.account_id = c.account_id AND a.target = c.box_id
         AND a.actor_uid = c.requested_by AND a.at = c.requested_at
         AND a.action IN ('support.grant', 'support.end')
-      GROUP BY c.request_id`
+      GROUP BY c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at`
     )
     .bind(RECEIPT_START, RECEIPT_END, requestId)
     .all<{ request_id: string; grant_matches: number | null }>()
@@ -185,7 +188,8 @@ export async function handleRunner(
   deps: { verify?: typeof verifyService } = {}
 ): Promise<Response> {
   // Fail closed: no runner app, no token or no order table, no API.
-  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
+  const db = consoleData(env)?.system()
+  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
     return json({ error: 'not found' }, 404)
   try {
     await (deps.verify ?? verifyService)(request, {
@@ -197,7 +201,6 @@ export async function handleRunner(
     if (e instanceof AccessError) return json({ error: 'forbidden' }, 403)
     throw e
   }
-  const db = env.CHECKOUT_DB
   const url = new URL(request.url)
   const path = url.pathname
   try {
@@ -337,7 +340,7 @@ export async function handleRunner(
 // resumes it once Samuel removes the halt latch. The oldest first, halted
 // orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
-async function openOrders(db: D1Database) {
+async function openOrders(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
@@ -375,7 +378,7 @@ async function openOrders(db: D1Database) {
 // last. Each names the box, its account, the Owner who asked and the order
 // that built the box, with that order's subscription, so the runner asks
 // Stripe and Keycloak again itself. Nothing here is the authority.
-async function openRemovals(db: D1Database) {
+async function openRemovals(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
@@ -404,7 +407,7 @@ async function openRemovals(db: D1Database) {
 }
 
 async function reportRemoval(
-  db: D1Database,
+  db: ConsoleDb,
   id: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -441,7 +444,7 @@ async function reportRemoval(
 // Box resize asks the runner has not finished, like openRemovals. Each
 // names the box, the Owner who asked, the order that built the box with its
 // subscription, and the size asked. The runner checks all of it again.
-async function openResizes(db: D1Database) {
+async function openResizes(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
@@ -471,7 +474,7 @@ async function openResizes(db: D1Database) {
 }
 
 async function reportResize(
-  db: D1Database,
+  db: ConsoleDb,
   id: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -508,7 +511,7 @@ async function reportResize(
 // The halt latch and the count of halted orders: the runner reads both with
 // the order list, so a rebuilt gateway stays halted, and the third halted
 // order still sets the latch.
-async function latch(db: D1Database) {
+async function latch(db: ConsoleDb) {
   const [halt, halted] = await db.batch<{ tag?: string; n?: number }>([
     db.prepare('SELECT tag FROM runner_halt WHERE id = 1'),
     db.prepare(
@@ -523,7 +526,7 @@ async function latch(db: D1Database) {
 
 // One order's row, built or not: a resume reads its progress even when the
 // order list's page does not reach it.
-async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
+async function oneOrder(db: ConsoleDb, orderId: string): Promise<Response> {
   const row = await db
     .prepare(
       `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
@@ -554,7 +557,7 @@ async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
 // The runner's signed progress of one order it has started (a runner_orders
 // row). A built order keeps the progress it had: no change after built.
 async function saveProgress(
-  db: D1Database,
+  db: ConsoleDb,
   orderId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -581,7 +584,7 @@ async function saveProgress(
 // Set the halt latch (the first stop stays: a newer tag does not replace
 // it), or clear it only when the same tag is named (a reviewed resume).
 async function setHalt(
-  db: D1Database,
+  db: ConsoleDb,
   clear: boolean,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -597,7 +600,7 @@ async function setHalt(
   else
     await db
       .prepare(
-        'INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)'
+        'INSERT INTO runner_halt (id, tag, at) VALUES (1, ?, ?) ON CONFLICT DO NOTHING'
       )
       .bind(tag, Date.now())
       .run()
@@ -608,7 +611,7 @@ async function setHalt(
 // same built report again is accepted (a retry after a lost answer), so a
 // replay cannot undo what the console shows.
 async function reportOrder(
-  db: D1Database,
+  db: ConsoleDb,
   orderId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -644,7 +647,7 @@ async function reportOrder(
       `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
-         state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
+         state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
        WHERE (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
@@ -659,7 +662,7 @@ async function reportOrder(
 // Backup asks the runner has not finished, oldest first. A running ask
 // stays listed, so a runner that died mid-job finds it again; the job on
 // the box is safe to run twice (a restore keeps its own safety backup).
-async function openBackups(db: D1Database) {
+async function openBackups(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT id, account_id, box_id, kind, point, state, requested_at
@@ -682,7 +685,7 @@ async function openBackups(db: D1Database) {
 // queued -> running -> done or failed. A finished ask stays finished: only
 // the same report again is accepted (a retry after a lost answer).
 async function reportBackup(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   value: Record<string, unknown>
@@ -796,7 +799,7 @@ async function reportBackup(
 // The uploaded archive of a running import ask, for the runner to take to
 // the box (routes/backups.ts writes imports/<box>/<request id>.tar.gz).
 async function importArchive(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string
 ): Promise<Response> {
@@ -825,7 +828,7 @@ async function importArchive(
 
 // What the runner saw on a box: schedule on or off, and its backups.
 async function reportBox(
-  db: D1Database,
+  db: ConsoleDb,
   boxId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -862,7 +865,7 @@ async function reportBox(
 
 // An export upload belongs to one running export ask. Its object name is
 // fixed by the ask: exports/<box>/<request id>.tar.gz.
-async function exportAsk(db: D1Database, id: string) {
+async function exportAsk(db: ConsoleDb, id: string) {
   const row = await db
     .prepare('SELECT box_id, kind, state FROM backup_requests WHERE id = ?')
     .bind(id)
@@ -874,7 +877,7 @@ async function exportAsk(db: D1Database, id: string) {
 }
 
 async function startUpload(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string
 ): Promise<Response> {
@@ -887,7 +890,7 @@ async function startUpload(
 }
 
 async function putPart(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   n: number,
@@ -911,7 +914,7 @@ async function putPart(
 }
 
 async function finishUpload(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   value: Record<string, unknown>

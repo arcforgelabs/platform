@@ -79,8 +79,8 @@ YubiKey approval link.
 
 | # | Step | Live effect |
 | --- | --- | --- |
-| 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. | None |
-| 2 | Every console query goes through `db.ts`, with `forAccount()` or `system()`. A guard test fails any raw D1 use. All D1 tests also run on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`) made portable. | None (D1 stays) |
+| 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
+| 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
 | 3 | OpenTofu: Hyperdrive config, `CONSOLE_PG` binding behind a flag (off), secret register rows, spend alert, vendor map row. Gateway job `platform-console pg-setup` (roles, schema, login password from OpenBao). | None until applied |
 | 4 | Nightly encrypted `pg_dump` to R2 for each database, and `restore-test` into a throwaway branch. | None until applied |
 | 5 | Copy job `platform-console pg-copy`: D1 export, load as `console_system`, row counts and checksums per table must match. Then `setval` the identity sequences of `account_audit` and `support_messages` to the highest copied id, or the first new row fails. | None until applied |

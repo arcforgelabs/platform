@@ -11,6 +11,7 @@
 // The console holds this ceiling; an Owner or Admin sets it. The plugin on
 // the box may narrow it, never widen it.
 import { HttpError } from './authz'
+import type { ConsoleDb } from './db'
 import type { Ticket } from './support-tickets'
 
 export type Level = 'none' | 'read' | 'write'
@@ -128,7 +129,7 @@ export function parseAccess(
 }
 
 export async function readAccess(
-  db: D1Database,
+  db: ConsoleDb,
   box: string
 ): Promise<TicketAccess> {
   const row = await db
@@ -141,7 +142,7 @@ export async function readAccess(
 }
 
 export async function saveAccess(
-  db: D1Database,
+  db: ConsoleDb,
   account: string,
   box: string,
   access: TicketAccess,

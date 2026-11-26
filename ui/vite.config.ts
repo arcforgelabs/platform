@@ -59,6 +59,23 @@ export default defineConfig({
           environment: 'node',
         },
       },
+      {
+        // The same database tests on Postgres with row-level security
+        // (worker/pg/d1-on-postgres.ts, #1909).
+        test: {
+          name: 'worker-pg',
+          include: ['worker/**/*.test.ts'],
+          // These run the bundled Worker inside Miniflare (workerd).
+          exclude: [
+            'worker/pg/**',
+            'worker/checkout.test.ts',
+            'worker/credits.test.ts',
+            'worker/embedded-checkout.test.ts',
+          ],
+          environment: 'node',
+          setupFiles: ['worker/pg/d1-on-postgres.ts'],
+        },
+      },
     ],
   },
 })

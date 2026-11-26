@@ -29,7 +29,7 @@ export interface Statement {
 
 export interface ConsoleDb {
   prepare(sql: string): Statement
-  batch(statements: Statement[]): Promise<AllResult<Row>[]>
+  batch<T = Row>(statements: Statement[]): Promise<AllResult<T>[]>
 }
 
 // One query inside an open transaction.
@@ -139,7 +139,7 @@ class PgDatabase implements ConsoleDb {
     return new PgStatement(this, toPostgres(sql))
   }
 
-  batch(statements: Statement[]): Promise<AllResult<Row>[]> {
+  batch<T = Row>(statements: Statement[]): Promise<AllResult<T>[]> {
     for (const s of statements)
       if (!(s instanceof PgStatement))
         throw new Error('batch takes statements from this database only')
@@ -150,7 +150,7 @@ class PgDatabase implements ConsoleDb {
         const { rows, count } = await query(s.sql, s.params.map(param))
         results.push({ success: true, meta: { changes: count }, results: rows })
       }
-      return results
+      return results as AllResult<T>[]
     })
   }
 }
@@ -169,4 +169,41 @@ export function pgDatabase(pool: Pool, scope: Scope): ConsoleDb {
       if (!BOX.test(box)) throw new Error('bad box id')
   }
   return new PgDatabase(pool, scope)
+}
+
+// What a route asks for: the rows of one account (after it has authorised
+// the person for that account), or every row (the runner, webhooks, staff).
+// On D1 both are the same database; on Postgres row-level security holds
+// the account to its own rows.
+export interface ConsoleData {
+  system(): ConsoleDb
+  forAccount(account: string): Promise<ConsoleDb>
+}
+
+export function d1Data(db: D1Database): ConsoleData {
+  const shaped = db as unknown as ConsoleDb
+  return {
+    system: () => shaped,
+    forAccount: async (account) => {
+      if (!ACCOUNT.test(account)) throw new Error('bad account id')
+      return shaped
+    },
+  }
+}
+
+// One pool per login (console_app_login, console_system_login). boxesOf
+// gives the account's boxes from the box list (KV "claws").
+export function pgData(
+  pools: { app: Pool; system: Pool },
+  boxesOf: (account: string) => Promise<string[]>
+): ConsoleData {
+  return {
+    system: () => pgDatabase(pools.system, { role: 'system' }),
+    forAccount: async (account) =>
+      pgDatabase(pools.app, {
+        role: 'app',
+        account,
+        boxes: (await boxesOf(account)).filter((b) => BOX.test(b)),
+      }),
+  }
 }

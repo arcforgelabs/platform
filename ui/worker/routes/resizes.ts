@@ -20,6 +20,7 @@
 import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
+import type { ConsoleDb } from '../db'
 import { json, type Route, type RouteContext } from './context'
 
 const BOX = '([bc][0-9a-hjkmnp-tv-z]{5})'
@@ -73,7 +74,7 @@ async function boxRecord(ctx: RouteContext, box: string): Promise<ClawRecord> {
 
 // The paid order that built the box, and the size it is on now: the order's
 // product, or the size of its last finished resize.
-async function current(db: D1Database, box: string, account: string) {
+async function current(db: ConsoleDb, box: string, account: string) {
   const order = await db
     .prepare(
       `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
@@ -93,7 +94,7 @@ async function current(db: D1Database, box: string, account: string) {
   return { order: order.id, sku: grown?.to_sku ?? order.sku }
 }
 
-async function latest(db: D1Database, box: string) {
+async function latest(db: ConsoleDb, box: string) {
   return db
     .prepare(
       `SELECT to_sku, state, stage, requested_at FROM box_resizes
@@ -107,11 +108,11 @@ export const handleResizes: Route = async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname)
   if (!m) return null
   const sizes = boxSizes(ctx.resizeSizes)
-  if (!sizes.length || !ctx.db || !ctx.dir)
+  if (!sizes.length || !ctx.data || !ctx.dir)
     return json({ error: 'not found' }, 404)
-  const db = ctx.db
   const record = await boxRecord(ctx, m[1])
   const account = record.account!
+  const db = await ctx.data.forAccount(account)
 
   if (request.method === 'GET') {
     await authorizeBox(

@@ -26,6 +26,8 @@ import {
   stripeTax,
   type CheckoutEnv,
 } from './checkout'
+import { consoleData } from './data'
+import type { ConsoleDb } from './db'
 
 // The Stripe mode the credits run in, or null when the mode, the key and
 // the tax rates do not agree. A live top-up takes real money, so it needs
@@ -122,9 +124,10 @@ function configured(env: CreditsEnv) {
     mc = null
   }
   const live = creditsMode(env)
+  const data = consoleData(env)
   if (
     live === null ||
-    !env.CHECKOUT_DB ||
+    !data ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.METRONOME_API_KEY ||
     !env.CHECKOUT_ORIGIN?.startsWith('https://') ||
@@ -139,7 +142,7 @@ function configured(env: CreditsEnv) {
     reject(503, 'Credits are not configured')
   return {
     live: live!,
-    db: env.CHECKOUT_DB!,
+    db: data!.system(),
     mc: mc!,
     stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
       httpClient: Stripe.createFetchHttpClient(),
@@ -201,7 +204,7 @@ const hour = (ms: number) => {
 // customer's ingest alias, so use events name the account. Both calls are
 // safe to repeat: a second create finds the first.
 export async function ensureContract(
-  db: D1Database,
+  db: ConsoleDb,
   metronome: Metronome,
   mc: MetronomeConfig,
   accountId: string,
@@ -500,7 +503,7 @@ export async function creditEvent(
 }
 
 export async function addCommit(
-  db: D1Database,
+  db: ConsoleDb,
   metronome: Metronome,
   mc: MetronomeConfig,
   row: TopUp,

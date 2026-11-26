@@ -1,6 +1,7 @@
 import mascotSprites from '../src/components/mascots.json'
 import shellColors from '../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw, ClawRecord } from './claws'
+import type { ConsoleDb } from './db'
 
 const palettes = Object.keys(shellColors)
 const mascots = Object.keys(mascotSprites)
@@ -20,17 +21,18 @@ type StoredAppearance = {
 // picked the same way, so a new box gets a random one that its account does
 // not have yet. The batch runs in order.
 export async function withAppearances(
-  db: D1Database | undefined,
+  db: ConsoleDb | undefined,
   claws: Claw[],
   records: ClawRecord[]
 ): Promise<Claw[]> {
   if (!db || claws.length === 0) return claws
+  const names = claws.map((c) => c.name)
   const select = () =>
     db
       .prepare(
-        'SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))'
+        `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${names.map(() => '?').join(', ')})`
       )
-      .bind(JSON.stringify(claws.map((c) => c.name)))
+      .bind(...names)
       .all<StoredAppearance>()
   let saved = await select()
   const known = new Set(saved.results.map((r) => r.box_id))
@@ -40,36 +42,63 @@ export async function withAppearances(
   if (missing.length || bare.length) {
     const account = (name: string) =>
       records.find((r) => r.name === name)?.account ?? 'legacy'
+    // How often each palette and mascot is used in each account, counted
+    // here so the boxes of one batch also get different ones. The same SQL
+    // runs on D1 and Postgres (#1909).
+    const accounts = [
+      ...new Set([...missing.map((c) => c.name), ...bare].map(account)),
+    ]
+    const used = new Map<string, Map<string, number>>()
+    const tally = (acct: string, kind: string, value: string | null) => {
+      if (!value) return
+      const key = `${acct}/${kind}`
+      const m = used.get(key) ?? new Map<string, number>()
+      m.set(value, (m.get(value) ?? 0) + 1)
+      used.set(key, m)
+    }
+    const rows = (
+      await db
+        .prepare(
+          `SELECT account_id, palette, mascot FROM agent_appearance WHERE account_id IN (${accounts.map(() => '?').join(', ')})`
+        )
+        .bind(...accounts)
+        .all<{ account_id: string; palette: string; mascot: string | null }>()
+    ).results
+    for (const r of rows) {
+      tally(r.account_id, 'palette', r.palette)
+      tally(r.account_id, 'mascot', r.mascot)
+    }
+    // Randomly among the least-used.
+    const pick = (acct: string, kind: string, from: readonly string[]) => {
+      const m = used.get(`${acct}/${kind}`)
+      const count = (v: string) => m?.get(v) ?? 0
+      const least = Math.min(...from.map(count))
+      const options = from.filter((v) => count(v) === least)
+      const chosen = options[Math.floor(Math.random() * options.length)]
+      tally(acct, kind, chosen)
+      return chosen
+    }
     await db.batch([
-      ...missing.map((claw) =>
-        db
+      ...missing.map((claw) => {
+        const acct = account(claw.name)
+        return db
           .prepare(
             `INSERT INTO agent_appearance (box_id, account_id, palette, mascot)
-       SELECT ?1, ?2, value, (
-         SELECT m.value FROM json_each(?4) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND mascot = m.value), random()
-         LIMIT 1)
-       FROM json_each(?3)
-       ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
-       LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
+             VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
           )
           .bind(
             claw.name,
-            account(claw.name),
-            JSON.stringify(palettes),
-            JSON.stringify(mascots)
+            acct,
+            pick(acct, 'palette', palettes),
+            pick(acct, 'mascot', mascots)
           )
-      ),
+      }),
       ...bare.map((box) =>
         db
           .prepare(
-            `UPDATE agent_appearance SET mascot = (
-         SELECT m.value FROM json_each(?2) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance a WHERE a.account_id = agent_appearance.account_id AND a.mascot = m.value), random()
-         LIMIT 1)
-       WHERE box_id = ?1 AND mascot IS NULL`
+            'UPDATE agent_appearance SET mascot = ? WHERE box_id = ? AND mascot IS NULL'
           )
-          .bind(box, JSON.stringify(mascots))
+          .bind(pick(account(box), 'mascot', mascots), box)
       ),
     ])
     // Re-read the persisted winner if another first request assigned it too.

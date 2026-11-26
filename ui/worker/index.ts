@@ -29,6 +29,7 @@ import {
 import { clawsFor, parseClaws } from './claws'
 import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
+import { consoleData } from './data'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
   ConflictError,
@@ -247,11 +248,12 @@ async function routeApi(
   deps: { directory?: AccountsDirectory | null }
 ): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
+  const data = consoleData(env)
   const ctx: RouteContext = {
     url,
     identity,
     dir,
-    db: env.CHECKOUT_DB,
+    data,
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
@@ -291,7 +293,12 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir)
+        await claimAdoptedOrders(
+          ctx.data?.system(),
+          identity.uid,
+          accounts,
+          dir
+        )
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.
@@ -350,7 +357,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       )
       return json({
         claws: await withAppearances(
-          env.CHECKOUT_DB,
+          ctx.data?.system(),
           claws.map((c) => {
             const box = live.get(c.name)
             return box ? { ...c, status: box.status, checks: box.checks } : c
@@ -457,6 +464,6 @@ export default {
     return out
   },
   async scheduled(_event: ScheduledController, env: Env) {
-    if (env.CHECKOUT_DB) await flushCheckoutOutbox(env)
+    if (consoleData(env)) await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>

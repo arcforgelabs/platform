@@ -1,11 +1,13 @@
 import Stripe from 'stripe'
 import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
+import { consoleData, type DataEnv } from './data'
+import type { ConsoleDb } from './db'
 import { reportPurchase, type ErrorsEnv } from './errors'
 
 // Optional until platform activation; missing bindings always fail closed.
-export interface CheckoutEnv {
-  CHECKOUT_DB?: D1Database
+// The database bindings are in DataEnv (data.ts).
+export interface CheckoutEnv extends DataEnv {
   PROVISIONING_QUEUE?: Queue<ProvisioningReference>
   CHECKOUT_LIMITER?: {
     limit(input: { key: string }): Promise<{ success: boolean }>
@@ -239,7 +241,7 @@ export async function australiaRegistered(stripe: Stripe): Promise<boolean> {
 // in). The discount is ours to apply: no person types a code.
 async function admit(
   env: CheckoutEnv,
-  db: D1Database,
+  db: ConsoleDb,
   live: boolean,
   product: Product,
   accountId: string | null
@@ -285,9 +287,10 @@ async function requireGst(
 }
 function configured(env: CheckoutEnv) {
   const live = keyMode(env.STRIPE_SECRET_KEY)
+  const data = consoleData(env)
   if (
     live === null ||
-    !env.CHECKOUT_DB ||
+    !data ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.CHECKOUT_ORIGIN ||
     new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN ||
@@ -296,7 +299,7 @@ function configured(env: CheckoutEnv) {
     reject(503, 'Checkout is not configured')
   return {
     live: live!,
-    db: env.CHECKOUT_DB!,
+    db: data!.system(),
     stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
       httpClient: Stripe.createFetchHttpClient(),
       maxNetworkRetries: 0,
@@ -352,7 +355,7 @@ async function limited(request: Request, env: CheckoutEnv) {
   if (!(await env.CHECKOUT_LIMITER!.limit({ key: await hash(ip!) })).success)
     reject(429, 'Too many requests. Try again later.')
 }
-async function owner(request: Request, db: D1Database) {
+async function owner(request: Request, db: ConsoleDb) {
   // Cookie holds order UUID + random secret; only the hash grants access.
   const raw = request.headers
     .get('cookie')
@@ -543,11 +546,14 @@ async function status(order: Order, stripe: Stripe, live: boolean) {
 // the runner API (runner.ts), so the queue is optional: with none bound, the
 // outbox rows stay unsent as a record and nothing waits on them.
 export async function flushCheckoutOutbox(env: CheckoutEnv) {
-  if (!env.CHECKOUT_DB) throw new Error('Checkout outbox unavailable')
+  const db = consoleData(env)?.system()
+  if (!db) throw new Error('Checkout outbox unavailable')
   if (!env.PROVISIONING_QUEUE) return
-  const rows = await env.CHECKOUT_DB.prepare(
-    'SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50'
-  ).all<{ event_id: string; order_id: string; subscription_id: string }>()
+  const rows = await db
+    .prepare(
+      'SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50'
+    )
+    .all<{ event_id: string; order_id: string; subscription_id: string }>()
   for (const row of rows.results) {
     await env.PROVISIONING_QUEUE.send({
       schema_version: 1,
@@ -556,9 +562,8 @@ export async function flushCheckoutOutbox(env: CheckoutEnv) {
       order_id: row.order_id,
       subscription_id: row.subscription_id,
     })
-    await env.CHECKOUT_DB.prepare(
-      'UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?'
-    )
+    await db
+      .prepare('UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?')
       .bind(Date.now(), row.event_id)
       .run()
   }
@@ -575,7 +580,7 @@ export interface AccountMaker {
 // answers 503 and Stripe sends the event again: createAccount returns the
 // buyer's open account, so a retry never makes a second one.
 export async function openAccount(
-  db: D1Database,
+  db: ConsoleDb,
   orderId: string,
   accounts: AccountMaker | undefined
 ) {
@@ -1086,7 +1091,7 @@ export async function resumeAccountOrder(
     reject(502, 'Provider presentation mismatch')
   return { state: 'hosted', url: session.url! }
 }
-async function setupStatus(db: D1Database, orderId: string) {
+async function setupStatus(db: ConsoleDb, orderId: string) {
   const row = await db
     .prepare('SELECT state FROM runner_orders WHERE order_id = ?')
     .bind(orderId)

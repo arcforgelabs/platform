@@ -27,6 +27,7 @@ import {
   readWanted,
   StaleError,
 } from '../connector/store'
+import type { ConsoleDb } from '../db'
 import type { Role } from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
@@ -71,7 +72,7 @@ async function viewer(
   return role
 }
 
-async function view(db: D1Database, boxId: string, role: Role, now: number) {
+async function view(db: ConsoleDb, boxId: string, role: Role, now: number) {
   const [wanted, reported] = await Promise.all([
     readWanted(db, boxId),
     readReported(db, boxId),
@@ -133,14 +134,15 @@ async function change(request: Request) {
 export const handleConnectorSettings: Route = async (request, ctx) => {
   const hit = PATH.exec(ctx.url.pathname)
   if (!hit) return null
-  if (!ctx.db || !ctx.dir) return json({ error: 'not connected' }, 404)
+  if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
   const [, accountId, boxId] = hit
   try {
     const record = await box(ctx, accountId, boxId)
+    const db = await ctx.data.forAccount(accountId)
     if (request.method === 'GET')
       return json(
         await view(
-          ctx.db,
+          db,
           record.name,
           await viewer(ctx, accountId, boxId),
           Date.now()
@@ -157,7 +159,7 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
       const fields = await change(request)
       try {
         await changeWanted(
-          ctx.db,
+          db,
           accountId,
           record.name,
           fields,
@@ -178,7 +180,7 @@ export const handleConnectorSettings: Route = async (request, ctx) => {
         'box.settings',
         `${record.name}/${Object.keys(fields).sort().join(',')}`
       )
-      return json(await view(ctx.db, record.name, role, Date.now()))
+      return json(await view(db, record.name, role, Date.now()))
     }
     return json({ error: 'method not allowed' }, 405)
   } catch (e) {
