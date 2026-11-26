@@ -172,7 +172,7 @@ def request(command, config, data=None):
     # job-read and job-list take only a job id and an offset, and run no owner.
     started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})?(?: in " + JOURNAL_NAME + r")? (\S.*)", command)
     reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
-    # The deploy journal on the gateway: read it from any machine; open and close it from Arc or Aegis.
+    # The deploy journal on the gateway: each operator account keeps its own; read, open and close it.
     reads = reads or bool(re.fullmatch(r"job-journal-read " + JOURNAL_NAME, command)) or command == "job-journal-list"
     journal = re.fullmatch(r"job-journal-open " + JOURNAL_NAME + r" " + ORDER_LINK + r"|job-journal-close " + JOURNAL_NAME + r" (done|stopped)", command)
     if started and started[1].startswith("781 "):
@@ -260,12 +260,13 @@ def request(command, config, data=None):
         raise Refused("unrecognized installed machine identity")
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
-    if identity == "prod-gw-c235hc-01" and not (health or receipt or reads):
-        raise Refused("RoboForge is limited to c0test health, support receipt and job reads")
+    # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.
+    if identity == "prod-gw-c235hc-01" and (team or re.search(r"c235hc|roboforge", command_checked)):
+        raise Refused("RoboForge never runs a job on its own box; Arc does")
     if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
         raise Refused("health route is Arc/RoboForge only")
-    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order or window) and identity != "prod-arc-haven":
-        raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
+    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order or window) and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
+        raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Arc and RoboForge only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):

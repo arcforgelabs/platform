@@ -375,13 +375,13 @@ class CommandTests(unittest.TestCase):
                             path, _, args = rule.strip().partition(" ")
                             grants.append((path, args))
                     if row["account"] == "roboforge-operator":
-                        self.assertEqual(len(grants), 1)
-                        path, pattern = grants[0]
-                        self.assertEqual(path, "/usr/local/sbin/platform-customer-gateway")
-                        for target in ("c0test", "c235hc"):
-                            for mode in ("health", "check", "apply", "model-login"):
-                                self.assertEqual(bool(re.fullmatch(pattern, mode + " " + target + " " + "a" * 40)),
-                                                 mode == "health" and target == "c0test")
+                        # The deploy menu (Samuel 26 Nov 2026), never a row that names its own box.
+                        self.assertFalse([args for path, args in grants if "c235hc" in args or "roboforge-" in args])
+                        gateway = [args for path, args in grants if path == "/usr/local/sbin/platform-customer-gateway"]
+                        for mode in ("health", "check", "apply", "model-login"):
+                            self.assertEqual(any(re.fullmatch(args, mode + " c0test " + "a" * 40) for args in gateway),
+                                             mode != "model-login")
+                        self.assertTrue(any(path == "/usr/local/sbin/platform-role-self" for path, args in grants))
                     for mode in ("check", "layout", "apply", "sandbox-test", "restore-test", "keys", "model-login", "destroy", "provider-plan", "provider-list-outputs"):
                         for ref in ("a" * 40, "A" * 40, "a" * 39, "main", "a" * 40 + " --tags=all"):
                             allowed = any(path == "/usr/local/sbin/platform-team-gateway" and re.fullmatch(args, mode + " " + ref)

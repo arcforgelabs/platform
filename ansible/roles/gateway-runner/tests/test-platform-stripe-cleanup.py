@@ -361,7 +361,7 @@ class Route(unittest.TestCase):
             for prefix in ("", "admit ", "job-start "):
                 with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
                     client.request(prefix + wire, cfg)
-            with self.assertRaisesRegex(client.Refused, "Haven only"):
+            with self.assertRaisesRegex(client.Refused, "Arc and RoboForge only"):
                 client.request(wire, {"machine_identity": "prod-arc-maint-01"})
         for wire in ("1266 stripe-cleanup-delete " + SHA, "1266 stripe-cleanup-apply main",
                      "1266 stripe-cleanup-apply " + SHA + " we_other", "1266 stripe-cleanup-check " + SHA + ";id"):

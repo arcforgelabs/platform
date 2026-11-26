@@ -433,10 +433,11 @@ class Client(unittest.TestCase):
             with self.subTest(call=call), patch.object(client, "request") as request, self.assertRaises(client.Refused):
                 call()
             request.assert_not_called()
-        # RoboForge reads a journal but cannot open or close one.
-        robo = {"machine_identity": "prod-gw-c235hc-01", "gateway_host": "gateway.example"}
-        with self.assertRaisesRegex(client.Refused, "RoboForge"):
-            client.request("job-journal-open hubspot-cw42km " + order, robo)
+        # RoboForge (the deploy operator since 26 Nov 2026) opens and closes its own journals.
+        robo = {"machine_identity": "prod-gw-c235hc-01"}
+        for wire in ("job-journal-open hubspot-cw42km " + order, "job-journal-close hubspot-cw42km done"):
+            with self.subTest(wire=wire), self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(wire, robo)
 
     def test_a_lost_line_on_a_read_is_tried_again_and_a_refusal_is_not(self):
         job = "20261123T014510Z-000000aa"
@@ -498,21 +499,22 @@ class Client(unittest.TestCase):
                 client.window_close(pid, {})
             request.assert_not_called()
 
-    def test_window_routes_are_haven_foreground_reads(self):
+    def test_window_routes_are_arc_and_roboforge_foreground_reads(self):
         for wire in ("job-start key-window-status", "job-start key-window-close 12", "key-window-close 0", "key-window-close x",
                      "key-window-status now", "key-window-close 12345678"):
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read:
                 with self.assertRaises(client.Refused):
                     client.request(wire, {})
                 read.assert_not_called()
-        for identity in ("prod-arc-maint-01", "prod-gw-c235hc-01"):
-            with self.subTest(identity=identity), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
-                client.request("key-window-status", {"machine_identity": identity})
-            read.assert_not_called()
+        with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+            client.request("key-window-status", {"machine_identity": "prod-arc-maint-01"})
+        read.assert_not_called()
+        with self.assertRaisesRegex(KeyError, "gateway_host"):
+            client.request("key-window-status", {"machine_identity": "prod-gw-c235hc-01"})
 
 
 class WindowRoutes(unittest.TestCase):
-    def test_status_and_close_need_no_go_and_are_arc_only(self):
+    def test_status_and_close_need_no_go_and_are_arc_and_roboforge_only(self):
         self.assertEqual(forced.commands("key-window-status"), [("/usr/local/sbin/platform-key-window", "--status")])
         self.assertEqual(forced.commands("key-window-close 676699"), [("/usr/local/sbin/platform-key-window", "--close", "676699")])
         for wire in ("key-window-status", "key-window-close 676699"):
@@ -520,7 +522,7 @@ class WindowRoutes(unittest.TestCase):
             self.assertIsNone(forced.gate(wire, rows))
             self.assertTrue(forced.admitted(rows, "arc-operator"))
             self.assertFalse(forced.admitted(rows, "aegis-operator"))
-            self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+            self.assertTrue(forced.admitted(rows, "roboforge-operator"))
         for wire in ("key-window-close 0", "key-window-close 1 2", "key-window-status x", "key-window-close -1"):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)

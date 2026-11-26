@@ -355,8 +355,10 @@ def admitted(rows, account):
     if rows[0][0] == BACKUP_RUNNER:
         return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
     if account == "roboforge-operator":
-        return len(rows) == 1 and len(rows[0]) == 4 and rows[0][:3] == (
-            "/usr/local/sbin/platform-customer-gateway", "health", "c0test") and bool(re.fullmatch(r"[0-9a-f]{40}", rows[0][3]))
+        # RoboForge runs Arc's deploy menu, but never a job that changes its own box (c235hc):
+        # its enrolment, repair, sandbox and Team gateway jobs stay with Arc.
+        return not any(row[0] == "/usr/local/sbin/platform-team-gateway"
+                       or any("c235hc" in part or part.startswith("roboforge-") for part in row[1:]) for row in rows)
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
 
