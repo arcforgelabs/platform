@@ -91,9 +91,12 @@ export function toPostgres(sql: string): string {
 const ROLE = { app: 'console_app', system: 'console_system' } as const
 
 // set_config(..., true) is SET LOCAL: it ends with the transaction.
+// pg_temp is named last, so a temporary table can never hide a console
+// table on a pooled connection (the system scope may make temporary
+// tables for the restore test, pg/setup.ts).
 export async function enter(query: Query, scope: Scope) {
   await query(
-    `SELECT set_config('role', $1, true), set_config('search_path', 'console', true),
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
             set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
     scope.role === 'app'
       ? [ROLE.app, scope.account, scope.boxes.join(',')]

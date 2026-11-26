@@ -170,7 +170,8 @@ class Install(unittest.TestCase):
         self.assertIn("  - src: ansible/roles/gateway-runner/files/platform-order-setup\n    dest: platform-order-setup\n", defaults)
         from jinja2 import Template
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
-        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA, "pg-setup " + SHA, "pg-count " + SHA, "pg-copy " + SHA, "pg-copy-back " + SHA),
+        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA, "pg-setup " + SHA, "pg-count " + SHA, "pg-copy " + SHA, "pg-copy-back " + SHA, "pg-backups " + SHA, "pg-restore-test " + SHA, "pg-restore " + SHA, "pg-backup-key " + SHA,
+                                     "pg-restore-test 20261126T163000Z " + SHA, "pg-restore 20261126T163000Z " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "vultr-keys-chatwoot-host " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
                                          "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
@@ -188,14 +189,15 @@ class Install(unittest.TestCase):
                "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "customers-key-scopes main", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
-               "replace-key vultr-owner VULTR_API_KEY")
+               "replace-key vultr-owner VULTR_API_KEY", "pg-watch " + SHA, "pg-restore-test 20261126 " + SHA,
+               "pg-restore ../x " + SHA, "pg-backups 20261126T163000Z " + SHA, "pg-restore-test 20261126T163000Z main")
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             for owner, admitted in good.items():
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
                 for rule in rules:  # sudo reads a rule as a pattern only with both anchors
                     self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
+                self.assertEqual(len(rules), {"platform-console": 2, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                     with self.subTest(account=account, owner=owner, args=args):

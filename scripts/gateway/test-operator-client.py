@@ -733,6 +733,14 @@ class IntegrationTests(unittest.TestCase):
                  "console-pg-count": ("/usr/local/sbin/platform-console", "pg-count"),
                  "console-pg-copy": ("/usr/local/sbin/platform-console", "pg-copy"),
                  "console-pg-copy-back": ("/usr/local/sbin/platform-console", "pg-copy-back"),
+                 # The nightly copy (#1918): list, restore test, restore, second key holder.
+                 "console-pg-backups": ("/usr/local/sbin/platform-console", "pg-backups"),
+                 "console-pg-restore-test": ("/usr/local/sbin/platform-console", "pg-restore-test"),
+                 "console-pg-restore": ("/usr/local/sbin/platform-console", "pg-restore"),
+                 "console-pg-backup-key": ("/usr/local/sbin/platform-console", "pg-backup-key"),
+                 # One named copy: its stamp becomes its own argument.
+                 "console-pg-restore-test-20261126T163000Z": ("/usr/local/sbin/platform-console", "pg-restore-test", "20261126T163000Z"),
+                 "console-pg-restore-20261126T163000Z": ("/usr/local/sbin/platform-console", "pg-restore", "20261126T163000Z"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
                  # Citadel step 7: the two tofu/chatwoot-host Vultr keys.
                  "order-vultr-keys-chatwoot-host": ("/usr/local/sbin/platform-order-setup", "vultr-keys-chatwoot-host"),
@@ -772,6 +780,9 @@ class IntegrationTests(unittest.TestCase):
                      "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
                      "console-account-values main", "console-account-values " + sha + " apply/keycloak.env",
                      "console-metronome-values main", "console-metronome-values " + sha + " --rate 2","console-account-value " + sha,
+                     "console-pg-watch " + sha, "console-pg-restore main", "console-pg-restore-test-20261126 " + sha,
+                     "console-pg-restore-20261126T163000Z main", "console-pg-restore " + sha + " --write",
+                     "console-pg-restore-test-../x " + sha, "console-pg-backups " + sha + " 7",
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
                      "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",

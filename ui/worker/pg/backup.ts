@@ -333,127 +333,145 @@ export type RestoreReport = {
 }
 
 // write false: the restore test. The copy goes into temporary tables shaped
-// like the console tables (pg_temp comes first in the search path), and
+// like the console tables (named pg_temp.<table> each time), and
 // the transaction always rolls back: the console tables are not touched.
 // write true: into an empty console schema, then the copy stamp, so a
 // forward copy (pg/copy) can still tell its own rows.
 export async function restore(
-  admin: AdminPool,
+  target: { admin: AdminPool } | { system: Pool },
   object: string,
   dumped: Dump,
   options: { write: boolean }
 ): Promise<RestoreReport> {
-  const result = await admin
-    .transaction(async ({ query }) => {
-      if (options.write)
+  // The restore test runs as the system scope (it may make temporary
+  // tables, pg/setup.ts) or the admin; a write needs the admin.
+  if (options.write && !('admin' in target))
+    throw new Error('a restore that writes needs the admin pool')
+  const run = <T>(fn: (query: Query) => Promise<T>): Promise<T> =>
+    'admin' in target
+      ? target.admin.transaction(({ query }) => fn(query))
+      : target.system.transaction(fn)
+  const result = await run(async (query) => {
+    if (options.write)
+      await query(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      )
+    else if ('system' in target) await enter(query, { role: 'system' })
+    else
+      await query(
+        `SELECT set_config('search_path', 'console, pg_temp', true)`,
+        []
+      )
+    const order = await tables(query)
+    const names = dumped.tables.map((t) => t.name)
+    // A table the copy has and this database lacks would lose rows. A
+    // table that a later migration added stays empty.
+    const extra = names.filter((n) => !order.includes(n))
+    if (extra.length)
+      throw new CopyRefused(
+        'the backup has tables this database lacks (a migration is missing here)'
+      )
+    // An older copy may lack columns that a later migration added: each
+    // such column must take a default or NULL. A column the copy has and
+    // this database lacks would lose values.
+    const named = new Map<string, string[]>()
+    for (const t of dumped.tables) {
+      if (!NAME.test(t.name)) throw new Error('bad table name')
+      const now = (
         await query(
-          `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-          []
-        )
-      else await query(`SELECT set_config('search_path', 'console', true)`, [])
-      const order = await tables(query)
-      const names = dumped.tables.map((t) => t.name)
-      // A table the copy has and this database lacks would lose rows. A
-      // table that a later migration added stays empty.
-      const extra = names.filter((n) => !order.includes(n))
-      if (extra.length)
-        throw new CopyRefused(
-          'the backup has tables this database lacks (a migration is missing here)'
-        )
-      // An older copy may lack columns that a later migration added: each
-      // such column must take a default or NULL. A column the copy has and
-      // this database lacks would lose values.
-      const named = new Map<string, string[]>()
-      for (const t of dumped.tables) {
-        if (!NAME.test(t.name)) throw new Error('bad table name')
-        const now = (
-          await query(
-            `SELECT column_name AS c,
+          `SELECT column_name AS c,
                     is_nullable = 'YES' OR column_default IS NOT NULL
                       OR is_identity = 'YES' OR is_generated = 'ALWAYS' AS optional
                FROM information_schema.columns
               WHERE table_schema = 'console' AND table_name = $1`,
-            [t.name]
-          )
-        ).rows as { c: string; optional: boolean }[]
-        const have = new Set(now.map((r) => r.c))
-        if (!t.columns.every((c) => have.has(c)))
-          throw new CopyRefused(
-            `the backup's ${t.name} has columns this database lacks`
-          )
-        const added = now.filter((r) => !t.columns.includes(r.c))
-        if (added.some((r) => !r.optional))
-          throw new CopyRefused(
-            `${t.name} has a required column the backup lacks`
-          )
-        named.set(t.name, t.columns)
-      }
-      const at = (t: string) => (options.write ? t : `pg_temp.${t}`)
-      if (options.write) {
-        const held = await query(
-          `SELECT ${order
-            .map((t) => `(SELECT count(*) FROM ${t})`)
-            .join(' + ')} AS n`,
+          [t.name]
+        )
+      ).rows as { c: string; optional: boolean }[]
+      const have = new Set(now.map((r) => r.c))
+      if (!t.columns.every((c) => have.has(c)))
+        throw new CopyRefused(
+          `the backup's ${t.name} has columns this database lacks`
+        )
+      const added = now.filter((r) => !t.columns.includes(r.c))
+      if (added.some((r) => !r.optional))
+        throw new CopyRefused(
+          `${t.name} has a required column the backup lacks`
+        )
+      named.set(t.name, t.columns)
+    }
+    const at = (t: string) => (options.write ? t : `pg_temp.${t}`)
+    if (options.write) {
+      const held = await query(
+        `SELECT ${order
+          .map((t) => `(SELECT count(*) FROM ${t})`)
+          .join(' + ')} AS n`,
+        []
+      )
+      if (Number(held.rows[0].n) > 0)
+        throw new CopyRefused(
+          'the console tables are not empty: restore writes only into a new database'
+        )
+    } else {
+      for (const t of order)
+        await query(
+          `CREATE TEMPORARY TABLE pg_temp.${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
           []
         )
-        if (Number(held.rows[0].n) > 0)
-          throw new CopyRefused(
-            'the console tables are not empty: restore writes only into a new database'
-          )
-      } else {
-        for (const t of order)
-          await query(
-            `CREATE TEMPORARY TABLE ${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
-            []
-          )
-      }
-      const source = new Map(dumped.tables.map((t) => [t.name, t.rows]))
-      // order is the database's, parents first.
-      await load(query, order, source, options.write, named)
-      const report: RestoreReport['tables'] = []
-      const sums: string[] = []
-      for (const t of order) {
-        const all = (await query(`SELECT * FROM ${at(t)}`, [])).rows
-        sums.push(await checksum(all))
-        const want = dumped.tables.find((d) => d.name === t)
-        if (!want) {
-          report.push({
-            table: t,
-            backup: 0,
-            postgres: all.length,
-            match: all.length === 0,
-          })
-          continue
-        }
-        // The copy's own columns: a later column holds its default.
-        const rows = all.map((r) =>
-          Object.fromEntries(want.columns.map((c) => [c, r[c]]))
-        )
+    }
+    const source = new Map(dumped.tables.map((t) => [t.name, t.rows]))
+    // order is the database's, parents first.
+    await load(
+      query,
+      order,
+      source,
+      options.write,
+      named,
+      options.write ? 'console' : 'pg_temp'
+    )
+    const report: RestoreReport['tables'] = []
+    const sums: string[] = []
+    for (const t of order) {
+      const all = (await query(`SELECT * FROM ${at(t)}`, [])).rows
+      sums.push(await checksum(all))
+      const want = dumped.tables.find((d) => d.name === t)
+      if (!want) {
         report.push({
           table: t,
-          backup: want.count,
-          postgres: rows.length,
-          match:
-            rows.length === want.count &&
-            (await checksum(rows)) === want.checksum,
+          backup: 0,
+          postgres: all.length,
+          match: all.length === 0,
         })
+        continue
       }
-      const match = report.every((r) => r.match)
-      if (options.write && !match) throw new RestoreMismatch(report)
-      if (options.write) await stamp(query, sums)
-      if (!options.write) throw new RestoreMismatch(report, true)
-      return { object, written: true, match, tables: report }
-    })
-    .catch((e) => {
-      if (e instanceof RestoreMismatch)
-        return {
-          object,
-          written: false,
-          match: e.check && e.report.every((r) => r.match),
-          tables: e.report,
-        }
-      throw e
-    })
+      // The copy's own columns: a later column holds its default.
+      const rows = all.map((r) =>
+        Object.fromEntries(want.columns.map((c) => [c, r[c]]))
+      )
+      report.push({
+        table: t,
+        backup: want.count,
+        postgres: rows.length,
+        match:
+          rows.length === want.count &&
+          (await checksum(rows)) === want.checksum,
+      })
+    }
+    const match = report.every((r) => r.match)
+    if (options.write && !match) throw new RestoreMismatch(report)
+    if (options.write) await stamp(query, sums)
+    if (!options.write) throw new RestoreMismatch(report, true)
+    return { object, written: true, match, tables: report }
+  }).catch((e) => {
+    if (e instanceof RestoreMismatch)
+      return {
+        object,
+        written: false,
+        match: e.check && e.report.every((r) => r.match),
+        tables: e.report,
+      }
+    throw e
+  })
   return result
 }
 

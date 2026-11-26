@@ -1,0 +1,20 @@
+---
+# The daily check of the console database's nightly copy (#1918): the
+# newest copy's time and a restore test, as Alloy metrics. It reads the
+# console runner API with the order runner's token and changes nothing.
+- name: Install the console copy check units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-console-pg-watch.service, platform-console-pg-watch.timer]
+  register: platform_console_pg_watch_units
+
+- name: Start the console copy check timer
+  ansible.builtin.systemd_service:
+    name: platform-console-pg-watch.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ platform_console_pg_watch_units is changed }}"

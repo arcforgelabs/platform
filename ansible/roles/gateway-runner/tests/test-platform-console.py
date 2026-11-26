@@ -566,5 +566,195 @@ class PostgresJobs(unittest.TestCase):
             m.pg_job("pg-count", call, io.StringIO())
 
 
+class BackupJobs(unittest.TestCase):
+    """pg-backups, pg-restore-test, pg-restore, pg-watch, pg-backup-key: the nightly copy (#1918)."""
+    OBJ = "console/2026/11/26/20261126T163000Z.acpg"
+    LINE = {"object": OBJ, "bytes": 2048, "uploaded": 1_800_000_000_000, "key_id": "0123456789abcdef", "tables": 3, "rows": 7}
+    TEST = {"object": OBJ, "written": False, "match": True, "tables": [{"table": "support_tickets", "backup": 1, "postgres": 1, "match": True}]}
+
+    def fake(self, answers):
+        calls = []
+
+        def call(method, path, body=None):
+            calls.append((method, path, body))
+            answer = answers[path]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return call, calls
+
+    def test_backups_lists_names_sizes_and_counts_and_fails_with_no_copy(self):
+        call, calls = self.fake({"/api/runner/pg/backups": {"backups": [self.LINE]}})
+        out = io.StringIO()
+        self.assertEqual(m.pg_backups_job(call, out, now=1_800_000_000 + 7200), 0)
+        self.assertEqual(calls, [("GET", "/api/runner/pg/backups", None)])
+        self.assertIn(self.OBJ + " 2048 bytes, 3 tables, 7 rows, key 0123456789abcdef, 2.0 h old", out.getvalue())
+        call, _ = self.fake({"/api/runner/pg/backups": {"backups": []}})
+        self.assertEqual(m.pg_backups_job(call, io.StringIO()), 1)
+
+    def test_an_odd_backup_line_is_refused(self):
+        for line in ({**self.LINE, "object": "../x.acpg"}, {**self.LINE, "key_id": ""}, {**self.LINE, "rows": "7"}):
+            call, _ = self.fake({"/api/runner/pg/backups": {"backups": [line]}})
+            with self.subTest(line=line), self.assertRaises(m.Refused):
+                m.pg_backups_job(call, io.StringIO())
+
+    def test_restore_test_and_restore_send_write_and_the_named_copy_only(self):
+        call, calls = self.fake({"/api/runner/pg/restore": self.TEST})
+        out = io.StringIO()
+        self.assertEqual(m.pg_restore_job("pg-restore-test", None, call, out), 0)
+        self.assertEqual(m.pg_restore_job("pg-restore-test", "20261126T163000Z", call, io.StringIO()), 0)
+        self.assertEqual(calls, [("POST", "/api/runner/pg/restore", {"write": False}),
+                                 ("POST", "/api/runner/pg/restore", {"write": False, "object": self.OBJ})])
+        self.assertIn("restore test, nothing kept, 1 tables, all match", out.getvalue())
+        done = {**self.TEST, "written": True}
+        call, calls = self.fake({"/api/runner/pg/restore": done})
+        out = io.StringIO()
+        self.assertEqual(m.pg_restore_job("pg-restore", None, call, out), 0)
+        self.assertEqual(calls[0][2], {"write": True})
+        self.assertIn("restored, 1 tables, all match", out.getvalue())
+        with self.assertRaises(m.Refused):
+            m.object_of("../20261126T163000Z")
+
+    def test_a_restore_that_does_not_match_fails_and_an_odd_answer_is_refused(self):
+        bad = {**self.TEST, "match": False, "tables": [{**self.TEST["tables"][0], "postgres": 0, "match": False}]}
+        call, _ = self.fake({"/api/runner/pg/restore": bad})
+        out = io.StringIO()
+        self.assertEqual(m.pg_restore_job("pg-restore", None, call, out), 1)
+        self.assertIn("rolled back, nothing kept", out.getvalue())
+        self.assertIn("support_tickets backup=1 postgres=0 DIFFERENT", out.getvalue())
+        for odd in ({**self.TEST, "written": True}, {**self.TEST, "rows": [{}]},
+                    {**self.TEST, "tables": [{"table": "x; drop", "backup": 1, "postgres": 1, "match": True}]}):
+            call, _ = self.fake({"/api/runner/pg/restore": odd})
+            with self.subTest(odd=odd), self.assertRaises(m.Refused):
+                m.pg_restore_job("pg-restore-test", None, call, io.StringIO())
+
+    def read_metrics(self, path):
+        return {line.split()[0]: int(line.split()[1]) for line in Path(path).read_text().splitlines() if not line.startswith("#")}
+
+    def test_watch_writes_the_newest_copy_and_the_last_good_restore_test(self):
+        with tempfile.TemporaryDirectory() as work:
+            textfile = str(Path(work) / "console_pg_backup.prom")
+            call, calls = self.fake({"/api/runner/pg/backups": {"backups": [self.LINE]}, "/api/runner/pg/restore": self.TEST})
+            self.assertEqual(m.pg_watch(call, textfile, now=1_800_000_100, out=io.StringIO()), 0)
+            self.assertEqual(calls[1], ("POST", "/api/runner/pg/restore", {"write": False}))
+            self.assertEqual(self.read_metrics(textfile), {
+                "arcforge_console_pg_backup_newest_timestamp_seconds": 1_800_000_000,
+                "arcforge_console_pg_restore_test_last_success_timestamp_seconds": 1_800_000_100,
+                "arcforge_console_pg_watch_last_run_timestamp_seconds": 1_800_000_100})
+            self.assertEqual(os.stat(textfile).st_mode & 0o777, 0o644)
+            # A failed test keeps the last good time, so the restore alert sees its age.
+            call, _ = self.fake({"/api/runner/pg/backups": {"backups": [self.LINE]},
+                                 "/api/runner/pg/restore": m.Refused("the runner API answered 409 to /api/runner/pg/restore")})
+            self.assertEqual(m.pg_watch(call, textfile, now=1_800_090_000, out=io.StringIO()), 1)
+            got = self.read_metrics(textfile)
+            self.assertEqual(got["arcforge_console_pg_restore_test_last_success_timestamp_seconds"], 1_800_000_100)
+            self.assertEqual(got["arcforge_console_pg_watch_last_run_timestamp_seconds"], 1_800_090_000)
+            # No copy at all: newest is 0 (the alert fires) and no restore test runs.
+            call, calls = self.fake({"/api/runner/pg/backups": {"backups": []}})
+            self.assertEqual(m.pg_watch(call, textfile, now=1_800_100_000, out=io.StringIO()), 1)
+            self.assertEqual(self.read_metrics(textfile)["arcforge_console_pg_backup_newest_timestamp_seconds"], 0)
+            self.assertEqual(len(calls), 1)
+
+    def test_watch_writes_the_newest_copy_before_the_restore_test(self):
+        with tempfile.TemporaryDirectory() as work:
+            textfile = str(Path(work) / "console_pg_backup.prom")
+            seen = []
+
+            def call(method, path, body=None):
+                if path == "/api/runner/pg/backups":
+                    return {"backups": [self.LINE]}
+                seen.append(self.read_metrics(textfile))
+                raise m.Refused("the runner API did not answer /api/runner/pg/restore")
+            self.assertEqual(m.pg_watch(call, textfile, now=1_800_000_100, out=io.StringIO()), 1)
+            self.assertEqual(seen[0]["arcforge_console_pg_backup_newest_timestamp_seconds"], 1_800_000_000)
+
+    def test_a_good_night_is_never_older_than_the_copy_alert(self):
+        # Review C1 of #1919: the worst age of a good night's copy when the
+        # check writes it (timer time + its delay + the run limit, with the
+        # day before's copy still in the file) is below the 26-hour rule.
+        import re as regex
+        timer = (PATH.parent / "platform-console-pg-watch.timer").read_text()
+        unit = (PATH.parent / "platform-console-pg-watch.service").read_text()
+        rules = (PATH.parents[4] / "tofu/grafana/console-backups.tf").read_text()
+        source = (PATH.parents[4] / "ui/worker/pg/backup.ts").read_text()
+        cron = regex.search(r"BACKUP_CRON = '([0-9]+) ([0-9]+) \* \* \*'", source)
+        at = regex.search(r"OnCalendar=\*-\*-\* ([0-9]{2}):([0-9]{2}):00 UTC", timer)
+        delay = int(regex.search(r"RandomizedDelaySec=([0-9]+)min", timer)[1]) * 60
+        limit = int(regex.search(r"TimeoutStartSec=([0-9]+)min", unit)[1]) * 60
+        alert = int(regex.search(r"arcforge_console_pg_backup_newest_timestamp_seconds[^\n]*> bool ([0-9]+)", rules)[1])
+        copy = int(cron[2]) * 3600 + int(cron[1]) * 60
+        check = int(at[1]) * 3600 + int(at[2]) * 60
+        self.assertGreater(check, copy)
+        worst = 86400 + (check - copy) + delay + limit
+        self.assertLess(worst + 1800, alert)  # 30 min to spare for the scrape and the rule evaluation
+
+    def test_watch_writes_nothing_while_the_copy_is_off(self):
+        with tempfile.TemporaryDirectory() as work:
+            textfile = Path(work) / "console_pg_backup.prom"
+            call, _ = self.fake({"/api/runner/pg/backups": m.Refused("the runner API answered 404 to /api/runner/pg/backups")})
+            self.assertEqual(m.pg_watch(call, str(textfile), out=io.StringIO()), 0)
+            self.assertFalse(textfile.exists())
+            call, _ = self.fake({"/api/runner/pg/backups": m.Refused("the runner API answered 500 to /api/runner/pg/backups")})
+            with self.assertRaises(m.Refused):
+                m.pg_watch(call, str(textfile), out=io.StringIO())
+
+    KEY = "A" * 43 + "="  # synthetic
+
+    def key_job(self, outputs, held):
+        writes = []
+
+        @contextlib.contextmanager
+        def openbao():
+            def request(method, path, body=None, missing=False):
+                if method == "GET":
+                    return held
+                writes.append((method, path, body))
+            yield request
+        owner = types.SimpleNamespace(openbao=openbao, kv_data=lambda answer: answer["data"]["data"])
+        run = lambda argv, **kwargs: types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+        out = io.StringIO()
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(out):
+            code = m.pg_backup_key("/src", {}, owner)
+        return code, writes, out.getvalue()
+
+    def test_backup_key_is_kept_in_openbao_once_and_never_printed(self):
+        kid = m.key_id(self.KEY)
+        self.assertRegex(kid, r"^[0-9a-f]{16}$")
+        code, writes, out = self.key_job({"console_pg_backup_key": {"value": self.KEY}}, None)
+        self.assertEqual(code, 0)
+        self.assertEqual(writes, [("POST", "secret/data/console/pg-backup-key", {"data": {"key": self.KEY, "key_id": kid}})])
+        self.assertIn(kid, out)
+        self.assertNotIn(self.KEY, out)
+        code, writes, out = self.key_job({"console_pg_backup_key": {"value": self.KEY}}, {"data": {"data": {"key": self.KEY}}})
+        self.assertEqual((code, writes), (0, []))
+        self.assertIn("already holds", out)
+        # A rotated key is a new version in OpenBao; the old version stays.
+        _, writes, _ = self.key_job({"console_pg_backup_key": {"value": "B" * 43 + "="}}, {"data": {"data": {"key": self.KEY}}})
+        self.assertEqual(len(writes), 1)
+
+    def test_backup_key_refuses_a_stack_with_no_key_before_any_write(self):
+        for outputs in ({}, {"console_pg_backup_key": {"value": None}}, {"console_pg_backup_key": {"value": "short"}}):
+            with self.subTest(outputs=outputs), self.assertRaises(m.Refused):
+                self.key_job(outputs, None)
+
+    def test_the_key_id_and_the_timer_match_the_worker_and_the_role(self):
+        source = (PATH.parents[4] / "ui/worker/pg/backup.ts").read_text()
+        self.assertIn("`console-pg-backup:${base64 ?? ''}`", source)
+        self.assertIn(".slice(0, 8)", source)  # 8 bytes = the 16 hex of key_id
+        unit = (PATH.parent / "platform-console-pg-watch.service").read_text()
+        self.assertIn("ExecStart=/usr/local/sbin/platform-console pg-watch main\n", unit)
+        self.assertIn("ConditionPathExists=" + m.RUNNER_API_TOKEN + "\n", unit)
+        self.assertIn("ConditionPathIsDirectory=" + os.path.dirname(m.PG_WATCH_TEXTFILE) + "\n", unit)
+        self.assertIn("ansible.builtin.include_tasks: console-pg-watch.yml\n", (PATH.parents[1] / "tasks/main.yml").read_text())
+
+    def test_stamp_args_and_the_watch_mode_parse_and_odd_ones_never_load_owner(self):
+        with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
+            for argv in (["pg-restore-test", "20261126", "main"], ["pg-restore", "../x", "main"],
+                         ["pg-backups", "20261126T163000Z", "main"], ["pg-restore-test", "20261126T163000Z", "dev"]):
+                with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                    m.main(argv)
+            load.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

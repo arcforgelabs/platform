@@ -87,7 +87,7 @@ export async function setup(admin: AdminPool, passwords: Passwords) {
       'login passwords are missing or not 32 to 128 letters and digits'
     )
   // First, in its own transaction: it changes the shared database catalog.
-  await admin.transaction(async ({ query, exec }) => {
+  const db = await admin.transaction(async ({ query, exec }) => {
     // The database's PUBLIC temporary-table right, where the setup role
     // owns the database (roles.ts takes the public schema's). Never on
     // template1, which every new database copies (PGlite runs in it).
@@ -101,6 +101,7 @@ export async function setup(admin: AdminPool, passwords: Passwords) {
     ).rows as { name: string; owner: boolean }[]
     if (db.owner)
       await exec(`REVOKE TEMPORARY ON DATABASE ${db.name} FROM PUBLIC`)
+    return db
   })
   const result = await admin.transaction(async ({ query, exec }) => {
     await exec(roles)
@@ -145,6 +146,13 @@ export async function setup(admin: AdminPool, passwords: Passwords) {
       passwords: 'set',
     }
   })
+  // The system scope alone may make temporary tables: the nightly copy's
+  // restore test loads into them (pg/backup.ts restoreTest). An account
+  // login is never a member of console_system.
+  if (db.owner)
+    await admin.transaction(async ({ exec }) => {
+      await exec(`GRANT TEMPORARY ON DATABASE ${db.name} TO console_system`)
+    })
   return { ...result, open: await stillOpen(admin) }
 }
 
@@ -303,7 +311,9 @@ export async function load(
   identities = true,
   // Only these columns, by name (a restore of an older copy): the others
   // take their defaults.
-  named?: Map<string, string[]>
+  named?: Map<string, string[]>,
+  // The schema to load into: pg_temp for the restore test.
+  schema = 'console'
 ) {
   for (const t of order) {
     const rows = source.get(t) ?? []
@@ -311,12 +321,12 @@ export async function load(
     if (cols && !cols.every((c) => NAME.test(c)))
       throw new Error('bad column name')
     const list = cols ? cols.join(', ') : '*'
-    const into = cols ? `${t} (${list})` : t
+    const into = cols ? `${schema}.${t} (${list})` : `${schema}.${t}`
     try {
       for (let i = 0; i < rows.length; i += PART)
         // ::text first: postgres.js would encode a jsonb parameter again.
         await query(
-          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${t}, $1::text::jsonb)`,
+          `INSERT INTO ${into} SELECT ${list} FROM jsonb_populate_recordset(NULL::${schema}.${t}, $1::text::jsonb)`,
           [JSON.stringify(rows.slice(i, i + PART))]
         )
     } catch {

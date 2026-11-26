@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test [stamp]|pg-restore [stamp]|pg-backup-key main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -52,12 +52,24 @@ pg-copy-back is the rollback: Postgres rows back to D1, only while the
 Worker is on Postgres and frozen. All four answer "not found" unless tofu/console
 has console_pg_setup on. Samuel moved this work into V0 on 26 November
 2026 ("move up the planet scale work to go in v0").
+pg-backups, pg-restore-test, pg-restore, pg-backup-key, pg-watch: the
+nightly copy of the console database (ui/worker/pg/backup.ts, #1918).
+pg-backups lists the newest copies (names, sizes, counts). pg-restore-test
+loads the newest copy (or the one named by its stamp, YYYYMMDDTHHMMSSZ)
+into temporary tables and always rolls back. pg-restore loads it into an
+empty console database; the Worker allows it only during the write freeze,
+with console_pg_setup on. pg-backup-key keeps the copy key from tofu/console
+state in OpenBao secret/console/pg-backup-key as a second holder and prints
+its key_id only. pg-watch is the daily timer's job (not an operator job):
+the newest copy's time and a restore test, as metrics for Grafana. Samuel,
+26 Nov 2026: "Allow both jobs".
 Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
 credential, shell or provider operation is admitted. A journal remains
 an operational prerequisite.
 """
 import datetime
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -65,6 +77,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import os
 import urllib.error
 import urllib.parse
@@ -177,6 +190,163 @@ def pg_job(mode, call=None, out=sys.stdout):
     print(f"platform-console: {done}, {len(tables)} tables, "
           + ("all match" if match else "NOT all match"), file=out, flush=True)
     return 0 if match or not write else 1
+
+
+STAMP = re.compile(r"[0-9]{8}T[0-9]{6}Z")
+BACKUP_OBJECT = re.compile(r"console/[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{8}T[0-9]{6}Z\.acpg")
+KEY_ID = re.compile(r"[0-9a-f]{16}")
+# pg-watch writes these for Grafana Alloy (tofu/grafana console-backups.tf).
+PG_WATCH_TEXTFILE = "/var/lib/arcforge/metrics/console_pg_backup.prom"
+BACKUP_KEY_PATH = "console/pg-backup-key"
+
+
+def object_of(stamp):
+    """console/YYYY/MM/DD/<stamp>.acpg: the copy's name from its stamp."""
+    if not STAMP.fullmatch(stamp):
+        raise Refused("not a copy stamp")
+    return f"console/{stamp[0:4]}/{stamp[4:6]}/{stamp[6:8]}/{stamp}.acpg"
+
+
+def backups_list(call):
+    answer = call("GET", "/api/runner/pg/backups")
+    backups = answer.get("backups")
+    if set(answer) != {"backups"} or not isinstance(backups, list):
+        raise Refused("the runner API gave an unexpected backup list")
+    for b in backups:
+        if not (isinstance(b, dict) and isinstance(b.get("object"), str) and BACKUP_OBJECT.fullmatch(b["object"])
+                and all(type(b.get(k)) is int for k in ("bytes", "uploaded", "tables", "rows"))
+                and isinstance(b.get("key_id"), str) and KEY_ID.fullmatch(b["key_id"])):
+            raise Refused("the runner API gave an unexpected backup line")
+    return backups
+
+
+def pg_backups_job(call=None, out=sys.stdout, now=None):
+    """pg-backups: the newest nightly copies, names, sizes and counts only."""
+    call = call or runner_https()
+    now = time.time() if now is None else now
+    backups = backups_list(call)
+    for b in backups:
+        age = (now * 1000 - b["uploaded"]) / 3_600_000
+        print(f"platform-console: {b['object']} {b['bytes']} bytes, {b['tables']} tables, {b['rows']} rows, "
+              f"key {b['key_id']}, {age:.1f} h old", file=out, flush=True)
+    if not backups:
+        print("platform-console: no console copy yet", file=out, flush=True)
+        return 1
+    return 0
+
+
+def restore_answer(answer, write):
+    tables = answer.get("tables")
+    if (set(answer) != {"object", "written", "match", "tables"} or not isinstance(answer["object"], str)
+            or not BACKUP_OBJECT.fullmatch(answer["object"]) or type(answer["match"]) is not bool
+            or answer["written"] is not (write and answer["match"]) or not isinstance(tables, list)):
+        raise Refused("the runner API gave an unexpected restore answer")
+    for t in tables:
+        name, backup, pg, match = t.get("table"), t.get("backup"), t.get("postgres"), t.get("match")
+        if not (isinstance(name, str) and TABLE.fullmatch(name) and type(backup) is int and type(pg) is int and type(match) is bool):
+            raise Refused("the runner API gave an unexpected table line")
+    return answer
+
+
+def pg_restore_job(mode, stamp=None, call=None, out=sys.stdout):
+    """pg-restore-test (temporary tables, always rolled back) or pg-restore (an
+    empty database, only in the write freeze). Prints counts and match flags."""
+    call = call or runner_https()
+    write = mode == "pg-restore"
+    body = {"write": write}
+    if stamp is not None:
+        body["object"] = object_of(stamp)
+    answer = restore_answer(call("POST", "/api/runner/pg/restore", body), write)
+    for t in answer["tables"]:
+        print(f"platform-console: {t['table']} backup={t['backup']} postgres={t['postgres']} "
+              f"{'match' if t['match'] else 'DIFFERENT'}", file=out, flush=True)
+    done = ("restored" if answer["written"] else "rolled back, nothing kept") if write else "restore test, nothing kept"
+    print(f"platform-console: {answer['object']} {done}, {len(answer['tables'])} tables, "
+          + ("all match" if answer["match"] else "NOT all match"), file=out, flush=True)
+    return 0 if answer["match"] else 1
+
+
+def pg_watch(call=None, textfile=PG_WATCH_TEXTFILE, now=None, out=sys.stdout):
+    """The daily timer (platform-console-pg-watch): the newest copy's time and
+    a restore test, as metrics for the 26-hour and restore alerts. While the
+    copy is off (the runner API answers 404) it writes nothing."""
+    call = call or runner_https()
+    now = time.time() if now is None else now
+    try:
+        backups = backups_list(call)
+    except Refused as refused:
+        if " 404 " in f" {refused} ":
+            print("platform-console: the nightly copy is off; nothing written", file=out, flush=True)
+            return 0
+        raise
+    old = {}
+    try:
+        with open(textfile) as stream:
+            for line in stream:
+                name, _, value = line.strip().partition(" ")
+                if name and not name.startswith("#") and re.fullmatch(r"[0-9]+(\.[0-9]+)?", value):
+                    old[name] = float(value)
+    except FileNotFoundError:
+        pass
+    newest = max((b["uploaded"] for b in backups), default=0) / 1000
+    tested = old.get("arcforge_console_pg_restore_test_last_success_timestamp_seconds", 0)
+
+    def write(tested):
+        metrics = {
+            "arcforge_console_pg_backup_newest_timestamp_seconds": newest,
+            "arcforge_console_pg_restore_test_last_success_timestamp_seconds": tested,
+            "arcforge_console_pg_watch_last_run_timestamp_seconds": now,
+        }
+        folder = os.path.dirname(textfile)
+        with tempfile.NamedTemporaryFile("w", dir=folder, prefix=".console_pg_backup.", delete=False) as stream:
+            for name, value in metrics.items():
+                stream.write(f"# TYPE {name} gauge\n{name} {int(value)}\n")
+            temp = stream.name
+        os.chmod(temp, 0o644)
+        os.replace(temp, textfile)
+
+    # The newest copy's time first: a slow or failed restore test must not
+    # hold back the 26-hour alert's metric (review C1 of #1919).
+    write(tested)
+    ok = False
+    if backups:
+        try:
+            ok = restore_answer(call("POST", "/api/runner/pg/restore", {"write": False}), False)["match"]
+        except Refused as refused:
+            print(f"platform-console: restore test refused: {refused}", file=out, flush=True)
+    if ok:
+        write(now)
+    print(f"platform-console: newest copy {int(newest)}, restore test {'passed' if ok else 'FAILED'}", file=out, flush=True)
+    return 0 if ok else 1
+
+
+def key_id(key):
+    """The copy key's short name, as ui/worker/pg/backup.ts keyId."""
+    return hashlib.sha256(("console-pg-backup:" + key).encode()).hexdigest()[:16]
+
+
+def pg_backup_key(dest, env, owner):
+    """pg-backup-key: root reads the copy key from tofu/console state and keeps
+    it in OpenBao secret/console/pg-backup-key, a second holder (review B2).
+    OpenBao keeps each earlier version, so copies under an old key can still
+    be opened. Prints the key_id only."""
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("platform-tofu could not read tofu/console's outputs; nothing changed")
+    key = (json.loads(out.stdout).get("console_pg_backup_key") or {}).get("value")
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9+/]{43}=", key):
+        raise Refused("tofu/console has no copy key; apply it with console_pg_backups first; nothing changed")
+    kid = key_id(key)
+    with owner.openbao() as request:
+        held = request("GET", "secret/data/" + BACKUP_KEY_PATH, missing=True)
+        if held is not None and owner.kv_data(held).get("key") == key:
+            key = None
+            print(f"platform-console: OpenBao already holds copy key {kid}", flush=True)
+            return 0
+        request("POST", "secret/data/" + BACKUP_KEY_PATH, {"data": {"key": key, "key_id": kid}})
+    key = None
+    print(f"platform-console: copy key {kid} is held in OpenBao secret/{BACKUP_KEY_PATH}", flush=True)
+    return 0
 
 
 def stripe_values(dest, env):
@@ -440,8 +610,17 @@ def metronome_values(dest, env, call=None, now=None):
     return 0
 
 
+MODES = ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
+         "pg-setup", "pg-count", "pg-copy", "pg-copy-back", "pg-backups", "pg-restore-test", "pg-restore",
+         "pg-backup-key", "pg-watch")
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values", "pg-setup", "pg-count", "pg-copy", "pg-copy-back") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    # pg-restore-test and pg-restore may name one copy by its stamp.
+    stamp = None
+    if len(argv) == 3 and argv[0] in ("pg-restore-test", "pg-restore") and STAMP.fullmatch(argv[1]):
+        stamp = argv.pop(1)
+    if len(argv) != 2 or argv[0] not in MODES or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -452,7 +631,7 @@ def main(argv):
     # console apply and no role run while the tables change.
     # runner-token reads tofu/console itself: platform-tofu output takes that
     # stack's lock, so this job must not hold it.
-    locks = ([] if argv[0] == "runner-token" else [rs.host_lock("console")]) + [rs.host_lock(rs.ROLE_LOCK, shared=True)]
+    locks = ([] if argv[0] in ("runner-token", "pg-backup-key") else [rs.host_lock("console")]) + [rs.host_lock(rs.ROLE_LOCK, shared=True)]
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
@@ -474,6 +653,15 @@ def main(argv):
             return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] in ("pg-setup", "pg-count", "pg-copy", "pg-copy-back"):
             return pg_job(argv[0])
+        if argv[0] == "pg-backups":
+            return pg_backups_job()
+        if argv[0] in ("pg-restore-test", "pg-restore"):
+            return pg_restore_job(argv[0], stamp)
+        if argv[0] == "pg-watch":
+            return pg_watch()
+        if argv[0] == "pg-backup-key":
+            owner = rs.load("platform_gateway_deployment", f"{TOOLS}/sbin/platform-customer-gateway")
+            return pg_backup_key(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, owner)
         if argv[0] == "box-status-values":
             return box_status_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "metronome-values":
