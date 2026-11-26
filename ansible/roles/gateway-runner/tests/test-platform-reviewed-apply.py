@@ -200,6 +200,18 @@ class Customers(unittest.TestCase):
                       "tofu/customers")
         self.assertEqual(ra.SHARED_HOOKS, ("c0test",))
 
+    def test_the_warp_account_settings_pass_in_the_shared_state(self):
+        # #1842: Connect a computer with WARP (tofu/customers warp.tf).
+        rows = plan(typed("cloudflare_zero_trust_device_default_profile.warp[0]", ["create"]),
+                    typed("cloudflare_zero_trust_gateway_logging.warp[0]", ["create"]),
+                    typed("cloudflare_zero_trust_access_application.warp_enrol[0]", ["create"]),
+                    typed("cloudflare_zero_trust_access_policy.warp_enrol[0]", ["create"]),
+                    typed(GOLDEN + "cloudflare_zero_trust_access_application.gateway", ["update"]))
+        self.assertEqual(ra.counts(rows, "tofu/customers"), (4, 1))
+        for actions in (["delete"], ["delete", "create"]):
+            with self.subTest(actions=actions), self.assertRaises(ra.Refused):
+                ra.counts(plan(typed("cloudflare_zero_trust_device_default_profile.warp[0]", actions)), "tofu/customers")
+
     def test_access_rows_still_never_delete_or_replace(self):
         for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
             with self.subTest(actions=actions), self.assertRaises(ra.Refused):
@@ -1047,6 +1059,113 @@ class HooksApply(unittest.TestCase):
                          [("/usr/local/sbin/platform-reviewed-apply", "hooks", f"tofu/customers@box-{BOX}", SHA)])
         self.assertEqual(oc.lane_key([("/usr/local/sbin/platform-reviewed-apply", "hooks", f"tofu/customers@box-{BOX}", SHA)]),
                          "reviewed-apply.hooks")
+
+
+APP = EDGE + "cloudflare_zero_trust_access_application.gateway"
+
+
+def warp_plan(before=None, after=None, unknown=None, extra=()):
+    app = {"account_id": "a", "name": f"{BOX} OpenClaw", "domain": f"{BOX}.arcforge.space", "type": "self_hosted",
+           "id": "x", "aud": "y", "policies": [{"id": "p", "precedence": 1}]}
+    old = dict(app, allow_authenticate_via_warp=None) if before is None else before
+    new = dict(app, allow_authenticate_via_warp=True) if after is None else after
+    r = row(APP, ["update"], type="cloudflare_zero_trust_access_application")
+    r["change"].update({"before": old, "after": new, "after_unknown": unknown or {}})
+    return plan(r, row(EDGE + "cloudflare_zero_trust_tunnel_cloudflared.gateway", ["no-op"]), *extra)
+
+
+class WarpApply(unittest.TestCase):
+    """#1842: one box's own state, only the WARP sign-in switch of its gateway Access app."""
+
+    stack = f"tofu/customers@box-{BOX}"
+
+    def test_the_switch_is_one_change(self):
+        self.assertEqual(ra.warp_counts(warp_plan(), self.stack), (0, 1))
+        self.assertEqual(ra.warp_counts(plan(row(APP, ["no-op"])), self.stack), (0, 0))
+        off = warp_plan()
+        off["resource_changes"][0]["change"]["before"]["allow_authenticate_via_warp"] = False
+        self.assertEqual(ra.warp_counts(off, self.stack), (0, 1))
+        for kind in ("gateway", "team_server"):
+            other = warp_plan()
+            for r in other["resource_changes"]:
+                r["address"] = r["address"].replace("team_cloud", kind)
+            self.assertEqual(ra.warp_counts(other, self.stack), (0, 1))
+
+    def test_anything_else_is_refused(self):
+        base = warp_plan()["resource_changes"][0]["change"]
+        other_box = warp_plan()
+        for r in other_box["resource_changes"]:
+            r["address"] = r["address"].replace(BOX, "c235hc")
+        cases = {
+            "other box": other_box,
+            "switch off": warp_plan(before=dict(base["before"], allow_authenticate_via_warp=True),
+                                    after=dict(base["after"], allow_authenticate_via_warp=False)),
+            "other field": warp_plan(after=dict(base["after"], domain="evil.example")),
+            "policies": warp_plan(after=dict(base["after"], policies=[])),
+            "unknown": warp_plan(unknown={"policies": True}),
+            "extra update": warp_plan(extra=[row(EDGE + "cloudflare_zero_trust_access_application.ssh[0]", ["update"])]),
+            "delete": warp_plan(extra=[row(EDGE + 'cloudflare_dns_record.gateway["x"]', ["delete"])]),
+            "replace": plan(row(APP, ["delete", "create"])),
+            "ssh app": plan(*[dict(r, address=r["address"].replace(".gateway", ".ssh[0]"))
+                              for r in warp_plan()["resource_changes"][:1]]),
+        }
+        moved = warp_plan()
+        moved["resource_changes"][0]["previous_address"] = "x"
+        cases["moved"] = moved
+        for name, shown in cases.items():
+            with self.subTest(name), self.assertRaises(ra.Refused):
+                ra.warp_counts(shown, self.stack)
+
+    def test_the_warp_job_applies_exactly_zero_one(self):
+        calls, shown = [], [warp_plan(), plan()]
+        ra.SOURCE_SHA, ra.STATE_LOCK = SHA, 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", path)))
+        def boundary(argv, **kwargs):
+            calls.append((argv[3],))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
+        with patch.object(ra, "WARP_MODE", True), patch.object(ra.subprocess, "run", side_effect=boundary):
+            self.assertEqual(ra.run(self.stack, (0, 1), "/unused"), 0)
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", ra.APPLIED_DIR + f"/customers@box-{BOX}"),
+                                 ("apply",), ("plan",), ("show",)])
+
+    def test_the_warp_job_refuses_an_empty_plan(self):
+        ra.SOURCE_SHA, ra.STATE_LOCK = SHA, 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: None)
+        def boundary(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(plan()) if argv[3] == "show" else "")
+        with patch.object(ra, "WARP_MODE", True), patch.object(ra.subprocess, "run", side_effect=boundary), \
+                self.assertRaisesRegex(ra.Refused, "not 0/1"):
+            ra.run(self.stack, (0, 1), "/unused")
+
+    def test_arguments_are_fixed(self):
+        for argv in (["warp", "tofu/customers", SHA], ["warp", self.stack, "main"], ["warp", self.stack, SHA, "0", "1"],
+                     ["warp", "tofu/grafana", SHA]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+
+    def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
+        for account in ("arc-operator", "roboforge-operator"):
+            template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+            rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": account})
+            rules = [r.strip() for line in rendered.splitlines() if "NOPASSWD:" in line and line.startswith(account)
+                     for r in line.split("NOPASSWD:", 1)[1].split(", ")]
+            def allowed(tool, args):
+                return any(r.partition(" ")[0] == tool and re.fullmatch(r.partition(" ")[2].strip("^$"), args) for r in rules)
+            self.assertTrue(allowed("/usr/local/sbin/platform-reviewed-apply", f"warp tofu/customers@box-{BOX} {SHA}"), account)
+            self.assertTrue(allowed("/usr/local/sbin/platform-order-setup", f"customers-key-scopes {SHA}"), account)
+            for bad in (f"warp tofu/customers {SHA}", f"warp tofu/customers@box-{BOX} main",
+                        f"warp tofu/customers@box-{BOX} {SHA} 0 1"):
+                self.assertFalse(allowed("/usr/local/sbin/platform-reviewed-apply", bad), bad)
+        oc = load("operator_command", FILES / "platform-operator-command")
+        wire = [("/usr/local/sbin/platform-reviewed-apply", "warp", f"tofu/customers@box-{BOX}", SHA)]
+        self.assertEqual(oc.route(f"1842 warp-apply {BOX} {SHA}"), wire)
+        self.assertEqual(oc.lane_key(wire), "reviewed-apply.warp")
+        keys = [("/usr/local/sbin/platform-order-setup", "customers-key-scopes", SHA)]
+        self.assertEqual(oc.route(f"1842 customers-key-scopes {SHA}"), keys)
+        self.assertEqual(oc.lane_key(keys), "order-setup.customers-key-scopes")
+        self.assertTrue(oc.needs_go(wire) and oc.needs_go(keys))
+
 
 if __name__ == "__main__":
     unittest.main()
