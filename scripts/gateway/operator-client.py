@@ -479,7 +479,7 @@ def approval_steps(output):
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    # A sitting names the queue go it is for (queue-check's digest): at most one line, from the same job.
+    # A sitting names the bound order it is for (queue-check's digest; the gateway still prints "queue go"): at most one line, from the same job.
     digests = re.findall(r"^" + job + r": this one approval is for the queue go with digest ([0-9a-f]{64})$", text, re.M)
     if len(digests) > 1 or {row[0] for row in digests} - {pids[0][0]}:
         raise Refused("the job output names more than one queue go")

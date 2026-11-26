@@ -25,7 +25,6 @@ mode = "%s"
 
 [[job]]
 id = "delete-monitoring"
-record = 654
 commands = ["sudo -n platform-tofu destroy-target tofu/retire linode_instance.monitoring <main commit>"]
 files = ["tofu/retire/"]
 plan = [0, 0, 1]
@@ -38,11 +37,19 @@ hand_steps = ["YubiKey sign-in"]
 
 [[job]]
 id = "unseal-playbook"
-record = 680
 commands = ["sudo -n platform-openbao unseal-playbook <commit>"]
 files = ["ansible/playbooks/openbao-unseal.yml", "ansible/roles/openbao-unseal/"]
 ```
 """
+
+
+ORDER = "https://team.arcforge.au/chat/arc/deploy-for-clawrouter-f757113c#m1"
+DEL = ["prod-monitoring-93464052"]
+
+
+def bind(rec, base=MAIN, named=DEL, hours=None):
+    """queue-check order: the record bound to Samuel's order. No line is typed."""
+    return qc.order(rec, ORDER, base, NOW, named, hours)
 
 
 def job(*args, **kw):
@@ -69,15 +76,15 @@ class QueueCheckTests(unittest.TestCase):
         rec["job"][0]["key_scopes"] = ["linodes:read_write", "events:read_write"]
         self.assertIn("total sign-ins: 1", qc.preflight(rec))
 
-    def test_queue_go_runs_at_newer_main_and_an_in_scope_fix_needs_no_new_go(self):
+    def test_the_order_runs_at_newer_main_and_an_in_scope_fix_needs_no_ask(self):
         rec = record()
         with self.assertRaisesRegex(qc.Refused, "every delete"):
-            qc.go(rec, "go queue 700", MAIN, NOW)
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+            bind(rec, named=[])
+        approval = bind(rec)
         other = lambda base, head, paths: []  # main moved, but only in other files
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
-        # A fix in the job's own files runs under the same go (decision framework, case D).
+        # A fix in the job's own files runs under the same order (decision framework, case D).
         code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)
         self.assertEqual(code, qc.RUN)
         self.assertIn("ansible/roles/openbao-unseal/tasks/main.yml", reason)
@@ -96,55 +103,52 @@ class QueueCheckTests(unittest.TestCase):
         # check used a newer main as --head, so the approved run stopped.
         rec = record()
         rec["job"][1]["wire"] = "1585 roboforge-repair-output-c235hc " + MAIN
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         other = lambda base, head, paths: []
         self.assertEqual(job(rec, "unseal-playbook", approval, MAIN, None, NOW, other)[0], qc.RUN)
         code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
         self.assertEqual(code, qc.STOP)
         self.assertIn("pass --head " + MAIN, reason)
-        # The pin may be older than main was at the go; it must still be on main.
-        newer_go = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", NEW, NOW)
+        # The pin may be older than main was at binding; it must still be on main.
+        newer = bind(rec, NEW)
         older_ok = lambda older, newer: not (older == NEW and newer == MAIN)
-        self.assertEqual(qc.job(rec, "unseal-playbook", newer_go, MAIN, None, NOW, other,
+        self.assertEqual(qc.job(rec, "unseal-playbook", newer, MAIN, None, NOW, other,
                                 ancestor=older_ok)[0], qc.RUN)
         off_main = lambda older, newer: newer != "origin/main"
         self.assertEqual(qc.job(rec, "unseal-playbook", approval, MAIN, None, NOW, other,
                                 ancestor=off_main)[0], qc.STOP)
         # A 64-character digest in a wire is not a commit pin.
         rec["job"][1]["wire"] = "sitting - " + "c" * 64
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
 
-    def test_window_go_skips_the_files_check_and_ends_on_time(self):
+    def test_a_window_skips_the_files_check_and_ends_on_time(self):
         rec = record("window")
         with self.assertRaisesRegex(qc.Refused, "window mode"):
-            qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
-        approval = qc.go(rec, "go window 700 for 2h with deletes prod-monitoring-93464052", MAIN, NOW)
+            bind(record(), hours=2)
+        approval = bind(rec, hours=2)
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
         self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, own)[0], qc.STOP)
         late = NOW + datetime.timedelta(hours=3)
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, late, own)[0], qc.STOP)
 
-    def test_window_go_with_no_hours_has_no_clock(self):
+    def test_a_window_with_no_hours_has_no_clock(self):
         rec = record("window")
-        approval = qc.go(rec, "go window 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         self.assertIsNone(approval["until"])
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         later = NOW + datetime.timedelta(days=2)
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, later, own)[0], qc.RUN)
-        with self.assertRaisesRegex(qc.Refused, "window mode"):
-            qc.go(rec, "go window 700 for", MAIN, NOW)
         with self.assertRaisesRegex(qc.Refused, "1 to 12 hours"):
-            qc.go(rec, "go window 700 for 13h with deletes prod-monitoring-93464052", MAIN, NOW)
+            bind(rec, hours=13)
 
     def test_a_job_is_pinned_to_the_checked_commit_in_both_modes(self):
         # The job runs exactly the checked commit, so a merge after the check cannot change it.
         other = lambda base, head, paths: []
-        for mode, line in (("queue", "go queue 700 with deletes prod-monitoring-93464052"),
-                           ("window", "go window 700 with deletes prod-monitoring-93464052")):
+        for mode in ("queue", "window"):
             rec = record(mode)
-            approval = qc.go(rec, line, MAIN, NOW)
+            approval = bind(rec)
             code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
             self.assertEqual(code, qc.RUN)
             self.assertIn(f"give each gateway script {NEW} in place of <commit>, not main", reason)
@@ -153,7 +157,7 @@ class QueueCheckTests(unittest.TestCase):
 
     def test_the_pin_note_fits_the_command(self):
         rec = record()
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         other = lambda base, head, paths: []
         # platform-tofu destroy-target (and apply) take the commit as the last argument
         # and fetch it themselves: no checkout is run, so no clean-checkout note.
@@ -175,7 +179,7 @@ class QueueCheckTests(unittest.TestCase):
 
     def test_window_plan_may_not_add_a_resource(self):
         rec = record("window")
-        approval = qc.go(rec, "go window 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         none = lambda base, head, paths: []
         self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [1, 0, 1], NOW, none)[0], qc.PAUSE)
         # No files check in a window, so a plan job must always show its plan.
@@ -199,10 +203,9 @@ class QueueCheckTests(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "off main")
             side = git("rev-parse", "HEAD")
             git("checkout", "-q", "main")
-            for mode, line in (("queue", "go queue 700 with deletes prod-monitoring-93464052"),
-                               ("window", "go window 700 with deletes prod-monitoring-93464052")):
+            for mode in ("queue", "window"):
                 rec = record(mode)
-                approval = qc.go(rec, line, base, NOW)
+                approval = bind(rec, base)
                 here = os.getcwd()
                 os.chdir(repo)
                 try:
@@ -210,7 +213,7 @@ class QueueCheckTests(unittest.TestCase):
                                               lambda b, h, p: [], main_ref="main")
                     self.assertEqual(run(new)[0], qc.RUN)
                     self.assertEqual(run(base)[0], qc.RUN)
-                    # An older commit would undo reviewed fixes under the same go.
+                    # An older commit would undo reviewed fixes under the same order.
                     self.assertEqual(run(old)[0], qc.STOP)
                     # A commit after the base but not on main never runs.
                     code, reason = run(side)
@@ -226,7 +229,7 @@ class QueueCheckTests(unittest.TestCase):
             with open(rp, "w") as f:
                 f.write(rec_text)
             with open(ap, "w") as f:
-                json.dump(qc.go(qc.load(rp), "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW), f)
+                json.dump(bind(qc.load(rp)), f)
             self.assertEqual(qc.main(["job", rp, "unseal-playbook", "--approval", ap, "--head", "main"], NOW), qc.STOP)
 
     def test_lanes_file_is_valid_and_every_lane_is_known(self):
@@ -236,7 +239,7 @@ class QueueCheckTests(unittest.TestCase):
         self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
 
     def test_an_exempt_lane_names_its_owner_and_control(self):
-        # #1306 step 1e: a row with no typed go is an exemption with an owner and a control.
+        # #1306 step 1e: a row with no sitting is an exemption with an owner and a control.
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "lanes.toml")
             for row, ok in (('lane = "named-go"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
@@ -250,51 +253,64 @@ class QueueCheckTests(unittest.TestCase):
                     with self.assertRaisesRegex(qc.Refused, "needs an owner and a control"):
                         qc.load_lanes(path)
 
-    def test_auto_approves_only_a_record_of_no_stop_jobs(self):
+    def test_every_lane_binds_to_the_order_with_no_typed_line(self):
+        # Samuel, 26 Nov 2026: no go line, ever. The lane only says whether a sitting is needed.
         lanes = {"customer-gateway.users": {"lane": "no-stop"}, "mint-token.batch": {"lane": "one-sitting"}}
-        rec = record()
-        del rec["job"][0]
-        rec["job"][0]["type"] = "customer-gateway.users"
-        approval = qc.auto(rec, MAIN, NOW, lanes)
-        self.assertEqual(approval["line"], "no-stop lane (lanes.toml)")
         own = lambda base, head, paths: []
-        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        for t in ("customer-gateway.users", "mint-token.batch", None):
+            rec = record()
+            del rec["job"][0]
+            if t:
+                rec["job"][0]["type"] = t
+            approval = bind(rec, named=[])
+            self.assertEqual(approval["order"], ORDER)
+            self.assertNotIn("line", approval)
+            self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        rec["job"][0]["type"] = "customer-gateway.users"
         self.assertIn("lane no-stop", qc.preflight(rec, lanes)[1])
-        rec["job"][0]["type"] = "mint-token.batch"
-        with self.assertRaisesRegex(qc.Refused, "need Samuel's go"):
-            qc.auto(rec, MAIN, NOW, lanes)
-        del rec["job"][0]["type"]  # no type: named-go
-        with self.assertRaisesRegex(qc.Refused, "named-go"):
-            qc.auto(rec, MAIN, NOW, lanes)
         rec["job"][0]["type"] = "not-a-job"
         with self.assertRaisesRegex(qc.Refused, "not in lanes.toml"):
             qc.preflight(rec, lanes)
-        full = record()  # a delete is always named-go, whatever the type's lane
-        full["job"][0]["type"] = "customer-gateway.users"
-        full["job"][1]["type"] = "customer-gateway.users"
-        with self.assertRaisesRegex(qc.Refused, "delete-monitoring"):
-            qc.auto(full, MAIN, NOW, lanes)
+
+    def test_the_order_is_a_link_not_a_line(self):
+        rec = record()
+        for link in ("go queue 700", "", "yes", "http://example.invalid/x"):
+            with self.assertRaisesRegex(qc.Refused, "https link", msg=link):
+                qc.order(rec, link, MAIN, NOW, DEL)
+        with self.assertRaisesRegex(qc.Refused, "40-character"):
+            qc.order(rec, ORDER, "main", NOW, DEL)
+        with self.assertRaisesRegex(qc.Refused, "every delete"):
+            bind(rec, named=["prod-monitoring-93464052", "another-box"])
+
+    def test_cli_binds_the_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            rp = os.path.join(d, "rec.md")
+            with open(rp, "w") as f:
+                f.write(RECORD % "queue")
+            self.assertEqual(qc.main(["order", rp, "--order", ORDER, "--main", MAIN, "--deletes", *DEL], NOW), 0)
+            self.assertEqual(qc.main(["order", rp, "--order", ORDER, "--main", MAIN], NOW), 1)
+            self.assertEqual(qc.main(["go", rp, "go queue 700", "--main", MAIN], NOW), 2)
 
     def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
         rec = record()
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         self.assertEqual(qc.reads(rec, ["delete-monitoring"], approval), ["kv-admin/data/linode/parent"])
         rec["job"][0]["key_reads"].append("kv-admin/data/cloudflare/master")
-        with self.assertRaisesRegex(qc.Refused, "as it was at the go"):
+        with self.assertRaisesRegex(qc.Refused, "when the order was bound"):
             qc.reads(rec, ["delete-monitoring"], approval)
 
 
-    def test_the_go_digest_and_the_sitting_line(self):
+    def test_the_digest_and_the_sitting_line(self):
         rec = record()
         rec["job"][0].update(type="tofu.destroy-target", wire="1118 tofu-destroy x " + MAIN)
         rec["job"][1].update(type="openbao.unseal-playbook", key_window="widgets-setup")
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         self.assertEqual(approval["digest"], qc.digest(approval))
-        other = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", NEW, NOW)
+        other = bind(rec, NEW)
         self.assertNotEqual(other["digest"], approval["digest"])  # another base: another digest
         self.assertEqual(qc.sitting(rec, approval),
                          "sitting widgets-setup " + approval["digest"] + " | 1118 tofu-destroy x " + MAIN)
-        for change in (lambda a, r: a.update(line="go queue 700"), lambda a, r: r["job"][0].update(wire="role-run " + MAIN)):
+        for change in (lambda a, r: a.update(order=ORDER + "x"), lambda a, r: r["job"][0].update(wire="role-run " + MAIN)):
             a, r = json.loads(json.dumps(approval)), record()
             r["job"][0].update(type="tofu.destroy-target", wire="1118 tofu-destroy x " + MAIN)
             r["job"][1].update(type="openbao.unseal-playbook", key_window="widgets-setup")
@@ -302,49 +318,9 @@ class QueueCheckTests(unittest.TestCase):
             with self.assertRaises(qc.Refused):
                 qc.sitting(r, a)
         rec["job"][0].pop("wire")
-        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = bind(rec)
         with self.assertRaisesRegex(qc.Refused, "needs wire"):
             qc.sitting(rec, approval)
-
-    def test_a_plain_go_that_answers_the_one_open_ask_counts(self):
-        # Samuel, 23 Nov 2026: "lets do it. go" was refused for not naming queue 1676.
-        rec = record()
-        del rec["job"][0]  # no deletes on this record
-        approval = qc.go(rec, "lets do it. go", MAIN, NOW, ask=True)
-        self.assertEqual((approval["queue"], approval["bound"], approval["line"]), (700, "ask", "lets do it. go"))
-        self.assertEqual(approval["digest"], qc.digest(approval))
-        own = lambda base, head, paths: []
-        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
-        for line in ("yes", "Approved", "go 700", "ok, do it"):
-            self.assertEqual(qc.go(rec, line, MAIN, NOW, ask=True)["bound"], "ask")
-        for line in ("go 1676", "no, wait", "go?", "don't do it", "maybe later", "go if CI is green"):
-            with self.assertRaises(qc.Refused, msg=line):
-                qc.go(rec, line, MAIN, NOW, ask=True)
-        with self.assertRaises(qc.Refused):  # without --ask the exact form is still required
-            qc.go(rec, "lets do it. go", MAIN, NOW)
-
-    def test_case_and_punctuation_are_not_part_of_the_go(self):
-        # Deploy #1847: "Go queue 1847" was refused for its capital G, so Samuel sent the line three times.
-        rec = record()
-        for line in ("Go queue 700 with deletes prod-monitoring-93464052",
-                     "GO QUEUE 700. With deletes prod-monitoring-93464052",
-                     "This is the deploy chat. Go queue 700 with deletes prod-monitoring-93464052"):
-            self.assertEqual(qc.go(rec, line, MAIN, NOW)["queue"], 700, msg=line)
-        for line in ("Go queue 701 with deletes prod-monitoring-93464052",
-                     "Don't go queue 700 with deletes prod-monitoring-93464052",
-                     "go queue 700?",
-                     "Go queue 700 with deletes"):
-            with self.assertRaises(qc.Refused, msg=line):
-                qc.go(rec, line, MAIN, NOW)
-        with self.assertRaisesRegex(qc.Refused, "every delete"):
-            qc.go(rec, "Go queue 700", MAIN, NOW)
-
-    def test_a_plain_go_still_names_each_delete(self):
-        rec = record()
-        with self.assertRaisesRegex(qc.Refused, "every delete"):
-            qc.go(rec, "yes go", MAIN, NOW, ask=True)
-        approval = qc.go(rec, "yes go with deletes prod-monitoring-93464052", MAIN, NOW, ask=True)
-        self.assertEqual(approval["bound"], "ask")
 
 if __name__ == "__main__":
     unittest.main()

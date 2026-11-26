@@ -2,21 +2,25 @@
 #
 # Samuel approves this list once, in its pull request. A change to it is a new
 # pull request that he approves. scripts/gateway/queue-check reads it: every job
-# on a Deploy queue names its `type`, and an unknown type is refused.
+# in a Deploy journal names its `type`, and an unknown type is refused.
 #
-# Lanes:
-#   no-stop      runs with no go when it is reviewed main, its rehearsal passed
-#                (docs/gateway-access.md, "Rehearsal before the ask") and it
-#                has a Deploy record. It deletes nothing and adds no cost.
+# Every lane runs under Samuel's order (his instruction that names the target).
+# No lane needs a typed go line (Samuel, 26 Nov 2026). The lane says only what
+# the gateway needs at run time:
+#   no-stop      no sitting. Reviewed main, its rehearsal passed
+#                (docs/gateway-access.md, "Rehearsal before the run"). It
+#                deletes nothing and adds no cost.
 #   one-sitting  needs Samuel at his hardware key (a YubiKey sign-in, a PIN,
 #                a recovery-kit ceremony or a console click). The jobs of a
-#                queue share one sitting. No typed go.
-#   named-go     needs Samuel's typed go that names it: a delete or replace,
-#                a new cost, a new supplier, customer data, or a first run.
+#                queue share one sitting.
+#   named-go     its exact wire must be listed in a sitting, so it runs only after
+#                Samuel's one device approval: a delete or replace, a new cost,
+#                a new supplier, customer data, or a first run. (Old name; it
+#                never means a typed go.)
 #
 # A job that would do more than its lane allows (a plan that destroys, a new
 # resource with a cost) goes to named-go, whatever its row says.
-# Exemptions (#1306 step 1e): a no-stop or one-sitting row runs with no typed go,
+# Exemptions (#1306 step 1e): a no-stop or one-sitting row runs with no listed wire,
 # so it names its `owner` (the person who answers for it; the security team of
 # #1306 1h joins later) and its `control`, the separate check that bounds it.
 # queue-check refuses such a row with no owner or control.

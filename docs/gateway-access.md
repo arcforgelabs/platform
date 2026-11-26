@@ -170,10 +170,10 @@ The batch timer copies upstream's `update-team-server` cadence: every
 6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
 random delay. It is off by default.
 
-- `sudo platform-batch timer on <Deploy record>` and
+- `sudo platform-batch timer on <journal issue>` and
   `sudo platform-batch timer off` make or remove
   `/var/lib/platform-batch/timer-on`. No role run is necessary. Turning it
-  on is named-go: Samuel's go is on that record. Turning it off needs no go.
+  on is named-go: it needs Samuel's order and a sitting. Turning it off needs neither.
 - While that file is missing, the timer runs nothing. The role never makes
   it, so a rebuilt gateway comes back with the timer off.
 - A timer run deploys main's newest commit under the record that
@@ -185,7 +185,7 @@ through a pull request. An agent never edits the live server.
 ### The order runner (not live)
 
 Samuel's one named exception (account model design review Q1, 11 November
-2026): a paid order is the go for one fixed job,
+2026): a paid order is the order for one fixed job,
 [`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
 It may change only `customers/<account>.yaml` (by a one-file pull request
 from a branch `order-runner/<order id>` that the required check merges; the
@@ -384,7 +384,7 @@ because `tofu/keycloak` has no read-only Cloudflare plan key yet
 (`keycloak-provider-plan`). Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
-mode shows its full refreshed plan without apply before the live go. Bootstrap admits
+mode shows its full refreshed plan without apply before the live run. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
 The stack admits ONLY its fixed tunnel rules and CNAME creates. It grants no arbitrary stack, target,
 flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
@@ -404,7 +404,7 @@ with its kept R2 state fields. It runs only when both env files are there and
 no pending file is; `remint.pending` stays if it stops part way. Lane named-go.
 Cloudflare cannot scope Tunnel Write to one tunnel, so the apply key could change
 every tunnel in the account; the 90 day expiry and the gateway address limit are
-its guard. Samuel's go for remint must name that.
+its guard. Samuel's order for remint must name that.
 `widgets-plan` and `widgets-apply` then admit ONLY two creates: Gandalf's tunnel
 rules in code (`source = "cloudflare"`; chat, the sandbox, then a 404) and the
 widget CNAME. Nothing logs in to Gandalf.
@@ -429,7 +429,7 @@ shape, the job folder holds no key file, the list is complete, and neither
 token of the marker is active with an expiry in the future. In every other
 case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
-Source support is NOT a live go. See the [ordered setup and uncertainty
+Source support is NOT a live order. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
@@ -495,7 +495,7 @@ not revocation. Reconcile active jobs first; revocation does not kill an
 established privileged job or rotate/delete the CA. The tracked acceptance
 runbook gateway-operator-route-acceptance.md gives the ordered gates and source
 proof; real login/ordinary-user checks remain a live Deploy requirement.
-These are reviewed main-only stages of the approved827goal, not extra typed-go
+These are reviewed main-only stages of the approved827goal, not extra
 requests. Preserve the code locks, required review/checks and each
 worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
@@ -618,7 +618,7 @@ legacy inventory and protects all eleven #1238 objects. See the
 ## What Samuel does by hand
 
 Samuel's hand steps are the tool gates below. Ask for them all in one
-message, with a direct link and the click steps. Do not ask for a go line or a
+message, with a direct link and the click steps. Never ask for a go line or a
 typed yes when the task authority already covers the step: the
 [decision framework](decision-framework.md) (draft) says when to ask.
 
@@ -629,11 +629,10 @@ typed yes when the task authority already covers the step: the
 | YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
-### Rehearsal before the ask
+### Rehearsal before the run
 
-Run each job's rehearsal before you ask Samuel for a go, and write the results
-in the Deploy record's **Rehearsal** section. A fault then shows before the go,
-not in the live run.
+Run each job's rehearsal before the run and before any device approval, and post
+the results in the journal (the queue issue). A fault then shows before the run.
 
 1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
    its add, change and destroy counts.
@@ -650,101 +649,87 @@ not in the live run.
    first (a pull request and a role run).
 4. **Key scopes:** `scripts/gateway/queue-check preflight <record>`.
 
-A fix found here goes into the job's own files and runs under the same go
-(see "One go for a queue").
+A fix found here goes into the job's own files and runs under the same order
+(see "The order and the journal").
 
-### One go for a queue
+### The order and the journal
 
-Use a queue go only where the [decision framework](decision-framework.md)
-asks for one, for example a production change outside the approved scope
-(case D). Then one go covers every job on a Deploy queue issue.
-The go names no commit; each job checks itself when it runs. Steps:
+There is no go line, and Samuel never types one (Samuel, 26 Nov 2026). His
+instruction that names a target is the order: it covers code, deploy and verify
+for that target ([decision framework](decision-framework.md)). The only thing he
+does at run time is the device approval that a sitting needs. The records are a
+journal and receipts, as upstream `update-team-server` keeps them; there is no
+separate Deploy record per job. Steps:
 
-1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
-   Its TOML lists each job: Deploy record, commands, own files, expected
-   plan counts, deletes (one word each), resources, key scopes, sign-ins and
-   hand steps.
+1. Open a **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`)
+   and link the order on it. Its TOML lists each job: commands, own files,
+   expected plan counts, deletes (one word each), resources, key scopes,
+   sign-ins and hand steps.
 2. Run `scripts/gateway/queue-check preflight <record>` and each job's own
    preflight (`--preflight` on a mint, a plan, a check run). Fix every
-   failure first. Paste the output in the issue. The preflight refuses a key
+   failure first. Post the output in the journal. The preflight refuses a key
    that misses a scope its resources need, for example `events:read_only`
    for a Linode box delete.
-3. Find the order that covers these jobs: Samuel's instruction that names
-   the target (code, deploy and verify), or the queue or Deploy record that
-   this one resumes or splits. Link it on the queue issue and run `go` with
-   it. Do not ask him again for covered work. Ask only for the device
-   approval that the sitting needs. Ask for a go only for an effect outside
-   that order (a new target, cost, supplier or delete). Then he does
-   not have to name or repeat the queue: a clear yes in reply to the one open
-   ask ("lets do it. go", "yes") is enough, and you record the queue. Only a
-   record with deletes needs the names in his line: `... with deletes <name> ...`
-   (every delete on the record, and no other). If more than one ask is open
-   and his reply could answer either, ask which one.
-4. Run `queue-check go <record> "<his line>" --main <main now> --ask` and post
-   its JSON on the issue. It holds the base commit and a fingerprint of each
-   job. `--ask` binds his plain go to this record; without it the line must be
-   `go queue <n> ...`.
-5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
+3. Bind the order: `queue-check order <record> --order <link> --main <main now>
+   [--deletes <name> ...]`, and post its JSON in the journal. The link is
+   Samuel's instruction (or the journal this one resumes or splits). The
+   order must name each delete on the record; pass the names it gives. A
+   delete, target, cost or supplier the order does not name is outside it:
+   ask Samuel about that effect only, and keep doing the covered work. Never
+   write a line for him to type.
+4. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. A job whose `wire` names a
-   commit takes `--head <that commit>` instead, even when main has moved: the go
-   and the device approval cover that exact wire. Exit 0: run the job at
-   that commit. A fix merged in the job's own files after the go still runs
-   under the same go, because one go covers the scope
-   ([decision framework](decision-framework.md), case D): exit 0 lists the
-   changed files; write them on the Deploy record. A plan job with such a fix
-   must pass `--plan`; it may add no more than its `plan` adds and destroy no
-   more than its named deletes. Exit 3: the fix adds a resource, or the job's
-   table changed (a new target, command, delete or plan); this is outside the
-   scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
+   commit takes `--head <that commit>` instead, even when main has moved: the
+   device approval covers that exact wire. Exit 0: run the job at that commit.
+   A fix merged in the job's own files still runs under the same order: exit 0
+   lists the changed files; write them in the journal. A plan job with such a
+   fix must pass `--plan`; it may add no more than its `plan` adds and destroy
+   no more than its named deletes. Exit 3: the fix adds a resource, or the
+   job's table changed. Check it is inside the order; if so, bind again (no
+   ask); if not, ask Samuel about that effect only. Exit 4: stop; nothing runs.
    Run queue-check in a full clone with `origin/main` fetched (`git fetch
-   origin main`): `--head` must be the go's base or later, and on main, or
-   the job stops (exit 4). For a `platform-tofu` plan job, check out the
-   commit, run the plan there, then pass its counts as `--plan`. Give each gateway script the
-   commit that exit 0 names, not `main` (`sudo -n platform-wazuh manager
-   <commit>`). The job is then pinned: it runs only the commit you checked,
-   and a merge after the check cannot change it. The script refuses a commit
-   that is not on main and prints its first 12 characters; write them on the
-   Deploy record. `platform-tofu apply` and `destroy-target` take that
-   commit as their last argument and fetch it themselves; they never run
-   your checkout. Every other `platform-tofu` mode (a plan) takes no commit:
-   it runs your checkout, so run it from a clean checkout at that commit
-   (`git rev-parse HEAD` is the commit, `git status --porcelain` is empty).
-   A workstation's saved allow
-   rule for a job takes a 40-character commit (`[0-9a-f]{40}`), as Arc's
-   fixed route already does. A job that merges a pull request inside its own
+   origin main`): `--head` must be the approval's base or later, and on main,
+   or the job stops (exit 4). For a `platform-tofu` plan job, check out the
+   commit, run the plan there, then pass its counts as `--plan`. Give each
+   gateway script the commit that exit 0 names, not `main` (`sudo -n
+   platform-wazuh manager <commit>`). The job is then pinned: it runs only the
+   commit you checked, and a merge after the check cannot change it. The
+   script refuses a commit that is not on main. `platform-tofu apply` and
+   `destroy-target` take that commit as their last argument and fetch it
+   themselves; they never run your checkout. Every other `platform-tofu` mode
+   (a plan) takes no commit: it runs your checkout, so run it from a clean
+   checkout at that commit (`git rev-parse HEAD` is the commit, `git status
+   --porcelain` is empty). A job that merges a pull request inside its own
    steps runs `queue-check job` again after that merge and uses the new commit.
-6. For a job's key reads, give `staff-approve.sh` the reads from the record:
+5. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
-   signs in with his YubiKey; his queue go stands for the typed `yes`. The
-   script approves only when the waiting reads are exactly those reads.
-   List each job's OpenBao paths as `key_reads` on the record.
+   signs in with his YubiKey; there is no typed `yes`. The script approves
+   only when the waiting reads are exactly those reads.
+6. Post each runner receipt in the journal (job, commit, result, check), and
+   close the journal when every job is verified.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
-record, and the line `go window <n> with deletes ...`. A job then runs at any
-checked main commit from the go's base on, with no files check, until the queue
-issue closes. The window has no clock by default; Samuel can add one with
-`for <hours>h` (1 to 12 hours). Deletes are still named. A plan job always
-passes `--plan`: the plan may not add more than its `plan` adds, nor destroy
-more than its job names. Because there is no files check, merges wait for the
-queue owner while a window is open ("Locks and merges"). Samuel picks the
-mode; an agent never changes it after his go.
+record. A job then runs at any checked main commit from the approval's base
+on, with no files check, until the journal issue closes. The window has no
+clock by default; `--hours <N>` (1 to 12) adds one. Deletes are still named. A
+plan job always passes `--plan`: the plan may not add more than its `plan`
+adds, nor destroy more than its job names. Because there is no files check,
+merges wait for the queue owner while a window is open ("Locks and merges").
 
 ### Lanes
 
 [`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml) gives each job
-type one lane. Samuel approves the list in its pull request; a change to it is
-a new pull request.
+type one lane. The lane says only what the gateway needs at run time. No lane
+needs a typed line.
 
-- **no-stop:** runs with no go when it is reviewed main, its rehearsal passed
-  and it has a Deploy record. Give each job its `type` on the queue record and
-  run `queue-check auto <record> --main <main>` in place of `go`. It refuses a
-  record that holds any other lane, a delete or window mode.
-- **one-sitting:** Samuel at his hardware key, once for the queue. No typed go.
-- **named-go:** Samuel's typed go in reply to the ask for it (a plain "go"
-  is enough; the agent records the queue): a
-  delete, a new cost, a new supplier, customer data or a first run. A job with
-  no `type`, or with a delete, is in this lane.
+- **no-stop:** runs under the order with no sitting.
+- **one-sitting:** Samuel at his hardware key, once for the queue.
+- **named-go:** the job's exact wire must be listed in a sitting, so it runs
+  only after Samuel's one device approval: a delete, a new cost, a new
+  supplier, customer data or a first run. A job with no `type`, or with a
+  delete, is in this lane. (The lane keeps its old name until the gateway
+  tools are moved; it never means a typed go.)
 
 `queue-check job` still checks each job before it runs, in every lane.
 
@@ -806,9 +791,9 @@ Send a queue job when its slot comes.
 In queue mode, merges do not wait for the queue. A job that is checked or
 running keeps its pinned commit, so a merge cannot change it. A merge that
 changes a path in a later job's `files` is an in-scope fix: that job runs
-under the same go and `queue-check job` lists the files for the Deploy
-record. A plan job with such a fix must show its plan, and a plan that adds a
-resource pauses for a new go (exit 3); so does a change to the job's table on
+under the same order and `queue-check job` lists the files for the
+journal. A plan job with such a fix must show its plan, and a plan that adds a
+resource pauses (exit 3); so does a change to the job's table on
 the record (a new target, command, delete or plan). queue-check sees only the
 `files` on the record, so list every path the job runs (playbook, roles,
 inventory, stack). Tell the queue owner before you merge a change to a queued
@@ -892,7 +877,7 @@ Samuel chose a 30-minute key window on 15 Nov 2026. One YubiKey approval then
 covers a listed chain of named key jobs, so he does not sit through one
 approval for each job.
 
-1. Arc opens the window with a `sitting` line (see the go gate below), with
+1. Arc opens the window with a `sitting` line (see the device approval gate below), with
    1 to 8 different entries. The plain `key-window <ENTRY>,...` line is gone:
    a window without the sitting's named-go wires would spend the approval and
    still leave each named-go job unable to run. The forced command runs
@@ -955,17 +940,17 @@ open window gives no more turns. A job that already had its turn runs on. The
 window exits with code 6 and prints `{"window_closed": ..., "reason":
 "cancelled"}`.
 
-### The go gate: a typed go becomes a checked approval (#1306 step 1)
+### The device approval gate (#1306 step 1)
 
-Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed go is a sentence that code
-cannot check. So the gateway runs a **named-go** job only when the open window lists that
+Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed sentence is not a check that
+code can verify, so there is no typed go. The gateway runs a **named-go** job only when the open window lists that
 job's exact wire command. The window opens after Samuel's one device approval for the
 sitting. A sitting that has key jobs too still has one touch.
 
-1. The go. `queue-check go` (or `auto`) adds `digest` to the approval JSON. The digest is
-   SHA-256 over the queue, mode, line, base, until and job fingerprints. In the record, each
+1. The order. `queue-check order` adds `digest` to the approval JSON. The digest is
+   SHA-256 over the queue, mode, order link, base, until and job fingerprints. In the record, each
    named-go job names its exact gateway command (`wire`), and a key job can name its
-   `key_window` entry. `queue-check sitting <record> --approval <go output>` prints the one
+   `key_window` entry. `queue-check sitting <record> --approval <order output>` prints the one
    gateway line that opens the sitting:
    `sitting <entries>|- <digest>|- | <wire> | <wire> ...` (at most 8 entries and 16 wires).
 2. The sitting. The forced command checks that each wire is a named-go route, and that no
@@ -1030,9 +1015,9 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   then its own.
 
 These are source interfaces, not installed commands or live approval. Each needs
-reviewed merged main, a Deploy record and one go for the queue that holds
-them (see "One go for a queue"). The locks set the order; there is no
-coordinator slot. A fix in the job's own files runs under that go.
+reviewed merged main, Samuel's order and a journal that holds them (see
+"The order and the journal"). The locks set the run order; there is no
+coordinator slot. A fix in the job's own files runs under that order.
 Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.
