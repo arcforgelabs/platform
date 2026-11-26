@@ -12,7 +12,7 @@ Design: "Grafana phone pager" (12 Nov 2026). It supersedes
 The state is encrypted and the stack is class main: plan and apply only on
 prod-forge-gateway with `sudo -n platform-tofu plan tofu/grafana` and
 `sudo -n platform-tofu apply tofu/grafana <main commit>`, with a
-Deploy record ([tracking](../../docs/tracking.md)).
+journal ([tracking](../../docs/tracking.md)).
 
 | File | What it holds |
 |---|---|
@@ -150,7 +150,7 @@ It has two expected changes, and no other:
 - `grafana_contact_point.samuel_high`: the email subject shows the alert's own
   severity.
 
-Put both on the Deploy record. If the key expiry family (`secrets.tf`) merged
+Put both on the journal. If the key expiry family (`secrets.tf`) merged
 before that plan, `grafana_rule_group.group["security"]` also gets its three
 new rules, and the other rules do not change. Any other change is drift: stop
 and ask Samuel.
@@ -234,19 +234,19 @@ refuses it).
 |---|---|---|
 | 1 | Samuel | Silence "No Wazuh alerts in Loki" in the Grafana app, with a fixed expiry of about 7 days. The rule stays. |
 | 2 | Agent | Close Deploy #975. Then finish Deploy #728 (Wazuh manager, agents and Alloy). Run #728 on a commit that contains this change, or do step 3 after it. Accept #728 only when both agents are active, Loki has `{source="wazuh"}` lines and Alloy metrics come from 3 hosts. Samuel then removes the silence. |
-| 3 | Agent | After this change merges: `sudo -n platform-wazuh manager <merge commit>`, then `sudo -n platform-wazuh agents prod-forge-gateway <merge commit>`, with a Deploy record. This puts rule 100314 on wazuh-1 and the gateway file watch on the gateway. Skip it if #728 ran on a commit that contains this change. |
-| 4 | Agent | The code is in: the OpenBao boxes are in `security_agents` and `var.alloy_hosts`, and the tailnet lets the unseal box send agent events to wazuh-1. One Deploy record, in this order: `tofu/tailscale` apply (one grant change), `tofu/grafana` apply (new Alloy tokens only), a gateway role run (the new operator jobs), then `wazuh-agent-openbao SHA` and `wazuh-agent-openbao-unseal SHA`. Voters `-2` and `-3` get their agents run after Deploy #1118 builds them. Accept when each box shows in `agent_control -l`, `up{job="openbao"}` is 1 for it, and `free -m` on the unseal box (1 GB, no swap) leaves at least 200 MB available. Until then, 3 of the 9 critical rules are blind: "OpenBao down", "OpenBao sealed" and "OpenBao audit write failure". |
+| 3 | Agent | After this change merges: `sudo -n platform-wazuh manager <merge commit>`, then `sudo -n platform-wazuh agents prod-forge-gateway <merge commit>`, with a journal. This puts rule 100314 on wazuh-1 and the gateway file watch on the gateway. Skip it if #728 ran on a commit that contains this change. |
+| 4 | Agent | The code is in: the OpenBao boxes are in `security_agents` and `var.alloy_hosts`, and the tailnet lets the unseal box send agent events to wazuh-1. One journal, in this order: `tofu/tailscale` apply (one grant change), `tofu/grafana` apply (new Alloy tokens only), a gateway role run (the new operator jobs), then `wazuh-agent-openbao SHA` and `wazuh-agent-openbao-unseal SHA`. Voters `-2` and `-3` get their agents run after Deploy #1118 builds them. Accept when each box shows in `agent_control -l`, `up{job="openbao"}` is 1 for it, and `free -m` on the unseal box (1 GB, no swap) leaves at least 200 MB available. Until then, 3 of the 9 critical rules are blind: "OpenBao down", "OpenBao sealed" and "OpenBao audit write failure". |
 | 5 | Agent | Done in code: `platform-wazuh alloy-pause` (Arc: `wazuh-alloy-pause`) stops Alloy on wazuh-1 for a fixed 20 minutes. wazuh-1's own timer starts it again. 20, not 15: the rule counts 15 minutes of lines, and Alloy sends the missed lines when it starts, so a 15-minute pause can end before the rule fires. Gate test 6 uses it. |
-| 6 | Agent | Run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. This installs the new `place-key`, which accepts `TF_VAR_irm_username`. |
+| 6 | Agent | Run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a journal. This installs the new `place-key`, which accepts `TF_VAR_irm_username`. |
 | 7 | Agent | Watch the Wazuh high and critical volume by email for 24 hours. Include the gateway file watch (see below). |
 | 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. Add the IRM roles above. Done 12 Nov 2026: Cloud Pro includes 3 Grafana and IRM users (US$0 extra for him), and the roles are on `tofu-grafana-apply`. |
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
-| 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a Deploy record. |
-| 11 | Samuel and agent | Gate tests 1 to 14 below, on the same Deploy record. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
+| 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a journal. |
+| 11 | Samuel and agent | Gate tests 1 to 14 below, on the same journal. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
 | 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. Otherwise "Key past its date" fires at once. Steps 12 to 15 can run before step 10. Until step 10, "Key past its date" sends email only. |
 | 13 | Agent | Needs Alloy on the gateway (Deploy #728, step 2). Without it, the register series never reach Grafana and no key rule fires. |
-| 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. It installs the reader, the register copy and the timer, and the first read follows in 5 to 35 minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
-| 15 | Agent | Plan `tofu/grafana` by hand, then apply, with a Deploy record. The plan adds the three key rules. If no `tofu/grafana` apply ran since #1101, it also has the two IRM gate changes. Any other change is drift. Then gate tests 15 to 17. |
+| 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a journal. It installs the reader, the register copy and the timer, and the first read follows in 5 to 35 minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
+| 15 | Agent | Plan `tofu/grafana` by hand, then apply, with a journal. The plan adds the three key rules. If no `tofu/grafana` apply ran since #1101, it also has the two IRM gate changes. Any other change is drift. Then gate tests 15 to 17. |
 
 Expected high emails from the gateway file watch (rule 100312):
 
@@ -283,7 +283,7 @@ dynamic user, so it adds no line to `/etc/passwd` or `/etc/group`.
 
 ## Gate test
 
-Record each line on one Deploy record.
+Record each line on one journal.
 
 | # | Test | Pass when |
 |---|---|---|
@@ -320,7 +320,7 @@ true:
 | Rule "New purchase" | A paid order: the console Worker sends one Sentry message per order (tag `notice:purchase`, plan and live/test mode only). `info`, email by the root route |
 | Rule "Sentry use past the upgrade line" | More than 2,500 errors kept in 30 days, all projects: `warning`. Samuel's rule: then ask to move to the Sentry Team plan |
 
-Order (one Deploy record, after this change merges):
+Order (one journal, after this change merges):
 
 | # | Who | Step |
 |---|---|---|
@@ -341,7 +341,7 @@ stacks. Then delete the integration token in Sentry.
 `alert-deadman.yml`. Samuel chose to archive it after the phone gate test
 passes. Never delete it. Fold nothing from it into this stack.
 
-After the gate test, and only with Samuel's go:
+After the gate test, and only with Samuel's order:
 
 1. Disable `alert-deadman.yml`.
 2. Close the stale alert issues with a reason.
@@ -360,7 +360,7 @@ After the gate test, and only with Samuel's go:
 - A dark-host rule for every enrolled host. "Host silent" covers only a host
   that reported once. The OpenBao boxes report after Order step 4.
 - Hand-made Grafana parts: contact point `samuel-email` and receiver `empty`.
-  Import them, then remove them by code with a Deploy record.
+  Import them, then remove them by code with a journal.
 - The Knowledge Graph (Asserts) rules in folder `alerting-tprwygwwerdz`. They
   route at rule level to the `grafana-insight-processor` webhook and skip the
   routing tree of this stack. They do not page Samuel. Turning the app off

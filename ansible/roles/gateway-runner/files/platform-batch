@@ -2,9 +2,9 @@
 """One gateway deploy for every change merged since the last good run. Root only.
 
     sudo platform-batch plan main|<commit>
-    sudo platform-batch run <Deploy record> main|<commit>
+    sudo platform-batch run <journal> main|<commit>
     sudo platform-batch status
-    sudo platform-batch timer on <Deploy record>
+    sudo platform-batch timer on <journal>
     sudo platform-batch timer off
     platform-batch timer-run          (the batch timer only)
 
@@ -39,8 +39,8 @@ writes a receipt in /var/lib/platform-batch/receipts.
 upstream's update-team-server) starts "timer-run", which does nothing while
 that file is missing. The role never makes the file, so a rebuilt gateway
 comes back with the timer off. "timer-run" deploys main's newest commit
-under the Deploy record that "timer on" named: the record that holds
-Samuel's go for unattended runs (lanes.toml: batch.timer-on is named-go).
+under the journal that "timer on" named: the record that holds
+Samuel's order for unattended runs (lanes.toml: batch.timer-on is in the YubiKey lane).
 """
 import base64
 import datetime
@@ -358,7 +358,7 @@ def timer(state: str, by: str, record: str = "") -> dict:
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     if state == "on":
         if not RECORD.fullmatch(record):
-            raise Refused("timer on needs the Deploy record that holds the go")
+            raise Refused("timer on needs the journal issue of the order")
         write_json(path, {"record": int(record), "by": by, "at": now()})
     elif os.path.exists(path):
         os.unlink(path)
@@ -373,7 +373,7 @@ def timer_run() -> int:
         return 0
     record = str(on.get("record", ""))
     if not RECORD.fullmatch(record):
-        raise Refused("the timer-on file names no Deploy record; nothing ran")
+        raise Refused("the timer-on file names no journal; nothing ran")
     return run(record, "main", "timer")
 
 

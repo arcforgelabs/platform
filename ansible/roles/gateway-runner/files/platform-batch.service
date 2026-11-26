@@ -1,4 +1,4 @@
-# One batch run of main's newest commit under the Deploy record that
+# One batch run of main's newest commit under the journal that
 # "platform-batch timer on <record>" named. Started by platform-batch.timer only.
 [Unit]
 Description=Gateway batch run of every change merged since the last good run

@@ -27,7 +27,7 @@ removes what earlier role runs installed.
 | Operator accounts, their sudo rule and the key mint scripts | `tasks/operators.yml`, `/usr/local/sbin/` | root |
 | The box user sync: a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); a box the order runner built after that run is synced at its own build commit (the order's `gateway_sha`), so a new box needs no role run; `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | The secret register reader (`docs/secrets/README.md`, Alerts): a daily timer that writes each register row's next date to `/var/lib/arcforge/metrics/secret_register.prom` for Grafana. It runs as a dynamic user in the group `alloy`, with no capability and no network, and it cannot see `/etc/arcforge/secrets` or the tofu state keys. The script (`scripts/secrets/expiry-watch`) and the register copy are this role run's commit, so a register change reaches Grafana only after a role run. In no sudo rule. It skips while the Alloy folder is missing; `platform_secret_register_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-secret-register`, `/etc/arcforge/platform/secret-register.toml`, `platform-secret-register.timer` | root; the service runs as a dynamic user |
-| The batch run (piece E): `platform-batch` (plan, run, status, timer on RECORD, timer off) deploys every change merged since the last good run, in one run (docs/gateway-access.md, The batch run). The batch timer runs every 6 hours only while `/var/lib/platform-batch/timer-on` exists; the role never makes it. `timer on` names the Deploy record that holds the go; each timer run names it in its receipt. An hourly status timer reports only | `/usr/local/sbin/platform-batch`, `/var/lib/platform-batch/`, `platform-batch.timer`, `platform-batch-status.timer` | root |
+| The batch run (piece E): `platform-batch` (plan, run, status, timer on RECORD, timer off) deploys every change merged since the last good run, in one run (docs/gateway-access.md, The batch run). The batch timer runs every 6 hours only while `/var/lib/platform-batch/timer-on` exists; the role never makes it. `timer on` names the journal that holds the go; each timer run names it in its receipt. An hourly status timer reports only | `/usr/local/sbin/platform-batch`, `/var/lib/platform-batch/`, `platform-batch.timer`, `platform-batch-status.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
 ## Disposable connector prerequisite (#848)
@@ -126,7 +126,7 @@ required gate, separate from actual gateway installation and live acceptance.
    **Remaining risk:** any commit on main is accepted, also an old one. An
    old commit puts older settings back and can plan the delete of what main
    added since. The plan shows this and asks for `yes`. Give main's newest
-   commit (the one given to `queue-check --head`) unless the Deploy record names
+   commit (the one given to `queue-check --head`) unless the journal names
    another. A floor in code (refuse a commit behind the last applied one)
    is not built yet.
 6. `platform-role-self` holds `/run/platform-tofu/gateway-role.lock` alone,
@@ -163,7 +163,7 @@ use an unmarked SHA to request an Octopool-only check.
 ## Explicit deployment cuts
 
 Use the existing [manual gateway routes](../../../docs/gateway-access.md#manual-deployment-cuts)
-for a selected reviewed main commit, named target and Deploy record. Gateway
+for a selected reviewed main commit, named target and journal. Gateway
 role installation uses `sudo -n platform-role-self <full-main-SHA>` under
 the exclusive role lock. Ordinary operator OpenTofu applies use
 `sudo -n platform-tofu apply tofu/<stack> <full-main-SHA>` and require plan
@@ -277,7 +277,7 @@ ansible-playbook playbooks/gateway-runner.yml --diff
 ```
 
 Plans need the gateway's SOPS key (below). Every run on the live host gets a
-deploy record issue (docs/tracking.md).
+journal issue (docs/tracking.md).
 
 A merge does not update the files this role installs. The live
 `platform-tofu` and the job scripts are the ones from the last role run,
@@ -335,7 +335,7 @@ transient-secret owner. The certificate route admits only check, layout, apply,
 sandbox-test and restore-test with a full lowercase main SHA, for Haven's
 arc-operator and Aegis's distinct aegis-operator. It grants no keys/model-login
 or provider/mint commands. Public application login conveys no private effect
-authority; the Deploy record and the code locks remain separate. Haven
+authority; the journal and the code locks remain separate. Haven
 performs maintenance under revised #848; the separate Aegis host stays off.
 
 model-login uses only prod-arc-haven-02 and the distinct team-deploy key,
@@ -405,7 +405,7 @@ The host selection stays in later checkouts until explicitly changed in
 review. To undo the #1626 cut, prepare a **newer main commit** whose selected package
 reproduces the verified #1607 bytes and shelf ID while keeping the timer
 pin and operator rules. Rehearse it against the installed state and use the
-same tools-only owner under a Deploy record. Do not remove the selection
+same tools-only owner under a journal. Do not remove the selection
 as an undo (that would choose the full features), install an old SHA, move
 `current` by hand, or reset the floor. Retire the selection only with a
 separate review of the complete replacement and the user-sync source.

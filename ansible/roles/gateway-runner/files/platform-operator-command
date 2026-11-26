@@ -4,7 +4,7 @@
 "admit <job>" runs nothing: it checks that the route and the account admit
 <job>, and that sudo would allow each of its commands (sudo -n -l). Exit 0:
 admitted; 3: sudo refuses a command (a route is missing); 2: refused. For a
-named-go job it also says whether the open window lists it (the go gate).
+YubiKey job it also says whether the open window lists it (the YubiKey gate).
 An agent runs it before it asks for a go, so a missing route shows first."""
 import base64
 import hashlib
@@ -38,8 +38,8 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platfo
               "/usr/local/sbin/platform-key-window")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
-# The go gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"). A typed go
-# is a sentence that code cannot check, so a named-go job runs only when the open
+# The YubiKey gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"). A typed go
+# is a sentence that code cannot check, so a YubiKey job runs only when the open
 # window (one device approval for the sitting) lists its exact wire: platform-go-claim
 # asks the window first, and each listed wire runs once. Every job type that is not a
 # no-stop or one-sitting row of scripts/gateway/lanes.toml is gated, a job type with no
@@ -74,7 +74,7 @@ UNGATED = frozenset((
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
     "workstation.check",
 ))
-# 1118 tofu-apply-<stack>: these stacks have a named-go row of their own (reviewed-apply.apply-<stack>).
+# 1118 tofu-apply-<stack>: these stacks have a YubiKey row of their own (reviewed-apply.apply-<stack>).
 NAMED_GO_APPLY = frozenset(("chatwoot-host", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website"))
 SITTING_GOS = 16
 WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
@@ -88,7 +88,7 @@ def commands(original):
 
 
 def go_hash(wire):
-    """A named-go wire's name at the window (mint-token go_hash)."""
+    """A YubiKey wire's name at the window (mint-token go_hash)."""
     return hashlib.sha256(("go:" + wire).encode()).hexdigest()
 
 
@@ -129,7 +129,7 @@ def needs_go(rows):
 
 
 def sitting_rows(original):
-    """sitting <keys>|- <digest>|- | <wire> | <wire> ...: one approval for the key entries and the named-go wires."""
+    """sitting <keys>|- <digest>|- | <wire> | <wire> ...: one approval for the key entries and the YubiKey wires."""
     head, *wires = original.split(" | ")
     opened = re.fullmatch(r"sitting (?P<keys>-|" + WINDOW_LIST + r") (?P<digest>-|[0-9a-f]{64})", head)
     if not opened:
@@ -138,10 +138,10 @@ def sitting_rows(original):
     entries = [] if keys == "-" else keys.split(",")
     if (len(set(entries)) != len(entries) or not entries and not wires or len(wires) > SITTING_GOS
             or len(set(wires)) != len(wires)):
-        raise ValueError("a sitting takes different key entries and at most 16 different named-go wires")
+        raise ValueError("a sitting takes different key entries and at most 16 different YubiKey wires")
     for wire in wires:
         if wire.startswith(("sitting", "key-window", "admit", "job-")) or not needs_go(route(wire)):
-            raise ValueError("a sitting lists only named-go wire commands")
+            raise ValueError("a sitting lists only YubiKey wire commands")
     encoded = [base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=") for wire in wires]
     return [("/usr/local/sbin/platform-key-window", keys, digest, *encoded)]
 
@@ -162,7 +162,7 @@ def route(original):
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
-    # #1118: apply at the Deploy record's exact add and change counts; no delete.
+    # #1118: apply at the journal's exact add and change counts; no delete.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
@@ -185,9 +185,9 @@ def route(original):
     # makes them for a paid box: its own account, the personal allowance.
     if original == "1287 clawrouter-ensure-box-c0test":
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal")]
-    # The key window opens only as a sitting (sitting_rows): its key jobs are named-go
+    # The key window opens only as a sitting (sitting_rows): its key jobs are YubiKey
     # jobs too, and a plain key window would spend Samuel's approval on jobs that the
-    # go gate then refuses (#1306 step 1 review).
+    # YubiKey gate then refuses (#1306 step 1 review).
     # #1676: read the last window's phase, or stop the one waiting or open window that
     # process <pid> runs, so a fresh sitting can start at once. Neither reads a key or
     # needs a go; a close never stops a newer window (mint-token window-close).
@@ -300,7 +300,7 @@ def route(original):
 
     # Piece E: one batch run for every change merged since the last good run.
     # Both accounts; the owner checks the map, the lanes and the commit itself.
-    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); the go
+    # timer-on takes the journal that holds Samuel's order (YubiKey lane); the go
     # gate (GO_CLAIM) runs it only in a sitting that lists it.
     if original in ("batch-status", "batch-timer-off"):
         return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
@@ -357,7 +357,7 @@ def takes_input(rows):
 
 
 def gate(wire, rows):
-    """The go claim row that must pass before a named-go job's rows, or None."""
+    """The go claim row that must pass before a YubiKey job's rows, or None."""
     return (GO_CLAIM, go_hash(wire)) if needs_go(rows) else None
 
 
@@ -368,7 +368,7 @@ def run_rows(rows, sink=None, claim=None):
     and stderr go through one pipe to sink(bytes), so a job's file keeps both in order.
     The input is empty for every job but the key input job in its plain form: its
     owner reads one key from this session, and this process never reads it.
-    A named-go job's claim row runs first, with no input: a refusal runs nothing.
+    A YubiKey job's claim row runs first, with no input: a refusal runs nothing.
     """
     for row in ([claim] if claim else []) + list(rows):
         try:
@@ -649,7 +649,7 @@ def main():
             # an agent admits a job before it asks for the sitting.
             listed = subprocess.run(["/usr/bin/sudo", "-n", claim[0], "--check", claim[1]], env=ENV,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            print("admit: named-go: " + ("the open window lists this job" if listed.returncode == 0 else
+            print("admit: YubiKey: " + ("the open window lists this job" if listed.returncode == 0 else
                   "no open window lists this job; it runs only in a sitting that lists it"), file=sys.stderr)
         return 0
     return run_rows(rows, claim=gate(original, rows))

@@ -81,7 +81,7 @@ before the colon.
 
 ## Apply
 
-First apply, by Deploy record, from the gateway:
+First apply, by journal, from the gateway:
 
 1. Apply `tofu/bootstrap` for the `docs-site` state bucket (`state_stacks`)
    and the `arcforge-docs` bucket.
@@ -91,7 +91,7 @@ First apply, by Deploy record, from the gateway:
    A plan never deploys.
 4. Use the existing [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts):
    `sudo -n platform-tofu apply tofu/docs-site <main commit>` (the selected
-   reviewed main commit), with a Deploy record. Read and confirm the plan: three
+   reviewed main commit), with a journal. Read and confirm the plan: three
    secrets and a Worker; no custom domain. Verify the post-apply plan.
 5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
    of files uploaded; the bucket's object count in the Cloudflare API matches

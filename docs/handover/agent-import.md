@@ -49,13 +49,13 @@ that file first. This page gives the state and the next steps.
 
 The runner is turned on in code (#1519), but import cannot run live yet.
 
-- **Runner.** `platform_backup_runner_enabled: true` is in `ansible/inventory/hosts.yml` from #1519. Find the activation Deploy record of #1519, and confirm whether its role run happened, and at which commit. The gateway runs the tool shelf of that commit. Import needs a role run at or after 005c53f.
+- **Runner.** `platform_backup_runner_enabled: true` is in `ansible/inventory/hosts.yml` from #1519. Find the activation journal of #1519, and confirm whether its role run happened, and at which commit. The gateway runs the tool shelf of that commit. Import needs a role run at or after 005c53f.
 - **Migrations.** The console D1 needs migrations 0010, 0011 (#1518) and 0012 (#1522). Check which ones are applied with `scripts/console/migrate.py`, through the documented console route.
 - **Bucket.** Export and import need the `arcforge-box-exports` bucket (`tofu/bootstrap`) and `box_exports = true` in `tofu/console`. Check whether the bootstrap apply has made the bucket.
 
-## Next step: one Deploy record
+## Next step: one journal
 
-The steps that are not done yet go in one Deploy record (`docs/tracking.md`). Run them only through the manual gateway route in `docs/gateway-access.md`, and only with Samuel's go.
+The steps that are not done yet go in one journal (`docs/tracking.md`). Run them only through the manual gateway route in `docs/gateway-access.md`, and only with Samuel's order.
 
 1. Apply `tofu/bootstrap`. This makes the bucket and its 2-day delete rule.
 2. Run migration 0012, if it is not applied, and the other migrations that are missing.
@@ -67,7 +67,7 @@ The steps that are not done yet go in one Deploy record (`docs/tracking.md`). Ru
    3. Import that downloaded file back into c0test. It is a stock archive with one agent.
    4. Make sure that the report shows the agent id, and that the box answers after the import.
    5. Then import a real stock archive from another machine (for example, Samuel's own OpenClaw) into an empty test box. This step proves the path move from `sourcePath`.
-6. Record the result and close the Deploy record.
+6. Record the result and close the journal.
 
 ## Limits and known gaps
 
@@ -88,6 +88,6 @@ The steps that are not done yet go in one Deploy record (`docs/tracking.md`). Ru
 ## Rules that apply here
 
 - Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
-- A live change needs a Deploy record and Samuel's go.
+- A live change needs a journal and Samuel's order.
 - Never print a secret.
 - Keep a downloaded or uploaded archive off chat and logs: it holds the user's agent data and typed keys.

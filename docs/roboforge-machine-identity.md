@@ -56,12 +56,12 @@ become receipts. A stopped/failed unit is a successful observation, not a health
 Gateway. Missing user manager or unknown state means unavailable, not stopped.
 No RPC/config-validity claim is made. SSH timeout is 45 seconds, systemctl 10;
 the response is at most 4096 bytes. The sanitized receipt names box, full source,
-unit and states. Retain its detached job ID with the Deploy record.
+unit and states. Retain its detached job ID with the journal.
 
 ## Activation order — parent owns live work
 
 Every stage needs selected reviewed main, independent review, required CI and
-its Deploy record. Dependencies below are not permission to bypass a refusal.
+its journal. Dependencies below are not permission to bypass a refusal.
 
 1. Read-only verify current live instance, existing enrollment, gateway host
    pins and openclaw service identity. A human support grant is not an agent
@@ -101,7 +101,7 @@ has only the read-only c0test health wire.
   box, account, provider server ID, hostname and source. It never
   opens SSH or echoes the state. An older state that does not have the
   `server_id` output refuses; this read does not refresh or apply state.
-- `1585 roboforge-install SHA` is named-go. It requires a reviewed
+- `1585 roboforge-install SHA` is in the YubiKey lane. It requires a reviewed
   `hosts/prod-gw-c235hc-01/operator-enrollment.json` with the exact Vultr
   `server_id` and the trusted Ed25519 `gateway_host_key`. No such record is
   shipped here. The play connects through the existing build Access transport
@@ -110,7 +110,7 @@ has only the read-only c0test health wire.
   voter and proves the operator SSH host key via a separate pinned OpenSSH
   handshake before the issuer runs. Neither proves route isolation or signed
   operation admission.
-- `1585 roboforge-withdraw SHA` is named-go and uses the same instance and
+- `1585 roboforge-withdraw SHA` is in the YubiKey lane and uses the same instance and
   host pin, without requiring the OpenBao path. It stops the Agent and failover
   units and removes the fixed local key, token, and client files. It does not
   remove packages or touch OpenClaw Gateway.

@@ -39,7 +39,7 @@ Access: Apps and Policies, and Access: Service Tokens (Read in
 `plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). The fixed job
 `platform-order-setup keycloak-host-key-scopes <main SHA>` (Arc:
 `1212 keycloak-host-key-scopes SHA`, named go) adds them before the first
-plan with the route, by Deploy record: `mint-token rotate` with the
+plan with the route, by journal: `mint-token rotate` with the
 `[add_perms_file]` rows of `docs/secrets/cloudflare-rotation.toml` replaces
 both tokens with one device approval and deletes the old ones. Until then
 the plan fails at the first Access read.
@@ -67,7 +67,7 @@ The steps below describe the controlled deployment path, not an instruction to r
 Its keys come from OpenBao. No interim keys are used.
 Agents run each step on prod-forge-gateway as an operator,
 through a root wrapper that fetches a commit on main (`<sha>` below). Every
-live apply has a Deploy record and Samuel's typed go.
+live apply has a journal and Samuel's typed go.
 
 1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
    and Cloudflare Email Service (all under existing suppliers), in
@@ -76,7 +76,7 @@ live apply has a Deploy record and Samuel's typed go.
    to 443, the gateway to 443 and 2222) are in `policy.hujson`. They go live
    only after review, required checks and merge, through a separate explicit
    [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
-   of `tofu/tailscale`, with selected main source and a Deploy record. Merge
+   of `tofu/tailscale`, with selected main source and a journal. Merge
    alone changes no live grant. `tailscale serve` needs tailnet HTTPS certificates; they
    are already on for the tailnet (an Owner setting, `tofu/tailscale/main.tf`).
 3. `sudo platform-role-self <sha>`: makes `/root/.ssh/keycloak-deploy` once,

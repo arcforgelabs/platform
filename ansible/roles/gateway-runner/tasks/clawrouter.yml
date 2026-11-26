@@ -1,7 +1,7 @@
 ---
 # ClawRouter for paid boxes (platform-clawrouter): the order runner's per-box
 # policy, budget and key, and the usage meter to Metronome. Root only, not in
-# any sudo rule. Off until its activation Deploy record: a reviewed pull
+# any sudo rule. Off until its activation journal: a reviewed pull
 # request sets platform_clawrouter_enabled (this role then writes
 # /etc/arcforge/platform/clawrouter.enabled) and, for the meter,
 # platform_clawrouter_meter_enabled.

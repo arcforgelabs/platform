@@ -27,13 +27,13 @@ The record's `mode` is the switch:
   window  A job runs at any checked main commit, with no files check, until the
           queue issue closes, or until --hours end. A plan may not destroy more than
           the deletes the job names.
-A delete is held by the gateway's YubiKey gate (a job with deletes is named-go).
+A delete is held by the gateway's YubiKey gate (a job with deletes is in the YubiKey lane).
 A job whose table changed after binding pauses: bind again.
 
 Each job may name its `type`, a row of scripts/gateway/lanes.toml. preflight prints
-each job's lane; a job with no type counts as named-go, and an unknown type is
+each job's lane; a job with no type counts as YubiKey, and an unknown type is
 refused. The lane says only whether a job needs the device approval of a sitting
-(named-go: its exact wire must be in the sitting). No lane needs a typed line.
+(YubiKey: its exact wire must be in the sitting). No lane needs a typed line.
 
 preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it first.
@@ -56,8 +56,8 @@ The digest (#1306 step 1): SHA-256 over the queue, mode, order link, base, until
 job fingerprints. A job may name its exact gateway wire command (`wire`) and its key
 window entry (`key_window`). sitting prints the one gateway line that opens the
 sitting: `sitting <entries>|- <digest> | <wire> | ...`, with the wires of the
-named-go jobs. The gateway's window prints the digest beside every job it covers,
-and runs each named-go wire once after Samuel's one device approval.
+YubiKey jobs. The gateway's window prints the digest beside every job it covers,
+and runs each YubiKey wire once after Samuel's one device approval.
 """
 import datetime
 import hashlib
@@ -82,7 +82,7 @@ SCOPE_NEEDS = {
 
 
 LANES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanes.toml")
-LANES = ("no-stop", "one-sitting", "named-go")
+LANES = ("no-stop", "one-sitting", "yubikey")
 
 
 class Refused(Exception):
@@ -95,20 +95,20 @@ def load_lanes(path: str = LANES_FILE) -> dict:
     for name, row in rows.items():
         if not isinstance(row, dict) or row.get("lane") not in LANES:
             raise Refused(f"lanes.toml: {name} needs lane = one of {', '.join(LANES)}")
-        if row["lane"] != "named-go" and not all(isinstance(row.get(k), str) and row[k].strip() for k in ("owner", "control")):
+        if row["lane"] != "yubikey" and not all(isinstance(row.get(k), str) and row[k].strip() for k in ("owner", "control")):
             # #1306 step 1e: a job with no sitting is an exemption from the device approval.
             raise Refused(f"lanes.toml: {name} runs with no sitting, so it needs an owner and a control")
     return rows
 
 
 def lane(job: dict, lanes: dict) -> str:
-    """The job's lane. No type: named-go. A delete always makes it named-go."""
+    """The job's lane. No type: YubiKey. A delete always puts it in the YubiKey lane."""
     t = job.get("type")
     if t is None:
-        return "named-go"
+        return "yubikey"
     if t not in lanes:
         raise Refused(f"job {job['id']}: type {t!r} is not in lanes.toml")
-    return "named-go" if job.get("deletes") else lanes[t]["lane"]
+    return "yubikey" if job.get("deletes") else lanes[t]["lane"]
 
 
 def load(path: str) -> dict:
@@ -183,7 +183,7 @@ def order(rec: dict, link: str, main: str, now: datetime.datetime, hours=None) -
 
     His instruction that names the target covers code, deploy and verify for that target
     The agent links that instruction; nobody types a line.
-    A delete needs no line either: a job with deletes is named-go, so the gateway holds it
+    A delete needs no line either: a job with deletes is in the YubiKey lane, so the gateway holds it
     for Samuel's YubiKey approval."""
     if not SHA.fullmatch(main):
         raise Refused("--main is the 40-character main commit now")
@@ -214,7 +214,7 @@ WIRE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
 
 
 def sitting(rec: dict, approval: dict, lanes=None) -> str:
-    """The gateway line that opens the sitting: key entries, the digest and the named-go wires."""
+    """The gateway line that opens the sitting: key entries, the digest and the YubiKey wires."""
     lanes = load_lanes() if lanes is None else lanes
     if approval.get("queue") != rec["queue"] or approval.get("digest") != digest(approval):
         raise Refused("the approval is for another queue, or it changed after the order was bound")
@@ -224,14 +224,14 @@ def sitting(rec: dict, approval: dict, lanes=None) -> str:
             raise Refused(f"job {j['id']} is not on the record as it was when the order was bound")
         if j.get("key_window"):
             entries.append(j["key_window"])
-        if lane(j, lanes) == "named-go":
+        if lane(j, lanes) == "yubikey":
             if not isinstance(j.get("wire"), str) or not WIRE.fullmatch(j["wire"]):
-                raise Refused(f"job {j['id']}: a named-go job needs wire = its exact gateway command")
+                raise Refused(f"job {j['id']}: a YubiKey job needs wire = its exact gateway command")
             wires.append(j["wire"])
     if len(entries) > 8 or len(set(entries)) != len(entries) or len(wires) > 16 or len(set(wires)) != len(wires):
-        raise Refused("a sitting takes at most 8 different key entries and 16 different named-go wires")
+        raise Refused("a sitting takes at most 8 different key entries and 16 different YubiKey wires")
     if not entries and not wires:
-        raise Refused("this record has no key entry and no named-go job: it needs no sitting")
+        raise Refused("this record has no key entry and no YubiKey job: it needs no sitting")
     return " | ".join(["sitting " + (",".join(entries) or "-") + " " + approval["digest"], *wires])
 
 
@@ -287,7 +287,7 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     # an older commit would undo reviewed fixes under the same order.
     if not SHA.fullmatch(head):
         return STOP, "--head is the 40-character newest main"
-    # A named-go job whose wire names its commit runs exactly that commit: the sitting
+    # A YubiKey job whose wire names its commit runs exactly that commit: the sitting
     # and Samuel's device approval cover that wire only (#1676, 24 Nov 2026: a newer
     # main as --head stopped an approved run). Check the job at its pin, not at main.
     # The approval names that exact wire, so its base does not apply: the pin may be

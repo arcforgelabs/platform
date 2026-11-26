@@ -44,7 +44,7 @@ Other skills keep their upstream names and link into `vendor/openclaw`. Use them
 ## Read when relevant
 
 - **New to Platform:** [agent handover](docs/handover/README.md) and [dated state](docs/handover/state.md).
-- **Work and deploy records:** [tracking](docs/tracking.md).
+- **Work and journals:** [tracking](docs/tracking.md).
 - **Releases and channels:** [release policy](docs/releasing.md).
 - **Tests:** [Platform proof policy](.agents/skills/platform-testing/SKILL.md#proof-policy) and [writing tests](vendor/openclaw/docs/help/testing/writing-tests.md).
 - **Work cards:** Read [work-card rules](docs/work-cards.md) before taking or changing a card. In ClickUp, update the **Card status** field, not the native task status.

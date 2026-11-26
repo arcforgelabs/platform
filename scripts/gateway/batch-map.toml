@@ -7,7 +7,7 @@
 #   jobs     batch jobs this file needs. platform-batch runs each one once,
 #            in its own fixed order, at the commit, with no go: every batch
 #            job is in the no-stop lane (scripts/gateway/lanes.toml).
-#   outside  this file also (or only) deploys through its own Deploy record.
+#   outside  this file also (or only) deploys through its own journal.
 #            The batch names it in the receipt and runs nothing for it.
 #
 # A file with no rule stops the run, with nothing done (fail closed).
@@ -41,14 +41,14 @@ jobs = ["role-run"]
 [[rule]]
 paths = ["scripts/openbao/**"]
 jobs = ["role-run"]
-outside = "OpenBao install steps (platform-openbao) run through their own Deploy record"
+outside = "OpenBao install steps (platform-openbao) run through their own journal"
 
 # Every playbook reads the inventory: the gateway's activation switches live
 # here, and so do the other hosts.
 [[rule]]
 paths = ["ansible/inventory/**", "ansible/ansible.cfg"]
 jobs = ["role-run", "wazuh-manager"]
-outside = "the other hosts in the inventory deploy through their own Deploy records"
+outside = "the other hosts in the inventory deploy through their own journals"
 
 # The security manager (wazuh-1). It also runs the security agent role.
 [[rule]]
@@ -63,16 +63,16 @@ outside = "other owners that encrypt to these recipients (backups, state keys) t
 [[rule]]
 paths = ["ansible/roles/security-agent/**", "ansible/playbooks/security-monitoring.yml"]
 jobs = ["wazuh-manager"]
-outside = "the security agent on each other host (wazuh-agent-<host>) has its own Deploy record"
+outside = "the security agent on each other host (wazuh-agent-<host>) has its own journal"
 
-# Deployed by their own jobs and Deploy records, not by the batch (version 1).
+# Deployed by their own jobs and journals, not by the batch (version 1).
 [[rule]]
 paths = ["tofu/**"]
-outside = "an OpenTofu stack: a plan, then an apply with its own Deploy record"
+outside = "an OpenTofu stack: a plan, then an apply with its own journal"
 
 [[rule]]
 paths = ["ansible/**"]
-outside = "a host playbook with its own fixed job and Deploy record"
+outside = "a host playbook with its own fixed job and journal"
 
 [[rule]]
 paths = ["customers/**", "catalogue/**", "testboxes/**"]

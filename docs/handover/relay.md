@@ -1,6 +1,6 @@
 # Arc relay handover
 
-Status: handover from the Claude relay thread, 18 Nov 2026. Read [README.md](README.md) and [gateway-access.md](../gateway-access.md) first. This page tells an Arc session how to take the relay job and take Samuel's go directly.
+Status: handover from the Claude relay thread, 18 Nov 2026. Read [README.md](README.md) and [gateway-access.md](../gateway-access.md) first. This page tells an Arc session how to take the relay job and take Samuel's order directly.
 
 ## 1. What the relay did
 

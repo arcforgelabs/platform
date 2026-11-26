@@ -80,7 +80,7 @@ The build is byte-reproducible. pnpm never runs on the gateway. To take a
 new fork commit, build it the same way, replace `bundle/entry.js`, update
 `RELEASE` and open a pull request.
 
-## Order (Deploy record #1059)
+## Order (journal #1059)
 
 1. Merge arcforgelabs/clawsweeper#37 with a merge commit, so the commit in `RELEASE` is on main.
 2. Merge this stack. `tofu/bootstrap` apply makes the bucket `arcforge-platform-tfstate-clawsweeper-worker`.

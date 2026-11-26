@@ -4,7 +4,7 @@
 # /usr/local/sbin). A merge deploys nothing: an operator starts a run, or
 # the batch timer does while /var/lib/platform-batch/timer-on exists. This
 # role never makes that file, so the timer is off until an operator turns it
-# on (platform-batch timer on <Deploy record>), and a rebuilt gateway comes back with it off.
+# on (platform-batch timer on <journal>), and a rebuilt gateway comes back with it off.
 - name: Make the batch state folder
   ansible.builtin.file:
     path: /var/lib/platform-batch

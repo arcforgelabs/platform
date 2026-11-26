@@ -206,7 +206,7 @@ mail_delivery() {
 # not in OpenBao yet, so the only principal is the existing master bootstrap
 # client. This puts that client in apply/keycloak.env ONLY (the count and the
 # reviewed apply read it; the plan file gets none) and the mail token in both
-# files. Run the count, the reviewed apply with Samuel's go, then
+# files. Run the count, the reviewed apply with Samuel's order, then
 # management-handoff, which puts the durable client in place of this one.
 # Refused once the durable client is in OpenBao: then mail-delivery is the step.
 bootstrap_delivery() {
@@ -224,7 +224,7 @@ bootstrap_delivery() {
 # apply that adds it runs once with the master bootstrap client, the same way
 # the first apply did: this puts that client in apply/keycloak.env ONLY (the
 # plan file gets none; the mail token stays). Run the count, the reviewed apply
-# with Samuel's go, then management-handoff, which keeps the stored durable
+# with Samuel's order, then management-handoff, which keeps the stored durable
 # client and puts it back in both files. Refused before the durable client
 # exists: then bootstrap-delivery is the step.
 bootstrap_regrant() {

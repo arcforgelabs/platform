@@ -113,7 +113,7 @@ a token that was never made does not block it (revoke --missing-ok).
 
 Uses the root-owned main resolver, source unpacker and gateway locks. No
 caller stack, file, path, credential, shell or option is admitted, and "main"
-is not a commit: the caller names the reviewed SHA. A Deploy record remains
+is not a commit: the caller names the reviewed SHA. A journal remains
 an operational prerequisite.
 """
 import importlib.machinery
@@ -188,7 +188,7 @@ KEY_SLOTS = {
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
-    # slots"). Each is placed once, in the Deploy record that uses it, over the
+    # slots"). Each is placed once, in the journal that uses it, over the
     # sandbox key (replace-key): live credits, then ClawRouter activation.
     "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
     "metronome-gateway": ("clawrouter/metronome-key",),

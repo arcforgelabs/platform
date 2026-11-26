@@ -72,7 +72,7 @@ The live keys of 14 November 2026 lack the two rights, so the order is: Arc
 adds Tax Rates and Customer portal to both restricted keys, read on the plan
 key and write on the apply key (register rows `stripe-tofu-live-plan` and
 `stripe-tofu-live-apply`); then one apply of this stack, one
-`stripe-values`, and one apply of `tofu/console` (Deploy record). Arc Forge
+`stripe-values`, and one apply of `tofu/console` (journal). Arc Forge
 must be registered for GST before this apply: a business that is not
 registered must not charge GST. Off-switch: `tax_and_portal = false`, then
 one apply.
@@ -124,7 +124,7 @@ keys in the Stripe dashboard (browser work is Arc's) and places them.
 
 ## Apply
 
-By Deploy record from the gateway: apply `tofu/bootstrap` for the `stripe`
+By journal from the gateway: apply `tofu/bootstrap` for the `stripe`
 state bucket, `platform-tofu new-state-key tofu/stripe`, mint the R2 keys,
 place the two Stripe keys, then `platform-tofu apply tofu/stripe <main commit>`. Then
 `sudo -n platform-console stripe-values main` reads this stack's outputs as

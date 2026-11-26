@@ -2,7 +2,7 @@
 """Linode (Akamai Cloud) single sign-on through the staff Keycloak: step D.
 
 Every write here changes who can sign in to Cloud Manager. Each one needs
-Samuel's go on its own decision card first (handover section
+Samuel's order on its own decision card first (handover section
 3), and the card goes in --go. Run from prod-forge-gateway only.
 
     linode_sso.py status
@@ -99,7 +99,7 @@ def top_cert(path: str) -> str:
 
 
 def say(change: str, go: str) -> None:
-    # One line for the Deploy record: what, and whose go.
+    # One line for the journal: what, and whose go.
     print(f"change: {change}; go: {go}")
 
 

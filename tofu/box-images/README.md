@@ -57,8 +57,8 @@ than `target_disk_gb`.
 
 ## Stages
 
-Each stage change is its own reviewed pull request and Deploy record, with
-Samuel's go.
+Each stage change is its own reviewed pull request and journal, with
+Samuel's order.
 
 1. `off` (default): plans nothing.
 2. `test`: one apply makes the builder, waits, takes the snapshot, starts the

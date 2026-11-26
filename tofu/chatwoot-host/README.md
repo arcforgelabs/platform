@@ -121,7 +121,7 @@ The Cloudflare tokens (platform-stack-setup `chatwoot-host`):
 
 ## Apply
 
-By its own Deploy record, at the reviewed main SHA, with Samuel's go. The
+By its own journal, at the reviewed main SHA, with Samuel's order. The
 existing Arc routes, in this order:
 
 1. The role run at a reviewed main commit that holds this stack's
@@ -169,7 +169,7 @@ existing Arc routes, in this order:
 Before any real ticket, take the address off: delete the DNS record and the
 tunnel in a pull request, and apply. The box has `prevent_destroy`: to
 remove it, a pull request sets that to false with its reason, and the
-removal goes through `platform-tofu destroy-target` with a Deploy record.
+removal goes through `platform-tofu destroy-target` with a journal.
 Vultr keeps the last backups for a short time after removal.
 
 ## Tests

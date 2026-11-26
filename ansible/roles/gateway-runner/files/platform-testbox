@@ -2,7 +2,7 @@
 """Run one Internal test-box sweep from a commit on main. Root only.
 
     sudo -n platform-testbox plan main|<40-character commit on main> [<plan id> ...]
-    sudo -n platform-testbox sweep <deploy record issue> main|<commit> [<plan id> ...]
+    sudo -n platform-testbox sweep <journal issue> main|<commit> [<plan id> ...]
     sudo -n platform-testbox show <run id>
 
 plan   lists the plans and the cost of the sweep, and the Crabbox commands it

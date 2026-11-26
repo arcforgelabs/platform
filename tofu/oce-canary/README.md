@@ -39,7 +39,7 @@ scripts/tofu-azure-gateway.sh tofu/oce-canary/cluster plan -out=tfplan
 scripts/tofu-azure-gateway.sh tofu/oce-canary/cluster apply tfplan
 ```
 
-Every live apply gets a deploy record (docs/tracking.md).
+Every live apply gets a journal (docs/tracking.md).
 
 ## First run only: the state stack
 

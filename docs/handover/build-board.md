@@ -84,7 +84,7 @@ Samuel leaves comments on parts of the claude.ai page. On the team server page h
 ## 7. What feeds it
 
 - GitHub: `arcforgelabs/platform` pull requests and issues. Key issues: #215 (master build order), #231 (go-live audit), #1306 (go-public route), #1459 (first order Deploy, closed).
-- Deploy records (`docs/tracking.md`).
+- journals (`docs/tracking.md`).
 - Project threads: the order runner and billing thread, the coordinator's summaries, the security reviews thread, the agent backup and import thread, the mail thread.
 - Samuel's own words in the project chat and in board comments.
 
@@ -96,7 +96,7 @@ Samuel leaves comments on parts of the claude.ai page. On the team server page h
 
 1. **Shell isolation and restore tests.** A customer agent shell cannot reach another box or the gateway, and a box restores from its backup. Samuel made this a priority on 17 November. A thread works on it now.
 2. **Customer support lane (new).** A simple UI that opens the support grant. The grant already exists in code: Cloudflare Access signs a short-lived SSH certificate only while the grant is open, and the box refuses it after the grant ends (`tofu/customers`, `ansible/roles/openclaw-gateway/tasks/support-ssh.yml`).
-3. **Go-live audit (#231).** The Cloudflare read is done. More console reads are next. Each delete needs its own record and Samuel's go.
+3. **Go-live audit (#231).** The Cloudflare read is done. More console reads are next. Each delete needs its own record and Samuel's order.
 
 **V0.5:** manual restore for customers (code merged in #1482; support lanes next) and the own GitHub App for the order runner (platform repo only).
 

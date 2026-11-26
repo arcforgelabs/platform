@@ -23,7 +23,7 @@ stopped after the first token goes on at the second.
 
 Output names files and tokens only. Only state-key prints ciphertext. A key
 is never printed and never in argv. The state bucket, the plan and the apply
-are other jobs. A Deploy record remains an operational prerequisite.
+are other jobs. A journal remains an operational prerequisite.
 
 Uses the root-owned main resolver, source unpacker and gateway locks. No
 caller file, path, scope, credential, shell or option is admitted, and "main"
@@ -70,7 +70,7 @@ STACKS = {
         "plan": ("Access: Apps and Policies Read", "Access: Service Tokens Read"),
         "apply": ("Access: Apps and Policies Write", "Access: Service Tokens Write"),
     },
-    # Router upgrade Deploy record (#1279), register row clawrouter-router-stack.
+    # Router upgrade journal (#1279), register row clawrouter-router-stack.
     # The stack manages the clawrouter-edge script only.
     "clawrouter-router": {
         "plan": ("Workers Scripts Read",),

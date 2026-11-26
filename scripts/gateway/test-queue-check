@@ -230,14 +230,14 @@ class QueueCheckTests(unittest.TestCase):
     def test_lanes_file_is_valid_and_every_lane_is_known(self):
         lanes = qc.load_lanes()
         self.assertIn("customer-gateway.users", lanes)
-        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "named-go")
+        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "yubikey")
         self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
 
     def test_an_exempt_lane_names_its_owner_and_control(self):
         # #1306 step 1e: a row with no sitting is an exemption with an owner and a control.
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "lanes.toml")
-            for row, ok in (('lane = "named-go"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
+            for row, ok in (('lane = "yubikey"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
                             ('lane = "no-stop"\nowner = "Samuel"', False), ('lane = "one-sitting"\ncontrol = "x"', False),
                             ('lane = "no-stop"\nowner = " "\ncontrol = "x"', False)):
                 with open(path, "w") as f:
@@ -274,8 +274,8 @@ class QueueCheckTests(unittest.TestCase):
                 qc.order(rec, link, MAIN, NOW)
         with self.assertRaisesRegex(qc.Refused, "40-character"):
             qc.order(rec, ORDER, "main", NOW)
-        # A delete needs no line: the job is named-go, so the gateway holds it for the YubiKey.
-        self.assertEqual(qc.lane(rec["job"][0], {}), "named-go")
+        # A delete needs no line: the job is in the YubiKey lane, so the gateway holds it for the YubiKey.
+        self.assertEqual(qc.lane(rec["job"][0], {}), "yubikey")
 
     def test_cli_binds_the_order(self):
         with tempfile.TemporaryDirectory() as d:

@@ -45,7 +45,7 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
      /etc/arcforge/secrets/customers/<box id>-router.env (root 0600) for the
      box's role run. A key that is already there is kept.
 
-meter (a timer, off until its Deploy record):
+meter (a timer, off until its journal):
   for each box_ policy, the daily cost per UTC day from
   GET /v1/admin/upstream-grants/usage (router accounting prices, microUSD).
   The router's window is the last DAYS x 24 hours, not whole days: its first
@@ -951,7 +951,7 @@ def main(argv: list) -> int:
         print("platform-clawrouter: root only", file=sys.stderr)
         return 2
     if argv[1] not in ("snapshot", "rotate-admin-token") and not os.path.exists(ENABLED):
-        print("platform-clawrouter: not enabled (no activation Deploy record)")
+        print("platform-clawrouter: not enabled (no activation journal)")
         return 3
     try:
         if argv[1] == "rotate-admin-token":
