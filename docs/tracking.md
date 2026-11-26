@@ -38,9 +38,9 @@ We plan the same way as upstream OpenClaw: priority labels on issues, and releas
 | `P1` | Next, after the P0 items. Samuel's old "v1". |
 | `P2` | Later. Samuel's old "v2". |
 
-A gate is a GitHub milestone named for an outcome, for example **V0 go-live** and **V1 release**. A gate is reached when every item in its milestone is closed. An in-between step (such as "V0.5") gets its own gate milestone when Samuel names one. The train does not wait for a gate: merged work ships at the next cut. P2 items have no gate until Samuel gives them one.
+A gate is a GitHub milestone named for an outcome, one for each priority: **V0 go-live** (P0), **V1 release** (P1) and **V2 release** (P2). A gate is reached when every item in its milestone is closed. An in-between step (such as "V0.5") gets its own gate milestone when Samuel names one. The train does not wait for a gate: merged work ships at the next cut.
 
-**The rule:** when a feature or a fix is deferred, in a thread, a PR, a design page or a chat, open an issue for it (feature form) the same day. Give it one priority label and, for P0 and P1, the milestone of its gate. Do not keep deferred work only in a thread, memory, a page or a PR comment. When Samuel moves an item ("that is v1"), change its label and milestone.
+**The rule:** when a feature or a fix is deferred, in a thread, a PR, a design page or a chat, open an issue for it (feature form) the same day. Give it one priority label and the milestone of its gate. Do not keep deferred work only in a thread, memory, a page or a PR comment. When Samuel moves an item ("that is v1"), change its label and milestone.
 
 ## Progress
 
