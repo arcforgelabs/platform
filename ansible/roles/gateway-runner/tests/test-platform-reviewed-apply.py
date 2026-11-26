@@ -686,7 +686,7 @@ class Count(unittest.TestCase):
         self.assertNotIn("keycloak_realm.arcforge", text)
 
     def test_count_arguments_are_fixed(self):
-        for argv in (["count", "tofu/grafana", SHA], ["count", "tofu/keycloak", "main"], ["count", "tofu/keycloak"],
+        for argv in (["count", "tofu/stripe", SHA], ["count", "tofu/grafana", "main"], ["count", "tofu/keycloak", "main"], ["count", "tofu/keycloak"],
                      ["count", "tofu/keycloak", SHA, "0"], ["count", "keycloak", SHA], ["count", "tofu/keycloak/../stripe", SHA],
                      ["tofu/keycloak", "count", SHA]):
             with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
@@ -775,7 +775,7 @@ class SudoGrant(unittest.TestCase):
                         self.assertEqual(allowed("tofu/" + stack + " " + tail), good)
             for stack in ("keycloak", "keycloak-host", "grafana", "stripe", "../keycloak"):
                 for tail in (SHA, "main", SHA + " 0", SHA + " --x"):
-                    good = account == "arc-operator" and stack in ("keycloak", "keycloak-host") and tail == SHA
+                    good = account == "arc-operator" and stack in ("keycloak", "keycloak-host", "grafana") and tail == SHA
                     with self.subTest(account=account, count=stack, tail=tail):
                         self.assertEqual(allowed("count tofu/" + stack + " " + tail), good)
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))

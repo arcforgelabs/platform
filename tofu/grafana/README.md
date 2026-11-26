@@ -221,6 +221,14 @@ stops at `data.grafana_cloud_stack.this`. The apply token in
 `apply/grafana.env` never goes into the plan file (`place-key --copy`
 refuses it).
 
+The plan file has no stack service account token yet
+(`grafana-plan-stack-read` in the register). Without it, the plan stops at
+`data.grafana_oncall_user.samuel` ("missing a configuration for the OnCall
+API", #1867) and cannot read any stack resource. Until that token is made,
+a journal takes its `tofu/grafana` counts from `1191 tofu-count-grafana SHA`
+(apply keys, addresses and counts only, never an apply), then runs
+`1118 tofu-apply-grafana SHA <add> <change>` on those counts.
+
 | # | Who | Step |
 |---|---|---|
 | 1 | Arc (browser, `/desktop` on a seat where Samuel is signed in to Grafana Cloud) | Grafana Cloud portal, Administration, Access policies: new policy `tofu-grafana-plan`, realm the organization (the Cloud API reads the stack and its access policies there), scopes `stacks:read`, `accesspolicies:read` and `stack-plugins:read` only. Add a token `tofu-grafana-plan` that expires in 12 months |
