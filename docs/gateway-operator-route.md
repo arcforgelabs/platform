@@ -78,7 +78,7 @@ account attribution from the OS UID, rejects other accounts and emits only the
 account name; no environment-selected identity is trusted. Commands/jobs are
 unchanged. Revocation removes only that identity's trust/sudo, retaining shared
 root-owned inert helpers so it cannot break an enabled sibling. It never kills
-active jobs. Ordinary batch approval, consent and queue/go gates are unchanged.
+active jobs. Ordinary batch approval, consent and the YubiKey gate are unchanged.
 
 **Source only: neither account nor private route is activated by this slice.**
 Do not point Aegis at Haven's token or grant it arc-read as a shortcut.

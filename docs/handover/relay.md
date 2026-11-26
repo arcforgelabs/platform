@@ -54,7 +54,7 @@ Archived on 17 Nov: SendGrid handoff setup, Deploy issue 1473 steps 1–3, the f
 
 | Item | Waits for | Then |
 |---|---|---|
-| #1515 steps 2 to 4 (c0test ClawRouter, sandbox test, restore test) | PR #1526 (Arc's ClawRouter route takes its own tree of main) merged, CI passed | Samuel types a new go line. Expect a new YubiKey sitting for `1287 clawrouter-ensure-box-c0test`. |
+| #1515 steps 2 to 4 (c0test ClawRouter, sandbox test, restore test) | PR #1526 (Arc's ClawRouter route takes its own tree of main) merged, CI passed | Arc runs them under Samuel's order. Expect a new YubiKey sitting for `1287 clawrouter-ensure-box-c0test`. |
 | #1530 check after | Samuel signs in to the console | He presses **Back up now** once on c235hc. |
 | #1520 clean-up | Keycloak admin page reachable | Remove only the test Keycloak person. |
 | Stitch API key | A new key | Arc printed it once in its own tool output on 17 Nov. |

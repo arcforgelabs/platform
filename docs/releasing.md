@@ -184,6 +184,14 @@ must be annotated, and its commit must be on `main` or on its own release
 branch. A run never goes back: a tag older than the gateway's last role run
 is refused, as an older commit is.
 
+Arc reaches these routes through its client on Haven
+(`/usr/local/libexec/arc-operator-client.py`, from
+`scripts/gateway/operator-client.py`). The client refuses a command it does not
+know. When a source adds a route or changes the client, the owner runs the
+"Arc operator client config" play (`ansible/playbooks/openbao-agent.yml`) at
+that source before Arc runs the new route. On 26 November 2026 `role-check` was
+refused as "invalid command" until this play ran.
+
 ## Cadence
 
 Upstream sets no fixed cadence. In October 2026 a beta train started about once

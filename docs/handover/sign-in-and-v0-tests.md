@@ -27,7 +27,7 @@ Box c0test only. One gateway job at a time. Stop at the first failure. No retry.
 | 9f67409, step 2 router key | Samuel touched his YubiKey. The job then stopped: "no checkout of main (PLATFORM_CHECKOUT)". sudo passes no environment. |
 | Fix #1526 (946c49e) | With no checkout, `ensure-box` takes a fresh tree of main under the `clawrouter-admin` lock and the shared role lock. The order runner still passes its own checkout. Merged 18 Nov after the full CI run. |
 
-**Next go line** (Samuel types it in the relay, after main checks pass on 946c49e):
+**Next order** (historical text from 18 Nov; today Samuel's instruction is the order and nobody types a go line):
 
 ```
 Go #1515 at 946c49e: role-run, then sitting - - | 1287 clawrouter-ensure-box-c0test, then customer-sandbox-test c0test, then customer-restore-test c0test, one at a time, stop at first failure
