@@ -29,7 +29,7 @@ import {
 import { clawsFor, parseClaws } from './claws'
 import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
-import { consoleData } from './data'
+import { consoleData, pgBackupData } from './data'
 import { WritesPaused } from './db'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
@@ -39,6 +39,7 @@ import {
   type AccountsDirectory,
   type KeycloakEnv,
 } from './keycloak'
+import { BACKUP_CRON, nightly } from './pg/backup'
 import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
@@ -89,7 +90,7 @@ const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
 // calls pass: the Postgres jobs and the halt latch, and the browser's error
 // reports (errors.ts forwards them to Sentry and keeps nothing).
 const FROZEN_OPEN =
-  /^\/api\/(runner\/(pg\/(setup|copy|copy-back)|halt|halt\/clear)|errors)$/
+  /^\/api\/(runner\/(pg\/(setup|copy|copy-back|restore)|halt|halt\/clear)|errors)$/
 function refusedByFreeze(request: Request, url: URL, env: Env): boolean {
   if (!frozen(env)) return false
   if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return false
@@ -510,7 +511,19 @@ export default {
       out.headers.set('cache-control', 'no-store')
     return out
   },
-  async scheduled(_event: ScheduledController, env: Env) {
+  async scheduled(event: ScheduledController, env: Env) {
+    // The nightly copy only reads: it runs in the freeze too.
+    if (event.cron === BACKUP_CRON) {
+      const backup = pgBackupData(env)
+      if (!backup) return
+      try {
+        await nightly(backup)
+      } catch (e) {
+        await reportWorkerError(e, '/cron/pg-backup', env)
+        throw e
+      }
+      return
+    }
     // The outbox calls outside services, then writes: not during the freeze.
     if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env)
   },

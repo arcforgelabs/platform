@@ -7,6 +7,7 @@
 import { createConnection, createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { pgDatabase } from '../db'
+import { dump, restore } from './backup'
 import { hyperdriveAdmin, hyperdrivePool } from './hyperdrive'
 import { LOGINS, setup, type Passwords } from './setup'
 
@@ -131,4 +132,15 @@ describe.skipIf(!url)('postgres.js on a real server', () => {
         .first('n')
     ).toBe(0)
   }, 30000)
+
+  it('takes the nightly copy and tests its restore', async () => {
+    const dumped = await dump(
+      hyperdrivePool(as('console_system_login_b', passwords.system_b))
+    )
+    expect(dumped.tables.length).toBeGreaterThan(10)
+    const r = await restore(hyperdriveAdmin(url!), 'test', dumped, {
+      write: false,
+    })
+    expect(r).toMatchObject({ written: false, match: true })
+  }, 60000)
 })

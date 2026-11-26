@@ -13,6 +13,7 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`, #193) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket only) |
 | `arcforge-tailnet-logs` | Tailscale network flow logs, streamed (#194) | R2 bucket lock: 365 days. `prevent_destroy` on the bucket and on the lock. Written by a stream token with object write on this bucket only |
 | `arcforge-keycloak-backups` | Customer Keycloak nightly encrypted `pg_dump` (prod-keycloak, #171) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by a key with object write on this bucket only, kept in OpenBao at `secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) |
+| `arcforge-console-pg-backups` | The console database's nightly encrypted copy (#1909, `ui/worker/pg/backup.ts`) | R2 bucket lock: 35 days; then deleted after 40 days (the copies hold customer rows). `prevent_destroy` on the bucket and on the lock. No writer key: the console Worker writes it through its binding (`tofu/console` `console_pg_backups`) |
 
 This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.
 

@@ -311,6 +311,58 @@ resource "cloudflare_r2_bucket_lock" "staff_keycloak_backups" {
   }
 }
 
+# The console database's nightly copy (#1909 step 4, ui/worker/pg/backup.ts,
+# tofu/console backups.tf). The Worker writes it through its binding, so
+# there is no writer key. The lock keeps each copy 35 days, so a stolen
+# Worker cannot remove or overwrite a restore point; the delete rule then
+# removes it after 40 days, because a copy holds customer rows. Each copy
+# is AES-256-GCM ciphertext.
+resource "cloudflare_r2_bucket" "console_pg_backups" {
+  account_id    = var.account_id
+  name          = "arcforge-console-pg-backups"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "console_pg_backups" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.console_pg_backups.name
+
+  rules = [
+    {
+      id      = "retain-${local.keycloak_backup_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.keycloak_backup_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lifecycle" "console_pg_backups" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.console_pg_backups.name
+
+  rules = [{
+    id         = "delete-after-40-days"
+    enabled    = true
+    conditions = { prefix = "" }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 40 * 24 * 60 * 60 }
+    }
+  }]
+}
+
 # One record for each plan, apply, reconcile and bypass, keyed by commit.
 resource "cloudflare_r2_bucket" "deploy_log" {
   account_id    = var.account_id
