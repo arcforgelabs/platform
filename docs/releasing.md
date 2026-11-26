@@ -177,6 +177,10 @@ with a journal, as for a dev deploy:
 - `tools-run <source>`: the tools only, beside other jobs, when nothing else
   in the role changes.
 
+When a run stops or shows a change you did not expect, the operator finds the
+cause before reporting ([gateway access](gateway-access.md), "The order and
+the journal", step 7).
+
 `<source>` is a full `main` commit (dev) or a tag (`vYYYY.M.N`,
 `vYYYY.M.N-beta.K`). On the gateway, `platform-role-self` also takes `beta`
 (the newest beta or stable tag) and `stable` (the newest stable tag). A tag
