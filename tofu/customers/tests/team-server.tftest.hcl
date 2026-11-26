@@ -128,6 +128,25 @@ run "team_cloud_box_is_one_vultr_instance_with_a_worktree_volume" {
     )
     error_message = "The gateways output lists the cloud box beside the Linode."
   }
+  assert {
+    condition     = module.team_cloud["c7k2mq"].plan == "vx1-m-2c-16g-120s"
+    error_message = "A team cloud box with no plan line is on the module's first plan."
+  }
+}
+
+# A bigger Team size (platform#814): the order runner writes the box's plan
+# line, and the host takes that plan (an in-place resize, Vultr up only).
+run "team_cloud_box_takes_the_plan_of_its_file" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/team-cloud-plus"
+  }
+
+  assert {
+    condition     = module.team_cloud["c7k2mq"].plan == "vx1-g-4c-16g-240s"
+    error_message = "The box's plan line is the host's Vultr plan."
+  }
 }
 
 # Every box gets its <box id>-hooks host at build time, also with no webhook

@@ -101,6 +101,23 @@ boxes:
   groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`, less
   anyone on the box's no-access list `/boxes/<box id>/blocked`).
 
+A box that the account Owner deleted in the console (platform#819) moves
+from `boxes` to a top-level `removed` map, written by the order runner:
+
+```yaml
+boxes:
+  b4x9tz:
+    agent_name: Sales
+removed:
+  c7k2mq:                      # the deleted box: never built again, never reused
+    order: "<the order that made it>"
+    removal: "<the delete ask>"
+```
+
+No tool builds a box under `removed`; it stays as the record, so its ID is
+never used again (its backup bucket `<box id>-gw-backups` still exists). A
+file whose every box is deleted has `boxes: {}`.
+
 Version 2 is being built in steps. `tofu/customers`, `tofu/estate`, the host
 role and `platform-customer-gateway <mode> <box id>` read it now. An
 `arcforge` box's user list comes from Keycloak at each run. The console and
@@ -112,6 +129,7 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 | `form` | Nothing outside the checks. The form of the file: one top-level line. The code accepts the current form and the one before it; a file with no line is form 0 ([code and data contract](../docs/code-data-contract.md)). A tool refuses a file whose form its code does not accept |
 | `id` | Every resource name and both host names (version 2: the account ID; names take the box ID) |
 | `boxes` | Version 2 only: one Gateway per entry, keyed by box ID |
+| `removed` | Version 2 only, written by the order runner: the boxes an Owner deleted, as the record. Nothing is built from it |
 | `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |
 | `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |
@@ -121,12 +139,14 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 | `agent_name` | `openclaw onboard --agent-name` |
 | `model_default` | Optional. `plan`: every role run sets the plan's routing default model (the router), even when the box already has its own default. For a test box only. No line, or `own`: a default model the box already has stays |
 | `build` | Version 2 box only, written by the order runner from the catalogue: the box's build type. No line means `standard`. `team-server` is one bare metal host with the same names, edge and no tailnet (`tofu/modules/team-server`, platform#1097). Any other value is refused. A person never chooses it in an order |
+| `plan` | Version 2 box only, written by the order runner, for a `team-cloud` box on a bigger size (catalogue `team-plus` or `team-max`, platform#814): the box's Vultr plan. No line means the build's first plan (`vx1-m-2c-16g-120s`). Only a bigger plan of the build's list is accepted; Vultr resizes up only |
 | `desktop` | Optional, per box. No line or `true`: the box gets the agent desktop (TigerVNC and XFCE on loopback only) that the Control UI Desktop panel shows, and the agent's browser opens headed on it. `false`: no desktop ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `wallpaper` | Optional, per box, with the desktop. One of `water`, `forest`, `pines`, `mountain`: the desktop's first background. No line: `mountain`. The box owner can change it later ([photos](../ansible/roles/openclaw-gateway/files/desktop/wallpapers/SOURCES.md)) |
 | `google_ipv4` | Optional, per box. No line or `true`: the box reaches Google over IPv4 only (an nftables rule refuses IPv6 to Google's published ranges), because Google refuses work account sign-ins from our hosting IPv6 ranges. `false`: the rule is removed ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `meeting_capture` | Optional, per box. `true`: the role installs Google Chrome (headed on the box desktop; headless only with `desktop: false`) and the stock Zoom, Microsoft Teams and Google Meet meeting plugins in transcribe mode (captions only, no audio leaves the box). The agent joins a meeting when someone gives it a link; notes go to the stock transcript library. No line: off ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `deploy_lane` | Optional, per box, internal only. `true`: the box joins the tailnet with the one tag `tag:deploy-lane`, which reaches only the OpenBao voters (8200) and the gateway's operator SSH (2222); nothing reaches the box. The first apply prints a Tailscale sign-in link for an Owner. A dated exception in [tag exceptions](../docs/tag-exceptions.md) (Samuel, 26 Nov 2026: RoboForge is the deploy lane until a separate agent owns deploys). Remove the line to leave: the next apply logs the box out and removes Tailscale |
 | `box_status` | Optional, per box. On by default (Samuel's step 10 yes for every managed box, 23 November 2026, status only): the box runs Grafana Alloy with `status.alloy` only and sends two series to our Grafana stack (`up` and `probe_success` of the Gateway's `/healthz`, label `box`), for the console's online light. No logs, no host metrics, no customer content; about US$0.013 a month ([box telemetry](../docs/handover/box-telemetry.md)). `false`: the box sends nothing, and the console shows its status as unknown |
+| `box_stats` | Optional, per box, with `box_status`. On by default (Samuel, 25 November 2026: stats on every box, for support and our own product work): the stock OpenClaw `diagnostics-otel` plugin sends metrics only to Alloy on the box, and Alloy sends a closed list of at most 31 series (host load, memory and root disk; model call counts by ok or error, Gateway memory, queue wait, stuck sessions, event loop delay, token counts by type and cost) to our Grafana stack, label `box`. Traces, logs and content capture stay off; no prompt, answer, model name, tool name or file path leaves the box. About US$0.21 a month ([box telemetry](../docs/handover/box-telemetry.md)). `false`: status only |
 | `hubspot` | Optional, per box. `true`: the role builds HubSpot by Arc Forge from this commit's reviewed source (`extensions/hubspot`), installs the packed archive with the stock installer, and turns it on with its token as the protected store secret `HUBSPOT_TOKEN`. The box admin types the token (a HubSpot private app) into a masked prompt; Arc Forge never reads it. No line: off ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `hooks_host` | Optional, per box. Every box has the `<box id>-hooks` host for signed supplier webhooks; the name alone has no route to the box (the tunnel answers 404). `hubspot: true` adds the one path `/hubspot/webhook`. `false` only on a box built before the host, until its rollout pull request removes the line. Any other value means on |
 | `access` | Optional, Arc Forge sign-in boxes only. `limited`: Limited Access. Agent chats run on the host so Knowledge can collect facts; members and observers stay in a sandbox (role `sandbox: "required"`); administrators work on the host and can read box files. No line: every chat sandboxed ([role README](../ansible/roles/openclaw-gateway/README.md)) |

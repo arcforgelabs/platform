@@ -2445,5 +2445,492 @@ class CutPointer(unittest.TestCase):
         self.assertIn("APPLIED_DIR=" + os.path.dirname(r.CONSOLE_APPLIED) + "\n", tofu)
 
 
+
+
+# ---- Box delete (platform#819) ----------------------------------------------
+
+REMOVAL = "44444444-4444-4444-8444-444444444444"
+OWNER_UID = "55555555-5555-4555-8555-555555555555"
+MAIN = "a" * 40
+
+
+def team_file(boxes=None, removed=None):
+    return r.emit("c7k2mq", boxes if boxes is not None else
+                  {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud"},
+                   "b4x9tz": {"agent_name": "Sales", "order": ORDER_B}}, removed=removed)
+
+
+def removal_row(**kw):
+    row = {"removal_id": REMOVAL, "account_id": "c7k2mq", "box_id": "c7k2mq", "order_id": ORDER_A,
+           "sku": "team", "subscription_id": "sub_12345678", "requested_by": OWNER_UID,
+           "requested_at": 1, "state": "requested", "stage": 0}
+    row.update(kw)
+    return row
+
+
+def delete_plan(box="c7k2mq", module="team_cloud", bucket=True, extra=()):
+    p = f'module.{module}["{box}"].'
+    found = [
+        change(p + "vultr_instance.gateway", ["delete"], "vultr_instance"),
+        change(p + "vultr_block_storage.worktrees", ["delete"], "vultr_block_storage"),
+        change(p + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway", ["delete"],
+               "cloudflare_zero_trust_tunnel_cloudflared"),
+    ]
+    if bucket:
+        found.append(change(p + "module.edge.cloudflare_r2_bucket.backups", ["delete"], "cloudflare_r2_bucket"))
+    return {"resource_changes": found + list(extra)}
+
+
+class RemovedBoxesInTheFile(unittest.TestCase):
+    def test_a_file_with_no_removed_box_is_byte_for_byte_as_before(self):
+        text = team_file()
+        self.assertNotIn("removed:", text)
+        self.assertEqual(r.parse_full(text, "c7k2mq")[1], {})
+
+    def test_render_moves_the_box_to_removed_and_reads_back(self):
+        text, changed = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        self.assertTrue(changed)
+        boxes, removed = r.parse_full(text, "c7k2mq")
+        self.assertEqual(list(boxes), ["b4x9tz"])
+        self.assertEqual(removed, {"c7k2mq": {"order": ORDER_A, "removal": REMOVAL, "build": "team-cloud"}})
+        # The ID stays in use: no later order gets it again.
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "c7k2mq.yaml").write_text(text)
+            self.assertIn("c7k2mq", r.used_box_ids(d))
+        # Again: no change.
+        self.assertEqual(r.render_removal(text, "c7k2mq", "c7k2mq", ORDER_A, REMOVAL), (text, False))
+
+    def test_the_last_box_leaves_an_empty_boxes_map(self):
+        one = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+        text, _ = r.render_removal(one, "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        self.assertIn("boxes: {}\nremoved:\n", text)
+        self.assertEqual(r.parse_full(text, "c7k2mq"), ({}, {"c7k2mq": {"order": ORDER_A, "removal": REMOVAL}}))
+
+    def test_a_new_order_keeps_the_removed_boxes(self):
+        text, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        new = "66666666-6666-4666-8666-666666666666"
+        box, rendered, made = r.render_file(order(order_id=new), text, {"c7k2mq", "b4x9tz"}, lambda: "zzzzz")
+        self.assertTrue(made)
+        self.assertEqual(box, "bzzzzz")
+        self.assertIn("c7k2mq", r.parse_full(rendered, "c7k2mq")[1])
+
+    def test_refuses_another_order_or_another_ask(self):
+        with self.assertRaises(Refused):
+            r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_B, REMOVAL)
+        text, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        with self.assertRaises(Refused):
+            r.render_removal(text, "c7k2mq", "c7k2mq", ORDER_A, "77777777-7777-4777-8777-777777777777")
+
+
+class RemovalPlans(unittest.TestCase):
+    def test_a_delete_of_the_box_only(self):
+        gone = r.check_removal_plan(delete_plan(bucket=False), "c7k2mq", "team-cloud")
+        self.assertEqual(len(gone), 3)
+
+    def test_never_the_backup_bucket(self):
+        with self.assertRaises(Refused):
+            r.check_removal_plan(delete_plan(), "c7k2mq", "team-cloud")
+
+    def test_nothing_of_another_box_and_no_create(self):
+        for extra in (change('module.team_cloud["bzzzzz"].vultr_instance.gateway', ["delete"], "vultr_instance"),
+                      change('module.team_cloud["c7k2mq"].vultr_instance.other', ["create"], "vultr_instance"),
+                      change("cloudflare_zero_trust_access_group.support", ["update"])):
+            with self.subTest(extra=extra["address"]), self.assertRaises(Refused):
+                r.check_removal_plan(delete_plan(bucket=False, extra=[extra]), "c7k2mq", "team-cloud")
+
+    def test_the_host_must_go(self):
+        p = 'module.team_cloud["c7k2mq"].'
+        plan = {"resource_changes": [change(p + "vultr_block_storage.worktrees", ["delete"], "vultr_block_storage")]}
+        with self.assertRaises(Refused):
+            r.check_removal_plan(plan, "c7k2mq", "team-cloud")
+
+    def test_console_takes_out_only_the_box(self):
+        a = {"name": "c7k2mq", "account": "c7k2mq"}
+        b = {"name": "bzzzzz", "account": "c9other"}
+        kv = lambda before, after: {"resource_changes": [change(
+            r.CLAWS_KV, ["update"], "cloudflare_workers_kv", {"value": json.dumps(before)}, {"value": json.dumps(after)})]}
+        self.assertTrue(r.check_console_unlist(kv([a, b], [b]), "c7k2mq", "c7k2mq"))
+        for bad in (kv([a, b], []), kv([a], [b]), kv([b], [b, a])):
+            with self.assertRaises(Refused):
+                r.check_console_unlist(bad, "c7k2mq", "c7k2mq")
+        empty = {"resource_changes": [change(r.CLAWS_KV, ["no-op"], "cloudflare_workers_kv",
+                                             {"value": json.dumps([b])}, {"value": json.dumps([b])})]}
+        self.assertFalse(r.check_console_unlist(empty, "c7k2mq", "c7k2mq"))
+
+
+class RemovalAPI(FakeAPI):
+    def __init__(self, removals=()):
+        super().__init__()
+        self.rows_removal = list(removals)
+        self.removal_reports = []
+
+    def removals(self):
+        return self.rows_removal
+
+    def report_removal(self, rid, state, stage):
+        self.removal_reports.append((state, stage))
+
+
+class RemoveBox(unittest.TestCase):
+    def deps(self, gh, tofu, api, sub=None, owner=True):
+        self.cancelled, self.ran = [], []
+        sub = sub or {"status": "active", "metadata": {"order_id": ORDER_A}}
+
+        def checkout(sha):
+            import contextlib
+
+            @contextlib.contextmanager
+            def tree():
+                yield f"/tree/{sha}"
+            return tree()
+
+        return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(),
+                "stripe": lambda path: sub, "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
+                "cancel": lambda sid: self.cancelled.append(sid),
+                "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
+                "checkout": checkout}
+
+    def test_the_whole_delete(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        before = [{"name": "c7k2mq", "account": "c7k2mq"}, {"name": "b4x9tz", "account": "c7k2mq"}]
+        console = {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                                               {"value": json.dumps(before)}, {"value": json.dumps(before[1:])})]}
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [delete_plan(), delete_plan(bucket=False)],
+                         "tofu/console": [console]})
+        api = RemovalAPI()
+        r.remove_box(removal_row(), self.deps(gh, tofu, api), MAIN)
+        self.assertEqual(self.ran, [("backup-now", "c7k2mq", MAIN)])
+        self.assertEqual(self.cancelled, ["sub_12345678"])
+        self.assertTrue(gh.merged)
+        merged = gh.files[(MERGE, "customers/c7k2mq.yaml")]
+        self.assertEqual(list(r.parse_full(merged, "c7k2mq")[1]), ["c7k2mq"])
+        self.assertEqual(gh.pr["branch"], f"order-runner/removal-{REMOVAL}")
+        cmds = [c for c in tofu.calls if c[0] == "tofu/customers@box-c7k2mq"]
+        # The bucket leaves the state before the only apply.
+        self.assertLess(cmds.index(("tofu/customers@box-c7k2mq", "state")),
+                        cmds.index(("tofu/customers@box-c7k2mq", "apply")))
+        self.assertEqual(sum(1 for c in cmds if c[1] == "apply"), 1)
+        self.assertIn(("tofu/console", "apply"), tofu.calls)
+        self.assertEqual(api.removal_reports[-1], ("removed", 8))
+        # Nothing else of the box is touched after the delete: the order's commit in each tree.
+        self.assertTrue(all(d == f"/tree/{MERGE}" for s, a, d in tofu.trees))
+
+    def test_a_replay_after_the_merge_takes_no_second_backup_or_cancel(self):
+        moved, _ = r.render_removal(team_file(), "c7k2mq", "c7k2mq", ORDER_A, REMOVAL)
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = moved
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [], "tofu/console": []},
+                        listed=[{"name": "b4x9tz", "account": "c7k2mq"}])
+        api = RemovalAPI()
+        r.remove_box(removal_row(stage=6), self.deps(gh, tofu, api, sub={"status": "canceled", "metadata": {"order_id": ORDER_A}}), MAIN)
+        self.assertEqual((self.ran, self.cancelled, gh.pr), ([], [], None))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+        self.assertEqual(api.removal_reports[-1], ("removed", 8))
+
+    def test_refuses_before_any_change(self):
+        cases = {
+            "not an Owner now": dict(owner=False),
+            "another order in Stripe": dict(sub={"status": "active", "metadata": {"order_id": ORDER_B}}),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), RemovalAPI()
+                with self.assertRaises(Refused):
+                    r.remove_box(removal_row(), self.deps(gh, tofu, api, **kw), MAIN)
+                self.assertEqual((self.ran, self.cancelled, tofu.calls, gh.pr), ([], [], [], None))
+        for name, row in {"a box of another order": removal_row(order_id=ORDER_B),
+                          "a person-written file": removal_row(account_id="c0test", box_id="c0test")}.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                gh.files[(MAIN, "customers/c0test.yaml")] = "id: c0test\n"
+                tofu, api = FakeTofu({}), RemovalAPI()
+                with self.assertRaises(Refused):
+                    r.remove_box(row, self.deps(gh, tofu, api), MAIN)
+                self.assertEqual((self.ran, self.cancelled, tofu.calls), ([], [], []))
+
+    def test_a_stop_is_reported_halted_and_other_work_goes_on(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        api = RemovalAPI([removal_row(requested_by="66666666-6666-4666-8666-666666666666"),
+                          removal_row(removal_id="77777777-7777-4777-8777-777777777777", state="halted")])
+        deps = self.deps(gh, FakeTofu({}), api)
+        self.assertEqual(r.removal_tick(deps, MAIN), 1)
+        self.assertEqual(api.removal_reports, [("halted", 1)])
+
+
+class TofuAdmitsTheBucketStateRemove(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        PlatformTofuAdmitsOnlyTheRunnersCommands.setUpClass.__func__(cls)
+
+    def allowed(self, *args):
+        return PlatformTofuAdmitsOnlyTheRunnersCommands.allowed(self, *args)
+
+    def test_only_the_own_box_bucket_in_its_own_state(self):
+        ok = 'module.team_cloud["b4x9tz"].module.edge.cloudflare_r2_bucket.backups'
+        self.assertTrue(self.allowed("tofu/customers@box-b4x9tz", "state", "rm", ok))
+        for stack, address in (
+                ("tofu/customers@box-b4x9tz", 'module.team_cloud["bzzzzz"].module.edge.cloudflare_r2_bucket.backups'),
+                ("tofu/customers@box-b4x9tz", 'module.team_cloud["b4x9tz"].vultr_instance.gateway'),
+                ("tofu/console", ok)):
+            with self.subTest(stack=stack, address=address):
+                self.assertFalse(self.allowed(stack, "state", "rm", address))
+        self.assertFalse(self.allowed("tofu/customers@box-b4x9tz", "state", "mv", ok, ok))
+
+
+RESIZE = "88888888-8888-4888-8888-888888888888"
+SIZES = {
+    "team": {"label": "Team", "build": "team-cloud", "price_state": "locked"},
+    "team-plus": {"label": "Team Plus", "build": "team-cloud", "plan": "vx1-g-4c-16g-240s",
+                  "grows_from": ["team"], "price_state": "locked"},
+    "team-max": {"label": "Team Max", "build": "team-cloud", "plan": "vx1-m-4c-32g-240s",
+                 "grows_from": ["team", "team-plus"], "price_state": "draft"},
+}
+
+
+def resize_row(**kw):
+    row = {"resize_id": RESIZE, "account_id": "c7k2mq", "box_id": "c7k2mq", "order_id": ORDER_A,
+           "to_sku": "team-plus", "subscription_id": "sub_12345678", "requested_by": OWNER_UID,
+           "requested_at": 1, "state": "requested", "stage": 0}
+    row.update(kw)
+    return row
+
+
+def team_sub(sku="team", **kw):
+    sub = {"status": "active", "livemode": True, "metadata": {"order_id": ORDER_A}, "discounts": [],
+           "items": {"data": [{"id": "si_12345678", "quantity": 1,
+                               "price": {"id": "price_team0001", "lookup_key": sku, "metadata": {"sku": sku}}}]}}
+    sub.update(kw)
+    return sub
+
+
+def plus_price(**kw):
+    price = {"id": "price_plus0001", "lookup_key": "team-plus", "metadata": {"sku": "team-plus"},
+             "livemode": True, "recurring": {"interval": "month"}}
+    price.update(kw)
+    return {"data": [price]}
+
+
+def resize_plan(box="c7k2mq", before="vx1-m-2c-16g-120s", after="vx1-g-4c-16g-240s", extra=(), **more):
+    host = {"plan": before, "region": "syd", "label": f"prod-gw-{box}-01", "ram": "16384 MB"}
+    moved = dict(host, plan=after, **more)
+    del moved["ram"]
+    c = change(f'module.team_cloud["{box}"].vultr_instance.gateway', ["update"], "vultr_instance", host, moved)
+    c["change"]["after_unknown"] = {"ram": True}
+    return {"resource_changes": [c, *extra]}
+
+
+class CatalogueSizes(unittest.TestCase):
+    def test_the_catalogue_on_main_has_two_draft_team_sizes(self):
+        catalogue = json.loads((REPO / r.CATALOGUE).read_text())
+        for sku in ("team-plus", "team-max"):
+            self.assertEqual(catalogue[sku]["price_state"], "draft")
+            self.assertEqual(r.build_of(sku, catalogue), "team-cloud")
+        self.assertEqual(r.plan_of("team", catalogue), "vx1-m-2c-16g-120s")
+        self.assertEqual(r.plan_of("team-max", catalogue), "vx1-m-4c-32g-240s")
+        with tempfile.TemporaryDirectory() as d:
+            checkout(d, catalogue)
+            r.load_catalogue(d)
+
+    def test_a_size_grows_only_from_a_smaller_size_of_its_build(self):
+        bad = {
+            "down": dict(SIZES, team={**SIZES["team"], "grows_from": ["team-plus"]}),
+            "other build": dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "grows_from": ["personal"]}},
+                                personal={"price_state": "locked"}),
+            "unknown plan": dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "plan": "vx1-huge"}}),
+            "plan on a build with none": dict(SIZES, personal={"price_state": "locked", "plan": "vx1-g-4c-16g-240s"}),
+        }
+        for name, catalogue in bad.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                checkout(d, catalogue)
+                with self.assertRaises(Refused):
+                    r.load_catalogue(d)
+
+    def test_a_new_order_of_a_bigger_size_writes_its_plan_line(self):
+        _, text, _ = r.render_file(order(sku="team-plus"), None, set(), lambda: "aaaaa", "team-cloud",
+                                   r.plan_of("team-plus", SIZES))
+        self.assertIn('    build: "team-cloud"\n    plan: "vx1-g-4c-16g-240s"\n', text)
+        self.assertEqual(r.parse(text, "c7k2mq")["c7k2mq"]["plan"], "vx1-g-4c-16g-240s")
+        # The first size has no plan line: its file is byte for byte as before.
+        _, small, _ = r.render_file(order(sku="team"), None, set(), lambda: "aaaaa", "team-cloud",
+                                    r.plan_of("team", SIZES))
+        self.assertNotIn("plan:", small)
+
+    def test_the_parser_refuses_a_plan_line_the_build_does_not_have(self):
+        good = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud",
+                                     "plan": "vx1-m-4c-32g-240s"}})
+        for bad in (good.replace("vx1-m-4c-32g-240s", "vx1-m-2c-16g-120s"),
+                    good.replace("vx1-m-4c-32g-240s", "vx1-huge"),
+                    team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "plan": "vx1-g-4c-16g-240s"}})):
+            with self.subTest(bad=bad), self.assertRaises(Refused):
+                r.parse(bad, "c7k2mq")
+
+
+class ResizePlans(unittest.TestCase):
+    def test_one_in_place_update_of_the_host_plan(self):
+        self.assertEqual(r.check_resize_plan(resize_plan(), "c7k2mq", "team-cloud", "vx1-g-4c-16g-240s"),
+                         'module.team_cloud["c7k2mq"].vultr_instance.gateway')
+
+    def test_refuses_down_another_value_or_another_change(self):
+        cases = {
+            "down": resize_plan(before="vx1-m-4c-32g-240s", after="vx1-g-4c-16g-240s"),
+            "another value": resize_plan(region="ewr"),
+            "a replace": {"resource_changes": [dict(resize_plan()["resource_changes"][0],
+                                                    change={**resize_plan()["resource_changes"][0]["change"],
+                                                            "actions": ["delete", "create"]})]},
+            "another change": resize_plan(extra=[change('module.team_cloud["c7k2mq"].vultr_block_storage.worktrees',
+                                                        ["update"], "vultr_block_storage", {}, {})]),
+            "another box": resize_plan(box="bzzzzz"),
+        }
+        for name, plan in cases.items():
+            with self.subTest(name), self.assertRaises(Refused):
+                r.check_resize_plan(plan, "c7k2mq", "team-cloud", "vx1-g-4c-16g-240s")
+
+
+class ResizeAPI(FakeAPI):
+    def __init__(self, resizes=()):
+        super().__init__()
+        self.rows_resize = list(resizes)
+        self.resize_reports = []
+
+    def removals(self):
+        return []
+
+    def resizes(self):
+        return self.rows_resize
+
+    def report_resize(self, rid, state, stage):
+        self.resize_reports.append((state, stage))
+
+
+class ResizeBox(unittest.TestCase):
+    def deps(self, gh, tofu, api, sub=None, owner=True, price=None, catalogue=None):
+        self.changed, self.asked = [], []
+        sub = sub or team_sub()
+        root = tempfile.mkdtemp()
+        checkout(root, catalogue or SIZES)
+
+        def stripe(path):
+            self.asked.append(path)
+            return price or plus_price() if path.startswith("/v1/prices") else sub
+
+        def tree(sha):
+            import contextlib
+
+            @contextlib.contextmanager
+            def at():
+                yield f"/tree/{sha}"
+            return at()
+
+        return {"api": api, "gh": gh, "tofu": tofu, "state": tempfile.mkdtemp(), "stripe": stripe,
+                "owner": lambda account, uid: owner and (account, uid) == ("c7k2mq", OWNER_UID),
+                "resize": lambda *a: self.changed.append(a), "checkout": tree, "root": lambda: root}
+
+    def run_resize(self, row, deps):
+        r.resize_box(row, deps, MAIN, deps["root"])
+
+    def test_the_whole_resize(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [resize_plan()]})
+        api = ResizeAPI()
+        self.run_resize(resize_row(), self.deps(gh, tofu, api))
+        self.assertEqual(self.changed, [("sub_12345678", "si_12345678", "price_plus0001", RESIZE)])
+        self.assertEqual(gh.pr["branch"], f"order-runner/resize-{RESIZE}")
+        merged = gh.files[(MERGE, "customers/c7k2mq.yaml")]
+        self.assertEqual(r.parse(merged, "c7k2mq")["c7k2mq"]["plan"], "vx1-g-4c-16g-240s")
+        self.assertEqual(r.parse(merged, "c7k2mq")["b4x9tz"], {"agent_name": "Sales", "order": ORDER_B})
+        self.assertEqual(sum(1 for c in tofu.calls if c[1] == "apply"), 1)
+        self.assertNotIn("tofu/console", [c[0] for c in tofu.calls])
+        self.assertEqual(api.resize_reports[-1], ("resized", 6))
+
+    def test_a_replay_after_the_merge_charges_and_merges_nothing_again(self):
+        grown = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud",
+                                      "plan": "vx1-g-4c-16g-240s"}})
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = grown
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": []})
+        api = ResizeAPI()
+        self.run_resize(resize_row(stage=5), self.deps(gh, tofu, api, sub=team_sub("team-plus")))
+        self.assertEqual((self.changed, gh.pr), ([], None))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+        self.assertEqual(api.resize_reports[-1], ("resized", 6))
+
+    def test_refuses_before_any_change(self):
+        cases = {
+            "not an Owner now": dict(owner=False),
+            "another order in Stripe": dict(sub=team_sub(metadata={"order_id": ORDER_B})),
+            "ends at the month end": dict(sub=team_sub(cancel_at_period_end=True)),
+            "a staff grant's coupon": dict(sub=team_sub(discounts=[{"coupon": "free"}])),
+            "a draft price in live mode": dict(catalogue=dict(SIZES, **{"team-plus": {**SIZES["team-plus"], "price_state": "draft"}})),
+            "no one price of the size": dict(price={"data": []}),
+            "a test price for a live box": dict(price=plus_price(livemode=False)),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), ResizeAPI()
+                with self.assertRaises(Refused):
+                    self.run_resize(resize_row(), self.deps(gh, tofu, api, **kw))
+                self.assertEqual((self.changed, tofu.calls, gh.pr), ([], [], None))
+        rows = {"down": (resize_row(to_sku="team"), team_sub()),
+                "a standard box": (resize_row(box_id="b4x9tz", order_id=ORDER_B), team_sub()),
+                "a size the paid product does not grow to": (resize_row(to_sku="team-plus"), team_sub("team-max"))}
+        for name, (row, sub) in rows.items():
+            with self.subTest(name):
+                gh = FakeGitHub()
+                gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+                tofu, api = FakeTofu({}), ResizeAPI()
+                with self.assertRaises(Refused):
+                    self.run_resize(row, self.deps(gh, tofu, api, sub=sub))
+                self.assertEqual((self.changed, tofu.calls), ([], []))
+
+    def test_a_plan_that_is_not_the_resize_stops_after_the_merge(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [resize_plan(region="ewr")]})
+        with self.assertRaises(Refused):
+            self.run_resize(resize_row(), self.deps(gh, tofu, ResizeAPI()))
+        self.assertNotIn(("tofu/customers@box-c7k2mq", "apply"), tofu.calls)
+
+    def test_a_stop_is_reported_halted_and_resume_lifts_it(self):
+        gh = FakeGitHub()
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = team_file()
+        api = ResizeAPI([resize_row(requested_by="66666666-6666-4666-8666-666666666666")])
+        deps = self.deps(gh, FakeTofu({}), api)
+        self.assertEqual(r.resize_tick(deps, MAIN, deps["root"]), 1)
+        self.assertEqual(api.resize_reports, [("halted", 1)])
+        api.rows_resize = [resize_row(state="halted", stage=3)]
+
+        def missing(order_id):
+            raise r.HTTPError(404)
+        api.order = missing
+        self.assertIn("goes on", r.resume(deps, RESIZE))
+        self.assertEqual(api.resize_reports[-1], ("resizing", 3))
+
+
+class StripeResizer(unittest.TestCase):
+    def test_one_item_moves_with_the_prorated_part_charged_now(self):
+        calls = []
+        change = r.stripe_resizer("rk_x", call=lambda *a, **k: calls.append((a, k)) or {})
+        change("sub_12345678", "si_12345678", "price_plus0001", RESIZE)
+        (method, url, headers, body), kw = calls[0]
+        self.assertEqual((method, url, kw), ("POST", f"{r.STRIPE}/v1/subscriptions/sub_12345678", {"form": True}))
+        self.assertEqual(body["proration_behavior"], "always_invoice")
+        self.assertEqual(body["payment_behavior"], "error_if_incomplete")
+        self.assertEqual(headers["Idempotency-Key"], f"order-runner-resize-{RESIZE}")
+
+    def test_a_read_only_key_or_a_declined_card_stops_with_a_reason(self):
+        for status, words in ((403, "Subscriptions write"), (402, "could not charge")):
+            def refuse(*a, **k):
+                raise r.HTTPError(status)
+            with self.subTest(status), self.assertRaisesRegex(Refused, words):
+                r.stripe_resizer("rk_x", call=refuse)("sub_12345678", "si_12345678", "price_plus0001", RESIZE)
+
 if __name__ == "__main__":
     unittest.main()

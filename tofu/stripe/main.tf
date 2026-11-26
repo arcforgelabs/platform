@@ -60,12 +60,14 @@ resource "stripe_product" "box" {
 # A box in archived_box_prices keeps its old amount here, archived: no new
 # sale uses it, and a subscription that holds it keeps working. Its lookup
 # key moved to the locked price (null here: Stripe's value is kept).
+# floor(x * 100 + 0.5): A$ to cents, rounded, as 586.36 * 100 is not a
+# whole number in binary.
 resource "stripe_price" "box" {
   for_each = local.boxes
 
   product             = stripe_product.box[each.key].id
   currency            = "aud"
-  unit_amount         = lookup(local.archived_box_prices, each.key, each.value.draft_price_aud_month) * 100
+  unit_amount         = floor(lookup(local.archived_box_prices, each.key, each.value.draft_price_aud_month) * 100 + 0.5)
   tax_behavior        = "exclusive"
   active              = !contains(keys(local.archived_box_prices), each.key)
   lookup_key          = contains(keys(local.archived_box_prices), each.key) ? null : each.key
@@ -89,7 +91,7 @@ resource "stripe_price" "locked" {
 
   product             = stripe_product.box[each.key].id
   currency            = "aud"
-  unit_amount         = each.value.draft_price_aud_month * 100
+  unit_amount         = floor(each.value.draft_price_aud_month * 100 + 0.5)
   tax_behavior        = "exclusive"
   lookup_key          = each.key
   transfer_lookup_key = true
@@ -116,7 +118,7 @@ resource "stripe_price" "annual" {
 
   product             = stripe_product.box[each.key].id
   currency            = "aud"
-  unit_amount         = each.value * 100
+  unit_amount         = floor(each.value * 100 + 0.5)
   tax_behavior        = "exclusive"
   lookup_key          = "${each.key}-annual"
   transfer_lookup_key = true

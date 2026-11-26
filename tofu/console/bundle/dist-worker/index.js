@@ -765,7 +765,7 @@ function createRemoteJWKSet(url, options) {
   }
   const reload = /* @__PURE__ */ __name(async () => {
     if (pendingFetch && isCloudflareWorkers() && (pendingFetch = void 0), !pendingFetch) {
-      const sequence = ++reloadSequence, current = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
+      const sequence = ++reloadSequence, current2 = pendingFetch = fetchJwks(href, headers2, AbortSignal.timeout(timeoutDuration), fetchImpl).then((json3) => {
         const next = createLocalJWKSet(json3);
         if (sequence <= appliedSequence)
           return;
@@ -773,7 +773,7 @@ function createRemoteJWKSet(url, options) {
         const updatedAt = Date.now();
         cache2 && (cache2.uat = updatedAt, cache2.jwks = json3), jwksTimestamp = updatedAt, appliedSequence = sequence;
       }).finally(() => {
-        pendingFetch === current && (pendingFetch = void 0);
+        pendingFetch === current2 && (pendingFetch = void 0);
       });
     }
     await pendingFetch;
@@ -1328,6 +1328,12 @@ var MATRIX = {
   // Staff support access across the whole account (routes/support-access.ts).
   "support.account.manage": ["owner"],
   "boxes.buy": ["owner"],
+  // Delete a paid box and stop its bill (routes/removals.ts): the Owner
+  // only, as only the Owner buys and pays.
+  "boxes.remove": ["owner"],
+  // Grow a paid box to a bigger size (routes/resizes.ts): the Owner only,
+  // as it changes the bill.
+  "boxes.resize": ["owner"],
   "local-gateways.manage": ["owner"],
   // Back up, restore, delete and export a box (routes/backups.ts).
   "boxes.backups.manage": ["owner", "admin"],
@@ -23346,18 +23352,18 @@ async function readReported(db, boxId) {
 }
 __name(readReported, "readReported");
 async function changeWanted(db, accountId, boxId, change3, by, now) {
-  const current = await readWanted(db, boxId);
-  const fields = { ...current?.fields ?? {} };
+  const current2 = await readWanted(db, boxId);
+  const fields = { ...current2?.fields ?? {} };
   for (const [name, value] of Object.entries(change3)) {
     if (value === null) delete fields[name];
     else fields[name] = value;
   }
-  const version = (current?.version ?? 0) + 1;
+  const version = (current2?.version ?? 0) + 1;
   const text6 = JSON.stringify(fields);
-  const result = current ? await db.prepare(
+  const result = current2 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
-  ).bind(version, text6, by, now, boxId, current.version).run() : await db.prepare(
+  ).bind(version, text6, by, now, boxId, current2.version).run() : await db.prepare(
     `INSERT INTO box_wanted_state (box_id, account_id, version, fields, updated_by, updated_at)
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
@@ -24013,21 +24019,21 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   async setRole(accountId, uid, role) {
     const org = await this.mustOrg(accountId);
-    const current = await this.roleIn(org, uid);
-    if (!current) throw new KeycloakError(404, "not a member");
-    if (current === role) return;
+    const current2 = await this.roleIn(org, uid);
+    if (!current2) throw new KeycloakError(404, "not a member");
+    if (current2 === role) return;
     const owners = await this.ensureGroup(org, "owners");
     const admins = await this.ensureGroup(org, "admins");
-    if (current === "owner" && (await this.groupMembers(org, owners)).length < 2)
+    if (current2 === "owner" && (await this.groupMembers(org, owners)).length < 2)
       throw new ConflictError("an account keeps one Owner");
     const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`, "member");
     if (role === "owner")
       await this.ok(await this.call("PUT", member(owners)), "set owner");
     if (role === "admin")
       await this.ok(await this.call("PUT", member(admins)), "set admin");
-    if (role !== "owner" && current === "owner")
+    if (role !== "owner" && current2 === "owner")
       await this.ok(await this.call("DELETE", member(owners)), "unset owner");
-    if (current === "admin" && role !== "admin")
+    if (current2 === "admin" && role !== "admin")
       await this.ok(await this.call("DELETE", member(admins)), "unset admin");
   }
   async invite(accountId, email) {
@@ -26485,6 +26491,309 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   throw new HttpError(404, "not found");
 }, "handleMeAccount");
 
+// worker/routes/removals.ts
+var FRESH_PREFIX = "/api/high/";
+var FRESH_SECONDS = 10 * 60;
+var SKEW_SECONDS2 = 60;
+function freshSignIn(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS;
+}
+__name(freshSignIn, "freshSignIn");
+var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var STATE = new RegExp(`^/api/claws/${BOX5}/removal$`);
+var ASK = new RegExp(`^/api/high/claws/${BOX5}/removal$`);
+var READY = "/api/high/ready";
+var BACK = /^\/[a-z0-9/-]{0,80}$/;
+async function boxRecord(ctx, box3) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === box3 && r.account
+  );
+  if (!record || !ctx.dir) throw new HttpError(404, "not found");
+  return record;
+}
+__name(boxRecord, "boxRecord");
+async function latest(db, box3) {
+  return db.prepare(
+    `SELECT state, stage, requested_at FROM box_removals
+        WHERE box_id = ? ORDER BY requested_at DESC LIMIT 1`
+  ).bind(box3).first();
+}
+__name(latest, "latest");
+var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  if (!ctx.removalsOpen) return null;
+  if (path === READY) {
+    if (request.method !== "GET") return json({ error: "not found" }, 404);
+    const to2 = ctx.url.searchParams.get("to") ?? "";
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: BACK.test(to2) && !to2.startsWith("//") ? to2 : "/",
+        "cache-control": "no-store"
+      }
+    });
+  }
+  const read2 = STATE.exec(path);
+  const ask3 = ASK.exec(path);
+  if (!read2 && !ask3) return null;
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const db = ctx.db;
+  if (read2) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const record2 = await boxRecord(ctx, read2[1]);
+    await authorizeBox(
+      ctx.dir,
+      ctx.identity,
+      record2.account,
+      record2.name,
+      "boxes.read"
+    );
+    return json({ removal: await latest(db, record2.name) });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const record = await boxRecord(ctx, ask3[1]);
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    "boxes.remove"
+  );
+  if (!ctx.identity.fresh)
+    return json(
+      {
+        error: "Sign in again to delete this box.",
+        reason: "fresh"
+      },
+      401
+    );
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
+  if (one.confirm !== record.name)
+    return json(
+      { error: `Type the box ID ${record.name} to delete this box.` },
+      400
+    );
+  const order = await db.prepare(
+    `SELECT o.id FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
+        WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
+          AND o.paid_at IS NOT NULL`
+  ).bind(record.name, record.account).first();
+  if (!order)
+    return json(
+      {
+        error: "This box has no paid order, so it cannot be deleted here. Contact support."
+      },
+      409
+    );
+  const open2 = await latest(db, record.name);
+  if (open2)
+    return json(
+      {
+        error: open2.state === "removed" ? "This box is already deleted." : "This box is already being deleted.",
+        removal: open2
+      },
+      409
+    );
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  try {
+    await db.prepare(
+      `INSERT INTO box_removals
+          (id, account_id, box_id, order_id, requested_by, requested_at, updated_at)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
+    ).bind(id, record.account, record.name, order.id, ctx.identity.uid, now).run();
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e)))
+      return json({ error: "This box is already being deleted." }, 409);
+    throw e;
+  }
+  await audit(ctx, record.account, "box.remove", record.name);
+  await ctx.queue?.send({
+    schema_version: 1,
+    source: "console",
+    kind: "box.destroy",
+    account_id: record.account,
+    box_id: record.name,
+    request_id: id
+  });
+  return json(
+    {
+      removal: {
+        state: "requested",
+        stage: 0,
+        requested_at: now
+      }
+    },
+    202
+  );
+}, "handleRemovals");
+
+// worker/routes/resizes.ts
+var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/claws/${BOX6}/resize$`);
+var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
+function boxSizes(raw) {
+  try {
+    const rows2 = JSON.parse(raw || "[]");
+    if (!Array.isArray(rows2)) return [];
+    const ok = rows2.every(
+      (s) => s && typeof s.sku === "string" && SKU2.test(s.sku) && typeof s.label === "string" && typeof s.price_aud_month === "number" && s.price_aud_month > 0 && Array.isArray(s.grows_from) && s.grows_from.every((g) => typeof g === "string")
+    );
+    return ok ? rows2 : [];
+  } catch {
+    return [];
+  }
+}
+__name(boxSizes, "boxSizes");
+async function boxRecord2(ctx, box3) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === box3 && r.account
+  );
+  if (!record || !ctx.dir) throw new HttpError(404, "not found");
+  return record;
+}
+__name(boxRecord2, "boxRecord");
+async function current(db, box3, account2) {
+  const order = await db.prepare(
+    `SELECT o.id, o.sku FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
+        WHERE r.box_id = ?1 AND r.state = 'built' AND o.account_id = ?2
+          AND o.paid_at IS NOT NULL`
+  ).bind(box3, account2).first();
+  if (!order) return null;
+  const grown = await db.prepare(
+    `SELECT to_sku FROM box_resizes WHERE box_id = ? AND state = 'resized'
+        ORDER BY requested_at DESC LIMIT 1`
+  ).bind(box3).first();
+  return { order: order.id, sku: grown?.to_sku ?? order.sku };
+}
+__name(current, "current");
+async function latest2(db, box3) {
+  return db.prepare(
+    `SELECT to_sku, state, stage, requested_at FROM box_resizes
+        WHERE box_id = ? ORDER BY requested_at DESC LIMIT 1`
+  ).bind(box3).first();
+}
+__name(latest2, "latest");
+var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH6.exec(ctx.url.pathname);
+  if (!m) return null;
+  const sizes = boxSizes(ctx.resizeSizes);
+  if (!sizes.length || !ctx.db || !ctx.dir)
+    return json({ error: "not found" }, 404);
+  const db = ctx.db;
+  const record = await boxRecord2(ctx, m[1]);
+  const account2 = record.account;
+  if (request.method === "GET") {
+    await authorizeBox(
+      ctx.dir,
+      ctx.identity,
+      account2,
+      record.name,
+      "boxes.read"
+    );
+    const now2 = await current(db, record.name, account2);
+    return json({
+      sku: now2?.sku ?? null,
+      sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
+        sku,
+        label,
+        price_aud_month
+      })) : [],
+      resize: await latest2(db, record.name)
+    });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    account2,
+    record.name,
+    "boxes.resize"
+  );
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
+  const now = await current(db, record.name, account2);
+  if (!now)
+    return json(
+      {
+        error: "This box has no paid order, so it cannot be resized here. Contact support."
+      },
+      409
+    );
+  const size = sizes.find(
+    (s) => s.sku === one.sku && s.grows_from.includes(now.sku)
+  );
+  if (!size)
+    return json({ error: "Choose one of the bigger sizes of this box." }, 400);
+  const removal = await db.prepare("SELECT 1 AS n FROM box_removals WHERE box_id = ?").bind(record.name).first();
+  if (removal) return json({ error: "This box is being deleted." }, 409);
+  const open2 = await latest2(db, record.name);
+  if (open2 && open2.state !== "resized")
+    return json(
+      { error: "This box is already being resized.", resize: open2 },
+      409
+    );
+  const at2 = Date.now();
+  const id = crypto.randomUUID();
+  try {
+    await db.prepare(
+      `INSERT INTO box_resizes
+          (id, account_id, box_id, order_id, from_sku, to_sku, requested_by, requested_at, updated_at)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`
+    ).bind(
+      id,
+      account2,
+      record.name,
+      now.order,
+      now.sku,
+      size.sku,
+      ctx.identity.uid,
+      at2
+    ).run();
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e)))
+      return json({ error: "This box is already being resized." }, 409);
+    throw e;
+  }
+  await audit(ctx, account2, "box.resize", record.name);
+  await ctx.queue?.send({
+    schema_version: 1,
+    source: "console",
+    kind: "box.resize",
+    account_id: account2,
+    box_id: record.name,
+    request_id: id
+  });
+  return json(
+    {
+      resize: {
+        to_sku: size.sku,
+        state: "requested",
+        stage: 0,
+        requested_at: at2
+      }
+    },
+    202
+  );
+}, "handleResizes");
+
 // worker/routes/staff-accounts.ts
 var SEARCH = "/api/staff/accounts";
 var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
@@ -26666,7 +26975,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStaffPeople");
 
 // worker/routes/step-up.ts
-var BACK = /^\/[a-z0-9/-]{0,80}$/;
+var BACK2 = /^\/[a-z0-9/-]{0,80}$/;
 var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
   if (ctx.url.pathname !== "/api/staff/high/ready") return null;
   if (request.method !== "GET") return json({ error: "not found" }, 404);
@@ -26680,17 +26989,17 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
   return new Response(null, {
     status: 302,
     headers: {
-      location: BACK.test(to2) && !to2.startsWith("//") ? to2 : "/staff",
+      location: BACK2.test(to2) && !to2.startsWith("//") ? to2 : "/staff",
       "cache-control": "no-store"
     }
   });
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH6 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH7 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH6.exec(ctx.url.pathname);
+  const match = PATH7.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -26788,7 +27097,7 @@ var MAX_MS = {
 };
 var ROLES2 = ["support", "support-deep"];
 var ACCOUNT4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX7 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -26826,7 +27135,7 @@ function checkGrant(g, now = Date.now()) {
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
   if (!text5(g.scope.account, ACCOUNT4)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text5(g.scope.box, BOX5)) fail("invalid box id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX7)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -27307,9 +27616,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/routes/ticket-access.ts
-var PATH7 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var PATH8 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH7.exec(ctx.url.pathname);
+  const m = PATH8.exec(ctx.url.pathname);
   if (!m) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const box3 = m[1];
@@ -27524,6 +27833,20 @@ var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
 var MAX_PROGRESS = 24 * 1024;
 var HALT_TAGS = ["console", "orders", "manual"];
 var BACKUP = new RegExp(`^/api/runner/backups/${UUID4}$`);
+var REMOVAL = new RegExp(`^/api/runner/removals/${UUID4}$`);
+var REMOVAL_MOVES = {
+  requested: ["removing", "halted"],
+  removing: ["removing", "removed", "halted"],
+  halted: ["removing", "halted"],
+  removed: []
+};
+var RESIZE = new RegExp(`^/api/runner/resizes/${UUID4}$`);
+var RESIZE_MOVES = {
+  requested: ["resizing", "halted"],
+  resizing: ["resizing", "resized", "halted"],
+  halted: ["resizing", "halted"],
+  resized: []
+};
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
 var PART = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
@@ -27649,6 +27972,28 @@ async function handleRunner(request, env, deps = {}) {
         return json({ error: "method not allowed" }, 405);
       return await setHalt(db, path.endsWith("/clear"), await body7(request));
     }
+    if (path === "/api/runner/removals") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ removals: await openRemovals(db) });
+    }
+    const removal = REMOVAL.exec(path);
+    if (removal) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportRemoval(db, removal[1], await body7(request));
+    }
+    if (path === "/api/runner/resizes") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ resizes: await openResizes(db) });
+    }
+    const resize = RESIZE.exec(path);
+    if (resize) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportResize(db, resize[1], await body7(request));
+    }
     if (path === "/api/runner/backups") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
@@ -27749,6 +28094,91 @@ async function openOrders(db) {
   }));
 }
 __name(openOrders, "openOrders");
+async function openRemovals(db) {
+  const rows2 = await db.prepare(
+    `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
+              d.requested_by, d.requested_at, o.sku,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_removals d JOIN checkout_orders o ON o.id = d.order_id
+        WHERE d.state IN ('requested', 'removing', 'halted')
+        ORDER BY d.state = 'halted', d.requested_at, d.id LIMIT ?`
+  ).bind(PAGE2).all();
+  return rows2.results.map((r) => ({
+    removal_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    sku: r.sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage
+  }));
+}
+__name(openRemovals, "openRemovals");
+async function reportRemoval(db, id, value) {
+  only2(value, ["state", "stage"]);
+  const { state, stage } = value;
+  if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
+    throw new BadRequest5("state is removing, removed or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest5("stage is a whole number from 0 to 9");
+  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (!REMOVAL_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
+  await db.prepare(
+    "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
+  ).bind(state, stage, Date.now(), id, row.state).run();
+  return json({ ok: true });
+}
+__name(reportRemoval, "reportRemoval");
+async function openResizes(db) {
+  const rows2 = await db.prepare(
+    `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
+              z.state, z.stage, z.requested_by, z.requested_at,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = z.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_resizes z
+        WHERE z.state IN ('requested', 'resizing', 'halted')
+        ORDER BY z.state = 'halted', z.requested_at, z.id LIMIT ?`
+  ).bind(PAGE2).all();
+  return rows2.results.map((r) => ({
+    resize_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    from_sku: r.from_sku,
+    to_sku: r.to_sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage
+  }));
+}
+__name(openResizes, "openResizes");
+async function reportResize(db, id, value) {
+  only2(value, ["state", "stage"]);
+  const { state, stage } = value;
+  if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
+    throw new BadRequest5("state is resizing, resized or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest5("stage is a whole number from 0 to 9");
+  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (!RESIZE_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
+  await db.prepare(
+    "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
+  ).bind(state, stage, Date.now(), id, row.state).run();
+  return json({ ok: true });
+}
+__name(reportResize, "reportResize");
 async function latch(db) {
   const [halt, halted] = await db.batch([
     db.prepare("SELECT tag FROM runner_halt WHERE id = 1"),
@@ -28169,7 +28599,9 @@ var routes = [
   handleMeAccount,
   handleLocalGateways,
   handleAppearance,
-  handleAccountName
+  handleAccountName,
+  handleRemovals,
+  handleResizes
 ];
 var MAX_BODY3 = 8 * 1024;
 var MAX_IMPORT_DONE_BODY = 32 * 1024;
@@ -28204,7 +28636,8 @@ async function handleApi(request, env, deps = {}) {
   const report2 = url.pathname === "/api/errors";
   const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
-  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX);
+  const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX);
+  const stepUp = staffHigh || url.pathname.startsWith(FRESH_PREFIX);
   if (stepUp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
   let identity;
   try {
@@ -28216,7 +28649,8 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
-  identity.stepUp = stepUp && stepUpFresh(identity);
+  identity.stepUp = staffHigh && stepUpFresh(identity);
+  identity.fresh = !staffHigh && stepUp && freshSignIn(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
   let sessionCookie;
   if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
@@ -28261,6 +28695,8 @@ async function routeApi(request, env, url, identity, deps) {
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
+    removalsOpen: env.BOX_REMOVALS === "on",
+    resizeSizes: env.BOX_SIZES,
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {

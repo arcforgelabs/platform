@@ -24,6 +24,11 @@ lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "npm:@martian-engineering/lossless-claw@$lossless_version" \
   --force --pin --no-enable --accept-capabilities >/dev/null
+# Box stats (defaults/main.yml): the stock diagnostics-otel plugin at the
+# box's own OpenClaw version, as tasks/plugins.yml installs it.
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "npm:@openclaw/diagnostics-otel@$version" \
+  --force --pin --no-enable --accept-capabilities >/dev/null
 
 # Put the rendered setup on top of the installed plugin, as the real merge
 # keeps the installer's records.
@@ -59,6 +64,11 @@ for name in ['lossless-claw', 'knowledge']:
 assert not plugins.get('memory-core', {}).get('enabled', False), plugins.get('memory-core')
 assert config['plugins']['slots'] == {'contextEngine': 'lossless-claw', 'memory': 'knowledge'}, config['plugins']['slots']
 assert config['memory']['search'] == {'sources': ['memory'], 'rememberAcrossConversations': False}, config['memory']
+# Box stats: the stock plugin is on, metrics only, to Alloy on the box.
+assert plugins['diagnostics-otel']['enabled'], plugins.get('diagnostics-otel')
+otel = config['diagnostics']['otel']
+assert (otel['metrics'], otel['traces'], otel['logs'], otel['captureContent']) == (True, False, False, False), otel
+assert otel['metricsEndpoint'] == 'http://127.0.0.1:4318/v1/metrics', otel
 PYTHON
 }
 
@@ -69,7 +79,7 @@ for openai in false true; do
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
-    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
+    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e openclaw_gateway_box_stats=true -e ansible_python_interpreter=auto_silent >/dev/null
   with_plugins "$home"
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"

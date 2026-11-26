@@ -208,6 +208,44 @@ third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
 (`platform_order_runner_resume`) and a role run resume one order or the latch.
 
+**An Owner's box delete** (platform#819; Samuel's card, 26 November 2026:
+the Owner's confirmed delete is the order for that one box, with no go from
+him). The account Owner deletes a paid box in the console: they type the box
+ID again after a sign-in less than 10 minutes old (`ui/worker/routes/removals.ts`).
+The same runner pulls the ask (`GET /api/runner/removals`) when no order is
+in work, and checks it again at the point of effect: Keycloak has the asker
+as an Owner now, the customer file on main holds the box with the ask's
+order, and Stripe's subscription names that order. Then: a last
+`backup-now`, the box's subscription cancelled at once (no proration, no
+refund; the runner's Stripe key needs Subscriptions write), a one-file pull
+request from `order-runner/removal-<id>` that moves the box from `boxes` to
+`removed` in the customer file, the box's backup bucket taken out of the
+box's own state (`state rm`: the bucket and its copies stay in R2), a plan of
+that state that may only delete that box's own resources (never the bucket),
+and a `tofu/console` plan that may only take that box out of the box list.
+The backups, the backup passphrase in OpenBao and the box's Keycloak groups
+stay. Its journal is marked `order-runner:removal-<id>`; a stop marks the ask
+halted, and `platform_order_runner_resume` with the ask's ID lets it go on.
+
+**An Owner's box resize** (platform#814; Samuel's card, 26 November 2026:
+two bigger Team sizes, draft until he locks their prices). The account Owner
+picks a bigger size of the box's build in the console
+(`ui/worker/routes/resizes.ts`); only sizes in `tofu/console` `box_resizes`
+are offered, and that list takes only catalogue sizes with a locked price.
+The runner pulls the ask (`GET /api/runner/resizes`) after the box deletes,
+and checks it again: Keycloak has the asker as an Owner now, the customer
+file on main holds the box with the ask's order, the size is bigger (the
+catalogue's `grows_from` and the build's plan list: up only), the
+subscription is active with no discount, and in live mode the size's price is
+locked. Then: Stripe moves the subscription's one item to the size's price
+(`always_invoice`: the prorated part is charged now; a card that fails stops
+the ask before the box changes), a one-file pull request from
+`order-runner/resize-<id>` that gives the box its `plan` line, and a plan of
+the box's own state that may only update the host's plan in place, applied,
+then an empty plan. Vultr restarts the box once. The runner's Stripe key needs
+Subscriptions write and Products read. Its journal is marked
+`order-runner:resize-<id>`; a stop and a resume work as for a delete.
+
 The gateway keeps no order state that a rebuild loses. The progress of each
 order, its stop and the halt latch live in the console order record
 (`runner_orders.progress` and `runner_halt`, `ui/worker/runner.ts`). The
@@ -222,7 +260,8 @@ for `platform-box-users-sync`.
 terminal) for four commands on the own state of one box
 (`tofu/customers@box-<box id>`) and on `tofu/console` only:
 `init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
-that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
+that file, and `apply` of that saved file (and, in the own state of one box
+only, `state rm` of that box's own backup bucket for a box delete), with any `TF_CLI_ARGS*`,
 `TF_DATA_DIR` or `TF_WORKSPACE` removed. The shared state of `tofu/customers`
 (the support group, the build token) is closed to it. Every other raw command or stack is
 refused, so the runner applies only a plan that its own checks have read. This
@@ -393,9 +432,11 @@ state, through `1118 tofu-apply-customers`.
 one account setting that a WARP sign-in on any Access app needs, the Cloudflare
 One Client Authentication session duration (24h). Cloudflare refuses
 `allow_authenticate_via_warp` until it is set (HTTP 400, code 12130). The job
-reads the account's Zero Trust organization, writes back the same writable
-fields with only `warp_auth_session_duration` set, and reads it again; any
-other field that moved stops it. A duration already set is left alone. It uses
+reads the account's Zero Trust organization, writes back every field it read
+(not the times or the computed `trusted_accounts`) with only
+`warp_auth_session_duration` set, and reads it again; any other field that
+moved stops it. If Cloudflare refuses that body (nothing written), it retries
+once with the fields the provider writes. A duration already set is left alone. It uses
 the tofu/customers apply key (Zero Trust Write). Run it once, before the first
 WARP app change. Lane YubiKey.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:

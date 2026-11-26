@@ -206,6 +206,60 @@ export const useBackups = () =>
       !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
   })
 
+// A box's delete ask (worker/routes/removals.ts). The query fails (404)
+// while the delete is closed, and then the card menu shows no Delete box.
+export type BoxRemoval = {
+  state: 'requested' | 'removing' | 'removed' | 'halted'
+  stage: number
+  requested_at: number
+}
+export const useBoxRemoval = (box: string, enabled: boolean) =>
+  useQuery<BoxRemoval | null>({
+    queryKey: ['removal', box],
+    enabled,
+    retry: false,
+    queryFn: async () =>
+      demo
+        ? null
+        : (
+            await getJson<{ removal: BoxRemoval | null }>(
+              `/api/claws/${encodeURIComponent(box)}/removal`
+            )
+          ).removal,
+  })
+
+// A box's size and the bigger sizes on sale (worker/routes/resizes.ts).
+// Null: no size is on sale (the route answers 404), so the menu has no
+// Resize box.
+export type BoxSize = { sku: string; label: string; price_aud_month: number }
+export type BoxResizes = {
+  sku: string | null
+  sizes: BoxSize[]
+  resize: {
+    to_sku: string
+    state: 'requested' | 'resizing' | 'resized' | 'halted'
+    stage: number
+    requested_at: number
+  } | null
+}
+export const useBoxResizes = (box: string, enabled: boolean) =>
+  useQuery<BoxResizes | null>({
+    queryKey: ['resize', box],
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      if (demo) return null
+      try {
+        return await getJson<BoxResizes>(
+          `/api/claws/${encodeURIComponent(box)}/resize`
+        )
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null
+        throw e
+      }
+    },
+  })
+
 // The Stripe customer portal of one paid box (worker/routes/billing.ts): the
 // card, the invoices and a cancel with a reason step. With more than one
 // paid box the Worker answers with the boxes to pick from.

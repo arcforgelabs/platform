@@ -151,7 +151,8 @@ class BoxStatusTests(unittest.TestCase):
     def test_a_status_box_gets_only_the_status_file_and_needs_the_customer_yes(self):
         tasks = yaml.safe_load((ROLE / 'tasks/alloy.yml').read_text())
         pick = next(t for t in tasks if t['name'] == "Pick this host's Alloy files")
-        self.assertIn("['status'] if security_agent_status_only", pick['ansible.builtin.set_fact']['security_agent_alloy_files'])
+        self.assertIn("['status'] + (['box-stats'] if security_agent_box_stats | bool else []) if security_agent_status_only",
+                      pick['ansible.builtin.set_fact']['security_agent_alloy_files'])
         journal = next(t for t in tasks if t['name'] == 'Alloy reads the journal and auth logs')
         self.assertEqual(journal['when'], 'not security_agent_status_only | bool')
 
@@ -160,6 +161,23 @@ class BoxStatusTests(unittest.TestCase):
         self.assertIn('box_status | default(true) is sameas true', play['vars']['security_agent_customer_approved'])
         self.assertFalse(play['vars']['security_agent_wazuh'])
         self.assertEqual(play['tasks'][0]['when'], 'security_agent_customer_approved | bool')
+        self.assertIn('box_stats | default(true) is sameas true', play['vars']['security_agent_box_stats'])
+
+    def test_box_stats_take_metrics_on_loopback_only_with_a_closed_label_set(self):
+        # Privacy and the bill (#1543): no logs or traces pipeline, the
+        # receiver on loopback, no resource or scope labels, and only these
+        # label names leave the box, so the series count is fixed here.
+        text = (ROLE / 'files/alloy/box-stats.alloy').read_text()
+        self.assertNotIn('loki.', text)
+        self.assertNotIn('traces =', text)
+        self.assertNotIn('logs =', text)
+        self.assertIn('endpoint = "127.0.0.1:4318"', text)
+        self.assertIn('keep_keys(resource.attributes, [])', text)
+        self.assertIn('include_target_info = false', text)
+        self.assertIn('include_scope_info  = false', text)
+        self.assertIn('regex  = "__name__|mountpoint|outcome|openclaw_token"', text)
+        self.assertIn('replacement  = "alloy-box"', text)
+        self.assertIn('regex         = "openclaw_.+_bucket"', text)
 
 
 if __name__ == '__main__':

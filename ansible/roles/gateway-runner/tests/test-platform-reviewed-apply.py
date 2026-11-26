@@ -1167,20 +1167,27 @@ class WarpApply(unittest.TestCase):
         self.assertTrue(oc.needs_go(wire) and oc.needs_go(keys))
 
 
+# The field names of the live read on #1867 (05w, 26 Nov 2026), synthetic values.
 ORG = {"name": "Arc Forge", "auth_domain": "arcforge.cloudflareaccess.com", "session_duration": "24h",
        "allow_authenticate_via_warp": False, "auto_redirect_to_identity": False, "is_ui_read_only": False,
        "login_design": {"header_text": "Arc Forge"}, "custom_pages": {}, "warp_auth_session_duration": None,
+       "cache_device_posture": False, "has_migrated_private_apps": True, "trusted_accounts": ["acct-1"],
+       "warp_auth_non_browser_401": False,
        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-11-26T00:00:00Z"}
 
 
-def org_api(before, after=None):
-    """A fake GET/PUT of the organization: GET gives before, then after (default: before plus the PUT body)."""
-    state = {"now": dict(before), "puts": []}
+def org_api(before, after=None, refuse=0):
+    """A fake GET/PUT of the organization: GET gives before, then after (default: before plus the PUT body).
+    The first `refuse` PUTs get a 4xx and write nothing."""
+    state = {"now": dict(before), "puts": [], "refuse": refuse}
 
     def call(body=None):
         if body is None:
             return dict(state["now"])
         state["puts"].append(body)
+        if state["refuse"]:
+            state["refuse"] -= 1
+            raise ra.WriteRefused("HTTP 400, codes 12000")
         state["now"] = dict(before, **body) if after is None else dict(after)
         return dict(state["now"])
     return call, state
@@ -1189,22 +1196,47 @@ def org_api(before, after=None):
 class WarpSession(unittest.TestCase):
     """#1842: one account setting, written back with every other field unchanged."""
 
-    def test_sets_only_the_session_duration(self):
+    def test_sets_only_the_session_duration_and_sends_back_every_other_field(self):
         call, state = org_api(ORG)
         self.assertEqual(ra.warp_session(call), 0)
         [body] = state["puts"]
         self.assertEqual(body["warp_auth_session_duration"], "24h")
-        self.assertTrue(set(body) <= set(ra.ORG_FIELDS))
+        # The four fields of the live read go back as they were, except the computed trusted_accounts.
+        for name in ("cache_device_posture", "has_migrated_private_apps", "warp_auth_non_browser_401"):
+            self.assertEqual(body[name], ORG[name], name)
+        for name in ("trusted_accounts", "created_at", "updated_at"):
+            self.assertNotIn(name, body)
         self.assertEqual({k: v for k, v in body.items() if k != "warp_auth_session_duration"},
-                         {k: v for k, v in ORG.items() if k in ra.ORG_FIELDS and v is not None
+                         {k: v for k, v in ORG.items() if k not in ra.ORG_READ_ONLY and v is not None
                           and k != "warp_auth_session_duration"})
-        self.assertNotIn("created_at", body)
 
-    def test_an_unknown_field_stops_before_a_write(self):
-        call, state = org_api(dict(ORG, new_cloudflare_field=True))
-        with self.assertRaisesRegex(ra.Refused, "new_cloudflare_field"):
+    def test_a_refused_full_body_retries_once_with_the_provider_fields(self):
+        call, state = org_api(ORG, refuse=1)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(len(state["puts"]), 2)
+        self.assertTrue(set(state["puts"][1]) <= set(ra.ORG_FIELDS))
+        self.assertNotIn("has_migrated_private_apps", state["puts"][1])
+        self.assertIn("warp_auth_non_browser_401", state["puts"][1])
+        call, state = org_api(ORG, refuse=2)
+        with self.assertRaisesRegex(ra.Refused, "refused the write again"):
             ra.warp_session(call)
-        self.assertEqual(state["puts"], [])
+        self.assertEqual(state["now"], ORG)
+
+    def test_a_4xx_on_the_put_is_a_refusal_and_other_errors_are_not(self):
+        import io, urllib.error
+        def fail(code, body=b'{"errors": [{"code": 12130}]}'):
+            def urlopen(request, timeout):
+                raise urllib.error.HTTPError(request.full_url, code, "x", {}, io.BytesIO(body))
+            return urlopen
+        call = ra.cloudflare_org("tok")
+        with patch.object(ra.urllib.request, "urlopen", fail(400)), self.assertRaisesRegex(ra.WriteRefused, "HTTP 400, codes 12130"):
+            call({"name": "x"})
+        with patch.object(ra.urllib.request, "urlopen", fail(400, b"not json")), self.assertRaisesRegex(ra.WriteRefused, "codes none"):
+            call({"name": "x"})
+        for code, body in ((500, {"name": "x"}), (403, None)):
+            with self.subTest(code=code), patch.object(ra.urllib.request, "urlopen", fail(code)), \
+                    self.assertRaises(urllib.error.HTTPError):
+                call(body)
 
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))

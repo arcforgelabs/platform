@@ -78,7 +78,7 @@ def under(path, roots):
 
 
 class BoxSettings(unittest.TestCase):
-    def merge(self, saved, profile='customer', customer=None, limited=False):
+    def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
         self.assertIn(LAST, names)
@@ -107,6 +107,7 @@ class BoxSettings(unittest.TestCase):
                 'openclaw_gateway_update_channel': 'beta', 'openclaw_gateway_meeting_capture': True,
                 'openclaw_gateway_box_users': {'users': ['member@example.com'], 'administrators': ['owner@example.com']},
                 'openclaw_gateway_has_clawrouter_key': True,
+                'openclaw_gateway_box_stats': box_stats,
                 **{k: DEFAULTS[k] for k in (
                     'openclaw_gateway_enforced_settings', 'openclaw_gateway_seed_whole',
                     'openclaw_gateway_removed_settings', 'openclaw_gateway_clawrouter_model',
@@ -164,6 +165,7 @@ class BoxSettings(unittest.TestCase):
         self.assertIn('storage.locations.offsite', out['reset'])
         self.assertIn('agents.defaults.sandbox.docker.image', out['reset'])
         self.assertIn('browser.executablePath', out['reset'])
+        self.assertIn('diagnostics.otel', out['reset'])
         # Safe defaults are the owner's: the sandbox, its tools, memory.
         self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'box-own')
         self.assertEqual(out['want']['tools']['sandbox']['tools']['alsoAllow'], ['box-own'])
@@ -185,6 +187,32 @@ class BoxSettings(unittest.TestCase):
                 out = self.check_changed_box({'internal'}, profile=profile, customer={'id': 'internal'})
                 self.assertEqual(out['want']['memory'], {'search': {'sources': ['memory'], 'rememberAcrossConversations': False}})
                 self.assertEqual(out['want']['gateway']['roles']['default'], 'unassigned')
+
+    def test_box_stats_stay_metrics_only_to_alloy_on_the_box(self):
+        # A box that pointed the plugin elsewhere, or turned on traces, logs
+        # or content, gets the metrics-only local route back whole: no old
+        # endpoint, header or prefix survives the merge.
+        recommended = self.merge({})['recommended']
+        otel = recommended['diagnostics']['otel']
+        self.assertEqual(otel, {
+            'enabled': True, 'metrics': True, 'traces': False, 'logs': False, 'captureContent': False,
+            'protocol': 'http/protobuf', 'endpoint': 'http://127.0.0.1:4318',
+            'metricsEndpoint': 'http://127.0.0.1:4318/v1/metrics', 'flushIntervalMs': 60000})
+        saved = {'diagnostics': {'enabled': False, 'flags': ['box-own'], 'otel': {
+            'enabled': True, 'traces': True, 'logs': True, 'captureContent': True,
+            'endpoint': 'https://synthetic.invalid', 'tracesEndpoint': 'https://synthetic.invalid/t',
+            'headers': {'authorization': 'SYNTHETIC'}, 'metricNamePrefix': 'box.'}},
+            'plugins': {'entries': {'diagnostics-otel': {'enabled': False}}}}
+        out = self.merge(saved)
+        self.assertEqual(out['want']['diagnostics']['otel'], otel)
+        self.assertTrue(out['want']['diagnostics']['enabled'])
+        self.assertEqual(out['want']['diagnostics']['flags'], ['box-own'])
+        self.assertTrue(out['want']['plugins']['entries']['diagnostics-otel']['enabled'])
+
+    def test_a_box_without_box_stats_gets_no_plugin_setting(self):
+        out = self.merge({}, box_stats=False)
+        self.assertNotIn('diagnostics', out['want'])
+        self.assertNotIn('diagnostics-otel', out['want']['plugins']['entries'])
 
     def test_a_removed_setting_is_deleted(self):
         saved = {'plugins': {'entries': {'voice-call': {'config': {'skipSignatureVerification': True}}}}}

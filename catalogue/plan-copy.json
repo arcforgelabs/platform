@@ -7,5 +7,11 @@
   },
   "team": {
     "summary": "An AI assistant for your whole team."
+  },
+  "team-plus": {
+    "summary": "Team, with 4 CPUs and twice the disk."
+  },
+  "team-max": {
+    "summary": "Team, with 4 CPUs, 32 GB memory and twice the disk."
   }
 }

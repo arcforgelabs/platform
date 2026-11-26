@@ -52,6 +52,8 @@ import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
+import { FRESH_PREFIX, freshSignIn, handleRemovals } from './routes/removals'
+import { handleResizes } from './routes/resizes'
 import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
@@ -92,10 +94,15 @@ export interface Env
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
   // The aud tag of the staff step-up Access app (tofu/console/step-up.tf),
-  // on path /api/staff/high. Unset: no staff big action is possible.
+  // on paths /api/staff/high and /api/high. Unset: no staff big action and
+  // no box delete is possible.
   STEP_UP_AUD?: string
   // Plain box exports, written by the gateway's backup runner.
   BOX_EXPORTS?: R2Bucket
+  // "on": the Owner's box delete is open (tofu/console box_removals).
+  BOX_REMOVALS?: string
+  // The bigger box sizes on sale, JSON (tofu/console box_resizes).
+  BOX_SIZES?: string
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -123,6 +130,8 @@ const routes: Route[] = [
   handleLocalGateways,
   handleAppearance,
   handleAccountName,
+  handleRemovals,
+  handleResizes,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -179,7 +188,8 @@ export async function handleApi(
 
   // The step-up path has its own Access app (a fresh sign-in, 15 minutes),
   // so its token carries that app's audience, never the console's.
-  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX)
+  const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
+  const stepUp = staffHigh || url.pathname.startsWith(FRESH_PREFIX)
   if (stepUp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
   let identity
   try {
@@ -191,7 +201,8 @@ export async function handleApi(
     if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
     throw e
   }
-  identity.stepUp = stepUp && stepUpFresh(identity)
+  identity.stepUp = staffHigh && stepUpFresh(identity)
+  identity.fresh = !staffHigh && stepUp && freshSignIn(identity)
   if (report) return handleErrorReport(request, env, deps.fetcher)
 
   // The idle clock (session.ts). The sign-out trip itself (me-account.ts
@@ -246,6 +257,8 @@ async function routeApi(
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
+    removalsOpen: env.BOX_REMOVALS === 'on',
+    resizeSizes: env.BOX_SIZES,
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
