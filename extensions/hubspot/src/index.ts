@@ -11,7 +11,7 @@ const definitions: Array<[string, string, any, any]> = [
 export const TOOL_NAMES = definitions.map(([name]) => name);
 type Api = OpenClawPluginApi;
 /** HubSpot data goes back as JSON text, with the same object kept in details. */
-const jsonResult = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) ?? "null" }], details: payload });
+const jsonResult = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) ?? "null" }], details: payload });
 function registerTools(api: Api) {
   const captured = (api.pluginConfig ?? {}) as HubSpotPluginConfig;
   for (const [name, label, parameters, handler] of definitions) api.registerTool({ name, label, description: `Operate HubSpot ${label.replace("HubSpot ", "").toLowerCase()}.`, parameters, async execute(_toolCallId: string, p: unknown, signal?: AbortSignal) { return jsonResult(await run(handler, p, liveConfig(api, captured), signal)); } });
