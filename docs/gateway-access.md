@@ -341,7 +341,10 @@ website) run the first set-up of that stack
 key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
-(`platform-role-self tools`).
+(`platform-role-self tools`). `role-check SHA` runs the whole role in check
+mode with its diff and changes nothing (`platform-role-self check`); run it
+before `role-run SHA`. All three take a release tag in place of the commit
+(`v2026.12.1`, `v2026.12.1-beta.2`; see [release channels](releasing.md#release-channels)).
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like

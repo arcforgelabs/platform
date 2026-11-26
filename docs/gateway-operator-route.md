@@ -234,7 +234,11 @@ table, the sudo row and both wire checks in one pull request.
 `tools-run SHA` runs `platform-role-self tools SHA` for both certificate
 accounts. It fills the tool shelf of that commit beside other jobs, and
 refuses with nothing done if the rest of the role would change; that commit
-then needs a full `role-run SHA`.
+then needs a full `role-run SHA`. `role-check SHA` runs
+`platform-role-self check SHA`: the whole role in check mode with its diff.
+It changes nothing. Read its diff, then run `role-run SHA`. Each of the
+three takes a release tag (`vYYYY.M.N` or `vYYYY.M.N-beta.K`) in place of
+the commit.
 
 ### c235hc read-only Bubblewrap diagnostic
 

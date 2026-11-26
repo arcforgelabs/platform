@@ -50,6 +50,8 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # The claim spends the turn before the tool runs: admit first, and a job that stops after
 # its claim needs a new sitting.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
+# The source of a role run: a main commit, or a release tag vYYYY.M.N[-beta.K] (platform-role-self).
+ROLE_SOURCE = r"[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?"
 BACKUP_RUNNER = "/usr/local/libexec/platform-runner/platform-backup-runner"
 SUPPORT_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
@@ -66,7 +68,7 @@ UNGATED = frozenset((
     "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
     "openbao.unseal-playbook", "openbao.unseal-playbook-check", "order-setup.backup-key",
     "order-setup.stripe-state-key", "order-setup.stripe-state-keys", "place-key.place", "reviewed-apply.apply",
-    "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "role-self.run", "role-self.tools", "stack-setup.keys",
+    "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "role-self.check", "role-self.run", "role-self.tools", "stack-setup.keys",
     "stack-setup.state-key", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
@@ -106,7 +108,7 @@ def lane_key(rows):
         return "reviewed-apply.count" if args[0] == "count" else (
             "reviewed-apply.apply-" + args[0][5:] if args[0][5:] in NAMED_GO_APPLY else "reviewed-apply.apply")
     if name == "role-self":
-        return "role-self.tools" if args[0] == "tools" else "role-self.run"
+        return {"tools": "role-self.tools", "check": "role-self.check"}.get(args[0], "role-self.run")
     if name == "retire-worker":
         return "retire-worker.delete"
     if name == "key-window":
@@ -195,9 +197,12 @@ def route(original):
     if closing:
         return [("/usr/local/sbin/platform-key-window", "--close", closing[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
-    tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
+    # role-check runs the whole role in check mode with its diff and changes nothing. role-run, tools-run
+    # and role-check take a main commit or a release tag (docs/releasing.md, Release channels).
+    tools = re.fullmatch(r"(tools-run|role-check|role-run) (" + ROLE_SOURCE + ")", original)
     if tools:
-        return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
+        mode = {"tools-run": ("tools",), "role-check": ("check",), "role-run": ()}[tools[1]]
+        return [("/usr/local/sbin/platform-role-self", *mode, tools[2])]
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
@@ -310,13 +315,12 @@ def route(original):
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:
         return [("/usr/local/sbin/platform-device-pickup", pickup[1])]
-    match = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) ([0-9a-f]{40})", original)
+    match = re.fullmatch(r"(wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) ([0-9a-f]{40})", original)
     if not match:
         raise ValueError("expected a fixed job and full reviewed main SHA")
     job, sha = match.groups()
     root = "/usr/local/sbin/"
     rows = {
-        "role-run": [(root + "platform-role-self", sha)],
         "wazuh-manager": [(root + "platform-wazuh", "manager", sha), (root + "platform-wazuh", "status")],
         "wazuh-agent-gateway": [(root + "platform-wazuh", "agents", "prod-forge-gateway", sha)],
         "wazuh-agent-keycloak": [(root + "platform-wazuh", "agents", "prod-keycloak", sha)],

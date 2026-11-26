@@ -45,6 +45,12 @@ why = "read-only plan on Arc's route"
 owner = "Samuel"
 control = "plan only, in the throwaway sandbox unit with the plan keys; the commit is named"
 
+[job."role-self.check"]
+lane = "no-stop"
+why = "runs the whole gateway role in check mode with its diff; changes nothing"
+owner = "Samuel"
+control = "as role-self.run, in check mode: no shelf, no installed commit; read its diff before a role run"
+
 [job."role-self.tools"]
 lane = "no-stop"
 why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
