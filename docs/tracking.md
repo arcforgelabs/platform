@@ -52,6 +52,7 @@ The permission for a live change is Samuel's order: his instruction that names t
 
 - **Journal:** one **Deploy journal** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`) for each run of jobs. It links the order and lists the jobs in TOML (`docs/gateway-access.md`, "The order and the journal").
 - **Receipts:** the runner's output for each job (job, commit, result, check), posted in the journal as it runs. Close the journal when every job is verified.
+- **A stop or a failure:** the receipt also gives the cause: step, error, evidence, cause and next fix, found with read-only steps ([gateway-access.md](gateway-access.md), "The order and the journal", step 7).
 
 Merge never deploys. Open the journal before each explicit operator cut. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its queue, lock and admission gates. Failed or uncertain effects keep the journal open for reconciliation, not an automatic retry on the next merge. No workflow creates or closes journals.
 

@@ -712,6 +712,18 @@ separate journal per job. Steps:
    only when the waiting reads are exactly those reads.
 6. Post each runner receipt in the journal (job, commit, result, check), and
    close the journal when every job is verified.
+7. When a job stops, fails or shows an unexpected change, find the cause
+   before you report. "Stopped" or "did not work" is not a report. Use only
+   read-only steps: `job-read` from offset 0, the plan or `--diff` output, a
+   `role-check`, and the source at the job's commit. Do not hand-patch, and do
+   not run the job again. Post this in the journal, and give it to Samuel:
+   - **Step:** the job id, its commit, and the task or command that stopped.
+   - **Error:** the first error lines, as printed (names and ids only, never a
+     secret value).
+   - **Evidence:** the diff, the file, the key or the count that caused it.
+   - **Cause:** the likely cause, with the source file and line. Say
+     "not known" when the evidence does not show it, and say what read would.
+   - **Next:** the smallest fix (a pull request) or the next order.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record. A job then runs at any checked main commit from the approval's base

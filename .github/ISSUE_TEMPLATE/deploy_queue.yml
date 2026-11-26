@@ -9,6 +9,7 @@ body:
         Samuel's instruction that names the target is the order. It covers code, deploy and verify. Nobody types a go line, and this journal is not a permission.
         Steps: `docs/gateway-access.md`, "The order and the journal". Run `queue-check preflight`, then bind the order with `queue-check order <record> --order <link> --main <main>`.
         Post each runner receipt (job, commit, result, check) as a comment. Close when every job is verified.
+        On a stop or a failure, find the cause with read-only steps before you report it: step, error, evidence, cause, next fix (`docs/gateway-access.md`, step 7). Do not hand-patch or run it again.
   - type: input
     id: order
     attributes:
