@@ -13,8 +13,8 @@ into apply/customers.env. Run it after the tofu/vultr-identities apply. A dry
 run of both comes first, so a bad output stops the job before any write.
 
 vultr-keys-chatwoot-host: the same for tofu/chatwoot-host (Citadel step 7):
-chatwoot-host-read into plan/chatwoot-host.env and chatwoot-host into
-apply/chatwoot-host.env.
+chatwoot-host-read and chatwoot-host into that stack's plan and apply key
+files (vultr-place-keys takes each file from the identity's env_file).
 
 stripe-state-key: makes the state passphrase of tofu/stripe once
 (platform-tofu new-state-key) and prints its SOPS ciphertext for a reviewed
