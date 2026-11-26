@@ -1,6 +1,8 @@
 // The production Pool for db.ts: postgres.js through a Hyperdrive binding.
-// Hyperdrive keeps the connections to PlanetScale warm in Sydney; the Worker
-// opens one client per request and closes it when the request ends.
+// Hyperdrive keeps the connections to PlanetScale warm in Sydney, so a new
+// client is cheap: each transaction opens one client with one connection and
+// ends it, and no request leaves a connection open (or shares one with
+// another request, which Workers does not allow).
 import postgres from 'postgres'
 import type { Pool, Query } from '../db'
 
@@ -13,31 +15,32 @@ const numbers = {
   parse: (v: string) => Number(v),
 }
 
-export function hyperdrivePool(connectionString: string): Pool & {
-  end(): Promise<void>
-} {
-  const sql = postgres(connectionString, {
-    max: 5,
-    // Hyperdrive caches type lookups; skip the extra round trip.
-    fetch_types: false,
-    types: { bigint: numbers },
-  })
+export function hyperdrivePool(connectionString: string): Pool {
   return {
-    transaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
-      return sql.begin(async (tx) =>
-        fn(async (text, params) => {
-          const rows = await tx.unsafe(
-            text,
-            params as postgres.ParameterOrJSON<never>[]
-          )
-          return {
-            rows: [...rows] as Record<string, unknown>[],
-            // D1 counts changed rows; a SELECT changes none.
-            count: rows.command === 'SELECT' ? 0 : rows.count,
-          }
-        })
-      ) as Promise<T>
+    async transaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
+      const sql = postgres(connectionString, {
+        max: 1,
+        // Hyperdrive caches type lookups; skip the extra round trip.
+        fetch_types: false,
+        types: { bigint: numbers },
+      })
+      try {
+        return (await sql.begin(async (tx) =>
+          fn(async (text, params) => {
+            const rows = await tx.unsafe(
+              text,
+              params as postgres.ParameterOrJSON<never>[]
+            )
+            return {
+              rows: [...rows] as Record<string, unknown>[],
+              // D1 counts changed rows; a SELECT changes none.
+              count: rows.command === 'SELECT' ? 0 : rows.count,
+            }
+          })
+        )) as T
+      } finally {
+        await sql.end({ timeout: 5 })
+      }
     },
-    end: () => sql.end({ timeout: 5 }),
   }
 }

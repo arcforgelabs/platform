@@ -3,6 +3,10 @@
 // plain string. PREPARE checks syntax, tables, columns and types without
 // running anything. This also covers the code that only runs inside the
 // bundled Worker (checkout.ts, credits.ts), which worker-pg cannot reach.
+// Limit: PREPARE runs as the system role, and Postgres checks table rights
+// and row-level security only when a statement runs. An account route that
+// writes a table console_app may not write is caught by the worker-pg route
+// tests (rls.test.ts holds the rights themselves), not here.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { beforeAll, expect, it } from 'vitest'

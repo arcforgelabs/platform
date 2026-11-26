@@ -356,6 +356,9 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         claws.map((c) => c.name)
       )
       return json({
+        // System scope on a person's path: the names are already only
+        // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
+        // account to scope to (data.test.ts lists this file).
         claws: await withAppearances(
           ctx.data?.system(),
           claws.map((c) => {

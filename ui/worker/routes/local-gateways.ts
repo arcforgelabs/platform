@@ -29,10 +29,10 @@ export const handleLocalGateways: Route = async (request, ctx) => {
   const { data, dir, identity } = ctx
   if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account))
     return json({ error: 'not found' }, 404)
-  const db = await data.forAccount(account)
 
   if (request.method === 'GET' && !id) {
     await authorize(dir, identity, account, 'boxes.read')
+    const db = await data.forAccount(account)
     const { results } = await db
       .prepare(
         'SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC'
@@ -43,6 +43,7 @@ export const handleLocalGateways: Route = async (request, ctx) => {
   }
   if (request.method === 'POST' && !id) {
     await authorize(dir, identity, account, 'local-gateways.manage')
+    const db = await data.forAccount(account)
     const now = Date.now()
     const pairing = crypto.randomUUID()
     await db
@@ -61,6 +62,7 @@ export const handleLocalGateways: Route = async (request, ctx) => {
   }
   if (request.method === 'PUT' && id) {
     await authorize(dir, identity, account, 'local-gateways.manage')
+    const db = await data.forAccount(account)
     let key: string
     let name: string
     try {
@@ -120,6 +122,7 @@ export const handleLocalGateways: Route = async (request, ctx) => {
   }
   if (request.method === 'DELETE' && id) {
     await authorize(dir, identity, account, 'local-gateways.manage')
+    const db = await data.forAccount(account)
     const result = await db
       .prepare(
         'UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL'

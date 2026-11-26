@@ -103,7 +103,7 @@ async function enter(query: Query, scope: Scope) {
 
 class PgStatement implements Statement {
   constructor(
-    private readonly db: PgDatabase,
+    readonly db: PgDatabase,
     readonly sql: string,
     readonly params: unknown[] = []
   ) {}
@@ -140,8 +140,9 @@ class PgDatabase implements ConsoleDb {
   }
 
   batch<T = Row>(statements: Statement[]): Promise<AllResult<T>[]> {
+    // A statement prepared on another scope would run under this one.
     for (const s of statements)
-      if (!(s instanceof PgStatement))
+      if (!(s instanceof PgStatement) || s.db !== this)
         throw new Error('batch takes statements from this database only')
     return this.pool.transaction(async (query) => {
       await enter(query, this.scope)
@@ -197,8 +198,10 @@ export function pgData(
   pools: { app: Pool; system: Pool },
   boxesOf: (account: string) => Promise<string[]>
 ): ConsoleData {
+  // One system handle, so statements from system() calls batch together.
+  const system = pgDatabase(pools.system, { role: 'system' })
   return {
-    system: () => pgDatabase(pools.system, { role: 'system' }),
+    system: () => system,
     forAccount: async (account) =>
       pgDatabase(pools.app, {
         role: 'app',

@@ -15,6 +15,20 @@ type StoredAppearance = {
   label: string | null
 }
 
+// D1 binds at most 100 parameters to one query, so a long IN list is asked
+// for in parts.
+const PART = 90
+const marks = (part: string[]) => part.map(() => '?').join(', ')
+async function inChunks<T>(
+  values: string[],
+  ask: (part: string[]) => Promise<{ results: T[] }>
+): Promise<T[]> {
+  const out: T[] = []
+  for (let i = 0; i < values.length; i += PART)
+    out.push(...(await ask(values.slice(i, i + PART))).results)
+  return out
+}
+
 // D1 owns the assignment across users and browsers. Existing agents need one
 // read, no write. Prefer unused characters per account; after all 49 are used,
 // choose randomly among the least-used ones. The pixel mascot (one of 20) is
@@ -27,13 +41,16 @@ export async function withAppearances(
 ): Promise<Claw[]> {
   if (!db || claws.length === 0) return claws
   const names = claws.map((c) => c.name)
-  const select = () =>
-    db
-      .prepare(
-        `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${names.map(() => '?').join(', ')})`
-      )
-      .bind(...names)
-      .all<StoredAppearance>()
+  const select = async () => ({
+    results: await inChunks(names, (part) =>
+      db
+        .prepare(
+          `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${marks(part)})`
+        )
+        .bind(...part)
+        .all<StoredAppearance>()
+    ),
+  })
   let saved = await select()
   const known = new Set(saved.results.map((r) => r.box_id))
   const missing = claws.filter((c) => !known.has(c.name))
@@ -56,14 +73,14 @@ export async function withAppearances(
       m.set(value, (m.get(value) ?? 0) + 1)
       used.set(key, m)
     }
-    const rows = (
-      await db
+    const rows = await inChunks(accounts, (part) =>
+      db
         .prepare(
-          `SELECT account_id, palette, mascot FROM agent_appearance WHERE account_id IN (${accounts.map(() => '?').join(', ')})`
+          `SELECT account_id, palette, mascot FROM agent_appearance WHERE account_id IN (${marks(part)})`
         )
-        .bind(...accounts)
+        .bind(...part)
         .all<{ account_id: string; palette: string; mascot: string | null }>()
-    ).results
+    )
     for (const r of rows) {
       tally(r.account_id, 'palette', r.palette)
       tally(r.account_id, 'mascot', r.mascot)

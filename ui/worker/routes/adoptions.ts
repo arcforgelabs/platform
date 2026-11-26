@@ -65,7 +65,7 @@ export const handleAdoptions: Route = async (request, ctx) => {
       .system()
       .prepare(
         `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
-                o.created_by IS NOT NULL AS owner_joined, o.paid_at,
+                CASE WHEN o.created_by IS NOT NULL THEN 1 ELSE 0 END AS owner_joined, o.paid_at,
                 e.subscription_id, r.state, r.box_id
            FROM checkout_orders o
            JOIN stripe_events e ON e.event_id = 'adopt_' || o.id

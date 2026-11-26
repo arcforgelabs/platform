@@ -112,7 +112,6 @@ export const handleRemovals: Route = async (request, ctx) => {
   if (request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
   const record = await boxRecord(ctx, ask![1])
-  const db = await data.forAccount(record.account!)
   await authorizeBox(
     ctx.dir,
     ctx.identity,
@@ -120,6 +119,7 @@ export const handleRemovals: Route = async (request, ctx) => {
     record.name,
     'boxes.remove'
   )
+  const db = await data.forAccount(record.account!)
   if (!ctx.identity.fresh)
     return json(
       {

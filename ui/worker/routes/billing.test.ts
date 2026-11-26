@@ -1,7 +1,7 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { d1Data } from '../db'
+import { consoleData } from '../data'
 import type { AccountsDirectory, Role } from '../keycloak'
 import { billingRoute, portalFrom, type PortalPort } from './billing'
 import type { RouteContext } from './context'
@@ -94,7 +94,7 @@ async function call(
     dir: {
       roleOf: async () => role,
     } as unknown as AccountsDirectory,
-    data: d1Data(db),
+    data: consoleData({ CHECKOUT_DB: db }),
     checkout: { CHECKOUT_ORIGIN: ORIGIN },
   } as unknown as RouteContext
   const res = await billingRoute(() => port)(

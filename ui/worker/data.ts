@@ -16,7 +16,7 @@ export type DataEnv = {
   CLAWS?: KVNamespace
 }
 
-// One per request: a Postgres client must not be shared across requests.
+// One per request: the box list is read once for it.
 export function consoleData(env: DataEnv): ConsoleData | undefined {
   if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
     const claws = env.CLAWS

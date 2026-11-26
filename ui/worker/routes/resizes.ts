@@ -112,7 +112,6 @@ export const handleResizes: Route = async (request, ctx) => {
     return json({ error: 'not found' }, 404)
   const record = await boxRecord(ctx, m[1])
   const account = record.account!
-  const db = await ctx.data.forAccount(account)
 
   if (request.method === 'GET') {
     await authorizeBox(
@@ -122,6 +121,7 @@ export const handleResizes: Route = async (request, ctx) => {
       record.name,
       'boxes.read'
     )
+    const db = await ctx.data.forAccount(account)
     const now = await current(db, record.name, account)
     return json({
       sku: now?.sku ?? null,
@@ -146,6 +146,7 @@ export const handleResizes: Route = async (request, ctx) => {
     record.name,
     'boxes.resize'
   )
+  const db = await ctx.data.forAccount(account)
   let value: unknown
   try {
     value = await request.json()
