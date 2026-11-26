@@ -128,6 +128,7 @@ but the admin token, which rotate-admin-token writes):
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
 import contextlib
+import http.client
 import hashlib
 import json
 import os
@@ -452,7 +453,7 @@ def box_key(box: str, key_env: str = KEY_ENV) -> str:
         raise Refused(f"no router key for {box} (ensure-box makes it)") from None
     for line in text.splitlines():
         name, _, value = line.partition("=")
-        if name == "CLAWROUTER_API_KEY" and re.fullmatch(KEY_PREFIX + r"box_[bc][0-9a-hjkmnp-tv-z]{5}_key-[0-9a-f]{64}", value):
+        if name == "CLAWROUTER_API_KEY" and re.fullmatch(re.escape(f"{KEY_PREFIX}{POLICY_PREFIX}{box}_key-") + "[0-9a-f]{64}", value):
             return value
     raise Refused(f"the router key file of {box} is not one key")
 
@@ -475,7 +476,8 @@ def multipart(fields: dict, name: str, filename: str, blob: bytes, boundary: str
 
 
 def post_raw(url: str, headers: dict, data: bytes):
-    """POST bytes; returns (status, JSON reply or None). A refusal is a status, not an error."""
+    """POST bytes; returns (status, JSON reply or None). A refusal is a status, not an error;
+    a transport failure is status 0 with its type name, so the other models still run."""
     request = urllib.request.Request(url, data=data, method="POST", headers={
         **headers, "Accept": "application/json", "User-Agent": "arcforge-platform-clawrouter"})
     try:
@@ -483,6 +485,8 @@ def post_raw(url: str, headers: dict, data: bytes):
             status, raw = reply.status, reply.read()
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read()
+    except (OSError, http.client.HTTPException) as error:
+        return 0, {"error": {"type": "transport", "code": type(error).__name__}}
     try:
         return status, json.loads(raw) if raw.strip() else None
     except ValueError:
@@ -498,6 +502,15 @@ def probe_kind(model: str) -> str:
     return "chat"
 
 
+def plain(value, limit: int = 40) -> str:
+    """A short word from the router's reply: letters, digits and _ . - only."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", " ", str(value))[:limit].strip()
+
+
+def count(value) -> str:
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else "?"
+
+
 def probe_line(model: str, kind: str, status: int, reply) -> tuple[bool, str]:
     """One model's result: names, status and counts only, no reply text."""
     reply = reply if isinstance(reply, dict) else {}
@@ -508,16 +521,16 @@ def probe_line(model: str, kind: str, status: int, reply) -> tuple[bool, str]:
             code = " ".join(str(error.get(k)) for k in ("type", "code") if isinstance(error.get(k), (str, int)))
         elif isinstance(error, str):
             code = error
-        code = re.sub(r"[^A-Za-z0-9_.:-]+", " ", code)[:80].strip()
-        return False, f"{model}: HTTP {status}" + (f" ({code})" if code else "")
+        code = plain(code)
+        return False, (f"{model}: HTTP {status}" if status else f"{model}: no answer") + (f" ({code})" if code else "")
     if kind == "chat":
         choices = reply.get("choices")
         if not isinstance(choices, list) or not choices:
             return False, f"{model}: HTTP 200 but no reply"
         usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
         finish = choices[0].get("finish_reason") if isinstance(choices[0], dict) else None
-        return True, (f"{model}: ok (finish {finish}, tokens in {usage.get('prompt_tokens')} "
-                      f"out {usage.get('completion_tokens')})")
+        return True, (f"{model}: ok (finish {plain(finish) or '?'}, tokens in {count(usage.get('prompt_tokens'))} "
+                      f"out {count(usage.get('completion_tokens'))})")
     if kind == "embedding":
         data = reply.get("data")
         ok = isinstance(data, list) and bool(data) and isinstance(data[0], dict) and isinstance(data[0].get("embedding"), list)
@@ -537,7 +550,7 @@ def probe(box: str, catalogue: dict, key_env: str = KEY_ENV, post=post_raw, base
         kind = probe_kind(model)
         if kind == "chat":
             body = json.dumps({"model": model, "messages": [{"role": "user", "content": PROBE_ASK}],
-                               "max_completion_tokens": 512}).encode()
+                               "max_tokens": 512}).encode()
             status, reply = post(base + "/v1/chat/completions", {**auth, "Content-Type": "application/json"}, body)
         elif kind == "embedding":
             body = json.dumps({"model": model, "input": "ok"}).encode()

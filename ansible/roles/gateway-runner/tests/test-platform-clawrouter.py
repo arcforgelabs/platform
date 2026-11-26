@@ -343,6 +343,33 @@ class Probe(unittest.TestCase):
             c.probe("c0test", self.catalogue, key_env=self.env, post=self.post([]))
         self.assertEqual(self.sent, [])
 
+    def test_a_transport_failure_is_one_line_and_the_other_models_still_run(self):
+        replies = [(0, {"error": {"type": "transport", "code": "TimeoutError"}}),
+                   (200, {"text": ""}), (200, {"data": [{"embedding": [0.5]}]})]
+        answered, lines = c.probe("c0test", self.catalogue, key_env=self.env, post=self.post(replies), base="https://r")
+        self.assertEqual((answered, len(self.sent)), (2, 3))
+        self.assertEqual(lines[0], "baseten/moonshotai/Kimi-K3.1-Pro: no answer (transport TimeoutError)")
+
+    def test_post_raw_turns_a_network_error_into_status_0(self):
+        old = c.urllib.request.urlopen
+        def fail(*a, **k):
+            raise c.urllib.error.URLError("refused")
+        c.urllib.request.urlopen = fail
+        try:
+            self.assertEqual(c.post_raw("https://r/v1/x", {}, b"{}"), (0, {"error": {"type": "transport", "code": "URLError"}}))
+        finally:
+            c.urllib.request.urlopen = old
+
+    def test_a_key_of_another_box_and_odd_reply_fields_are_not_printed(self):
+        with open(self.env.format(box="c0test"), "w") as f:
+            f.write("CLAWROUTER_API_KEY=clawrouter-live-box_c235hc_key-" + "cd" * 32 + "\n")
+        with self.assertRaises(c.Refused):
+            c.probe("c0test", self.catalogue, key_env=self.env, post=self.post([]))
+        ok, line = c.probe_line("m", "chat", 200, {"choices": [{"finish_reason": "stop<x>" + "y" * 90}],
+                                                    "usage": {"prompt_tokens": "lots", "completion_tokens": 3}})
+        self.assertTrue(ok)
+        self.assertEqual(line, "m: ok (finish stop x " + "y" * 33 + ", tokens in ? out 3)")
+
     def test_the_silent_wav_is_one_second_of_16_bit_mono(self):
         wav = c.silent_wav()
         self.assertEqual(wav[:4] + wav[8:12], b"RIFFWAVE")
