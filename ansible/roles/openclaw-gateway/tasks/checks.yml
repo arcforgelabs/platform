@@ -212,13 +212,33 @@
   ansible.builtin.assert:
     that:
       - explain.sandbox.mode == 'off'
-      - not explain.elevated.enabled
       - roles.member.sandbox | default('') == 'required'
       - roles.observer.sandbox | default('') == 'required'
       - roles.administrator.sandbox | default('inherit') != 'required'
     fail_msg: "Limited Access: mode {{ explain.sandbox.mode }}, member {{ roles.member.sandbox | default('inherit') }}, observer {{ roles.observer.sandbox | default('inherit') }}"
     quiet: true
   when: openclaw_gateway_limited_access | bool
+  tags: [checks]
+
+# Elevated tools are a safe default (box settings): the owner may turn them
+# on and take the risk, so a customer box gets a note; internal boxes refuse.
+- name: Elevated tools stay off (Limited Access, internal)
+  ansible.builtin.assert:
+    that: not (openclaw_gateway_sandbox.stdout | from_json).elevated.enabled
+    fail_msg: Limited Access with elevated tools on.
+    quiet: true
+  when:
+    - openclaw_gateway_limited_access | bool
+    - openclaw_gateway_profile != 'customer'
+  tags: [checks]
+
+- name: Note elevated tools the owner turned on (it does not stop the run)
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: elevated tools are on, the box's own choice; the recommended setup is off."
+  when:
+    - openclaw_gateway_limited_access | bool
+    - openclaw_gateway_profile == 'customer'
+    - (openclaw_gateway_sandbox.stdout | from_json).elevated.enabled
   tags: [checks]
 
 # A new chat and a scheduled job get their own session keys. They must get

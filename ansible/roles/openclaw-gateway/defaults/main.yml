@@ -192,6 +192,11 @@ openclaw_gateway_enforced_settings:
     reason: What a member can do; members cannot change settings.
   - path: gateway.roles.definitions.administrator
     reason: Owners and administrators manage the box.
+  # Parts the role installs and the box needs to run.
+  - path: agents.defaults.sandbox.docker.image
+    reason: The sandbox image this role builds on the box (activate.yml).
+  - path: browser.executablePath
+    reason: The Chrome this role installs for meeting capture.
   # Key references and supplier addresses. Each key belongs to this box only.
   - path: secrets.providers.main
     reason: The box keys file outside the state folder, so no backup takes it.

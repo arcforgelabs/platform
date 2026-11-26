@@ -104,12 +104,13 @@ class BoxSettings(unittest.TestCase):
                 'openclaw_gateway_customer': customer, 'openclaw_gateway_limited_access': limited,
                 'openclaw_gateway_hubspot': bool(customer.get('hubspot')),
                 'openclaw_gateway_twilio_account_sid': 'AC00000000000000000000000000000000',
-                'openclaw_gateway_update_channel': 'beta',
+                'openclaw_gateway_update_channel': 'beta', 'openclaw_gateway_meeting_capture': True,
                 'openclaw_gateway_box_users': {'users': ['member@example.com'], 'administrators': ['owner@example.com']},
                 'openclaw_gateway_has_clawrouter_key': True,
                 **{k: DEFAULTS[k] for k in (
                     'openclaw_gateway_enforced_settings', 'openclaw_gateway_seed_whole',
                     'openclaw_gateway_removed_settings', 'openclaw_gateway_clawrouter_model',
+                    'openclaw_gateway_meeting_plugins', 'openclaw_gateway_chrome_path',
                     'openclaw_gateway_clawrouter_audio')}},
             'tasks': tasks}]))
         env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1',
@@ -161,6 +162,8 @@ class BoxSettings(unittest.TestCase):
         out = self.check_changed_box(set())
         self.assertIn('gateway.auth', out['reset'])
         self.assertIn('storage.locations.offsite', out['reset'])
+        self.assertIn('agents.defaults.sandbox.docker.image', out['reset'])
+        self.assertIn('browser.executablePath', out['reset'])
         # Safe defaults are the owner's: the sandbox, its tools, memory.
         self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'box-own')
         self.assertEqual(out['want']['tools']['sandbox']['tools']['alsoAllow'], ['box-own'])
