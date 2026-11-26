@@ -48,7 +48,7 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 ## Deploys
 
-Every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. Jobs that one go approves are also listed on a **Deploy queue** issue (`docs/gateway-access.md`, "One go for a queue"). No workflow creates or closes Deploy records.
+Every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. Jobs that one go approves are also listed on a **Deploy queue** issue (`docs/gateway-access.md`, "One go for a queue"). No workflow creates or closes Deploy records. A Deploy record is the record of the work, not the permission for it: the permission is Samuel's order that names the target ([decision framework](decision-framework.md)).
 
 Merge never deploys. Open a Deploy record before each explicit operator cut, naming the reviewed main commit, target, commands, expected changes and undo route. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its authority, queue, lock and admission gates. Record the actual source and result, including the post-apply plan; close only after verification. Failed or uncertain effects stay open for reconciliation, not an automatic retry on the next merge.
 
