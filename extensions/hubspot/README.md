@@ -69,6 +69,13 @@ webhook: {
 }
 ```
 
+The plugin puts each new HubSpot chat in the sidebar group `HubSpot Automations`
+(setting `webhook.category`; empty turns it off). It sets the group only when
+the chat has none, so a chat that a person moves stays where they put it. The
+plugin owns these chats, so this needs no person's turn and no role. A plugin
+cannot archive a chat: old chats leave the list by the Gateway's own
+`session.maintenance` age rules.
+
 The prompt is a guiding prompt to workshop, kept apart from the skills. The
 `hubspot` skill holds the fixed HubSpot formats and the portal walk; the
 business's own workflows belong in Knowledge, not in the package.
