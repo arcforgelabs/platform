@@ -818,13 +818,13 @@ def api_reasons(reply: dict) -> str:
     for error in reply.get("errors", []) if isinstance(reply, dict) else []:
         if not isinstance(error, dict):
             continue
-        text = [str(error.get("code"))]
+        text = ["".join(c for c in str(error.get("code")) if c.isprintable())[:20]]
         for item in [error] + [e for e in error.get("error_chain", []) or [] if isinstance(e, dict)]:
             message = item.get("message")
             if isinstance(message, str) and message:
                 text.append("".join(c for c in message if c.isprintable())[:200])
         parts.append(": ".join(text))
-    return "; ".join(parts) or "none"
+    return "; ".join(parts[:5]) or "none"
 
 
 class WriteRefused(Exception):
@@ -880,7 +880,8 @@ def warp_session(call) -> int:
     body = {name: value for name, value in before.items() if name not in ORG_READ_ONLY and value is not None}
     body["warp_auth_session_duration"] = WARP_SESSION
     if token_inactivity_off(body.get("service_token_inactivity")):
-        body["service_token_inactivity"] = dict(TOKEN_INACTIVITY_OFF, **body["service_token_inactivity"])
+        body["service_token_inactivity"] = dict(TOKEN_INACTIVITY_OFF, **{
+            key: value for key, value in body["service_token_inactivity"].items() if value is not None})
     try:
         call(body)
     except WriteRefused as refused:
@@ -902,8 +903,8 @@ def warp_session(call) -> int:
     moved = sorted(name for name in set(before) | set(after)
                    if name not in ("warp_auth_session_duration", "created_at", "updated_at")
                    and after.get(name) != before.get(name)
-                   and not (name == "service_token_inactivity"
-                            and token_inactivity_off(before.get(name)) and token_inactivity_off(after.get(name))))
+                   and not (name == "service_token_inactivity" and token_inactivity_off(before.get(name))
+                            and after.get(name) == body.get(name)))
     if moved:
         raise Applied("these organization fields changed too: " + ", ".join(moved))
     if after.get("warp_auth_session_duration") != WARP_SESSION:

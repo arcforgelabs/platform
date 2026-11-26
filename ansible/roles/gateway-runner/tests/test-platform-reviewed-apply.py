@@ -1259,6 +1259,25 @@ class WarpSession(unittest.TestCase):
         # The read-back may also show the full object: still off, so not a moved field.
         call, _ = org_api(live)
         self.assertEqual(ra.warp_session(call), 0)
+        # The retry body keeps the full object; values that were read win over the defaults.
+        call, state = org_api(live, refuse=1)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][1]["service_token_inactivity"], state["puts"][0]["service_token_inactivity"])
+        part = dict(ORG, service_token_inactivity={"enabled": False, "action": "notify", "inactivity_threshold_days": None})
+        call, state = org_api(part)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][0]["service_token_inactivity"],
+                         {"enabled": False, "action": "notify", "inactivity_threshold_days": 90})
+        # An off rule that comes back with other values than were sent is a moved field.
+        call, _ = org_api(live, after=dict(live, warp_auth_session_duration="24h", service_token_inactivity={
+            "enabled": False, "action": "notify", "inactivity_threshold_days": 30}))
+        with self.assertRaisesRegex(ra.Applied, "service_token_inactivity"):
+            ra.warp_session(call)
+        # A missing or other-shaped field is left alone.
+        for other in ("x", None):
+            call, state = org_api(dict(ORG, service_token_inactivity=other))
+            self.assertEqual(ra.warp_session(call), 0)
+            self.assertEqual(state["puts"][0].get("service_token_inactivity"), other)
         # An inactivity rule that is on is never filled in, and turning it on is a moved field.
         on = dict(ORG, service_token_inactivity={"enabled": True, "action": "notify", "inactivity_threshold_days": 30})
         call, state = org_api(on)
@@ -1280,6 +1299,9 @@ class WarpSession(unittest.TestCase):
                                        "service_token_inactivity must include"):
             ra.cloudflare_org("tok")({"name": "x"})
         self.assertEqual(ra.api_reasons({"errors": [{"code": 1, "message": "a\x1bb" + "c" * 300}]}), "1: ab" + "c" * 198)
+        self.assertEqual(ra.api_reasons({"errors": [{"code": "a\nb", "error_chain": None, "message": 5}, "x"]}), "ab")
+        for bad in ({}, {"errors": "x"}, {"errors": {}}, []):
+            self.assertEqual(ra.api_reasons(bad), "none")
 
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
