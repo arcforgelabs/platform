@@ -22,7 +22,7 @@ apply    one sub-account per box, named arcforge-box-<box id>. Its SID and
 release  only when the file at that commit has no phone block: releases every
          number of the sub-account, closes it and removes the env file. A
          released number and a closed sub-account cannot be got back, so the
-         Deploy record names this run before it.
+         journal names this run before it.
 list     the arcforge-box- sub-accounts: name, status, number count. No secret.
 
 Each run except list and plan's local checks reads the parent once: field
@@ -216,7 +216,7 @@ def stored_sid(box: str) -> "str | None":
         return None
     sids = [line.partition("=")[2] for line in lines if line.startswith("TWILIO_ACCOUNT_SID=")]
     if len(sids) != 1 or not SID["account"].fullmatch(sids[0]):
-        die(f"{env_path(box)} has no valid TWILIO_ACCOUNT_SID line; remove it through a Deploy record")
+        die(f"{env_path(box)} has no valid TWILIO_ACCOUNT_SID line; remove it through a journal")
     return sids[0]
 
 
@@ -251,7 +251,7 @@ def changes(api: Api, box: str, block: "dict | None") -> tuple[list, "dict | Non
         die(f"sub-account {PREFIX}{box} is {sub.get('status')}; a suspended one is a spend stop, so a person decides")
     have = stored_sid(box)
     if have and sub and have != sub["sid"]:
-        die(f"{env_path(box)} names another sub-account; fix through a Deploy record")
+        die(f"{env_path(box)} names another sub-account; fix through a journal")
     if not have:
         todo.append(f"write {env_path(box)}")
     want = block.get("number")

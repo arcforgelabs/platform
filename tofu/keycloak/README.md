@@ -21,7 +21,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 
 | Resource | What it is |
 |---|---|
-| `keycloak_realm.arcforge` | Organizations on. Self sign-up on (`self_registration_enabled`, `registration.tf`, Samuel 16 Nov 2026): when on, a person registers with email and name, sets a password, then checks their email, and the email is the username. Verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Links in emails an admin sends (account invites too) last 24 hours; staff invites 1 hour; forgot-password links 1 hour; each sign-in step allows 30 minutes before "Action expired". Arc Forge sign-in pages and emails (theme `arcforge`). Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token. Passkeys on the login form. |
+| `keycloak_realm.arcforge` | Organizations on. Self sign-up on (`self_registration_enabled`, `registration.tf`, Samuel 16 Nov 2026): when on, a person registers with email and name, sets a password, then checks their email, and the email is the username. Verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 8 h, at most 10 h (the console signs out after 1 hour with no use itself, `ui/worker/session.ts`). Links in emails an admin sends (account invites too) last 24 hours; staff invites 1 hour; forgot-password links 1 hour; each sign-in step allows 30 minutes before "Action expired". Arc Forge sign-in pages and emails (theme `arcforge`). Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token. Passkeys on the login form. |
 | `cloudflare_email_sending_subdomain.signin` | Onboards `accounts.arcforge.au` as the mail sending subdomain. Cloudflare keeps its mail records on child names (DKIM selector, `cf-bounce`, `_dmarc`), so the sign-in host's tunnel CNAME stays. Email Sending is in public beta (since 16 Apr 2026, SMTP since 8 Jun 2026); the fallback is the Google Workspace relay. |
 | `keycloak_realm_events.application` | Application sign-in/admin events, 90 days to `jboss-logging`. The existing private `platform-keycloak master-events` operation owns master audit policy; its non-destructive state handoff retains it. |
 | `keycloak_required_action.configure_totp` | Enabled, not forced: two-step sign-in is the person's choice (Samuel, 11 Nov 2026). The console suggests it after first sign-in, with Skip. Once set up, the browser flow asks for it each time. |
@@ -94,7 +94,7 @@ never on its own (Samuel, 11 Nov 2026): the console's Stripe webhook makes it
 when the first invoice is paid. The arcforge theme has the Register page. The edge rule `accounts_challenge_sign_up`
 (`tofu/edge-rules`) puts a managed challenge on the two registration paths.
 
-Turn it on in this order, each a Deploy record that names the reviewed main
+Turn it on in this order, each a journal that names the reviewed main
 commit:
 
 1. `tofu/edge-rules` apply: the challenge is live before the page exists.
@@ -161,7 +161,7 @@ default `true`). This is the same pattern as Cloudflare, GitHub and Google:
 | Forgot password | "Forgot password?" sends a link. The link then asks for the one-time code, passkey or a recovery code before the new password, so the email alone never opens the account. |
 | Rotate | The person makes a new sheet in the same place. The old sheet stops working. Do this after any code is used or a sheet may be seen. |
 | Lost everything | Keycloak does not check identity documents; that would need an extra identity-check provider and is not planned. The organisation admin (or Arc Forge support, at the organisation admin's request) checks who the person is out of band, then removes the person's one-time code and recovery codes, so the person sets them up again at next sign-in. Nobody reads or resets a code for them. This is the admin reset that Okta and Microsoft Entra use. |
-| Turn off | Set `recovery_codes_enabled = false` and apply by Deploy record. Nobody can set up new codes. Remove existing ones per person, as above. |
+| Turn off | Set `recovery_codes_enabled = false` and apply by journal. Nobody can set up new codes. Remove existing ones per person, as above. |
 
 Arc Forge never sees, keeps or prints a customer's recovery codes. Codes are
 stored hashed by Keycloak.
@@ -231,7 +231,7 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   is in OpenBao, `bootstrap-delivery` (Arc: `1191 keycloak-bootstrap-delivery
   SHA`, named go) puts the master bootstrap client in `apply/keycloak.env`
   only, and the mail token in both files. Then the count, the reviewed apply
-  with Samuel's go, and `management-handoff` (Arc: `1191
+  with Samuel's order, and `management-handoff` (Arc: `1191
   keycloak-management-handoff SHA`, named go): it stores the new client in
   OpenBao with check-and-set 0, checks that it reads arcforge and gets 403
   for master, and puts it in both files in place of the bootstrap client.
@@ -361,7 +361,7 @@ management roles, remove recovery credentials or delete a client automatically.
 
 This is an existing deployed stack: do not regenerate its state key or replace
 provider files. Follow the migration gates above first, then run ordinary
-reviewed changes by Deploy record through
+reviewed changes by journal through
 `sudo -n platform-keycloak realm main` on prod-forge-gateway. The first-ever
 bootstrap uses the host owner and explicit migrate-management route, not a
 normal-apply fallback. Then sign in once as a test person through a claw gate

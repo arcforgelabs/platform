@@ -56,7 +56,7 @@ public key, and its own Tailscale OAuth client with scope `auth_keys:read`
 only. The Tailscale provider needs a client even to plan; a plan never gets
 the apply client. Place it from the console with
 `scripts/gateway/place-copied --scopes 'auth_keys:read' plan/prod-forge-openbao.env TAILSCALE_OAUTH_CLIENT_SECRET`,
-which checks the granted scopes before it sends anything. No secret goes in argv. Every live apply gets a deploy record
+which checks the granted scopes before it sends anything. No secret goes in argv. Every live apply gets a journal
 (docs/tracking.md).
 
 ## Install day
@@ -80,7 +80,7 @@ parent in OpenBao) and the Tailscale join client (`place-copied`).
 | 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
 | 1 | Agent | `sudo platform-openbao bootstrap <commit>` reuses the gateway's SOPS key (gateway-runner README). It makes the seal key (encrypted only) and the gateway's client certificate. It encrypts two R2 files: `secrets/openbao/r2-writer.sops.yaml` for snapshots and `secrets/openbao/audit-writer.sops.yaml` for audit logs. Mint the audit key on the gateway after Samuel types go (#219). The agent then opens a pull request with the SOPS files from the output folder. `sudo platform-openbao publish <commit>` makes an earlier step's output readable again without a re-run. The state passphrase is already on main (`secrets/tofu-state/prod-forge-openbao.sops.yaml`, re-keyed to the gateway in #237), so `new-state-key` is not run |
 | 2 | Agent | Merge that pull request when CI is green |
-| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` (Deploy record, Samuel's typed go) |
+| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` (journal, Samuel's typed go) |
 | 4 | Agent | `sudo platform-openbao playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao init <commit>`: init, recovery kit file, policies, cert auth, checks, root token revoked. The agent opens a pull request with the kit file |
 | 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` on the workstation (proves the kit opens; prints nothing). The agent then merges the kit pull request |
@@ -196,8 +196,8 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 
 | # | Who | What |
 |---|---|---|
-| 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's go) |
-| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` makes the box (Deploy record, Samuel's typed go) |
+| 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's order) |
+| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` makes the box (journal, Samuel's typed go) |
 | 3 | Agent | Mint the box's own R2 key `openbao-unseal-r2-writer` into `/etc/arcforge/secrets/openbao/unseal-r2-writer.env` (`mint-token`, Item Write on `arcforge-openbao-snapshots` and `arcforge-platform-deploy-log`, the box's public addresses only, 90 days, one staff-approve YubiKey approval). Then `sudo platform-openbao bootstrap <commit>` makes `secrets/openbao/unseal-r2-writer.sops.yaml`, and the agent opens and merges its pull request. The main host's keys stay as they are |
 | 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked, both files handed over, then the snapshot job's first upload. The agent opens a pull request with both files. If it stops before the revoke, `sudo platform-openbao unseal-reset <commit>` moves the box's Raft data aside (no delete; it refuses once anything uses the box), and step 5 runs again |
@@ -206,7 +206,7 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 
 ### Seal move of the main host (#675)
 
-One queue job, with Samuel's queue go and one PIN and touch:
+One queue job, with Samuel's order and one PIN and touch:
 
 1. A pull request sets `openbao_seal: migrate` for `prod-forge-openbao` in `ansible/inventory/hosts.yml`; merge it at the job's slot, then run `queue-check job` again and use that commit below.
 2. `sudo -n platform-openbao playbook <commit>`: a fresh snapshot, the token file, the two seal stanzas, a restart. OpenBao is now sealed in migration mode: mints and key reads wait until step 3.
@@ -238,7 +238,7 @@ host, the firewall and the join key. The snapshots and audit logs stay in R2.
 The unseal box alone, before the seal migration (nothing depends on it yet):
 `sudo platform-tofu destroy-target tofu/prod-forge-openbao <address> <main commit>` for
 `linode_instance.unseal["prod-forge-openbao-unseal"]`, then its firewall and
-join key, with a Deploy record and Samuel's go for each. After the migration, the way back is a migration to the static seal
+join key, with a journal and Samuel's order for each. After the migration, the way back is a migration to the static seal
 (`seal "transit"` marked `disabled = "true"` and `bao operator unseal
 -migrate`), never a delete.
 
@@ -285,7 +285,7 @@ nothing. The token needs `linodes:read_write`, which the apply token has.
 Strict means Linode refuses an assignment that breaks the rule. The host
 check above stops the plan before that can happen. When it fails:
 
-1. Record the labels it names on the Deploy record.
+1. Record the labels it names on the journal.
 2. Ask Linode support to move the refused voter to another host (a migration
    restarts it; its unseal is automatic through the transit unseal box).
 3. Check `bao operator raft list-peers` shows five voters again.
@@ -303,5 +303,5 @@ The way back is a pull request that removes the group and its assignments.
 Keep `placement_group_externally_managed = true` on the voters while any
 assignment exists. `platform-reviewed-apply` refuses deletes, so that pull
 request also lists the six addresses in its `RETIRED` rows for this stack, or a
-person runs `platform-tofu destroy-target` under its own Deploy record. A Linode
+person runs `platform-tofu destroy-target` under its own journal. A Linode
 that leaves a group keeps its host: nothing moves or restarts.

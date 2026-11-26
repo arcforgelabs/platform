@@ -34,6 +34,14 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_onboarded
+
+# A new box is one this run onboarded. Later tasks give a new box first
+# defaults that an existing box keeps as its own (the user config rule), and
+# check what stock onboarding promises: autostart and the Proactive check.
+- name: Note whether this run built a new box
+  ansible.builtin.set_fact:
+    openclaw_gateway_new_box: "{{ openclaw_gateway_onboarded is changed }}"
 
 
 # The fixed operator model-login route cannot receive deployment variables.

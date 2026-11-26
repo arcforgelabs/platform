@@ -27,6 +27,11 @@ security_agent_roles: []               # docker, openbao, keycloak, wazuh-manage
 # A small box sets a floor in MB (the 1 GB unseal box: 200). 0: no check.
 security_agent_memory_floor_mb: 0
 security_agent_wazuh: true             # false on wazuh-1 (the manager watches itself)
+# Managed customer boxes (playbooks/openclaw-gateway.yml): Alloy with
+# files/alloy/status.alloy only, the console's online light. No Wazuh, no
+# logs, no host metrics. security_agent_box is the opaque box id (label box).
+security_agent_status_only: false
+security_agent_box: ""
 
 # Keycloak boxes (role keycloak, files/alloy/keycloak.alloy). The customer
 # box serves the management port on loopback over http; the staff box binds

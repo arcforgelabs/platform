@@ -3,7 +3,7 @@
 # fetch main from (runner.json).
 platform_runner_repo: arcforgelabs/platform
 
-# The tracker repo (Deploy records, as issues) and the customer-file repo
+# The tracker repo (journals, as issues) and the customer-file repo
 # (customers/), as settings, not names in each tool (#1306 step 7a;
 # docs/code-data-contract.md). Both have the owner of platform_runner_repo.
 # Until the gateway fetches the data commit apart (#1306 step 9),
@@ -81,14 +81,14 @@ platform_deploy_keys:
     stack: maintenance-gateway
   # Arc's hand-built Gateway: no stack puts the key on
   # the host, so its public half is added to deploy's authorized_keys by hand
-  # with a Deploy record.
+  # with a journal.
   - name: haven-deploy
     host: prod-arc-haven
     hostname: prod-arc-haven.tail652898.ts.net
   # Gandalf's widget cut (#1184, #1164): platform-gateway-widgets box-check,
   # tunnel-cut and openclaw-cut sign in with it over the tailnet, with their own
   # pinned host key and no SSH config block. Gandalf is hand-built (#117), so
-  # its public half is added there by hand with a Deploy record.
+  # its public half is added there by hand with a journal.
   - name: gandalf-deploy
   # The customer Keycloak: the only SSH key on
   # prod-keycloak, for user arcforge on port 2222 over the tailnet.
@@ -102,7 +102,6 @@ platform_deploy_key_owner: root
 platform_deploy_key_group: root
 
 # The repo checkout that holds versions.yaml and secrets/.
-platform_runner_sources: {}  # Ordinary roles install their own source.
 platform_repo_root: "{{ playbook_dir }}/../.."
 
 # Gateway operators (tasks/operators.yml): one account and one
@@ -130,13 +129,13 @@ platform_operators: []
 platform_box_users_sync_enabled: true
 
 # The missed payment lock (tasks/billing-watch.yml). Off: only
-# the go-live Deploy record turns it on, with a reviewed pull request that
+# the go-live journal turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
 # gateway; this default stays false).
 platform_billing_watch_enabled: false
 
 # The order runner (tasks/order-runner.yml). Off: only the
-# activation Deploy record turns it on, with a reviewed pull request that
+# activation journal turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
 # gateway; this default stays false). The role run then starts the worker
 # timers, writes /etc/arcforge/platform/order-runner.enabled and shows the
@@ -146,7 +145,7 @@ platform_order_runner_enabled: false
 
 # The backup runner (tasks/backup-runner.yml, platform#1052): the console's
 # Back up now, Restore, Export and On/Off asks run on the box. Off: only its
-# activation Deploy record turns it on, with a reviewed pull request that
+# activation journal turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
 # gateway). It reads the order runner's runner API token. This default
 # stays false.
@@ -154,7 +153,7 @@ platform_backup_runner_enabled: false
 
 # The standing backup minter (#812 Route A; tasks/order-runner.yml). Off: each
 # box's backup key needs a person's approval (stage 7 waits). Its activation
-# Deploy record sets it to true for the gateway in a reviewed pull request,
+# journal sets it to true for the gateway in a reviewed pull request,
 # only after `1166 order-minter-check` passed. This default stays false.
 platform_backup_minter_enabled: false
 
@@ -179,7 +178,7 @@ platform_order_cut: ""
 platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
-# Deploy record turns it on, with a reviewed pull request that sets these for
+# journal turns it on, with a reviewed pull request that sets these for
 # the gateway (ansible/inventory/hosts.yml, group gateway).
 # platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled
 # once the admin token and the OpenAI boxes key are placed: the order runner
@@ -333,8 +332,8 @@ platform_mint_scripts:
   # mint-token --job-approval window (30 minutes; Samuel, 15 Nov 2026).
   - src: ansible/roles/gateway-runner/files/platform-key-window
     dest: platform-key-window
-  # The go gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"):
-  # a named-go job runs only when the open window lists its exact wire.
+  # The YubiKey gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"):
+  # a YubiKey job runs only when the open window lists its exact wire.
   - src: ansible/roles/gateway-runner/files/platform-go-claim
     dest: platform-go-claim
   # Applies one named stack at a reviewed main SHA only on the Deploy

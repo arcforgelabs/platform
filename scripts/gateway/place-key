@@ -12,6 +12,8 @@
     <value> | sudo place-key clawrouter/admin-token [--replace]
     <value> | sudo place-key clawrouter/metronome-key [--replace]
     <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
+    <value> | sudo place-key clawrouter/baseten-boxes-key [--replace]
+    <value> | sudo place-key clawrouter/meta-boxes-key [--replace]
     <json>  | sudo place-key order-runner/runner-api-token.json [--replace]
     <value> | sudo place-key boat-console/api-key [--replace]
 
@@ -150,6 +152,10 @@ NAMES = (
     # Chatwoot website inbox's identity validation key, copied from the
     # inbox's settings. Only apply/console.env accepts it.
     "TF_VAR_chatwoot_identity_key",
+    # tofu/console online light (ui/worker/box-status.ts): tofu/grafana's
+    # box-status-read token as JSON, placed by `platform-console
+    # box-status-values`. Only apply/console.env accepts it.
+    "TF_VAR_box_status_read",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -239,6 +245,9 @@ CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
 # Chatwoot makes it as a secure token: 24 letters and digits.
 VALUE_RES["TF_VAR_chatwoot_identity_key"] = re.compile(r"^[A-Za-z0-9]{24,64}$")
 VALUE_RES["TF_VAR_ci_runner_app_id"] = re.compile(r"^[0-9]{1,12}$")
+# tofu/grafana output box_status_read: {"token":..,"url":..,"user":..} as tofu's jsonencode writes it.
+VALUE_RES["TF_VAR_box_status_read"] = re.compile(
+    r'^\{"token":"glc_[A-Za-z0-9+/=_-]{20,600}","url":"https://[a-z0-9.-]{1,200}/api/prom","user":"[0-9]{1,20}"\}$')
 VALUE_RES["TF_VAR_ci_runner_app_key"] = re.compile(r"^[A-Za-z0-9+/=]{1200,6000}$")
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 # Key files of root jobs, each in the job's own folder under SECRETS: target ->
@@ -252,6 +261,11 @@ KEY_FILES = {
     "clawrouter/metronome-key": re.compile(f"^{HEADER_VALUE}$"),
     # platform-clawrouter OPENAI_KEY: the OpenAI project "arcforge boxes" API key.
     "clawrouter/openai-boxes-key": re.compile(r"^sk-[A-Za-z0-9_-]{20,400}$"),
+    # platform-clawrouter UPSTREAMS["baseten"]: Arc Forge's Baseten API key.
+    "clawrouter/baseten-boxes-key": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{19,399}$"),
+    # platform-clawrouter UPSTREAMS["meta"]: Arc Forge's Meta Model API key
+    # (organization account, Standard mode, for Muse Ember).
+    "clawrouter/meta-boxes-key": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{19,399}$"),
     "boat-console/api-key": re.compile(f"^{HEADER_VALUE}$"),
 }
 # platform-order-runner RUNNER_API_TOKEN: the two Access headers of the
@@ -425,7 +439,7 @@ def check_name(target: str, name: str) -> None:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":
         die(f"{name} goes only in apply/ci-runner.env")
-    if (name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES + ("TF_VAR_chatwoot_identity_key",)
+    if (name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES + ("TF_VAR_chatwoot_identity_key", "TF_VAR_box_status_read")
             and target != "apply/console.env"):
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:

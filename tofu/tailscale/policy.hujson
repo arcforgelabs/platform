@@ -30,6 +30,12 @@
     "tag:customer": ["autogroup:owner"],
     // Aegis is a separate maintenance host, not a customer or an operator workstation.
     "tag:maint-gateway": ["autogroup:owner"],
+    // The deploy lane (Samuel, 26 Nov 2026): the one internal team box whose
+    // agent, RoboForge, is the deploy operator until a separate agent owns
+    // deploys. Dated exception (docs/tag-exceptions.md). An Owner signs it in
+    // (the role prints the link); no join key exists. It reaches only the
+    // machine API and operator SSH, and nothing reaches it.
+    "tag:deploy-lane": ["autogroup:owner"],
     // A device that accepts RustDesk sessions by direct IP access, over the
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
@@ -66,6 +72,18 @@
   },
 
   "grants": [
+    {
+      // RoboForge Agent certificate auth/renewal and its own SSH signer only.
+      "src": ["tag:deploy-lane"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // The certificate-only roboforge-operator account on OpenSSH 2222.
+      "src": ["tag:deploy-lane"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:2222"],
+    },
     {
       // Aegis Agent certificate auth/renewal and its own SSH signer only.
       // Separate machine admission is source-complete (#883); API, not admin SSH.
@@ -314,6 +332,26 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:deploy-lane",
+      "accept": ["tag:openbao:8200", "tag:gateway:2222"],
+      "deny": [
+        "tag:openbao:22", "tag:openbao:8201",
+        "tag:gateway:22", "tag:gateway:8443", "tag:gateway:19090",
+        "tag:maint-gateway:2222", "tag:openclaw-gateway:2222", "tag:customer:2222",
+        "tag:workstation:22", "tag:workstation:2222", "tag:workstation:11434",
+        "tag:keycloak:443", "tag:staff-keycloak:8443", "tag:openbao-unseal:8200",
+        "tag:wazuh:1514", "tag:wazuh:443",
+      ],
+    },
+    {
+      "src": "tag:gateway",
+      "deny": ["tag:deploy-lane:22", "tag:deploy-lane:2222", "tag:deploy-lane:18789"],
+    },
+    {
+      "src": "group:operators",
+      "deny": ["tag:deploy-lane:22", "tag:deploy-lane:2222", "tag:deploy-lane:18789"],
+    },
     {
       "src": "tag:gateway",
       "accept": ["tag:maint-gateway:2222"],

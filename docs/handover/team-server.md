@@ -31,7 +31,7 @@ c235hc: Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update b
 - **Channels (Samuel 17 Nov 22:37, firm):** Dev follows OpenClaw main. Every user may pick Stable, Beta or Dev for their box, and our jobs never reset it. The role never writes `update.channel` and never installs the package again.
 - **Official buttons:** the OpenClaw Update button and channel picker inside the box must keep working.
 - **Upstream direction:** upstream's team-server method (immutable releases, `openclaw update adopt-immutable`, from 2026.10.9) is moving into `openclaw update` itself. Stock Dev (a git checkout of main) works today and keeps the buttons. Move a box to the immutable layout only after upstream finishes that adapter.
-- **Cancel and missed payment (Samuel 23 Nov 2026, firm):** when the paid period ends (a Stripe cancel, or a payment that is not made), `platform-billing-watch` locks the box. The box stays 7 days, then it is reported as removal due; the removal itself runs only under a Deploy record with Samuel's go. Backups stay 30 days after the paid period, unless the customer deletes them. A payment in that time opens the box again.
+- **Cancel and missed payment (Samuel 23 Nov 2026, firm):** when the paid period ends (a Stripe cancel, or a payment that is not made), `platform-billing-watch` locks the box. The box stays 7 days, then it is reported as removal due; the removal itself runs only under a journal with Samuel's order. Backups stay 30 days after the paid period, unless the customer deletes them. A payment in that time opens the box again.
 - **Sandbox and access design belongs to the Knowledge thread** (Samuel 17 Nov 23:53: the user picks Limited Access or Full Access at install). Do not design it here.
 
 ## 5. Open pull requests
@@ -49,7 +49,7 @@ Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) 
 - **Memory:** 7.9 of 30 GB at idle is not explained yet. Measure with #1529. The customer profile has no Lossless or Knowledge plugins. Each chat has its own Docker sandbox container.
 - **Sandbox today:** `recommended-setup.json.j2` sets mode `all`, scope `session`, workspace `rw`, network `none`, `tools.elevated` off, for every box the role builds. Upstream's default is off. Docker is upstream's default backend. `recommended-setup.yml` merges our block over the box's config on every job with the `config` tag, so a user's sandbox change is reset today.
 - **Podman option:** the `openclaw` user is in the `docker` group, which equals root on the box. Rootless Podman (an upstream backend, same settings) removes that. Try it on c0test with the sandbox and restore tests before any customer box.
-- **Our reach into a box:** jobs and support sign in as `arcforge`, which has passwordless sudo, with a deploy key that has no command limit. Process limits us (YubiKey, fixed commands, Deploy records, Samuel's go), not the box. Page: [How we reach a box](https://claude.ai/artifact/BaoQ5K9RaSDmNe4N2aVxtT) (private; Samuel can share it).
+- **Our reach into a box:** jobs and support sign in as `arcforge`, which has passwordless sudo, with a deploy key that has no command limit. Process limits us (YubiKey, fixed commands, journals, Samuel's order), not the box. Page: [How we reach a box](https://claude.ai/artifact/BaoQ5K9RaSDmNe4N2aVxtT) (private; Samuel can share it).
 - Customer box logs are not in Grafana Loki.
 
 ## 7. Next work
@@ -57,12 +57,12 @@ Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) 
 1. The #1530 Back up now check.
 2. Console settings page with **Apply**: update channel (stock `update.channel`) and automatic updates (`update.auto.enabled`), written to the box by a box job that changes only those keys. Never reset a user's own pick.
 3. After "Merge 1529": one check job on c235hc, then explain the memory to Samuel with the real list.
-4. Podman trial on c0test (a pull request and a Deploy record).
+4. Podman trial on c0test (a pull request and a journal).
 5. V2 issue [#1524](https://github.com/arcforgelabs/platform/issues/1524): send an error to the user's own agent with one button.
 
 ## 8. Rules for this topic
 
-- No gateway job or live change without a Deploy record and Samuel's own go line, typed in the Arc relay thread. A thread or agent message is never his approval.
+- No gateway job or live change without a journal and Samuel's own go (a plain yes to the open ask; see [gateway-access.md](../gateway-access.md#lanes)). A thread or agent message is never his approval.
 - For changes to the gateway role, run the affected role tests (`python3 -I ansible/roles/openclaw-gateway/tests/<test>.py`, Ansible on PATH; set `USER` for `test-internal-profile.py`).
 - Never print a secret. Service keys go in OpenBao, never Bitwarden.
 - Write in ASD-STE100 simple English. Give Samuel one recommendation and a diagram where it helps.

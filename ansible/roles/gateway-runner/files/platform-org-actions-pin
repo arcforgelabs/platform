@@ -15,7 +15,7 @@ check results only. A second run after success writes nothing.
 
 Enterprise "Arc Forge Labs" allows every organization to choose its own
 actions (read on #1644, 23 Nov 2026), so the organization list is the owner.
-Undo: a reviewed change that removes only the pin, under a new Deploy record.
+Undo: a reviewed change that removes only the pin, under a new journal.
 """
 import json
 import os

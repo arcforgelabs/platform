@@ -568,8 +568,9 @@ export interface AccountMaker {
   createAccount(uid: string, name: string): Promise<{ id: string }>
 }
 
-// An account is made on purchase of its first box (Samuel, 11 Nov 2026),
-// never on its own. The first paid invoice makes it and invites the buyer,
+// A new person's account is made on purchase of its first box: that is the
+// onboarding path (an empty account is POST /api/accounts). The first paid
+// invoice makes it and invites the buyer,
 // who becomes Owner through the email link. If Keycloak fails, the webhook
 // answers 503 and Stripe sends the event again: createAccount returns the
 // buyer's open account, so a retry never makes a second one.

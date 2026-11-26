@@ -145,8 +145,8 @@ jobs:
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
-          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
-          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
+          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
+          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/release/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
@@ -714,6 +714,13 @@ jobs:
         tofu -chdir=tofu/chatwoot-host test
         tofu fmt -check -recursive tofu/chatwoot-host
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the box images stack
+      run: |
+        tofu -chdir=tofu/box-images init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/box-images validate
+        tofu -chdir=tofu/box-images test
+        tofu fmt -check -recursive tofu/box-images
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Validate the retire stack
       run: |
         tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
@@ -741,10 +748,11 @@ jobs:
         bash scripts/test-yubikey-roundtrip
         bash scripts/wazuh/test-encrypt-tailscale-audit-client
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
-      name: Test the gateway key placement and queue check scripts
+      name: Test the gateway key placement, queue check and release tag scripts
       run: |
         python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check
+        python3 scripts/release/test-next-tag
         bash scripts/gateway/test-place-copied
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the YubiKey PIN window
@@ -1097,7 +1105,7 @@ jobs:
     - name: npm ci, test and build each plugin
       run: |
         failed=
-        for plugin in coordinator deputy fergus field flow hubspot xero; do
+        for plugin in connector coordinator deputy fergus field flow hubspot xero; do
           echo "::group::$plugin"
           (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
           echo "::endgroup::"
@@ -1248,6 +1256,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-meeting-capture.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-deploy-lane.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-hubspot.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-audit-repair.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-config-candidate.py
@@ -1255,6 +1264,10 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
     - name: Mark these lane inputs as passed (unchanged-input reuse)

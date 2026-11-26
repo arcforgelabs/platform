@@ -166,3 +166,86 @@
   height: 20px;
   stroke-width: 1.75;
 }
+
+/* A new check in the agent status timeline fades in on the right-hand mark
+   (claw-card.tsx StatusStrip). */
+@keyframes check-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*='animate-[check-in'] {
+    animation: none;
+  }
+}
+
+/* The overall status dot (sidebar-live.tsx): a quiet pulse, as the
+   Blacksmith console. The dot darkens a little and a thin ring grows and
+   fades. */
+@keyframes status-dot {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(0.75);
+  }
+}
+@keyframes status-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+.status-pulse {
+  animation: status-dot 2.4s ease-in-out infinite;
+}
+.status-pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  animation: status-ring 2.4s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse,
+  .status-pulse::after {
+    animation: none;
+  }
+}
+
+/* Home's square strips (features/home): a lit square fades in, in steps.
+   Each square's own delay makes the fill sweep from the left. */
+/* Home Usage card hover: a pulse that runs across the days. */
+@keyframes beat {
+  0% {
+    opacity: 0.15;
+  }
+  12% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes pixel-in {
+  from {
+    opacity: 0.15;
+  }
+  to {
+    opacity: 1;
+  }
+}

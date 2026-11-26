@@ -141,7 +141,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.support_desk_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.support_desk_bindings, local.box_status_bindings)
 }
 
 # Error reports: the page and the Worker send errors to Sentry through the
@@ -183,4 +183,21 @@ check "file_names" {
     condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
     error_message = "A customer file's id field differs from its file name."
   }
+}
+
+# The online light (ui/worker/box-status.ts): the Worker reads each box's
+# status series from Grafana with tofu/grafana's box-status-read token, which
+# sees only those series. `platform-console box-status-values` places it in
+# apply/console.env. Empty: no binding, and the console shows status unknown.
+variable "box_status_read" {
+  type        = string
+  description = "JSON {url, user, token}: tofu/grafana output box_status_read. Secret: apply/console.env only."
+  sensitive   = true
+  default     = ""
+}
+
+locals {
+  box_status_bindings = nonsensitive(var.box_status_read != "") ? [
+    { type = "secret_text", name = "BOX_STATUS_READ", text = var.box_status_read },
+  ] : []
 }

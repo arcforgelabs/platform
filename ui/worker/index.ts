@@ -8,15 +8,18 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   box connector API (optional): var CONNECTOR_ACCESS_AUD and the D1
+//   CHECKOUT_DB (connector-api.ts)
 //   staff step-up (optional): var STEP_UP_AUD (staff.ts); unset, staff big
 //   actions answer 404
 //   error reports (optional): var SENTRY_DSN (errors.ts)
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 //   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
 //   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
-import { AccessError, verifyAccess } from './access'
+import { AccessError, verifyAccess, type Identity } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
+import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import {
   handleCheckout,
@@ -24,6 +27,7 @@ import {
   type CheckoutEnv,
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
+import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
@@ -33,12 +37,15 @@ import {
   type AccountsDirectory,
   type KeycloakEnv,
 } from './keycloak'
+import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
+import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
+import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleDevices } from './routes/devices'
@@ -51,7 +58,11 @@ import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
+import { handleTicketAccess } from './routes/ticket-access'
+import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
+import { cookieKey } from './sealed-cookie'
+import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
@@ -65,7 +76,9 @@ import {
 
 export interface Env
   extends
+    BoxStatusEnv,
     CheckoutEnv,
+    ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
     KeycloakEnv,
@@ -101,10 +114,15 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleSupportAccess,
+  handleTickets,
+  handleTicketAccess,
   handleBackups,
   handleDevices,
+  handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
+  handleAppearance,
+  handleAccountName,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -176,6 +194,47 @@ export async function handleApi(
   identity.stepUp = stepUp && stepUpFresh(identity)
   if (report) return handleErrorReport(request, env, deps.fetcher)
 
+  // The idle clock (session.ts). The sign-out trip itself (me-account.ts
+  // end and done) must pass after an idle answer.
+  let sessionCookie: string | undefined
+  if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
+    const check = await checkSession(
+      request,
+      identity,
+      await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
+      Date.now(),
+      url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
+    )
+    if (check.idle) return json({ error: 'idle' }, 401)
+    sessionCookie = check.cookie
+    if (url.pathname === SESSION_PATH && request.method === 'GET')
+      return withCookie(
+        json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
+        sessionCookie
+      )
+  }
+  return withCookie(
+    await routeApi(request, env, url, identity, deps),
+    sessionCookie
+  )
+}
+
+const SIGN_OUT_TRIP = new Set(['/api/me/account/end', '/api/me/account/done'])
+
+function withCookie(res: Response, cookie: string | undefined): Response {
+  if (!cookie) return res
+  const out = new Response(res.body, res)
+  out.headers.append('set-cookie', cookie)
+  return out
+}
+
+async function routeApi(
+  request: Request,
+  env: Env,
+  url: URL,
+  identity: Identity,
+  deps: { directory?: AccountsDirectory | null }
+): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const ctx: RouteContext = {
     url,
@@ -237,9 +296,17 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
             Number(b.id === ctx.staffAccount) -
             Number(a.id === ctx.staffAccount)
         )
+      // The name the person wrote in Settings, General; the sign-in's name
+      // when there is none (Samuel, 25 Nov 2026). Shown as written.
+      const kc =
+        dir?.nameOf && identity.uid
+          ? await dir.nameOf(identity.uid).catch(() => null)
+          : null
+      const full = kc ? `${kc.first} ${kc.last}`.trim() : ''
       return json({
         email: identity.email,
-        name: identity.name,
+        name: full || identity.name,
+        firstName: kc?.first.trim() || null,
         uid: identity.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.
@@ -261,10 +328,20 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const records = parseClaws(await env.CLAWS.get('claws'))
       const on =
         dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
+      const claws = clawsFor(identity.email, records, on)
+      // The online light from each box's own status series (box-status.ts).
+      // No series: the record's status, which the deploy never writes.
+      const live = await boxStatuses(
+        env,
+        claws.map((c) => c.name)
+      )
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          clawsFor(identity.email, records, on),
+          claws.map((c) => {
+            const box = live.get(c.name)
+            return box ? { ...c, status: box.status, checks: box.checks } : c
+          }),
           records
         ),
       })
@@ -312,16 +389,18 @@ export default {
         ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
         : url.pathname.startsWith('/api/runner/')
           ? await handleRunner(request, env)
-          : url.pathname.startsWith('/api/')
-            ? await handleApi(request, env)
-            : url.pathname.startsWith('/checkout/') ||
-                url.pathname === '/webhooks/stripe'
-              ? await handleCheckout(
-                  request,
-                  env,
-                  directoryFrom(env) ?? undefined
-                )
-              : await env.ASSETS.fetch(request)
+          : url.pathname.startsWith('/api/connector/')
+            ? await handleConnector(request, env)
+            : url.pathname.startsWith('/api/')
+              ? await handleApi(request, env)
+              : url.pathname.startsWith('/checkout/') ||
+                  url.pathname === '/webhooks/stripe'
+                ? await handleCheckout(
+                    request,
+                    env,
+                    directoryFrom(env) ?? undefined
+                  )
+                : await env.ASSETS.fetch(request)
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)

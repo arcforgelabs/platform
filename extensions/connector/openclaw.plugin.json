@@ -1,0 +1,242 @@
+{
+  "id": "arcforgelabs-connector",
+  "name": "Arc Forge connector",
+  "description": "The box line to the Arc Forge console. Gives the agent a support ticket tool that files tickets with Arc Forge for this box or account.",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "consoleUrl": {
+        "type": "string",
+        "pattern": "^https://",
+        "description": "The Arc Forge console. Default https://platform.arcforge.au."
+      },
+      "accessClientId": {
+        "type": "string",
+        "minLength": 1,
+        "description": "This box's connector Access service token client ID."
+      },
+      "accessClientSecret": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "required": [
+              "source",
+              "provider",
+              "id"
+            ],
+            "properties": {
+              "source": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "env"
+                  },
+                  {
+                    "type": "string",
+                    "const": "file"
+                  },
+                  {
+                    "type": "string",
+                    "const": "exec"
+                  },
+                  {
+                    "type": "string",
+                    "const": "store"
+                  }
+                ]
+              },
+              "provider": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "This box's connector Access service token secret. Store it as a SecretRef."
+      },
+      "tickets": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Give the agent the support ticket tool. Default off."
+          },
+          "limit": {
+            "type": "object",
+            "properties": {
+              "own": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "type": "string",
+                    "const": "read"
+                  },
+                  {
+                    "type": "string",
+                    "const": "write"
+                  }
+                ]
+              },
+              "for": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "type": "string",
+                    "const": "read"
+                  },
+                  {
+                    "type": "string",
+                    "const": "write"
+                  }
+                ]
+              },
+              "boxes": {
+                "type": "object",
+                "patternProperties": {
+                  "^[bc][0-9a-hjkmnp-tv-z]{5}$": {
+                    "type": "object",
+                    "properties": {
+                      "opened": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "none"
+                          },
+                          {
+                            "type": "string",
+                            "const": "read"
+                          },
+                          {
+                            "type": "string",
+                            "const": "write"
+                          }
+                        ]
+                      },
+                      "for": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "none"
+                          },
+                          {
+                            "type": "string",
+                            "const": "read"
+                          },
+                          {
+                            "type": "string",
+                            "const": "write"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "anyBox": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "type": "string",
+                    "const": "read"
+                  },
+                  {
+                    "type": "string",
+                    "const": "write"
+                  }
+                ]
+              },
+              "account": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "type": "string",
+                    "const": "read"
+                  },
+                  {
+                    "type": "string",
+                    "const": "write"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Give the agent less ticket access than the console allows. The console's limit always applies."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "accessClientSecret",
+          "ownerKind": "capability",
+          "expected": "string"
+        }
+      ]
+    }
+  },
+  "uiHints": {
+    "consoleUrl": {
+      "label": "Console address",
+      "help": "The Arc Forge console. Leave empty for https://platform.arcforge.au."
+    },
+    "accessClientId": {
+      "label": "Console token ID",
+      "help": "This box connector Access service token ID. Arc Forge sets it."
+    },
+    "accessClientSecret": {
+      "label": "Console token secret",
+      "sensitive": true,
+      "help": "Store it as a SecretRef. Arc Forge sets it."
+    },
+    "tickets.enabled": {
+      "label": "Support ticket tool",
+      "help": "Let the agent open and follow Arc Forge support tickets from chat."
+    },
+    "tickets.limit": {
+      "label": "Ticket access limit",
+      "help": "Give the agent less ticket access than the console allows. It can never get more."
+    }
+  },
+  "contracts": {
+    "tools": [
+      "arcforge_support_ticket"
+    ]
+  },
+  "toolMetadata": {
+    "arcforge_support_ticket": {
+      "profiles": [
+        "coding",
+        "messaging"
+      ]
+    }
+  }
+}

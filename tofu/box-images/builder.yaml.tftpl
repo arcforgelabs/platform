@@ -1,0 +1,121 @@
+#cloud-config
+# The image builder (tofu/box-images). No secret reaches this box: no SSH
+# key, no tunnel token, no user but root, and no inbound path. It installs
+# what every team cloud box has, in the same way as the openclaw-gateway role
+# (tasks/base.yml, tasks/openclaw.yml, tasks/brew.yml) and at the role's pins,
+# cleans the disk and powers off. Any failed step stops the script (set -e),
+# the box stays on, and tofu/box-images takes no snapshot.
+users: []
+disable_root: true
+ssh_pwauth: false
+write_files:
+  # No password and no root sign-in, though the builder has no key and no
+  # inbound path. A box from the image writes its own file at first boot.
+  - path: /etc/ssh/sshd_config.d/10-arcforge.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  - path: /run/arcforge-image.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      cache=${cache_dir}
+
+      # tasks/base.yml (packages only) and tasks/brew.yml (its requirements).
+      apt-get update
+      apt-get install -y acl bubblewrap ca-certificates curl gnupg jq docker.io \
+        python3-debian unattended-upgrades git build-essential procps file
+
+      # The service user. On a stock box the first-boot admin user (arcforge)
+      # gets uid 1000 and the role makes this user next, so it is 1001 here
+      # too, and arcforge still gets 1000 at the box's own first boot.
+      useradd --uid 1001 --create-home --home-dir ${service_home} \
+        --shell /bin/bash --groups docker --password '!' ${service_user}
+      loginctl enable-linger ${service_user}
+      uid=$(id -u ${service_user})
+      for i in $(seq 30); do test -d /run/user/$uid && break; sleep 1; done
+      as_user() {
+        runuser -u ${service_user} -- env HOME=${service_home} \
+          XDG_RUNTIME_DIR=/run/user/$uid \
+          DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus "$@"
+      }
+
+      install -d -m 0755 $cache
+
+      # tasks/openclaw.yml: NodeSource, only with its one known key.
+      curl -fsSLo $cache/nodesource.asc ${nodesource_key_url}
+      got=$(GNUPGHOME=$(mktemp -d) gpg --show-keys --with-colons $cache/nodesource.asc \
+        | awk -F: '/^pub:/ {n++} /^fpr:/ && !f {f=$10} END {print n, f}')
+      test "$got" = "1 ${nodesource_key_fpr}"
+      cat >/etc/apt/sources.list.d/nodesource.sources <<EOF
+      X-Repolib-Name: nodesource
+      Types: deb
+      URIs: https://deb.nodesource.com/node_${node_major}.x
+      Suites: nodistro
+      Components: main
+      Signed-By: $cache/nodesource.asc
+      EOF
+
+      # tasks/openclaw.yml: the GitHub CLI, only with its known keys. No token.
+      curl -fsSLo $cache/githubcli.gpg ${gh_key_url}
+      got=$(GNUPGHOME=$(mktemp -d) gpg --show-keys --with-colons $cache/githubcli.gpg \
+        | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; p=0}' | sort | xargs)
+      test "$got" = "${gh_key_fprs}"
+      cat >/etc/apt/sources.list.d/github-cli.sources <<EOF
+      X-Repolib-Name: github-cli
+      Types: deb
+      URIs: https://cli.github.com/packages
+      Suites: stable
+      Components: main
+      Signed-By: $cache/githubcli.gpg
+      EOF
+
+      apt-get update
+      apt-get install -y nodejs gh
+
+      # tasks/openclaw.yml: OpenClaw at the role's pin, as upstream documents
+      # it, as the service user. No onboarding: no config, no key, no agent.
+      curl -fsSLo $cache/install.sh ${installer_url}
+      chmod 0644 $cache/install.sh
+      (cd ${service_home} && as_user bash $cache/install.sh --no-onboard --no-prompt \
+        --version ${openclaw_version} --verify)
+      as_user bash -lc 'command -v openclaw'
+
+      # tasks/brew.yml: Homebrew at its pinned installer commit and checksum.
+      install -d -m 0755 -o root -g root $(dirname ${brew_prefix})
+      install -d -m 0755 -o ${service_user} -g ${service_user} ${brew_prefix}
+      curl -fsSLo $cache/brew-install.sh \
+        https://raw.githubusercontent.com/Homebrew/install/${brew_installer_commit}/install.sh
+      echo "${brew_installer_sha256}  $cache/brew-install.sh" | sha256sum -c -
+      chmod 0644 $cache/brew-install.sh
+      (cd ${service_home} && as_user NONINTERACTIVE=1 HOMEBREW_NO_SUDO=1 HOMEBREW_NO_ANALYTICS=1 \
+        bash $cache/brew-install.sh)
+      as_user ${brew_prefix}/bin/brew analytics off
+
+      # No OpenClaw state in the image: each box makes its own.
+      test ! -e ${service_home}/.openclaw/openclaw.json
+
+      # The image's own label, for the role's log. No secret.
+      install -d -m 0755 /etc/arcforge
+      printf 'image=%s\nopenclaw=%s\nbuilt=%s\n' '${image}' '${openclaw_version}' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/etc/arcforge/box-image
+
+      # Clean, in this order (docs/plans/box-images.md).
+      loginctl disable-linger ${service_user}
+      rm -f /var/lib/systemd/linger/${service_user}
+      apt-get clean
+      rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.bash_history /home/*/.bash_history
+      rm -f /etc/ssh/ssh_host_*
+      journalctl --rotate
+      journalctl --vacuum-time=1s
+      cloud-init clean --logs --seed --machine-id
+      sync
+      poweroff
+runcmd:
+  - [bash, /run/arcforge-image.sh]

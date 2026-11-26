@@ -67,8 +67,8 @@ series.
 
 ## Build order
 
-Nothing here is deployed. Each deploy needs its own Deploy record and
-Samuel's go.
+Nothing here is deployed. Each deploy needs its own journal and
+Samuel's order.
 
 1. Grant record and rules: `ui/worker/support-grants.ts` (#1763).
 2. Console storage and routes: `ui/worker/routes/support-access.ts`. (This

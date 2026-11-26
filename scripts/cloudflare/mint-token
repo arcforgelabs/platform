@@ -153,9 +153,9 @@ entry, or an ask after the time gets nothing, and its mint-token asks for its
 own approval as before. The window calls no API itself. It prints one JSON
 line per hand-over and a closing line with the used and unused entries.
 
-The same window is the go gate (#1306 step 1). It can also list up to 16
-named-go wire commands (--go, base64url), with the queue go's digest
-(--digest). The forced command runs each named-go job only after
+The same window is the YubiKey gate (#1306 step 1). It can also list up to 16
+YubiKey wire commands (--go, base64url), with the order's digest
+(--digest). The forced command runs each YubiKey job only after
 platform-go-claim has asked the window for that exact wire; the window gives
 each listed wire once, to a root platform-go-claim that sudo started for an
 operator account. With key entries, the one approval is the master read; with
@@ -822,12 +822,12 @@ GO_ACCOUNTS = ("arc-operator",)  # only Arc opens a sitting, so only Arc uses it
 
 
 def go_hash(wire: str) -> str:
-    """The name of a named-go wire command at the window (platform-operator-command go_hash)."""
+    """The name of a YubiKey wire command at the window (platform-operator-command go_hash)."""
     return hashlib.sha256(("go:" + wire).encode()).hexdigest()
 
 
 def go_wires(encoded: list[str]) -> list[str]:
-    """The named-go wires of a window, from base64url (the forced command checked each route)."""
+    """The YubiKey wires of a window, from base64url (the forced command checked each route)."""
     import base64
     wires = []
     for item in encoded:
@@ -1079,14 +1079,14 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
                caller=window_caller, read_master=None, clock=time.monotonic, gos=(), digest: str | None = None,
                go_caller=window_go_caller, approve=None) -> None:
     """One device approval, then the master for each listed job's mint-token child and each
-    listed named-go wire for its platform-go-claim, once each."""
+    listed YubiKey wire for its platform-go-claim, once each."""
     entries, gos = window_entries(text, none_ok=bool(gos)), list(gos)
     if digest is not None and not GO_HASH_RE.fullmatch(digest):
         die("--digest must be 64 lowercase hex characters")
     total = len(entries) + len(gos)
     print(f"mint-token: approval process {os.getpid()}", file=sys.stderr, flush=True)
     if digest:
-        print(f"mint-token: this one approval is for the queue go with digest {digest}", file=sys.stderr, flush=True)
+        print(f"mint-token: this one approval is for the order with digest {digest}", file=sys.stderr, flush=True)
     for number, entry in enumerate(entries + ["go " + wire for wire in gos], 1):
         print(f"mint-token: this one approval covers job {number} of {total}: {entry}", file=sys.stderr, flush=True)
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -1208,7 +1208,7 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
                             print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
                             turns()
                         else:
-                            reason = "not a listed named-go command, or it already had its turn"
+                            reason = "not a listed YubiKey command, or it already had its turn"
                             print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
                             with contextlib.suppress(OSError):
                                 conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
@@ -2000,8 +2000,8 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
     win = sub.add_parser("window", help="with --job-approval: one approval for a chain of listed jobs, for at most WINDOW_MINUTES")
     win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas, or - with --go")
-    win.add_argument("--digest", help="the queue go's digest (64 hex), printed with the jobs")
-    win.add_argument("--go", action="append", default=[], help="a named-go wire command, base64url (at most 16)")
+    win.add_argument("--digest", help="the order's digest (64 hex), printed with the jobs")
+    win.add_argument("--go", action="append", default=[], help="a YubiKey wire command, base64url (at most 16)")
     sub.add_parser("window-status", help="the phase of the last key window (waiting, open, closed, gone) and its turns; reads no key")
     wc = sub.add_parser("window-close", help="stop the waiting or open key window of this process id; reads no key")
     wc.add_argument("pid")

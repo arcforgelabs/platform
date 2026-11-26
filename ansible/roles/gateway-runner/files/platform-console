@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -12,6 +12,11 @@ order runner's Access service token for the console's runner API) and places
 it as order-runner/runner-api-token.json with place-key. Run it after the
 console apply that sets order_runner_api, and again after that token is
 replaced.
+box-status-values: reads tofu/grafana's output box_status_read as root (the
+console's read token for the box status series, whose label policy shows
+only collector="alloy-status") and places it as TF_VAR_box_status_read in
+apply/console.env with place-key. No person sees the value. Run it after the
+grafana apply that makes the token, then a console apply.
 account-values: gives the console Worker its road to Keycloak (customer
 accounts). Root reads the console-accounts client secret and
 the Access service token of the Keycloak admin API from OpenBao
@@ -33,7 +38,7 @@ unless the catalogue rate moved: then it adds the new rate from this hour.
 Samuel chose this on 16 November 2026 ("From code, before first sale").
 Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
-credential, shell or provider operation is admitted. A Deploy record remains
+credential, shell or provider operation is admitted. A journal remains
 an operational prerequisite.
 """
 import datetime
@@ -149,6 +154,24 @@ def runner_token(dest, env):
     subprocess.run([PLACE_KEY, "order-runner/runner-api-token.json", "--replace"],
                    input=json.dumps(token).encode(), env=env, capture_output=True, check=True)
     print("platform-console: the order runner's console API token is placed", flush=True)
+    return 0
+
+
+def box_status_values(dest, env):
+    # platform-tofu output takes the grafana stack's lock itself.
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/grafana"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("platform-tofu could not read tofu/grafana's outputs; nothing changed")
+    value = (json.loads(out.stdout).get("box_status_read") or {}).get("value")
+    if not isinstance(value, str):
+        raise Refused("tofu/grafana has no box_status_read; apply it first; nothing changed")
+    # place-key owns the format check, the atomic write and the protected target.
+    done = subprocess.run([PLACE_KEY, "apply/console.env", "TF_VAR_box_status_read", "--replace"],
+                          input=value.encode(), env=env, capture_output=True)
+    value = None
+    if done.returncode:
+        raise Refused("place-key did not take TF_VAR_box_status_read; nothing changed")
+    print("platform-console: the box status read token is placed in apply/console.env; run a console apply next", flush=True)
     return 0
 
 
@@ -321,7 +344,7 @@ def metronome_values(dest, env, call=None, now=None):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -352,6 +375,8 @@ def main(argv):
             return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "runner-token":
             return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "box-status-values":
+            return box_status_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "metronome-values":
             return metronome_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "account-values":

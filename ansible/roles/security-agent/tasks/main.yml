@@ -11,7 +11,10 @@
       - security_agent_provider in ['linode', 'vultr', 'gcp']
       - security_agent_roles | difference(['docker', 'openbao', 'keycloak', 'wazuh-manager', 'gateway']) | length == 0
       - not (security_agent_customer | default(false)) or (security_agent_customer_approved | default(false))
-    fail_msg: "Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory."
+      - not (security_agent_status_only | bool) or (not (security_agent_wazuh | bool) and security_agent_box is match('^[a-z0-9]+$'))
+    fail_msg: >-
+      Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory.
+      A status-only box needs a box id and no Wazuh.
     quiet: true
 
 # The token comes from tofu/grafana's sensitive output, on the controller,
@@ -244,6 +247,18 @@
 - name: Configure Alloy when its package is available
   ansible.builtin.include_tasks: alloy.yml
   when: not ansible_check_mode or 'alloy' in ansible_facts.packages
+
+# A dry run that skips a step must not read as "no change": apply installs and
+# configures the package that check mode could not see. The Deploy for
+# ClawRouter preview skipped Alloy and showed no change, then apply wrote it.
+- name: Report the steps this dry run could not check as changes
+  ansible.builtin.debug:
+    msg: "Not checked by this dry run: {{ item }} is not installed. Apply installs and configures it."
+  changed_when: true
+  loop: >-
+    {{ (['wazuh-agent'] if security_agent_wazuh | bool and 'wazuh-agent' not in ansible_facts.packages | default({}) else [])
+       + (['alloy'] if 'alloy' not in ansible_facts.packages | default({}) else []) }}
+  when: ansible_check_mode
 
 # --- Memory floor after start ---------------------------------------------------
 # The services start in the handlers. Run them now, give them a minute, then

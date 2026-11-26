@@ -8,6 +8,6 @@ boxes:
     order: "2a294471-62a1-466c-a7a2-ae22a1fab0fc"
     build: "team-server"
     meeting_capture: true
-    # Built before every box had a <box id>-hooks host: this line keeps its plan
-    # unchanged until its rollout (Deploy record), which removes it.
-    hooks_host: false
+    # Samuel 26 Nov 2026: RoboForge is the deploy lane until a separate agent
+    # owns deploys. Temporary tailnet exception (docs/tag-exceptions.md).
+    deploy_lane: true

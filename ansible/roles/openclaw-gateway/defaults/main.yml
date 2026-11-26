@@ -16,7 +16,8 @@ openclaw_gateway_controller_secrets: ""
 # OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
 # 2026.11.6 or newer is required for team-storage boxes: older releases refuse
 # the storage drop-in that waits beside the unit at first install (platform#1739).
-openclaw_gateway_version: 2026.11.7
+# 2026.11.10 (Samuel, 26 November 2026): npm's latest stable on that day.
+openclaw_gateway_version: 2026.11.10
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
 # 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
@@ -30,6 +31,18 @@ openclaw_gateway_user: openclaw
 openclaw_gateway_home: /home/openclaw
 
 openclaw_gateway_ssh_port: 2222
+
+# The service user's systemd manager (user@<uid>.service), as upstream
+# docs/platforms/linux.md asks (read at v2026.11.10). Ubuntu's own
+# /usr/lib/systemd/system/user@.service.d/timeout.conf gives it 5 s to stop,
+# so a host reboot cuts the Gateway's 330 s drain short. 330 keeps the full
+# drain. The stock user@.service delegates only cpu, memory and pids, but
+# agent-exec isolation needs cpu, io and memory under the Gateway unit
+# (upstream src/process/linux-exec-cgroup.ts), so the manager also gets io.
+# tasks/base.yml writes each drop-in once and never replaces a file that is
+# already there (the deploy drift rule, Samuel 25 Nov 2026).
+openclaw_gateway_user_manager_stop_timeout_sec: 330
+openclaw_gateway_user_manager_delegate: [cpu, io, memory, pids]
 openclaw_gateway_swap_size_mb: 2048
 
 # Node 24 from NodeSource, as root. The repo key is checked by fingerprint
@@ -81,11 +94,14 @@ openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
 # model (tasks/recommended-setup.yml keeps that). "" sets none.
 openclaw_gateway_clawrouter_model: openai/gpt-6-luna
 openclaw_gateway_has_clawrouter_key: false
-# ClawRouter audio transcription (tools.media). The stock adapter is in
-# 2026.11.5-beta.1 and later; stable 2026.11.3 and 2026.10.9 do not
-# have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
-# Turn it on for a host whose OpenClaw has the adapter.
-openclaw_gateway_clawrouter_audio: false
+# ClawRouter audio transcription (tools.media): chat dictation and voice
+# notes on every box with a router key (Samuel 24 Nov 2026: "Yes,
+# gpt-4o-transcribe now"; gpt-transcribe later, #1479). The stock adapter is
+# in 2026.11.5-beta.1 and later (checked 14 Nov 2026), so in the pinned
+# version above and in current stable. It takes only gpt-4o-transcribe, which
+# box_template (catalogue/router.json) and the OpenAI project "arcforge boxes"
+# allow. A host with no router key gets no tools.media from this.
+openclaw_gateway_clawrouter_audio: true
 
 # Meeting capture (Samuel 23 Nov 2026: "Video meetings, captions only"). Off
 # unless the box's customer file says `meeting_capture: true`. On, the box gets
@@ -97,6 +113,15 @@ openclaw_gateway_clawrouter_audio: false
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# The deploy lane (tasks/deploy-lane.yml): only a box whose customer file sets
+# deploy_lane: true joins the tailnet, with this one tag. Temporary (Samuel,
+# 26 November 2026), listed in docs/tag-exceptions.md.
+openclaw_gateway_deploy_lane: "{{ (openclaw_gateway_customer | default({})).deploy_lane | default(false) | bool }}"
+openclaw_gateway_deploy_lane_tag: "tag:deploy-lane"
+# Our tailnet (tofu/tailscale); a join into any other is logged out.
+openclaw_gateway_deploy_lane_tailnet: tail652898.ts.net
+# Tailscale's package signing key (same key as tofu/work-gateway tailscale_apt_key_fpr).
+openclaw_gateway_tailscale_key_fpr: 2596A99EAAB33821893C0A79458CA832957F5868 # gitleaks:allow (public key fingerprint)
 # Google's Linux package signing key (read from dl.google.com on 2026-11-23).
 openclaw_gateway_chrome_key_url: https://dl.google.com/linux/linux_signing_key.pub
 openclaw_gateway_chrome_key_fprs: # gitleaks:allow (public key fingerprint)
@@ -154,6 +179,104 @@ openclaw_gateway_device_job: ""
 openclaw_gateway_device_out: ""
 openclaw_gateway_device_id: ""
 openclaw_gateway_device_refused: []
+
+# Box settings (Samuel, 26 Nov 2026). The role sets ONLY these settings on
+# every run (tasks/recommended-setup.yml, filter_plugins/box_settings.py).
+# Every other setting in templates/recommended-setup.json.j2 is written once,
+# when the box does not have it, and is the box's own after that. The rule:
+# lock only what keeps people away from Arc Forge infrastructure and what the
+# box needs to run; never prescribe how a person sets up their agent. An item
+# with `when` applies only when that switch is on (recommended-setup.yml).
+# The receipt lists each item a run put back. tests/test-box-settings.py
+# fails if the role changes any other setting the box already has.
+openclaw_gateway_enforced_settings:
+  # Sign-in and the way in.
+  - path: gateway.auth
+    reason: Sign-in through Cloudflare Access only; the box user list and administrators come from Keycloak.
+  - path: gateway.trustedProxies
+    reason: Only the tunnel on this box may pass a signed-in person.
+  - path: gateway.mode
+    reason: The Gateway runs on this box, not as a remote client.
+  - path: gateway.bind
+    reason: Loopback only; the tunnel is the only way in.
+  - path: gateway.publicOrigin
+    reason: The address the tunnel and Cloudflare Access serve.
+  - path: mcp.apps.sandboxOrigin
+    reason: The widget host on the tunnel.
+  - path: mcp.apps.sandboxPort
+    reason: The loopback port the tunnel sends the widget host to.
+  # Access levels.
+  - path: gateway.roles.default
+    reason: The role a listed person starts with.
+  - path: gateway.roles.definitions.observer
+    reason: What an observer can see and do.
+  - path: gateway.roles.definitions.member
+    reason: What a member can do; members cannot change settings.
+  - path: gateway.roles.definitions.administrator
+    reason: Owners and administrators manage the box.
+  # Parts the role installs and the box needs to run.
+  - path: agents.defaults.sandbox.docker.image
+    reason: The sandbox image this role builds on the box (activate.yml).
+  - path: browser.executablePath
+    reason: The Chrome this role installs for meeting capture.
+  # Key references and supplier addresses. Each key belongs to this box only.
+  - path: secrets.providers.main
+    reason: The box keys file outside the state folder, so no backup takes it.
+  - path: models.providers.clawrouter.baseUrl
+    reason: The router address.
+  - path: models.providers.clawrouter.apiKey
+    reason: Reference to this box's router key.
+  - path: storage.locations.offsite
+    reason: This box's backup bucket, its key and its passphrase.
+  - path: plugins.entries.arcforgelabs-hubspot.config.accessToken
+    reason: Reference to the HubSpot token the box admin typed.
+  - path: plugins.entries.arcforgelabs-hubspot.config.webhook.clientSecret
+    reason: Reference to the HubSpot webhook secret the box admin typed.
+  - path: plugins.entries.arcforgelabs-hubspot.config.webhook.publicUrl
+    reason: The hooks host on this box's tunnel.
+  - path: plugins.entries.voice-call.config.provider
+    reason: The phone number runs on this box's Twilio sub-account.
+  - path: plugins.entries.voice-call.config.twilio
+    reason: This box's Twilio sub-account and the reference to its token.
+  - path: plugins.entries.voice-call.config.serve
+    reason: The loopback port the voice host on the tunnel sends to.
+  - path: plugins.entries.voice-call.config.publicUrl
+    reason: Twilio signatures are checked against this address.
+  - path: plugins.entries.voice-call.config.webhookSecurity
+    reason: Only the voice host on this box's tunnel.
+  - path: plugins.entries.voice-call.config.fromNumber
+    reason: The number bought for this box.
+  # Plan switches.
+  - path: update.channel
+    reason: The release channel the box's plan sets.
+  - path: worktreeRoot
+    reason: The team worktree disk this role mounts.
+  # Limited Access, where it is sold: member and observer chats stay sandboxed.
+  - path: agents.defaults.sandbox.mode
+    reason: Limited Access sets the sandbox by role.
+    when: limited_access
+  - path: agents.defaults.sandbox.docker.network
+    reason: Sandboxed chats under Limited Access have internet.
+    when: limited_access
+  # A box whose customer file says model_default plan.
+  - path: agents.defaults.model
+    reason: The box chats through the router with the plan's default model.
+    when: model_plan
+  # Internal team and maintenance boxes only: one owner for roles and memory.
+  - path: gateway.roles
+    reason: Internal role policy is the reviewed roster, with no old grants kept.
+    when: internal
+  - path: memory
+    reason: Internal memory scope is fixed (platform#791).
+    when: internal
+# Deleted on every run.
+openclaw_gateway_removed_settings:
+  - path: plugins.entries.voice-call.config.skipSignatureVerification
+    reason: Twilio signatures are always checked.
+# Seeded only as a whole group: a box that has any value keeps all of it.
+openclaw_gateway_seed_whole:
+  - tools.media
+  - agents.defaults.model
 
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.

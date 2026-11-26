@@ -4,8 +4,14 @@
 // token (tofu/console runner.tf), and the Worker checks that token's
 // audience and client ID itself (access.ts verifyService).
 //
-//   GET  /api/runner/orders       paid orders not yet built
+//   GET  /api/runner/orders       paid orders not yet built, each with its
+//                                 signed progress; the halt latch; how many
+//                                 orders are halted
+//   GET  /api/runner/orders/:id   one order's row and progress (resume)
 //   POST /api/runner/orders/:id   {state, stage, box_id}
+//   POST /api/runner/orders/:id/progress  {progress}  the runner's own state
+//   POST /api/runner/halt         {tag}  set the halt latch
+//   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
@@ -19,6 +25,11 @@
 // An export archive reaches the export bucket in parts of at most 32 MiB, so
 // no request passes the Workers body limit and the gateway holds no bucket
 // key: the runner token is the only key (tofu/console runner.tf).
+//
+// The gateway keeps no order state of its own (the rebuildable gateway):
+// its progress for each order lives here, signed by the runner, and a
+// rebuilt gateway reads it back. The Worker stores it and gives it back; it
+// never reads inside it, and the runner refuses a value it did not sign.
 //
 // Nothing here is build authority. The runner checks each order again with
 // Stripe and Keycloak (platform-order-runner, stage 1). These routes only
@@ -48,6 +59,10 @@ const SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID})?$`
 )
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
+// platform-order-runner MAX_PROGRESS: one order's signed progress.
+export const MAX_PROGRESS = 24 * 1024
+const HALT_TAGS = ['console', 'orders', 'manual'] as const
 const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
@@ -173,13 +188,29 @@ export async function handleRunner(
     if (path === '/api/runner/orders') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
-      return json({ orders: await openOrders(db) })
+      return json({ orders: await openOrders(db), ...(await latch(db)) })
     }
     const order = ORDER.exec(path)
     if (order) {
+      if (request.method === 'GET') return await oneOrder(db, order[1])
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportOrder(db, order[1], await body(request))
+    }
+    const progress = PROGRESS.exec(path)
+    if (progress) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await saveProgress(
+        db,
+        progress[1],
+        await body(request, MAX_PROGRESS + MAX_BODY)
+      )
+    }
+    if (path === '/api/runner/halt' || path === '/api/runner/halt/clear') {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await setHalt(db, path.endsWith('/clear'), await body(request))
     }
     if (path === '/api/runner/backups') {
       if (request.method !== 'GET')
@@ -269,7 +300,7 @@ async function openOrders(db: D1Database) {
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
-              r.state, r.stage, r.box_id
+              r.state, r.stage, r.box_id, r.progress
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
           AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
@@ -291,7 +322,107 @@ async function openOrders(db: D1Database) {
       r.state === null || r.state === undefined
         ? null
         : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
+    progress: r.progress ?? null,
   }))
+}
+
+// The halt latch and the count of halted orders: the runner reads both with
+// the order list, so a rebuilt gateway stays halted, and the third halted
+// order still sets the latch.
+async function latch(db: D1Database) {
+  const [halt, halted] = await db.batch<{ tag?: string; n?: number }>([
+    db.prepare('SELECT tag FROM runner_halt WHERE id = 1'),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
+    ),
+  ])
+  return {
+    halt: halt.results[0]?.tag ?? null,
+    halted: halted.results[0]?.n ?? 0,
+  }
+}
+
+// One order's row, built or not: a resume reads its progress even when the
+// order list's page does not reach it.
+async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
+  const row = await db
+    .prepare(
+      `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.id = ? AND o.paid_at IS NOT NULL`
+    )
+    .bind(orderId)
+    .first<{
+      order_id: string
+      state: string | null
+      stage: number | null
+      box_id: string | null
+      progress: string | null
+    }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  return json({
+    order: {
+      order_id: row.order_id,
+      runner:
+        row.state === null
+          ? null
+          : { state: row.state, stage: row.stage, box_id: row.box_id },
+      progress: row.progress,
+    },
+  })
+}
+
+// The runner's signed progress of one order it has started (a runner_orders
+// row). A built order keeps the progress it had: no change after built.
+async function saveProgress(
+  db: D1Database,
+  orderId: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['progress'])
+  const { progress } = value
+  if (
+    typeof progress !== 'string' ||
+    progress.length === 0 ||
+    progress.length > MAX_PROGRESS
+  )
+    throw new BadRequest('progress is one signed value')
+  const done = await db
+    .prepare(
+      `UPDATE runner_orders SET progress = ?2, updated_at = ?3
+        WHERE order_id = ?1 AND state != 'built'`
+    )
+    .bind(orderId, progress, Date.now())
+    .run()
+  if (!done.meta.changes)
+    return json({ error: 'no started order that is not built' }, 404)
+  return json({ order_id: orderId })
+}
+
+// Set the halt latch (the first stop stays: a newer tag does not replace
+// it), or clear it only when the same tag is named (a reviewed resume).
+async function setHalt(
+  db: D1Database,
+  clear: boolean,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['tag'])
+  const { tag } = value
+  if (!HALT_TAGS.includes(tag as (typeof HALT_TAGS)[number]))
+    throw new BadRequest('tag is console, orders or manual')
+  if (clear)
+    await db
+      .prepare('DELETE FROM runner_halt WHERE id = 1 AND tag = ?')
+      .bind(tag)
+      .run()
+  else
+    await db
+      .prepare(
+        'INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)'
+      )
+      .bind(tag, Date.now())
+      .run()
+  return json(await latch(db))
 }
 
 // The runner's report on one order. A built order stays built: only the
@@ -321,7 +452,8 @@ async function reportOrder(
   const paid = await db
     .prepare(
       `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
-         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND account_id IS NOT NULL
+         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
          AND agent_name IS NOT NULL`
     )
     .bind(orderId)

@@ -52,9 +52,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Create an agent                         | Agents, `/` → Create agent           | the Buy page, `/buy`                 | `src/features/claws/index.test.tsx`                         | Live    |
 | Manage backups for one agent | Agents → More → View backups | `/api/backups` and backup routes | `src/features/backups/index.test.tsx` | Live backup controls; restore through Support |
 | Import an archive into a selected agent | Agents → Import agent | `/api/claws/:box/import` | `src/features/backups/index.test.tsx` | Requires archive storage |
-| See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |
-| Preview a new support request           | Support, `/support`                  | demo cache only; relay deferred      | `src/features/support/new-request.test.tsx`                 | Demo    |
-| Add a support note                      | Support, `/support`                  | support relay                        | none                                                        | Planned |
+| See, open and answer support tickets | Support, `/support` | `/api/accounts/:id/tickets` (routes/tickets.ts) | `src/features/support/index.test.tsx`, `worker/routes/tickets.test.ts` | Live after Deploy |
+| Set what an agent may do with support tickets from chat | Agents → More → Ticket access | `/api/claws/:box/ticket-access`; the agent uses `/api/connector/tickets` (connector-tickets.ts, hooks into the box connector) | `src/features/claws/ticket-access.test.tsx`, `worker/connector-tickets.test.ts` | Built, not live |
 | See the team and who opens which agent  | Team, `/team`                        | `/api/accounts/:id/team` (Part 2 below) | `src/features/team/index.test.tsx` | Built, not live |
 | Preview an invite with agent access     | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
 | See model use against the plan          | Usage, `/usage`                      | `/api/usage` (ClawRouter)            | `src/features/usage/index.test.tsx`                         | Demo    |
@@ -65,7 +64,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Know Arc Forge staff; open the Arc Forge account first | profile menu, Team | `/api/me` `staff` (`STAFF_ACCOUNT_ID`) | `worker/index.test.ts`, `worker/routes/team.test.ts` | Built, not live |
 | Suggest two-step sign-in, with Skip      | Agents, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
 | Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
-| Sign out                                | profile menu                         | `/auth/sign-out`                      | `worker/sign-out.test.ts`                                   | Live    |
+| Sign out                                | profile menu                         | `/auth/sign-out`                      | `worker/sign-out.test.ts`, `worker/routes/me-account.test.ts` | Live    |
+| Sign out after 1 hour with no use       | every page                           | `/api/session` (`worker/session.ts`)  | `worker/session.test.ts`, `src/lib/session.test.ts`         | Built, not live |
 
 ### Customer accounts
 

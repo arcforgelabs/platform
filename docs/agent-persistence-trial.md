@@ -67,9 +67,9 @@ Arc's workspace already said not to wait for "Merge N" (H10). Arc found no gener
 These limit actions, not persistence. They stay unless Samuel says otherwise. An agent that meets one of them must prepare the ask, post it, and keep working on all other steps.
 
 - Sensitive steps need Samuel's YubiKey (sign-in, PIN, approval link).
-- No gateway job or live change without a Deploy record and Samuel's go line in the relay thread.
+- A gateway job or live change runs under Samuel's instruction, written in a journal. Nobody types a go.
 - Never print, commit or paste a secret. Service keys go in OpenBao.
-- Ask before new spend, a new supplier, a new target, a release, or a step that cannot be undone (decision framework cases D, E, F and G). The Crabbox hold is a spend hold and stays.
+- The Crabbox hold is a spend hold and stays.
 - Never widen permissions or switch routes to get past an admission refusal.
 - No upstream publication without Samuel's approval.
 - Never weaken an assertion, widen a mock or change a baseline to get a green check.

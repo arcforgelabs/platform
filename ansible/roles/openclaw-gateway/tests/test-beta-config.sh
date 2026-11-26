@@ -38,6 +38,24 @@ config.write_text(json.dumps(installed))
 PYTHON
   HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
     node "$work/oc/node_modules/openclaw/openclaw.mjs" config validate --json > "$work/validate-$key.json"
+  # A release with no skill-workshop plugin warns and ignores its key; the
+  # role (tasks/recommended-setup.yml) then moves the policy to
+  # skills.workshop. Do the same here, then validate again.
+  if python3 - "$work/validate-$key.json" "$home/.openclaw/openclaw.json" <<'PYTHON'
+import json,sys
+result=json.load(open(sys.argv[1]))
+warnings=result.get('warnings') or []
+if not (warnings and all(w.get('path')=='plugins.entries.skill-workshop' and 'plugin removed: skill-workshop' in w.get('message','') for w in warnings)):
+    sys.exit(1)
+config=json.load(open(sys.argv[2]))
+entry=config['plugins']['entries'].pop('skill-workshop')
+config.setdefault('skills',{})['workshop']={'autonomous':entry['config']['autonomous']}
+open(sys.argv[2],'w').write(json.dumps(config))
+PYTHON
+  then
+    HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+      node "$work/oc/node_modules/openclaw/openclaw.mjs" config validate --json > "$work/validate-$key.json"
+  fi
   python3 - "$work/validate-$key.json" <<'PYTHON'
 import json,sys
 result=json.load(open(sys.argv[1]))

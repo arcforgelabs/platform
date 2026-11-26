@@ -10,6 +10,8 @@ type StoredAppearance = {
   style: 'lobster' | 'pixel'
   palette: string
   mascot: string | null
+  // The agent's own name (migration 0023), or null for the inventory name.
+  label: string | null
 }
 
 // D1 owns the assignment across users and browsers. Existing agents need one
@@ -26,7 +28,7 @@ export async function withAppearances(
   const select = () =>
     db
       .prepare(
-        'SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))'
+        'SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))'
       )
       .bind(JSON.stringify(claws.map((c) => c.name)))
       .all<StoredAppearance>()
@@ -74,10 +76,19 @@ export async function withAppearances(
     saved = await select()
   }
   const appearances = new Map(
-    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
+    saved.results.map(({ box_id, label, ...appearance }) => [
+      box_id,
+      { appearance, label },
+    ])
   )
-  return claws.map((claw) => ({
-    ...claw,
-    appearance: appearances.get(claw.name),
-  }))
+  return claws
+    .map((claw) => {
+      const saved = appearances.get(claw.name)
+      return {
+        ...claw,
+        ...(saved?.label ? { label: saved.label } : {}),
+        appearance: saved?.appearance,
+      }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label))
 }

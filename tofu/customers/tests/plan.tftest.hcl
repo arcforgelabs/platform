@@ -408,3 +408,22 @@ run "an_unknown_build_type_is_refused" {
 
   expect_failures = [var.build]
 }
+
+run "connect_a_computer_with_warp" {
+  command = plan
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.warp_enrol[0].type == "warp" && one(cloudflare_zero_trust_access_policy.warp_enrol[0].include).login_method.id == "idp-arcforge"
+    error_message = "A computer enrols in WARP only with an Arc Forge login."
+  }
+  assert {
+    condition = toset([for i in cloudflare_zero_trust_device_default_profile.warp[0].include : i.host]) == toset([
+      "*.arcforge.space", "accounts.arcforge.au", "steep-queen-0096.cloudflareaccess.com",
+    ])
+    error_message = "Only the boxes, the sign-in host and the Access team domain go through WARP."
+  }
+  assert {
+    condition     = !cloudflare_zero_trust_gateway_logging.warp[0].settings_by_rule_type.dns.log_all && !cloudflare_zero_trust_gateway_logging.warp[0].settings_by_rule_type.dns.log_blocks
+    error_message = "No record of a customer computer's DNS lookups."
+  }
+}

@@ -33,7 +33,7 @@ stays the main guard; these rules stop floods before they reach the box.
 3. Mint the stack token with `scripts/cloudflare/mint-token`: Zone WAF Write
    and Zone Read on `arcforge.au` only. It goes to the stack's env files on
    the gateway. OpenBao takes it over when that plan is approved.
-4. Apply only after `accounts.arcforge.au` exists (PR #171), by Deploy record
+4. Apply only after `accounts.arcforge.au` exists (PR #171), by journal
    and Samuel's yes.
 
 ## Test

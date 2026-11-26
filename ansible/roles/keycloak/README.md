@@ -18,11 +18,26 @@ ansible-playbook playbooks/keycloak.yml --diff
 |---|---|
 | `base.yml` | Docker and Compose from Ubuntu, age, unattended upgrades, 2 GB swap. |
 | `secrets.yml` | Reads the gateway's root-only key file (`keycloak_controller_secrets`; `platform-keycloak playbook` makes it from OpenBao for the run only) with `no_log`. Makes the database password on the box, once; it never leaves the box. Writes `keycloak.env`, `postgres.env` and `r2.env` in `/etc/arcforge/secrets/keycloak/`, root 0600. |
-| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) is checked against `keycloak_theme_sha256` and mounted read-only in `/opt/keycloak/providers`; Keycloak rebuilds at start. It comes from the private platform release `accounts-theme-v<version>` (`keycloak_theme_version`, now 0.5.1): `platform-keycloak playbook` fetches it on the gateway with a `contents=read` App token (`scripts/keycloak/fetch-theme.py`) and the role copies it. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
+| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) is checked against `keycloak_theme_sha256` and baked, with the build options (`keycloak_build_env`), into an optimized image `arcforge-keycloak:<base digest>-theme-<version>` that the role builds on the box (`build/Containerfile`, `kc.sh build`) while the old container still serves. The container starts with `start --optimized`, so it does not rebuild at start. It comes from the private platform release `accounts-theme-v<version>` (`keycloak_theme_version`, now 0.5.2): `platform-keycloak playbook` fetches it on the gateway with a `contents=read` App token (`scripts/keycloak/fetch-theme.py`) and the role copies it. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
 | `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `arcforge-keycloak-backups` (made by `tofu/bootstrap`) with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. After a good upload it writes `keycloak_backup_last_success_timestamp_seconds` to `/var/lib/arcforge/metrics/keycloak_backup.prom` for the 26-hour alert. The Alloy scrape and the alert rules belong to the Wazuh thread. |
 | `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the master realm and `/admin/` are a 404 on accounts.arcforge.au. |
+
+## Restarts
+
+A change to the theme, the Keycloak image, the compose file or an env file
+swaps only the Keycloak container (`docker compose up -d --wait`, a task that
+runs every time and does nothing when nothing changed); PostgreSQL keeps
+running, and sign-in sessions stay in the database. `--wait` waits for the
+Keycloak healthcheck (HTTP 200 from `/health/ready`). The image is built
+only on the box (`pull_policy: never`): if it is lost, for example after a
+manual `docker image prune -a`, run the playbook again to build it. New sign-ins stop
+only for the swap: about 9 seconds in a local proof (25 November 2026), down
+from about 29 seconds with the old in-place rebuild and a full
+`compose down`; production measured 57 and 68 seconds the old way. Built
+images of earlier pins are removed after the swap. Realm settings change
+through `tofu/keycloak` with no restart at all.
 
 ## Restore drill
 

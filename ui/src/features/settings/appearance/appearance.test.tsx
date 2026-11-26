@@ -20,7 +20,7 @@ describe('Appearance', () => {
       .element(s.getByRole('button', { name: 'Tide' }))
       .not.toBeInTheDocument()
 
-    await userEvent.click(s.getByRole('tab', { name: 'Light' }))
+    await userEvent.click(s.getByRole('radio', { name: 'Light' }))
 
     await expect.poll(() => root.dataset.theme).toBe('openknot-light')
     expect(root.dataset.themeMode).toBe('light')
@@ -29,19 +29,28 @@ describe('Appearance', () => {
     )
   })
 
-  it('sets the agent card picture on this device', async () => {
-    const s = await renderRoute('/settings/appearance', {})
+  it('sets the agent card picture on this device, in Settings > Agents', async () => {
+    const s = await renderRoute('/settings/agents', {})
     await expect
       .element(s.getByRole('radio', { name: 'Pixel art' }))
       .toHaveAttribute('aria-checked', 'true')
     await expect
       .element(s.getByRole('radio', { name: /OpenClaw picture/ }))
       .toBeDisabled()
+    await expect
+      .element(s.getByRole('tab', { name: 'Drift' }))
+      .not.toBeInTheDocument()
     await userEvent.click(s.getByRole('radio', { name: 'ASCII art' }))
     await expect
       .element(s.getByRole('radio', { name: 'ASCII art' }))
       .toHaveAttribute('aria-checked', 'true')
     expect(localStorage.getItem('agent-picture')).toBe('ascii')
-    localStorage.removeItem('agent-picture')
+    // ASCII blobs can drift.
+    await userEvent.click(s.getByRole('tab', { name: 'Drift' }))
+    expect(localStorage.getItem('agent-picture-blobs')).toBe('drift')
+    await userEvent.click(s.getByRole('tab', { name: 'Still' }))
+    await userEvent.click(s.getByRole('radio', { name: 'Pixel art' }))
+    for (const key of ['agent-picture', 'agent-picture-blobs'])
+      localStorage.removeItem(key)
   })
 })

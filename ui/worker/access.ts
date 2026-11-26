@@ -19,6 +19,9 @@ export type Identity = {
   // keycloak_auth_time, passed by the step-up login method only). The step-up must
   // be this fresh: Access alone could re-issue its token without Keycloak.
   authTime?: number
+  // When Access issued this token (claim iat), in seconds: a new Access
+  // sign-in starts the console's idle clock again (session.ts).
+  issuedAt?: number
   // This request came through the step-up Access app (path
   // /api/staff/high, a fresh sign-in) and the sign-in used a security key.
   // Set by index.ts, never from a claim. Staff big actions need it
@@ -107,6 +110,9 @@ export async function verifyAccess(
     authTime > 0
       ? { authTime }
       : {}),
+    ...(typeof payload.iat === 'number' && Number.isSafeInteger(payload.iat)
+      ? { issuedAt: payload.iat }
+      : {}),
   }
 }
 
@@ -123,10 +129,24 @@ export async function verifyService(
     keys?: JWTVerifyGetKey
   }
 ): Promise<void> {
+  if (!options.clientId)
+    throw new AccessError('the runner API is not configured')
+  const clientId = await serviceClientId(request, options)
+  if (clientId !== options.clientId)
+    throw new AccessError('not the runner service token')
+}
+
+// The client ID of the Access service token that signed this request, after
+// the token is checked. A person's sign-in on a service app has an email;
+// a service token has none (or an empty one), so a person is refused.
+export async function serviceClientId(
+  request: Request,
+  options: { teamDomain: string; audience: string; keys?: JWTVerifyGetKey }
+): Promise<string> {
   const token = request.headers.get('cf-access-jwt-assertion')
   if (!token) throw new AccessError('no Access token')
-  if (!options.teamDomain || !options.audience || !options.clientId)
-    throw new AccessError('the runner API is not configured')
+  if (!options.teamDomain || !options.audience)
+    throw new AccessError('the service API is not configured')
   let payload
   try {
     ;({ payload } = await jwtVerify(
@@ -141,9 +161,8 @@ export async function verifyService(
   } catch (_e) {
     throw new AccessError('Access token is not valid')
   }
-  // A person's sign-in on the runner app has an email; the service token has
-  // none (or an empty one).
   const email = typeof payload.email === 'string' ? payload.email.trim() : ''
-  if (payload.common_name !== options.clientId || email)
-    throw new AccessError('not the runner service token')
+  if (typeof payload.common_name !== 'string' || !payload.common_name || email)
+    throw new AccessError('not a service token')
+  return payload.common_name
 }

@@ -63,13 +63,13 @@
     ]}},
   },
   'session': {'dmScope': 'per-channel-peer'},
-  'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
   'plugins': {
     'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
     'entries': {
       'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
       'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
       'memory-core': {'enabled': false},
+      'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}},
     },
   },
   'memory': {'search': {'sources': ['memory'], 'rememberAcrossConversations': false}},
@@ -119,8 +119,12 @@
     which changes and restarts the Gateway itself. skill_workshop works only in a signed-in
     person's turn; background learning never runs in a sandbox.
     A public bot gets its own agent with its own folder (follow-up). -#}
-{#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
-    changes to a person. -#}
+{#- Skill Workshop: 'off' leaves skill changes to a person. Its setting
+    lives in the skill-workshop plugin's config: OpenClaw 2026.11.10 rejects
+    the legacy skills.workshop key. 2026.11.5 and 2026.11.7 ignore the plugin
+    key with a warning and read skills.workshop (checked 26 Nov 2026), so
+    tasks/recommended-setup.yml moves the setting to the key the installed
+    release reads, in either direction. -#}
 {#- Memory on every box (Samuel 17 Nov 2026, V1: new boxes come with
     Knowledge and Lossless on): the bundled Knowledge plugin owns the memory
     slot and the Lossless package (tasks/plugins.yml) owns conversational
@@ -183,8 +187,11 @@
     joins a link as a guest and reads the platform's captions; no audio bridge
     and no speech-to-text provider. tasks/plugins.yml installs the plugins and
     tasks/meeting-capture.yml installs Chrome. -#}
+{#- Browser Relay auth v2 only (Samuel 26 Nov 2026): a first default. tasks/recommended-setup.yml
+    keeps it off an existing box that never set it. -#}
+{%- set _ = setup.update({'browser': {'extensionRelay': {'allowLegacyAuth': false}}}) -%}
 {%- if openclaw_gateway_meeting_capture | default(false) | bool -%}
-{%- set _ = setup.update({'browser': {'executablePath': openclaw_gateway_chrome_path, 'headless': true}}) -%}
+{%- set _ = setup.update({'browser': setup.browser | combine({'executablePath': openclaw_gateway_chrome_path, 'headless': true})}) -%}
 {%- for p in openclaw_gateway_meeting_plugins -%}
 {%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
 {%- endfor -%}

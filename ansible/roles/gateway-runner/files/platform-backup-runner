@@ -49,7 +49,7 @@ The job's files are in /var/lib/platform-customer-gateway/backups/<box id>,
 root only; the export archive is removed after the upload, and the import
 archive after the job.
 
-It stays off until its activation Deploy record: a reviewed pull request
+It stays off until its activation journal: a reviewed pull request
 sets platform_backup_runner_enabled, and the role run then writes
 /etc/arcforge/platform/backup-runner.enabled and starts the timer. It sends
 no value of a key or a file to the console, only states, keys and bytes of

@@ -17,7 +17,7 @@ Samuel likes the Blacksmith console (app.blacksmith.sh): its structure, layout, 
 
 - **Home** at `/` (`ui/src/features/home/`): a greeting; one accent card that opens the first online agent; live numbers (agents online, AI used this month with a dashed meter); tiles for Backups, Reports and Support with pixel glyphs. On a phone, the live numbers come directly after the accent card.
 - **Agents** moved to `/agents`. The **poster card** (`ui/src/features/claws/claw-card.tsx`): a pixel icon made from the agent's name (`ui/src/components/pixel-icon.tsx`) on an accent band, the status tag, a dashed live strip, the name, address, version and last backup. Then the **Open** pill (dark, accent text, OpenClaw lobster from `ui/src/components/openclaw-mark.tsx`) and a "⋯" menu with **View backups**. Above the cards: All / Online / Offline filter chips with counts.
-- **Sidebar**: no group headings; Team, Usage and billing, and Settings at the foot; the account menu under the word mark (`org-switcher.tsx`; `nav-user.tsx` is gone); the "Agents online" live box at the foot (`sidebar-live.tsx`).
+- **Sidebar**: no group headings; Team, Usage and Settings at the foot (Usage and Billing pages sit in the Settings sidebar); the account menu under the word mark (`org-switcher.tsx`; `nav-user.tsx` is gone); the "Agents online" live box at the foot (`sidebar-live.tsx`).
 - **Second sidebar** (`section-sidebar.tsx`, data in `layout/data/sidebar-data.ts` `sections`): Usage and billing (Usage, Billing) and Settings (Sign-in and security, Appearance). On a phone it is tabs at the top of the page. When it shows, the collapse button sits in its head and a click on the word mark collapses the sidebar.
 - **Backups** accepts `?agent=<name>` and shows that agent only, with a link back to all agents.
 - **Accent**: OpenClaw website orange. Dark #EB724E with dark text #160d09; light #BD4A27 with white text. It is in `ui/src/styles/arcforge-accent.css`. Never edit the upstream theme files in `ui/public/themes`.
@@ -56,9 +56,9 @@ In a likely order. Each one: draft as screenshots first, then a draft PR after S
 
 - Demo server: `cd ui && VITE_DEMO=1 pnpm dev --host 127.0.0.1 --port 5173 --strictPort` (stop an old copy first). Theme for screenshots: localStorage `platform.console.theme.v1` = `{"theme":"knot","themeMode":"dark"}`.
 - Checks before a push: `pnpm exec tsc -b`, `pnpm exec eslint src`, `pnpm exec prettier --check src`, UI tests `CHROMIUM_PATH=<chromium> pnpm test:ui`, worker tests `pnpm exec vitest run --project worker`, and the demo e2e `pnpm test:demo-state` and `pnpm test:demo-reports`.
-- The sign-in e2e (`ui/e2e/keycloak.ts` `expectConsole`) expects the Home greeting after sign-in. The demo-state e2e reaches Billing through Usage and billing. Change them if the landing page or the nav changes.
+- The sign-in e2e (`ui/e2e/keycloak.ts` `expectConsole`) expects the Home greeting after sign-in. The demo-state e2e reaches Billing through the Usage button. Change them if the landing page or the nav changes.
 - `tofu/console/bundle` is a committed build of `ui/`: run `scripts/console/check-bundle.sh --write`, then the same script without `--write`.
-- A merge never deploys. A console Deploy record holds `tofu-plan-console <sha>`, then `1118 tofu-apply-console <sha> <add> <change>`; add `1166 console-migrate <sha>` first only when `ui/worker/migrations` changed. Samuel types the go line in the Arc relay thread.
+- A merge never deploys. A console journal holds `tofu-plan-console <sha>`, then `1118 tofu-apply-console <sha> <add> <change>`; add `1166 console-migrate <sha>` first only when `ui/worker/migrations` changed. Samuel's instruction that names the console is the order; the YubiKey approval is the only stop.
 
 ## 7. Where things are
 

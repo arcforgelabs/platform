@@ -8,30 +8,42 @@
 // went through Keycloak silently as the same person, or as whoever last
 // signed in on that browser. And it ended on Cloudflare's own page.
 //
-// Order: Keycloak first (its own Arc Forge page asks "sign out?"), then it
-// sends the browser back here while Access still lets it in, then the Access
-// app cookie, then the Access team session, then the console address. With
-// no session left, that address opens the Arc Forge sign-in page.
+// Order: Keycloak first, then Access (its app logout also ends the team
+// session), then the console address. With no session left, that address
+// opens the Arc Forge sign-in page. The Keycloak step is a silent trip
+// (routes/me-account.ts, /api/me/account/end) that ends the session from
+// the Worker, so no "sign out?" page shows. Without the Worker's Keycloak
+// secret, Keycloak's own logout page asks instead. Either way the browser
+// comes back to SIGNED_OUT while Access still lets it in.
 
 const SIGN_OUT = '/auth/sign-out'
 const SIGNED_OUT = '/auth/signed-out'
 // The public client that may come back to SIGNED_OUT (tofu/keycloak
 // me-account.tf).
 const CLIENT_ID = 'console-account'
-// The console's own cookies that hold a person's Keycloak token.
-const COOKIES = ['__Host-af-account', '__Host-af-account-flow']
+// The console's own cookies: the person's Keycloak token, its trip, and the
+// idle clock (session.ts).
+const COOKIES = [
+  '__Host-af-account',
+  '__Host-af-account-flow',
+  '__Host-af-session',
+]
+const END_TRIP = '/api/me/account/end'
 
 interface SignOutEnv {
-  ACCESS_TEAM_DOMAIN: string
   KEYCLOAK_ISSUER?: string
+  KEYCLOAK_CLIENT_SECRET?: string
   CONSOLE_ORIGIN?: string
 }
 
-// Access accepts returnTo only for an address in the same Access account:
-// the console, and the team domain.
-function accessLogout(origin: string, teamDomain: string): string {
-  const team = `${teamDomain.replace(/\/+$/, '')}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`
-  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team)}`
+// Access app logout, then the console address. On 25 Nov 2026 the app
+// logout ended the Access team session too: the next visit went to the
+// Keycloak sign-in (Keycloak log, cloudflare-access LOGIN 02:35:22 UTC),
+// and the team-domain logout after it showed Cloudflare's "Failed to log
+// out." page (Samuel). So there is no team-domain step. Access accepts
+// returnTo only for an address in the same Access account.
+function accessLogout(origin: string): string {
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`
 }
 
 function to(location: string, clear: boolean): Response {
@@ -54,9 +66,10 @@ export function handleSignOut(
   if (request.method !== 'GET')
     return new Response(null, { status: 405, headers: { allow: 'GET' } })
   const origin = env.CONSOLE_ORIGIN || url.origin
-  const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN)
+  const access = accessLogout(origin)
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true)
+  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true)
   const q = new URLSearchParams({
     client_id: CLIENT_ID,
     post_logout_redirect_uri: `${origin}${SIGNED_OUT}`,

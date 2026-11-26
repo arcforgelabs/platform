@@ -60,7 +60,7 @@ host's SSH window (2 hours after the host plan):
 4. `sudo staff-keycloak-lock-down`: deletes the bootstrap client
    (only if a master admin has a passkey), removes it from both env files,
    and shreds the gateway's SSH key.
-5. A Deploy record.
+5. A journal.
 
 **Every later apply or `kc_admin.py` job:**
 
@@ -69,11 +69,11 @@ host's SSH window (2 hours after the host plan):
    minutes.
 2. `sudo -n platform-tofu apply tofu/staff-keycloak <main commit>`. It runs
    that commit of main, not the checkout. It shows the plan and asks yes or no; answer yes only if the plan
-   matches the Deploy record. A separate `platform-tofu plan` cannot sign
+   matches the journal. A separate `platform-tofu plan` cannot sign
    in: the token goes only to `apply/staff-keycloak.env`, and no plan key
    for this Keycloak exists. To check for no changes afterwards, run the
    apply again and expect "No changes".
-3. `sudo staff-keycloak-admin-token --clear`, and a Deploy record.
+3. `sudo staff-keycloak-admin-token --clear`, and a journal.
 
 ## Enrol a person
 
@@ -93,7 +93,7 @@ console, once).
 
 1. Add a new `keycloak_realm_keystore_rsa_generated` with `active = false`
    and a higher priority. Apply.
-2. `linode_sso.py add-cert` with the new certificate (Samuel's go).
+2. `linode_sso.py add-cert` with the new certificate (Samuel's order).
 3. Set the new key `active = true`. Apply. Prove a Linode sign-in.
 4. Remove the old key here, and its certificate at Linode.
 

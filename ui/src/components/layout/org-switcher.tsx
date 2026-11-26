@@ -1,9 +1,9 @@
-import { ChevronsUpDown } from 'lucide-react'
-import { signOutUrl, useMe } from '@/lib/api'
+import { Check, ChevronsUpDown, Plus } from 'lucide-react'
+import { useMe } from '@/lib/api'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
+  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -13,20 +13,26 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { UserMenuItems } from '@/components/user-menu-items'
 
-const roleName = { owner: 'Owner', admin: 'Admin', member: 'Member' }
+function Initials({ name }: { name: string }) {
+  return (
+    <span className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] font-semibold text-primary-foreground'>
+      {name.slice(0, 2).toUpperCase()}
+    </span>
+  )
+}
 
-// The account switcher under the word mark, as the Blacksmith console's
-// organisation menu. It also holds the person's own menu (sign-in and
-// security, appearance, sign out), so the foot of the sidebar is free for
-// the live box. One account for now; more accounts list here with seats.
+// The organisation menu under the word mark, as the Blacksmith console.
+// v0 has one organisation only (Samuel, 26 Nov 2026): the menu shows the
+// current one with a tick and "Add or switch organisations" as Coming soon.
+// Real switching, a second organisation and workspaces are V1, issue #1871
+// (the earlier "Add an organisation" dialog is in git history there). The person's own items live in
+// the Settings menu in the rail (settings-menu.tsx).
 export function OrgSwitcher() {
   const { isMobile } = useSidebar()
   const { data: me } = useMe()
-  const account = me?.accounts?.[0]
-  const name = account?.name ?? me?.name ?? ''
-  const initials = name.slice(0, 2).toUpperCase()
+  const current = me?.accounts?.[0]
+  const name = current?.name ?? me?.name ?? ''
 
   return (
     <SidebarMenu>
@@ -37,9 +43,7 @@ export function OrgSwitcher() {
               tooltip={name}
               className='h-9 border border-sidebar-border group-data-[collapsible=icon]:border-transparent data-[state=open]:bg-sidebar-accent'
             >
-              <span className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] font-semibold text-primary-foreground'>
-                {initials}
-              </span>
+              <Initials name={name} />
               <span className='truncate font-medium text-strong'>{name}</span>
               <ChevronsUpDown className='ms-auto text-muted-foreground' />
             </SidebarMenuButton>
@@ -50,31 +54,27 @@ export function OrgSwitcher() {
             align='start'
             sideOffset={4}
           >
-            {account && (
+            {current && (
               <>
-                <DropdownMenuLabel className='text-xs font-normal text-muted-foreground'>
-                  Account
-                </DropdownMenuLabel>
-                <div className='flex items-center justify-between gap-2 px-2 pb-1.5 text-sm'>
-                  <span className='truncate font-medium'>{account.name}</span>
-                  <span className='text-xs text-muted-foreground'>
-                    {roleName[account.role]}
+                <DropdownMenuItem className='justify-between'>
+                  <span className='flex min-w-0 items-center gap-2'>
+                    <Initials name={current.name} />
+                    <span className='truncate font-medium'>{current.name}</span>
                   </span>
-                </div>
+                  <Check className='text-strong' />
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
             )}
-            <DropdownMenuLabel className='grid font-normal'>
-              <span className='truncate text-sm font-medium'>{me?.name}</span>
-              <span className='truncate text-xs text-muted-foreground'>
-                {me?.email}
+            <DropdownMenuItem disabled className='justify-between'>
+              <span className='flex items-center gap-2'>
+                <Plus />
+                Add or switch organisations
               </span>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {/* The Arc Forge sign-in page asks to confirm (worker/sign-out.ts). */}
-            <UserMenuItems
-              onSignOut={() => window.location.assign(signOutUrl)}
-            />
+              <span className='rounded-sm border px-1.5 text-[10px] font-medium text-muted-foreground'>
+                Coming soon
+              </span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

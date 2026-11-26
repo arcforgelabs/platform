@@ -125,12 +125,18 @@ variable "sentry_console_project_id" {
 
 variable "sentry_plugin_version" {
   type        = string
-  description = "grafana-sentry-datasource version from the Grafana catalogue. Keep it equal to the live version: a different value replaces the plugin installation (2.2.11 live on 17 Nov 2026)."
-  default     = "2.2.11"
+  description = "grafana-sentry-datasource version from the Grafana catalogue. Keep it equal to the live version: a different value replaces the plugin installation (2.2.12 live on 25 Nov 2026; Grafana Cloud updated it from 2.2.11)."
+  default     = "2.2.12"
 }
 
 variable "sentry_upgrade_line" {
   type        = number
   description = "Errors in 30 days above which the Team plan ask starts (half the free 5,000)."
   default     = 2500
+}
+
+variable "customers_dir" {
+  type        = string
+  description = "The customer files. A box with box_status: true gets an Alloy push token (alloy.tf)."
+  default     = "../../customers"
 }

@@ -4,7 +4,7 @@
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
-    platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc named-go)
+    platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc YubiKey)
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
@@ -12,11 +12,15 @@ The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 The #1722 hooks apply runs in the own state of one built box, at exactly 1 add
 and 1 change: the DNS record of <box>-hooks.arcforge.space and the one tunnel
 ingress rule for HubSpot's signed webhooks (path ^/hubspot/webhook$ to the
-Gateway on loopback). Every other row, field or value change stops the run.
+Gateway on loopback). #1783: or 1 add and 0 change, the DNS record only, for
+a box built before every box had a hooks host (the name alone has no route).
+Every other row, field or value change stops the run.
+The shared tofu/customers apply may also create the hooks DNS record of a box
+in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
 It adds the existing support policy to the existing SSH application, preserving
 the build attachment and every other field. No Control UI or host change passes.
 
-The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
+The journal names the stack, the SHA and the counts; Samuel's order on it is
 the approval. This job does not decide anything: it refuses unless the plan is
 exactly that many creates and updates, with no replace, no delete, forget,
 move or import outside the stack's fixed lists (RETIRED, MOVES, IMPORTS), no
@@ -39,7 +43,7 @@ count (#1191) runs steps 1 to 3 only, with the same apply keys, and prints
 the counts and the address and action of each change: never a value, never
 the plan text, and never an apply. It is for a stack whose read-only plan key
 is not there yet (tofu/keycloak: register row keycloak-provider-plan), so
-that the Deploy record can name exact counts.
+that the journal can name exact counts.
 
 Values are never printed. Errors print only their type.
 """
@@ -76,7 +80,7 @@ PLAN = "reviewed.tfplan"
 # tofu/vultr-identities (#1166) has an apply key only while Samuel's Vultr
 # owner key is placed for one apply (its README, steps 2 and 6).
 # tofu/keycloak and tofu/keycloak-host (#1191) are the customer sign-in and
-# its box: their lane is named-go, and the record names each update.
+# its box: their lane is in the YubiKey lane, and the record names each update.
 # tofu/ci-runner (#1316) is the own CI runner box: its first apply makes 3
 # (firewall group, instance, build marker); a rebuild is a replace, which
 # this job refuses, so it goes through destroy-target and a new apply.
@@ -103,6 +107,10 @@ APPLIED_DIR = "/var/lib/platform-tofu-applied"
 HOOKS_STACK = re.compile(r"tofu/customers@box-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})")
 HOOKS_ZONE = "arcforge.space"
 HOOKS_RULE = {"path": "^/hubspot/webhook$", "service": "http://localhost:18789"}
+# #1783: boxes of the shared state built before every box had a <box>-hooks
+# host. Their one hooks DNS record is the only non-Access row the shared
+# tofu/customers apply may create (the host alone has no route to the box).
+SHARED_HOOKS = ("c0test",)
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
 # The only imports an apply may carry: a fixed address list for each stack.
@@ -123,7 +131,7 @@ IMPORTS = {
 
 # The only deletes, forgets and moves an apply may carry: a fixed list for each
 # stack, each address with its one action, reviewed in the pull request that
-# adds it. The Deploy record names them beside the counts. Anything else of that
+# adds it. The journal names them beside the counts. Anything else of that
 # kind still stops the run, and a delete never comes with a create (replace).
 # Once applied, the rows leave the plan, so the list does not block a later plan.
 # The only resource types a stack's apply may create, change or move, where a
@@ -158,7 +166,7 @@ MOVES: dict = {
 # address. Each update is one vultr_user.service row whose only change is its
 # ACL list, by exactly the listed ACL names added and removed. A listed update
 # whose user already holds that ACL (a console grant, Deploy #1701) is absent
-# from the plan: the Deploy record then names one change fewer. Nothing off
+# from the plan: the journal then names one change fewer. Nothing off
 # the list passes. Once applied, the rows leave the plan; the next change to
 # the stack empties or replaces the list in its own pull request and release.
 EXACT: dict = {
@@ -317,7 +325,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
                         != {"id": matches[0], "precedence": 2}):
                 raise Refused("support activation must preserve build and add only the existing support policy; shape="
                               + support_policy_shape(policies, after.get("policies"), matches))
-        if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack]:
+        if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack] and not shared_hooks_record(stack, row, actions):
             raise Refused(f"the plan changes {row['address']}; this stack's apply changes only {', '.join(ONLY_TYPES[stack])}")
         if len(actions) == 1 and (row["address"], actions[0]) in RETIRED.get(stack, ()) and body.get("importing") is None:
             continue
@@ -337,7 +345,7 @@ def own_state(stack: str) -> bool:
 
 
 def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
-    """(1, 1) for exactly the hooks host of this box, (0, 0) for an empty plan, else Refused.
+    """(1, 1) for exactly the hooks host and route of this box, (1, 0) for the host only, (0, 0) for an empty plan, else Refused.
 
     The create is the box edge's DNS record for <box>-hooks.<zone>, a proxied
     CNAME to the box's own tunnel. The update is the box's tunnel config, where
@@ -369,13 +377,7 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
         later = body.get("after_unknown") or {}
         if (actions == ["create"] and prefix and row.get("type") == "cloudflare_dns_record"
                 and address == prefix[0] + f'cloudflare_dns_record.gateway["{host}"]'):
-            # A new record always has provider-computed fields (id, created_on,
-            # and so on) unknown until apply. Only the four checked fields must be known.
-            if (not isinstance(later, dict) or any(unknown(later.get(k)) for k in ("name", "type", "proxied", "content"))
-                    or not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
-                    or after.get("proxied") is not True
-                    or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
-                raise Refused(f"the hooks DNS record {address} is not a proxied CNAME to the box tunnel")
+            hooks_dns_record(row, host)
             add += 1
             continue
         tunnel = (actions == ["update"] and prefix
@@ -408,9 +410,42 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
             change += 1
             continue
         raise Refused(f"the plan has {actions} for {address}; the hooks apply changes only the hooks DNS record and tunnel rule")
-    if (add, change) not in ((0, 0), (1, 1)):
-        raise Refused(f"the hooks plan is {add} add, {change} change, not 1/1")
+    # 1/0 (#1783): a box built before every box had a hooks host gets the
+    # name only. With no webhook plugin on, the tunnel config does not change,
+    # so the name has no route to the box.
+    if (add, change) not in ((0, 0), (1, 0), (1, 1)):
+        raise Refused(f"the hooks plan is {add} add, {change} change, not 1/1 or 1/0")
     return add, change
+
+
+def hooks_dns_record(row: dict, host: str) -> None:
+    """Refused unless the create is a proxied CNAME named host, to a Cloudflare tunnel.
+
+    A new record always has provider-computed fields (id, created_on, and so
+    on) unknown until apply. Only the four checked fields must be known.
+    """
+    def unknown(value):
+        return any(unknown(v) for v in value.values()) if isinstance(value, dict) else (
+            any(unknown(v) for v in value) if isinstance(value, list) else value is True)
+    body = row["change"]
+    after, later = body.get("after"), body.get("after_unknown") or {}
+    if (not isinstance(later, dict) or any(unknown(later.get(k)) for k in ("name", "type", "proxied", "content"))
+            or not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
+            or after.get("proxied") is not True
+            or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
+        raise Refused(f"the hooks DNS record {row['address']} is not a proxied CNAME to the box tunnel")
+
+
+def shared_hooks_record(stack: str, row: dict, actions: list) -> bool:
+    """True for the create of a SHARED_HOOKS box's hooks DNS record in the shared tofu/customers state."""
+    if stack != "tofu/customers" or actions != ["create"] or row.get("type") != "cloudflare_dns_record":
+        return False
+    for box in SHARED_HOOKS:
+        host = f"{box}-hooks.{HOOKS_ZONE}"
+        if row["address"] == f'module.gateway["{box}"].module.edge.cloudflare_dns_record.gateway["{host}"]':
+            hooks_dns_record(row, host)
+            return True
+    return False
 
 
 def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess.CompletedProcess:
@@ -457,7 +492,7 @@ def exact_counts(plan: dict, stack: str, got: tuple[int, int, bool]) -> tuple[in
     """Print each reviewed line before any write, and count a listed ACL update
     that the plan does not hold (the user already has it) as done.
 
-    So the Deploy record names the full list (here 8 add, 1 change), and the
+    So the journal names the full list (here 8 add, 1 change), and the
     apply passes whether or not a console grant came first. Every listed
     create must be in the plan: a partial plan stops the run.
     """
@@ -516,9 +551,15 @@ def count(stack: str, dest: str) -> int:
     return 0
 
 
-def run(stack: str, want: tuple[int, int], dest: str) -> int:
+def run(stack: str, want: tuple[int, int] | None, dest: str) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
     got = plan_counts(dest, stack)
+    if want is None and HOOKS_MODE:
+        # The hooks job names no counts: hooks_counts allows only 1/1 (name and
+        # route) or 1/0 (name only, #1783). 0/0 has nothing to apply.
+        if got[:2] not in ((1, 1), (1, 0)):
+            raise Refused(f"the hooks plan is {got[0]} add, {got[1]} change: nothing to apply")
+        want = got[:2]
     if got[:2] != want:
         raise Refused(f"the plan is {got[0]} add, {got[1]} change, no unlisted delete, not {want[0]}/{want[1]}")
     # #1415: 0 0 saves only outputs (for example after an apply whose provider
@@ -621,12 +662,25 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
     if not (isinstance(before, dict) and isinstance(after, dict)
             and set(before) == set(after) == {"c235hc"}
             and isinstance(old := before["c235hc"], dict)
+            and isinstance(new := after["c235hc"], dict)
             and old.get("account") == "c235hc" and old.get("host") == host
             and old.get("ssh_hostname") == "c235hc-ssh.arcforge.space"
             and "linode_id" in old and old["linode_id"] is None
-            and old.get("server_id") is None
-            and after["c235hc"] == {**old, "server_id": instance_ids[0]}):
+            and old.get("server_id") is None):
         raise Refused("RoboForge output plan does not restore only the missing instance ID")
+    # #1676: the saved output predates fields that the code added since
+    # (hooks_hostname, #1721). A new field may appear only empty; every
+    # existing field must stay as it is, except the restored server_id.
+    def names(keys):
+        return ", ".join(sorted(k if re.fullmatch(r"[a-z_]{1,64}", k) else "unnamed" for k in keys)) or "none"
+    added = set(new) - set(old)
+    missing = set(old) - set(new)
+    filled = {k for k in added if k != "server_id" and new[k] not in ("", None)}
+    changed = {k for k in set(old) & set(new) if k != "server_id" and new[k] != old[k]}
+    if missing or filled or changed or new.get("server_id") != instance_ids[0]:
+        raise Refused("RoboForge output plan does not restore only the missing instance ID: "
+                      f"removed {names(missing)}; new non-empty {names(filled)}; changed {names(changed)}; "
+                      f"server_id {'matches' if new.get('server_id') == instance_ids[0] else 'differs'}")
     return after
 
 
@@ -657,7 +711,8 @@ def main(argv: list[str]) -> int:
     if repair:
         stack, sha, want = SUPPORT_STACK, argv[1], None
     elif hooks:
-        stack, sha, want = argv[1], argv[2], (1, 1)
+        # 1/1 or 1/0, as hooks_counts returns; run refuses anything else (#1790).
+        stack, sha, want = argv[1], argv[2], None
         HOOKS_MODE = True
     elif counting:
         if (argv[1] not in COUNT_STACKS and not support_plan) or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
@@ -670,7 +725,8 @@ def main(argv: list[str]) -> int:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
     SOURCE_SHA = sha
-    if stack == SUPPORT_STACK and not counting and not repair and want != (0, 1):
+    # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
+    if stack == SUPPORT_STACK and not counting and not repair and not hooks and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -708,14 +764,14 @@ def main(argv: list[str]) -> int:
                 return repair_roboforge_output(dest)
             return count(stack, dest) if counting else run(stack, want, dest)
     except Applied as applied:
-        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the Deploy record", file=sys.stderr)
+        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the journal", file=sys.stderr)
         return 1
     except Refused as refused:
         print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
         # Provider and transport errors can carry credentials. Type only.
-        print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the Deploy record before retry", file=sys.stderr)
+        print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1
     finally:
         if lock is not None:

@@ -122,6 +122,15 @@ describe('the account page acts as the person', () => {
     expect(cookies).not.toContain(jwt(ME))
   })
 
+  it('comes back to General from a name change or a start there', async () => {
+    const name = await signIn(ME, '/api/me/account/action?add=name')
+    expect(name.back.headers.get('location')).toBe('/settings/general')
+    const general = await signIn(ME, '/api/me/account/connect?from=general')
+    expect(general.back.headers.get('location')).toBe('/settings/general')
+    const other = await signIn(ME, '/api/me/account/connect?from=elsewhere')
+    expect(other.back.headers.get('location')).toBe('/settings/security')
+  })
+
   it('refuses a token for another person and ends that Keycloak session', async () => {
     const { back, cookies, seen } = await signIn(OTHER)
     expect(back.headers.get('location')).toBe(
@@ -157,6 +166,23 @@ describe('the account page acts as the person', () => {
     expect(to.searchParams.get('kc_action')).toBe(
       'webauthn-register-passwordless'
     )
+  })
+
+  it('comes back to the page, not the sign-in page, when only opening it finds no Keycloak session', async () => {
+    const go = await call('/api/me/account/connect')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const back = await call(
+      `/api/me/account/done?state=${state}&error=login_required`,
+      { headers: { cookie: jar(go) } }
+    )
+    expect(back.headers.get('location')).toBe('/settings/security?done=sign-in')
+  })
+
+  it('opens the sign-in page when the person asks', async () => {
+    const res = await call('/api/me/account/connect?ask=1')
+    const to = new URL(res.headers.get('location')!)
+    expect(to.searchParams.has('prompt')).toBe(false)
+    expect(to.searchParams.get('login_hint')).toBe('me@example.com')
   })
 
   it('starts each change as a Keycloak action, and nothing else', async () => {
@@ -237,7 +263,15 @@ describe('the account page acts as the person', () => {
             {
               os: 'Linux',
               browser: 'Firefox',
-              sessions: [{ id: 's1', ipAddress: '1.2.3.4', current: true }],
+              sessions: [
+                {
+                  id: 's1',
+                  ipAddress: '1.2.3.4',
+                  started: 1795000000,
+                  lastAccess: 1795560000,
+                  current: true,
+                },
+              ],
             },
           ])
         return Response.json([
@@ -265,8 +299,9 @@ describe('the account page acts as the person', () => {
           id: 's1',
           device: 'Firefox on Linux',
           ip: '1.2.3.4',
-          started: null,
-          lastAccess: null,
+          // Keycloak's seconds become milliseconds.
+          started: 1795000000000,
+          lastAccess: 1795560000000,
           current: true,
         },
       ],
@@ -342,5 +377,57 @@ describe('the account page acts as the person', () => {
   it('is not found until the Keycloak bindings exist', async () => {
     const res = await call('/api/me/account/connect', {}, { e: env('') })
     expect(res.status).toBe(404)
+  })
+})
+
+describe('the sign-out trip ends the Keycloak session from the Worker', () => {
+  const logoutAt = `${ISSUER}/protocol/openid-connect/logout`
+
+  it('gets the refresh token silently and logs out with it, with no "sign out?" page', async () => {
+    const { to, back, seen } = await signIn(ME, '/api/me/account/end')
+    expect(to.searchParams.get('prompt')).toBe('none')
+    expect(back.status).toBe(302)
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+    const logout = seen.find((c) => c.url === logoutAt)
+    expect(Object.fromEntries(new URLSearchParams(logout?.body))).toEqual({
+      client_id: 'console-account',
+      refresh_token: 'fixture-refresh',
+    })
+  })
+
+  it("ends another person's Keycloak session too", async () => {
+    const { back, seen } = await signIn(OTHER, '/api/me/account/end')
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+    expect(seen.some((c) => c.url === logoutAt)).toBe(true)
+  })
+
+  it('goes on to the Access sign-out when Keycloak has no session', async () => {
+    const go = await call('/api/me/account/end')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const back = await call(
+      `/api/me/account/done?state=${state}&error=login_required`,
+      { headers: { cookie: jar(go) } }
+    )
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+  })
+
+  it("uses Keycloak's logout page with the ID token when the Worker logout fails", async () => {
+    const go = await call('/api/me/account/end')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      String(input) === logoutAt
+        ? new Response(null, { status: 500 })
+        : Response.json({ refresh_token: 'r', id_token: 'fixture-id' })
+    )
+    const back = await call(`/api/me/account/done?state=${state}&code=abc`, {
+      headers: { cookie: jar(go) },
+    })
+    const to = new URL(back.headers.get('location')!)
+    expect(`${to.origin}${to.pathname}`).toBe(logoutAt)
+    expect(Object.fromEntries(to.searchParams)).toEqual({
+      client_id: 'console-account',
+      post_logout_redirect_uri: `${ORIGIN}/auth/signed-out`,
+      id_token_hint: 'fixture-id',
+    })
   })
 })

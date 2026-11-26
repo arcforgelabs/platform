@@ -2,21 +2,25 @@
 #
 # Samuel approves this list once, in its pull request. A change to it is a new
 # pull request that he approves. scripts/gateway/queue-check reads it: every job
-# on a Deploy queue names its `type`, and an unknown type is refused.
+# in an order's record names its `type`, and an unknown type is refused.
 #
-# Lanes:
-#   no-stop      runs with no go when it is reviewed main, its rehearsal passed
-#                (docs/gateway-access.md, "Rehearsal before the ask") and it
-#                has a Deploy record. It deletes nothing and adds no cost.
+# Every lane runs under Samuel's order (his instruction that names the target).
+# No lane needs a typed go line (Samuel, 26 Nov 2026). The lane says only what
+# the gateway needs at run time:
+#   no-stop      no sitting. Reviewed main, its rehearsal passed
+#                (docs/gateway-access.md, "Rehearsal before the run"). It
+#                deletes nothing and adds no cost.
 #   one-sitting  needs Samuel at his hardware key (a YubiKey sign-in, a PIN,
 #                a recovery-kit ceremony or a console click). The jobs of a
-#                queue share one sitting. No typed go.
-#   named-go     needs Samuel's typed go that names it: a delete or replace,
-#                a new cost, a new supplier, customer data, or a first run.
+#                queue share one sitting.
+#   YubiKey     its exact wire must be listed in a sitting, so it runs only after
+#                Samuel's one device approval: a delete or replace, a new cost,
+#                a new supplier, customer data, or a first run. (Old name; it
+#                never means a typed go.)
 #
 # A job that would do more than its lane allows (a plan that destroys, a new
-# resource with a cost) goes to named-go, whatever its row says.
-# Exemptions (#1306 step 1e): a no-stop or one-sitting row runs with no typed go,
+# resource with a cost) goes to YubiKey, whatever its row says.
+# Exemptions (#1306 step 1e): a no-stop or one-sitting row runs with no listed wire,
 # so it names its `owner` (the person who answers for it; the security team of
 # #1306 1h joins later) and its `control`, the separate check that bounds it.
 # queue-check refuses such a row with no owner or control.
@@ -41,6 +45,12 @@ why = "read-only plan on Arc's route"
 owner = "Samuel"
 control = "plan only, in the throwaway sandbox unit with the plan keys; the commit is named"
 
+[job."role-self.check"]
+lane = "no-stop"
+why = "runs the whole gateway role in check mode with its diff; changes nothing"
+owner = "Samuel"
+control = "as role-self.run, in check mode: no shelf, no installed commit; read its diff before a role run"
+
 [job."role-self.tools"]
 lane = "no-stop"
 why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
@@ -49,12 +59,12 @@ control = "as role-self.run, and it refuses when the rest of the role would chan
 
 [job."reviewed-apply.apply"]
 lane = "no-stop"
-why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
+why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to yubikey"
 owner = "Samuel"
-control = "the apply stops unless the plan has exactly the Deploy record's add and change counts and no delete; the commit is a named main commit above the state's floor (#1330)"
+control = "the apply stops unless the plan has exactly the journal's add and change counts and no delete; the commit is a named main commit above the state's floor (#1330)"
 
 [job."reviewed-apply.apply-vultr-identities"]
-lane = "named-go"
+lane = "yubikey"
 why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
 
 [job."keycloak.mail-delivery"]
@@ -67,7 +77,7 @@ control = "Samuel's hardware-key device approval for this sitting; the approval 
 lane = "no-stop"
 why = "customer sign-in server role run at reviewed main, like staff-keycloak.apply; the gateway fetches the pinned theme JAR and checks its SHA-256 (#1333)"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."keycloak.staff-status"]
 lane = "no-stop"
@@ -76,7 +86,7 @@ owner = "Samuel"
 control = "GET requests only; prints status fields, no secret"
 
 [job."keycloak.staff-invite"]
-lane = "named-go"
+lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
 
 [job."reviewed-apply.count"]
@@ -86,35 +96,35 @@ owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.bootstrap-apply-revoke"]
-lane = "named-go"
+lane = "yubikey"
 why = "tofu/bootstrap README step 6, which no run did: deletes the platform-bootstrap-apply token and removes apply/bootstrap.env; its dead token stopped the keycloak-host key rotation at its checks (#1212)"
 
 [job."order-setup.keycloak-host-key-scopes"]
-lane = "named-go"
+lane = "yubikey"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
 
 [job."keycloak.bootstrap-delivery"]
-lane = "named-go"
+lane = "yubikey"
 why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
 [job."keycloak.bootstrap-regrant"]
-lane = "named-go"
+lane = "yubikey"
 why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that give the durable management client a role it cannot grant itself (manage-identity-providers, #1357); management-handoff then puts the durable client back; no key step"
 
 [job."keycloak.management-handoff"]
-lane = "named-go"
+lane = "yubikey"
 why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
 [job."keycloak.console-handoff"]
-lane = "named-go"
+lane = "yubikey"
 why = "root copies the console's two Keycloak admin keys from state into OpenBao; no person sees a key (#1212, #1166). Samuel, card in the order thread, 14 Nov 2026 12:47 UTC: Yes, all three (named go)"
 
 [job."tofu.apply"]
-lane = "named-go"
+lane = "yubikey"
 why = "a hand apply has no count check in code"
 
 [job."tofu.destroy-target"]
-lane = "named-go"
+lane = "yubikey"
 why = "delete"
 
 [job."tofu.new-state-key"]
@@ -145,7 +155,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "box set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."customer-gateway.roboforge-binding"]
 lane = "no-stop"
@@ -154,38 +164,38 @@ owner = "Samuel"
 control = "reviewed main, c235hc own-state output only; no provider write or host connection"
 
 [job."customer-gateway.roboforge-provider-compare"]
-lane = "named-go"
+lane = "yubikey"
 why = "compare the fixed c235hc provider record and pinned build host; return only an observation reference"
 
 [job."customer-gateway.roboforge-install"]
-lane = "named-go"
+lane = "yubikey"
 why = "install the Agent and bounded client on the exact reviewed Team instance"
 owner = "Samuel"
 control = "fixed host and strict pin; requires instance and private-path checks before issuance"
 
 [job."customer-gateway.roboforge-withdraw"]
-lane = "named-go"
+lane = "yubikey"
 why = "stop the Agent and withdraw host-local custody on the exact reviewed Team instance"
 owner = "Samuel"
 control = "fixed host and strict pin; no other customer service or provider change"
 
 [job."github-org.actions-pin"]
-lane = "named-go"
+lane = "yubikey"
 why = "add the one pinned ClawHub workflow to the arcforgelabs org Actions allowlist (#1644)"
 owner = "Samuel"
 control = "fixed org and pattern; one-day token on stdin, never stored; reads both endpoints before and after; writes selected-actions only"
 
 [job."customer-gateway.bubblewrap-audit"]
-lane = "named-go"
+lane = "yubikey"
 why = "count recent kernel denials on c235hc without exposing journal text"
 owner = "Samuel"
-control = "exact reviewed wire, fixed host, bounded journal query, one named-go admission"
+control = "exact reviewed wire, fixed host, bounded journal query, one YubiKey admission"
 
 [job."customer-gateway.bubblewrap-only"]
-lane = "named-go"
+lane = "yubikey"
 why = "one-time bubblewrap package repair on c235hc without applying the customer role"
 owner = "Samuel"
-control = "exact wire admitted on the Deploy record and spent once in a named-go window; c235hc and bubblewrap are fixed"
+control = "exact wire admitted on the journal and spent once in a YubiKey window; c235hc and bubblewrap are fixed"
 
 [job."customer-gateway.users"]
 lane = "no-stop"
@@ -197,13 +207,13 @@ control = "reads the box user list only; the box set-up is at reviewed main"
 lane = "no-stop"
 why = "apply plus sandbox chat checks"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job; the chat checks run in the sandbox"
+control = "runs only reviewed main at a named commit; a journal names the job; the chat checks run in the sandbox"
 
 [job."customer-gateway.backup-now"]
 lane = "no-stop"
 why = "apply plus one verified offsite backup"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job; the backup adds a copy and deletes nothing"
+control = "runs only reviewed main at a named commit; a journal names the job; the backup adds a copy and deletes nothing"
 
 [job."customer-gateway.restore-test"]
 lane = "no-stop"
@@ -227,13 +237,13 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "team server set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."team-gateway.layout"]
 lane = "no-stop"
 why = "team storage layout at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."maintenance-gateway.check"]
 lane = "no-stop"
@@ -245,7 +255,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "maintenance host set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."maintenance-gateway.keys"]
 lane = "one-sitting"
@@ -269,7 +279,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "security manager set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."wazuh.agents-check"]
 lane = "no-stop"
@@ -281,7 +291,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "security agent on one fixed host"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."staff-keycloak.check"]
 lane = "no-stop"
@@ -293,7 +303,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "staff sign-in server set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."workstation.check"]
 lane = "no-stop"
@@ -305,7 +315,7 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "workstation set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."openbao.playbook-check"]
 lane = "no-stop"
@@ -335,25 +345,25 @@ control = "no write path: the route runs the read-only or check mode only, with 
 lane = "no-stop"
 why = "secret-store set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."openbao.raft-playbook"]
 lane = "no-stop"
 why = "secret-store cluster set-up, one voter at a time"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."openbao.agent"]
 lane = "no-stop"
 why = "certificate sign-in agent on each machine"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."openbao.unseal-playbook"]
 lane = "no-stop"
 why = "unseal box set-up at reviewed main"
 owner = "Samuel"
-control = "runs only reviewed main at a named commit; a Deploy record names the job"
+control = "runs only reviewed main at a named commit; a journal names the job"
 
 [job."openbao.raft-check"]
 lane = "no-stop"
@@ -416,27 +426,27 @@ owner = "Samuel"
 control = "runs on the throwaway drill host only"
 
 [job."openbao.drill-host-up"]
-lane = "named-go"
+lane = "yubikey"
 why = "new host, new cost"
 
 [job."openbao.drill-host-down"]
-lane = "named-go"
+lane = "yubikey"
 why = "delete"
 
 [job."openbao.init"]
-lane = "named-go"
+lane = "yubikey"
 why = "first run; makes the recovery kit"
 
 [job."openbao.unseal-init"]
-lane = "named-go"
+lane = "yubikey"
 why = "first run; makes the transit key"
 
 [job."openbao.unseal-reset"]
-lane = "named-go"
+lane = "yubikey"
 why = "moves Raft data aside"
 
 [job."openbao.bootstrap"]
-lane = "named-go"
+lane = "yubikey"
 why = "first run; makes the seal key"
 
 [job."mint-token.batch"]
@@ -464,12 +474,16 @@ owner = "Samuel"
 control = "read-only; the record is root-only on the gateway"
 
 [job."clawrouter.ensure-box"]
-lane = "named-go"
-why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's go names it"
+lane = "yubikey"
+why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's order names it"
+
+[job."clawrouter.refresh-boxes"]
+lane = "yubikey"
+why = "sets the reviewed box template of catalogue/router.json on main again on every box policy (providers and models; budgets, keys and other fields stay), with each account's provider grants first; run after a reviewed template change, such as Baseten (Samuel 24 Nov 2026); Samuel's order names it on its journal"
 
 [job."clawrouter.rotate-admin-token"]
-lane = "named-go"
-why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+lane = "yubikey"
+why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's order names it on its journal; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
 
 [job."mint-token.window"]
 lane = "one-sitting"
@@ -478,31 +492,31 @@ owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."reviewed-apply.apply-clawrouter-access"]
-lane = "named-go"
-why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
+lane = "yubikey"
+why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's order names it on the journal"
 
 [job."reviewed-apply.apply-clawrouter-router"]
-lane = "named-go"
-why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its Deploy record; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
+lane = "yubikey"
+why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its journal; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
 
 [job."reviewed-apply.apply-ci-runner"]
-lane = "named-go"
-why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
+lane = "yubikey"
+why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its journal"
 
 [job."reviewed-apply.apply-chatwoot-host"]
-lane = "named-go"
-why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its Deploy record"
+lane = "yubikey"
+why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its journal"
 
 [job."reviewed-apply.apply-website"]
-lane = "named-go"
-why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its Deploy record"
+lane = "yubikey"
+why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its journal"
 
 [job."reviewed-apply.apply-customers"]
-lane = "named-go"
-why = "changes Cloudflare Access rows of the tofu/customers shared state only (the support group, the build token, and the sign-in apps and staff group of the test box); any other resource type, the own state of a box, a delete or a replace stops the run (#1439); Samuel's go names each apply on its Deploy record"
+lane = "yubikey"
+why = "changes Cloudflare Access rows of the tofu/customers shared state only (the support group, the build token, and the sign-in apps and staff group of the test box); any other resource type, the own state of a box, a delete or a replace stops the run (#1439); Samuel's order names each apply on its journal"
 
 [job."reviewed-apply.roboforge-repair-output"]
-lane = "named-go"
+lane = "yubikey"
 why = "restore only the missing c235hc server_id in the saved gateways output (#1585)"
 owner = "Samuel"
 control = "Arc-only exact wire, reviewed main, source floors and own-state lock; no resource change, enrollment or private route"
@@ -514,26 +528,26 @@ owner = "Samuel"
 control = "fixed state, reviewed main and installed/state floors, canonical state lock; prints addresses/counts only"
 
 [job."reviewed-apply.support-c235hc"]
-lane = "named-go"
-why = "updates only the existing c235hc SSH app policy attachments in its own state (#1534), exactly 0 add/1 change; the Deploy record and exact-wire go remain required"
+lane = "yubikey"
+why = "updates only the existing c235hc SSH app policy attachments in its own state (#1534), exactly 0 add/1 change; the journal and exact-wire go remain required"
 
 [job."reviewed-apply.hooks"]
-lane = "named-go"
-why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's go names the box on its Deploy record"
+lane = "yubikey"
+why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's order names the box on its journal"
 owner = "Samuel"
 control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
 
 [job."reviewed-apply.apply-edge-rules"]
-lane = "named-go"
-why = "changes the zone custom and rate-limit rules for arcforge.au (tofu/edge-rules); first use is the sign-up challenge before self sign-up (#1399); Samuel's go names each apply on its Deploy record"
+lane = "yubikey"
+why = "changes the zone custom and rate-limit rules for arcforge.au (tofu/edge-rules); first use is the sign-up challenge before self sign-up (#1399); Samuel's order names each apply on its journal"
 
 [job."reviewed-apply.apply-keycloak"]
-lane = "named-go"
-why = "changes the customer sign-in realm; an in-place update can lock people out, so Samuel's go names it on the Deploy record"
+lane = "yubikey"
+why = "changes the customer sign-in realm; an in-place update can lock people out, so Samuel's order names it on the journal"
 
 [job."reviewed-apply.apply-keycloak-host"]
-lane = "named-go"
-why = "changes the box and tunnel of the customer sign-in; Samuel's go names it on the Deploy record"
+lane = "yubikey"
+why = "changes the box and tunnel of the customer sign-in; Samuel's order names it on the journal"
 
 [job."gateway-widgets.reconcile"]
 lane = "one-sitting"
@@ -548,15 +562,15 @@ owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."gateway-widgets.setup"]
-lane = "named-go"
+lane = "yubikey"
 why = "first run: makes the Gandalf widgets state bucket and its four 90 day keys, with one device approval for the eight listed steps; Samuel chose \"One code first (small route PR)\" on 14 Nov 2026"
 
 [job."gateway-widgets.finish-mint"]
-lane = "named-go"
+lane = "yubikey"
 why = "makes the long-lived widgets keys that a stopped mint left out (revoke --missing-ok of each missing name, then its mint), with one device approval for the listed steps; keeps each key already made; Samuel chose \"Yes, add finish-mint\" (one-off recovery) on 14 Nov 2026"
 
 [job."gateway-widgets.remint"]
-lane = "named-go"
+lane = "yubikey"
 why = "gives the plan and apply Cloudflare keys of the widgets stack the account's tunnel right (revoke --missing-ok of each old key, then its mint), with one device approval for the four listed steps; keeps the R2 state keys; Samuel chose \"Bridge: tunnel into code now\" on 15 Nov 2026 at 13:02 UTC"
 
 [job."place-key.place"]
@@ -567,28 +581,32 @@ control = "Samuel's hardware-key device approval for this sitting; the approval 
 
 [job."console.migrate"]
 lane = "no-stop"
-why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to named-go"
+why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to yubikey"
 owner = "Samuel"
-control = "applies only reviewed migrations in pinned order; a migration that deletes goes to named-go"
+control = "applies only reviewed migrations in pinned order; a migration that deletes goes to yubikey"
 
 [job."console.stripe-values"]
-lane = "named-go"
+lane = "yubikey"
 why = "root copies the Stripe webhook secret and price IDs from state to the console env files; no person sees the secret"
 
 [job."console.runner-token"]
-lane = "named-go"
+lane = "yubikey"
 why = "root copies the order runner's console API token from state to its key file; no person sees it"
 
 [job."console.account-values"]
-lane = "named-go"
+lane = "yubikey"
 why = "root copies the console-accounts client secret and the Keycloak admin API service token from OpenBao, and the admin API address from state, to the console apply key file; no person sees them. Samuel, 14 Nov 2026: \"Yes, all three (named go)\""
 
 [job."console.metronome-values"]
-lane = "named-go"
+lane = "yubikey"
 why = "root reads the console Metronome key and finds or makes the AI use metric, products and AUD rate card at our cost, then places their IDs in the console env files; no person sees the key. Samuel, 16 Nov 2026: \"From code, before first sale\""
 
+[job."console.box-status-values"]
+lane = "yubikey"
+why = "root copies tofu/grafana's box status read token (metrics read, status series only) from state to the console apply key file; no person sees it"
+
 [job."order-setup.vultr-keys"]
-lane = "named-go"
+lane = "yubikey"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
 
 [job."order-setup.stripe-state-key"]
@@ -598,7 +616,7 @@ owner = "Samuel"
 control = "makes the key once, prints ciphertext only; no provider call"
 
 [job."order-setup.state-buckets"]
-lane = "named-go"
+lane = "yubikey"
 why = "makes the stripe, clawrouter-access, clawrouter-router, ci-runner, website and chatwoot-host state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
@@ -608,11 +626,11 @@ owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.state-setup"]
-lane = "named-go"
+lane = "yubikey"
 why = "state-buckets and stripe-state-keys in one job with one device approval for the listed steps (the 1 hour token, its revoke, each missing state key); Samuel chose \"Yes, one approval for a list\" on 14 Nov 2026"
 
 [job."order-setup.console-key-scopes"]
-lane = "named-go"
+lane = "yubikey"
 why = "first set-up: makes the two Cloudflare tokens of tofu/console with all their permission groups and state keys, with one device approval for the two. Later: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout, with one device approval; the old tokens are deleted. Samuel, 14 Nov 2026: \"Yes, add the job (named go)\", and for the first set-up \"Yes, all three (named go)\""
 
 [job."order-setup.backup-key"]
@@ -622,31 +640,31 @@ owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.minter-check"]
-lane = "named-go"
+lane = "yubikey"
 why = "#812's three checks of the standing backup minter at Cloudflare: probe tokens made with the minter and deleted at once (a first run, and a delete). Samuel, card in the order runner thread, 17 Nov 2026 04:06 UTC: build the standing minter (Route A)"
 
 [job."order-setup.place-key"]
-lane = "named-go"
+lane = "yubikey"
 why = "Arc gives one console-made key of the first team server order on the job's input; root writes it to the one fixed file of its slot. Samuel, 14 Nov 2026: \"you can do it in the jobs for this order of root. That's fine with me, so long as the result means that we get the team server up running today.\""
 
 [job."order-setup.replace-key"]
-lane = "named-go"
+lane = "yubikey"
 why = "the same job, and it writes over the key of the slot"
 
 [job."order-setup.remove-key"]
-lane = "named-go"
+lane = "yubikey"
 why = "takes the one-time Vultr owner key out of apply/vultr-identities.env after the two customers keys are placed"
 
 [job."retire-worker.delete"]
-lane = "named-go"
+lane = "yubikey"
 why = "delete"
 
 [job."order-runner.enable"]
-lane = "named-go"
+lane = "yubikey"
 why = "first run of builds with no person"
 
 [job."break-glass.any"]
-lane = "named-go"
+lane = "yubikey"
 why = "outside the fixed jobs"
 
 # Piece E, the batch run (platform-batch). Samuel approved the menu rows on
@@ -674,8 +692,8 @@ control = "runs only no-stop steps that delete nothing, each with its own contro
 lane = "no-stop"
 why = "stops unattended batch runs"
 owner = "Samuel"
-control = "can only stop the timer; turning it on is named-go"
+control = "can only stop the timer; turning it on is in the YubiKey lane"
 
 [job."batch.timer-on"]
-lane = "named-go"
-why = "starts unattended batch runs every 6 hours; Samuel's go names it"
+lane = "yubikey"
+why = "starts unattended batch runs every 6 hours; Samuel's order names it"

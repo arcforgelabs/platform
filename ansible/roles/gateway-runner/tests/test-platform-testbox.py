@@ -29,9 +29,9 @@ SHA = "b" * 40
 class PlatformTestboxTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_a_record_a_commit_and_plan_ids(self):
         with mock.patch.object(ptb.os, "geteuid", return_value=0):
-            for argv in ([], ["sweep", "main"], ["sweep", "0", "main"], ["sweep", "12", "dev"],
-                         ["plan", "main", "--dry-run"], ["plan", "main", "../x"], ["sweep", "12", SHA, "hetzner-cx22"],
-                         ["run", "main"], ["sweep", "12", "main", "vultr-vhp-4c; rm"]):
+            for argv in ([], ["sweep", "main"], ["sweep", "Big", "main"], ["sweep", "testbox-run", "dev"],
+                         ["plan", "main", "--dry-run"], ["plan", "main", "../x"], ["sweep", "testbox-run", SHA, "hetzner-cx22"],
+                         ["run", "main"], ["sweep", "testbox-run", "main", "vultr-vhp-4c; rm"]):
                 with self.assertRaises(SystemExit, msg=argv), contextlib.redirect_stderr(io.StringIO()):
                     ptb.main(argv)
 
@@ -46,7 +46,7 @@ class PlatformTestboxTests(unittest.TestCase):
         rs, work = self.fake(on_main=False)
         with self.patched(rs, work), mock.patch.object(ptb.subprocess, "run") as run, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(ptb.main(["sweep", "12", SHA]), 1)
+            self.assertEqual(ptb.main(["sweep", "testbox-run", SHA]), 1)
         run.assert_not_called()
 
     def test_runs_the_fixed_sweep_from_main_with_its_record(self):

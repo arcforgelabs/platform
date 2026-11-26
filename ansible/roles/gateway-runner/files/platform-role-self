@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """Run the gateway-runner role on this host, from a commit on main. Root only.
 
-    sudo platform-role-self main|<40-character commit on main>
-    sudo platform-role-self tools main|<40-character commit on main>
+    sudo platform-role-self [tools|check] <source>
+    <source>: main|<40-character commit on main>|beta|stable|vYYYY.M.N[-beta.K]
 
 For an operator on prod-forge-gateway (platform#150): since swap step 7
 no other host holds a root key to this one, so the role runs here, locally.
@@ -48,6 +48,19 @@ on, so this needs the role lock only shared, plus its own lock
 rest of the role in check mode (--check --skip-tags shelf). If that fails or
 shows any change, it stops with nothing done: that commit needs a full role
 run. Then it runs only the shelf tasks (--tags shelf).
+
+"check" runs the whole role in check mode with its diff (--check --diff) and
+changes nothing: no shelf, no installed commit. It holds the same locks as
+"tools". Run it before a full role run and read its diff.
+
+The source follows the release channels (docs/releasing.md), as upstream
+OpenClaw installs one tagged build:
+- dev: "main" or a commit on main.
+- beta: the newest beta or stable tag; stable: the newest stable tag.
+- a tag by name, vYYYY.M.N or vYYYY.M.N-beta.K.
+A tag must be annotated (a release, never a moving name) and its commit must
+be on main or on its train's branch release/YYYY.M.N. The source resolves to
+one commit, and every later step uses that commit.
 """
 import contextlib
 import fcntl
@@ -79,7 +92,9 @@ CONFIG = "/etc/arcforge/platform/runner.json"
 TARGET = "/etc/arcforge/platform/role-target"
 WORK = "/var/lib/platform-role"
 SHA = re.compile(r"[0-9a-f]{40}")
-REF = re.compile(r"main|[0-9a-f]{40}")
+VERSION = r"v(\d{4})\.([1-9]\d?)\.([1-9]\d{0,2})(?:-beta\.([1-9]\d{0,2}))?"
+TAG = re.compile(VERSION)
+REF = re.compile(r"main|beta|stable|[0-9a-f]{40}|" + VERSION)
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOCK_DIR = "/run/platform-tofu"
 ROLE_LOCK = "gateway-role"
@@ -118,7 +133,7 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
 
 # The commit this host's last role run (full or tools) took, written before its
 # Ansible run. A role run never goes back to an older commit: older source could
-# put back a selector or tool without the go gate (#1306 step 1f). The way back
+# put back a selector or tool without the YubiKey gate (#1306 step 1f). The way back
 # is a revert on main, which is newer.
 INSTALLED = f"{WORK}/installed"
 
@@ -211,10 +226,51 @@ def require_roboforge_staff_source(dest: str) -> None:
         raise Refused("RoboForge withdrawal is latched; use reviewed withdrawal-aware staff source")
 
 
+def version_key(tag: str) -> tuple:
+    """Sort key of a release tag: a stable version sorts after its betas."""
+    year, month, number, beta = TAG.fullmatch(tag).groups()
+    return (int(year), int(month), int(number), int(beta) if beta else 1 << 30)
+
+
+def newest_tag(github, repo: str, token: str, channel: str) -> str:
+    """The newest release tag of a channel: stable takes stable tags only,
+    beta takes the newest of beta and stable (as upstream's beta channel)."""
+    refs = github("GET", f"/repos/{repo}/git/matching-refs/tags/v", token)
+    names = [str(r.get("ref", ""))[len("refs/tags/"):] for r in refs] if isinstance(refs, list) else []
+    tags = [n for n in names if TAG.fullmatch(n) and (channel == "beta" or "-beta." not in n)]
+    if not tags:
+        raise Refused(f"the {channel} channel has no release tag yet (docs/releasing.md, Cut a beta)")
+    return max(tags, key=version_key)
+
+
+def tag_commit(github, repo: str, token: str, tag: str) -> str:
+    """The commit of an annotated release tag on main or on its train's branch."""
+    ref = github("GET", f"/repos/{repo}/git/ref/tags/{tag}", token).get("object") or {}
+    if ref.get("type") != "tag" or not SHA.fullmatch(str(ref.get("sha", ""))):
+        raise Refused(f"{tag} is not an annotated tag")
+    target = github("GET", f"/repos/{repo}/git/tags/{ref['sha']}", token).get("object") or {}
+    sha = str(target.get("sha", ""))
+    if target.get("type") != "commit" or not SHA.fullmatch(sha):
+        raise Refused(f"{tag} does not name a commit")
+    train = "release/" + tag[1:].split("-")[0]
+    result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
+    if result.get("status") not in ("identical", "ahead"):
+        result = github("GET", f"/repos/{repo}/compare/{sha}...{train}?per_page=1", token)
+        if result.get("status") not in ("identical", "ahead"):
+            raise Refused(f"{tag} ({sha[:12]}) is on neither main nor {train}")
+    return sha
+
+
 def resolve(github, repo: str, token: str, ref: str) -> str:
-    """The commit to run: main's newest commit for "main", read once, or the
-    given commit when it is on main. Every later step uses the commit, so one
-    run never mixes two commits."""
+    """The commit to run: main's newest commit for "main", read once; the
+    given commit when it is on main; or the commit of a release tag (by name,
+    or the newest of the beta or stable channel). Every later step uses the
+    commit, so one run never mixes two commits."""
+    if ref in ("beta", "stable"):
+        ref = newest_tag(github, repo, token, ref)
+        say(f"platform-role-self: the {ref} tag")
+    if TAG.fullmatch(ref):
+        return tag_commit(github, repo, token, ref)
     if ref != "main":
         on_main(github, repo, token, ref)
         return ref
@@ -390,10 +446,19 @@ def tools_only(target: str, cwd: str, env: dict) -> int:
     return code
 
 
+def check_only(target: str, cwd: str, env: dict) -> int:
+    say("platform-role-self: check: the whole role in check mode; nothing changes")
+    code, recaps = run_counted([*command(target), "--check", "--diff"], cwd, env)
+    changes = " ".join(f"{k}={v}" for r in recaps for k, v in r.items() if k in CLEAN) or "no recap"
+    say(f"platform-role-self: check: exit {code} ({changes}); a full role run would make the changes above")
+    return code
+
+
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    tools = len(argv) == 2 and argv[0] == "tools"
+    mode = argv[0] if len(argv) == 2 and argv[0] in ("tools", "check") else None
+    tools = mode is not None
     if len(argv) != 1 + tools or not REF.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[-1]
@@ -416,7 +481,7 @@ def main(argv: list[str]) -> int:
         sha = resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         not_older(token_tool.github, repo, token, sha)
-        dest = os.path.join(WORK, sha)
+        dest = os.path.join(WORK, ("check-" if mode == "check" else "") + sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.mkdir(dest, 0o755)
         with plan_source.tarball(repo, token, sha) as stream:
@@ -428,14 +493,17 @@ def main(argv: list[str]) -> int:
     except (ValueError, KeyError, OSError, tarfile.TarError) as error:
         print(f"platform-role-self: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
+    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    if mode == "check":
+        print(f"platform-role-self: reviewed code at {sha[:12]}, check of the role on {target}, locally", file=sys.stderr)
+        return check_only(target, os.path.join(dest, "ansible"), env)
     try:
         record(sha)
     except OSError as error:
         print(f"platform-role-self: refused: the installed commit could not be written: {type(error).__name__}", file=sys.stderr)
         return 1
-    print(f"platform-role-self: main's code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
-    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
-    if tools:
+    print(f"platform-role-self: reviewed code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
+    if mode == "tools":
         return tools_only(target, os.path.join(dest, "ansible"), env)
     return subprocess.run(command(target), cwd=os.path.join(dest, "ansible"), env=env).returncode
 

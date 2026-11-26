@@ -21,7 +21,7 @@ Samuel decided on 11 November 2026:
 | --- | --- |
 | Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
 | Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
-| New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a Deploy record names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
+| New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a journal names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
 Beta and stable tags are for outside users. A beta tag that names a `main`
@@ -42,7 +42,7 @@ upstream installs at one version.
 - `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
   one full commit on `main`. The gateway tools refuse a commit that is not on
   `main`, so a fix tag cut on a side branch cannot be the cut yet. The
-  role run of a Deploy record writes it to `/etc/arcforge/platform/order-cut`.
+  role run in a journal writes it to `/etc/arcforge/platform/order-cut`.
   A merge alone changes nothing. Empty means no promoted cut: orders then run
   the newest `main` while their customer file is unchanged, as before.
 - Each order pins the cut before stage 4 and keeps it to stage 9, like an
@@ -61,11 +61,11 @@ upstream installs at one version.
   order. A console apply during that plan makes the order wait one tick.
 - A fix reaches a stopped order only through a new promoted cut and a resume
   line (`platform_order_runner_resume`). The resumed order takes the cut of
-  that time, and its Deploy record names the old and the new cut.
+  that time, and its journal names the old and the new cut.
 
 ### Promote a cut
 
-A promote is one Deploy record with Samuel's go. No order needs a go.
+A promote runs under Samuel's order, in a journal. Nobody types a go.
 
 1. Pick the cut: a `main` commit with a green `platform/ci-gate`. A beta tag
    on `main` is fine.
@@ -78,19 +78,20 @@ A promote is one Deploy record with Samuel's go. No order needs a go.
    of upstream's Full Release Validation. Three stopped orders stop every
    order, so a bad cut must fail here first.
 4. Set `platform_order_cut` in a pull request, then the role run under the
-   Deploy record. Write the previous value on the record: a rollback is the
+   journal. Write the previous value in the journal: a rollback is the
    same steps with that value.
 
-The gateway tool shelf (`platform_runner_release`) is the tooling that runs a
-cut. Upstream keeps the candidate apart from the publisher tooling, and tests
-both together. Here too: a new shelf and a new cut are qualified together
-when both change.
+The gateway tools are the tooling that runs a cut. They come from the
+gateway's own role run, at a reviewed main commit or a release tag (below).
+There is no separate patch release of the tools: upstream cuts every release
+from one commit, and so do we. A new tool commit and a new cut are qualified
+together when both change.
 
 ## Release channels
 
 | Channel | Source | Cut |
 | --- | --- | --- |
-| Dev | A `main` commit. Not a release. | Whenever Arc Forge deploys: name the commit on the Deploy record. |
+| Dev | A `main` commit. Not a release. | Whenever Arc Forge deploys: name the commit in the journal. |
 | Beta | Tag `vYYYY.M.N-beta.K` on branch `release/YYYY.M.N`. | By hand, when new features deserve a beta. |
 | Stable | Tag `vYYYY.M.N` on the same branch. | By hand, when a beta has proved itself. |
 
@@ -114,9 +115,11 @@ when both change.
 
 ## Dev deploys
 
-Every Platform deploy is a dev deploy: an operator picks a reviewed `main`
-commit and runs the existing gateway command with a Deploy record
+A Platform deploy is a dev deploy by default: an operator picks a reviewed `main`
+commit and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
+The gateway may take a beta or stable tag in its place
+([The gateway on a channel](#the-gateway-on-a-channel)).
 A weekly dev deploy may be automated later. That needs its own decision,
 because no merge may start a deploy.
 
@@ -126,10 +129,22 @@ Keycloak roles pin its SHA-256. See `ui/theme/README.md`, Deploy.
 
 ## Cut a beta
 
-1. Pick one `main` commit with a green `platform/ci-gate`.
-2. Create `release/YYYY.M.N` at that commit.
-3. Tag the same commit `vYYYY.M.N-beta.1` (annotated, `git tag -a`).
-4. Make a GitHub pre-release for the tag.
+Run the manual workflow **Platform Release** from `main`. Its first run is a
+dry run (`dry_run` is on by default): it names the tag and checks the commit,
+and makes nothing. Run it again with `dry_run` off to cut.
+
+| Kind | Input | It makes |
+| --- | --- | --- |
+| `beta-new` | `commit`: a full `main` commit with a green `platform/ci-gate` | branch `release/YYYY.M.N` at the commit, tag `vYYYY.M.N-beta.1`, a pre-release |
+| `beta` | `train`: `YYYY.M.N` | tag `vYYYY.M.N-beta.K+1` at the branch head, a pre-release |
+| `stable` | `train` | tag `vYYYY.M.N` at the branch head, a release |
+| `fix` | `train` (already stable) | branch `release/YYYY.M.F` from the old branch head, tag `vYYYY.M.F`, a release |
+
+The workflow names the tag with `scripts/release/next-tag`, so the numbers
+follow [Version naming](#version-naming). Every tag is annotated, and the
+head it tags must have a green `platform/ci-gate`. Each version has its own
+branch, so the gateway tools can check that a tag's commit is on `main` or on
+its own `release/YYYY.M.N`.
 
 After the cut, the branch base never moves. To take newer `main` features, cut the next train.
 
@@ -140,7 +155,7 @@ features stay on `main` for the next train.
 
 1. Merge the fix to `main` first.
 2. Open a pull request to `release/YYYY.M.N` with `git cherry-pick -x <main commit>`, one fix per pull request.
-3. When it merges, tag `vYYYY.M.N-beta.K+1` (before stable) or the next free stable number (after stable).
+3. When it merges, run **Platform Release**: kind `beta` (before stable) or kind `fix` (after stable: the next free stable number, on its own branch).
 
 Upstream pushes cherry-picks to the release branch directly. Platform keeps a
 pull request and `platform/ci-gate` on release branches, so a tag never holds
@@ -148,8 +163,38 @@ code that skipped the required check.
 
 ## Promote to stable
 
-Tag the last good beta commit `vYYYY.M.N` and make a GitHub release for it.
-Do not change the code between the last beta and stable.
+Run **Platform Release** with kind `stable` when the branch head is the last
+good beta. Do not change the code between the last beta and stable.
+
+## The gateway on a channel
+
+A release never deploys. A gateway takes one only when an operator runs it,
+with a journal, as for a dev deploy:
+
+- `role-check <source>`: the whole gateway role in check mode with its diff.
+  It changes nothing.
+- `role-run <source>`: the role run. It installs the tools of that one commit.
+- `tools-run <source>`: the tools only, beside other jobs, when nothing else
+  in the role changes.
+
+When a run stops or shows a change you did not expect, the operator finds the
+cause before reporting ([gateway access](gateway-access.md), "The order and
+the journal", step 7).
+
+`<source>` is a full `main` commit (dev) or a tag (`vYYYY.M.N`,
+`vYYYY.M.N-beta.K`). On the gateway, `platform-role-self` also takes `beta`
+(the newest beta or stable tag) and `stable` (the newest stable tag). A tag
+must be annotated, and its commit must be on `main` or on its own release
+branch. A run never goes back: a tag older than the gateway's last role run
+is refused, as an older commit is.
+
+Arc reaches these routes through its client on Haven
+(`/usr/local/libexec/arc-operator-client.py`, from
+`scripts/gateway/operator-client.py`). The client refuses a command it does not
+know. When a source adds a route or changes the client, the owner runs the
+"Arc operator client config" play (`ansible/playbooks/openbao-agent.yml`) at
+that source before Arc runs the new route. On 26 November 2026 `role-check` was
+refused as "invalid command" until this play ran.
 
 ## Cadence
 

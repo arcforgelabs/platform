@@ -35,3 +35,12 @@
       loop:
         - /etc/apt/sources.list.d/tailscale.list
         - /usr/share/keyrings/tailscale-archive-keyring.gpg
+        # A former deploy-lane box (deploy-lane.yml).
+        - /etc/apt/sources.list.d/tailscale.sources
+        - "{{ openclaw_gateway_cache_dir }}/tailscale-archive-keyring.gpg"
+
+    - name: Remove the deploy lane's tailnet names
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} deploy lane tailnet names (openclaw-gateway role)"
+        state: absent

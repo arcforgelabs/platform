@@ -129,6 +129,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/vultr-identities/**"
+"stack: box-images":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/box-images/**"
 "stack: chatwoot-host":
   - changed-files:
       - any-glob-to-any-file:

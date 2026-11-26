@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
-import { toast } from 'sonner'
+import { Ellipsis, LifeBuoy, Smile } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
-import { type AgentPicture, useAgentPicture } from '@/lib/agent-picture'
-import { type Claw } from '@/lib/api'
-import { useUpdateClaw } from '@/lib/backups-api'
+import {
+  type AgentPicture,
+  useAgentPicture,
+  useBlobMotion,
+} from '@/lib/agent-picture'
+import { lineColor } from '@/lib/agent-status'
+import { type Check, CHECKS_MAX, type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -19,26 +21,53 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
-import { MASCOTS, mascotOf } from '@/components/mascots'
+import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
-import { SupportAccess } from './support-access'
+import { ContactSupport } from '@/features/support/new-request'
+import { AgentName } from './agent-name'
+import { MascotPicker } from './mascot-picker'
 
+// The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
+// box's latest checks in a fixed number of marks, newest on the right. Green
+// is online, yellow is "could not tell", red is offline. Marks with no check
+// yet are grey, so every card always shows the same count. Each new check
+// takes the right-hand mark and the older ones step left. An agent with no
+// checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (!claw.status) return null
-  const online = claw.status === 'online'
+  const checks: Check[] =
+    claw.checks && claw.checks.length > 0
+      ? claw.checks.slice(-CHECKS_MAX)
+      : claw.status
+        ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
+        : []
+  if (checks.length === 0) return null
+  const empty = CHECKS_MAX - checks.length
   return (
     <div
       aria-hidden
       className={cn(
-        'h-[3px] opacity-80',
-        row && 'absolute inset-x-0 bottom-0',
-        online
-          ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
-          : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+        'flex h-[3px] gap-[2px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0'
       )}
-    />
+    >
+      {Array.from({ length: CHECKS_MAX }, (_, i) => {
+        const c = i < empty ? undefined : checks[i - empty]
+        const newest = i === CHECKS_MAX - 1
+        return (
+          <span
+            // The newest mark is keyed by its time, so it alone fades in (in
+            // steps, as all console motion) when a check arrives.
+            key={newest ? `new-${c?.at}` : i}
+            className={cn(
+              'min-w-0 flex-1',
+              c ? lineColor[c.state] : 'bg-muted-foreground/25',
+              newest && c && 'animate-[check-in_450ms_steps(3)]'
+            )}
+          />
+        )
+      })}
+    </div>
   )
 }
 
@@ -53,25 +82,18 @@ function useLastBackup(name: string) {
   return last ? ago(last) : undefined
 }
 
-// The latest Update OpenClaw job of an agent the person manages (an Owner or
-// Admin: the Backups list holds only those agents), or undefined.
+// Whether the person manages this agent (an Owner or
+// Admin: the Backups list holds only those agents).
 function useUpdateState(name: string) {
   const { data } = useBackups()
   const box = data?.find((b) => b.claw === name)
-  return { managed: Boolean(box), update: box?.update }
+  return { managed: Boolean(box) }
 }
-
-const updateText = {
-  queued: 'OpenClaw update asked',
-  running: 'OpenClaw update running',
-  done: 'OpenClaw updated',
-  failed: 'Last OpenClaw update failed',
-} as const
 
 // The card picture, as Settings, Appearance sets it. ASCII art and the pixel
 // mascot come from the agent's name; Lobsterdex is the agent's assigned
 // lobster on its shell colour. The OpenClaw profile picture is not readable
-// yet, so it shows the ASCII art. On the poster card the pixel mascot gets
+// yet, so it shows the ASCII art. In every layout the pixel mascot gets
 // the hover rain (PixelRain).
 function CardPicture({
   claw,
@@ -91,6 +113,7 @@ function CardPicture({
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
+  const drift = useBlobMotion() === 'drift'
   return (
     <div
       style={
@@ -110,28 +133,23 @@ function CardPicture({
           : picture === 'pixel'
             ? 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
-        row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
+        row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
       )}
     >
       {lobster ? (
         <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
-      ) : picture === 'pixel' && row ? (
-        <PixelIcon
-          name={claw.name}
-          rows={MASCOTS[mascotOf(claw)]}
-          bare
-          className='size-12'
-        />
       ) : picture === 'pixel' ? (
         <PixelRain
           mascot={mascotOf(claw)}
           active={hover}
           pointer={pointer}
+          sprite={row ? 5 : 7}
           className='absolute inset-0'
         />
       ) : (
         <AsciiArt
           seed={claw.name}
+          drift={drift}
           className='absolute inset-0 flex items-center justify-center [mask-image:radial-gradient(ellipse_at_center,black_55%,transparent_100%)]'
         />
       )}
@@ -144,7 +162,7 @@ function CardPicture({
 // band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
 // a small avatar beside the name), with the status tag;
 // a dashed live strip under the band; then the name, address, version, last
-// backup, and Open (View backups is in its more menu). Picked by Samuel on
+// backup, and Open. Picked by Samuel on
 // 17 Nov 2026 from three drafts.
 export function ClawCard({
   claw,
@@ -155,8 +173,8 @@ export function ClawCard({
   layout?: 'poster' | 'row' | 'feature'
 }) {
   const row = layout === 'row'
+  const { managed } = useUpdateState(claw.name)
   const last = useLastBackup(claw.name)
-  const { update } = useUpdateState(claw.name)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
@@ -170,6 +188,16 @@ export function ClawCard({
         pointer.current.inside = false
         setHover(false)
       }}
+      // On the Card, so the mascot follows the pointer anywhere on the card
+      // (Samuel, 24 Nov 2026).
+      onPointerMove={(e) => {
+        const pic = e.currentTarget.querySelector('canvas[data-mascot]')
+        if (!pic) return
+        const r = pic.getBoundingClientRect()
+        pointer.current.x = (e.clientX - r.left) / r.width
+        pointer.current.y = (e.clientY - r.top) / r.height
+        pointer.current.at = performance.now()
+      }}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
       className={cn(
@@ -177,15 +205,6 @@ export function ClawCard({
         row && 'sm:flex-row'
       )}
     >
-      {/* The whole card opens the agent (Samuel, 24 Nov 2026: no Open
-          button). The link covers the card; the more menu sits above it. */}
-      <a
-        href={claw.url}
-        target='_blank'
-        rel='noopener noreferrer'
-        aria-label={`Open ${claw.label}`}
-        className='absolute inset-0 z-[1] rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
-      />
       <CardPicture
         claw={claw}
         picture={picture}
@@ -196,15 +215,7 @@ export function ClawCard({
       >
         {/* The more menu at the top right, shown on hover or focus. */}
         {!row && (
-          <div
-            className='absolute inset-0'
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              pointer.current.x = (e.clientX - r.left) / r.width
-              pointer.current.y = (e.clientY - r.top) / r.height
-              pointer.current.at = performance.now()
-            }}
-          >
+          <div className='absolute inset-0'>
             <ClawActions claw={claw} split />
           </div>
         )}
@@ -218,23 +229,30 @@ export function ClawCard({
         }
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
-          <div className='flex flex-wrap items-center gap-3'>
-            {/* The outline OpenClaw mark until each box reports the profile
-                picture set in OpenClaw (Samuel, 24 Nov 2026). */}
-            <span
-              aria-hidden
-              className='flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground'
+          <div className='flex min-w-0 items-center gap-3'>
+            {/* Only this button opens the agent; the card does not
+                (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
+                hover or focus it turns the accent and grows to say Open. */}
+            <a
+              href={claw.url}
+              target='_blank'
+              rel='noopener noreferrer'
+              aria-label={`Open ${claw.label}`}
+              className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
             >
-              <OpenClawMark outline className='size-4' />
-            </span>
-            <h3
-              className={cn(
-                'truncate leading-tight font-normal text-strong',
-                row ? 'text-lg' : 'text-xl'
-              )}
-            >
-              {claw.label}
-            </h3>
+              <OpenClawMark outline className='size-4 shrink-0' />
+              <span
+                aria-hidden
+                className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/open:ms-1.5 group-hover/open:me-1 group-hover/open:max-w-16 group-hover/open:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100'
+              >
+                Open
+              </span>
+            </a>
+            <AgentName
+              claw={claw}
+              canRename={managed}
+              className={row ? 'text-lg' : 'text-xl'}
+            />
             {row && <ClawStatus claw={claw} />}
           </div>
           <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
@@ -244,11 +262,6 @@ export function ClawCard({
           <p className='mt-1 text-xs text-muted-foreground'>
             {last ? `Last backup ${last} ago` : 'No backup yet'}
           </p>
-          {update && update.state !== 'done' && (
-            <p className='mt-1 text-xs text-muted-foreground'>
-              {updateText[update.state]}
-            </p>
-          )}
         </div>
         <div
           className={cn(
@@ -305,7 +318,9 @@ function Corner({
   )
 }
 
-// The three-dot menu holds management tools. The card itself opens the agent.
+// The three-dot menu (Samuel, 25 Nov 2026): Contact support for everyone on
+// the agent; Change avatar for an Owner or Admin. Staff access to the box is
+// not set from this menu. The Open button opens the agent.
 export function ClawActions({
   claw,
   split = false,
@@ -314,76 +329,62 @@ export function ClawActions({
   // On the poster card: the menu sits in the picture's top corner.
   split?: boolean
 }) {
-  const { managed, update } = useUpdateState(claw.name)
-  const updateClaw = useUpdateClaw()
+  const { managed } = useUpdateState(claw.name)
   const [supportOpen, setSupportOpen] = useState(false)
+  const [avatarOpen, setAvatarOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
-  const busy =
-    updateClaw.isPending ||
-    update?.state === 'queued' ||
-    update?.state === 'running'
+  const backToMenu = (e: Event) => {
+    e.preventDefault()
+    menuButton.current?.focus()
+  }
   return (
     <>
-      {managed && (
-        <>
-          <Corner split={split} at='end-4'>
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  ref={menuButton}
-                  variant='outline'
-                  size='icon'
-                  className='rounded-full'
-                  aria-label={`More for ${claw.label}`}
-                >
-                  <Ellipsis />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align='end'
-                onCloseAutoFocus={(e) => {
-                  if (supportOpen) e.preventDefault()
-                }}
-              >
-                <DropdownMenuItem asChild>
-                  <Link to='/agents' search={{ backup: claw.name }}>
-                    <ArchiveRestore /> View backups
-                  </Link>
-                </DropdownMenuItem>
-                {/* Owners and Admins only. Stock `openclaw update` on the box's own
-              channel; the agent restarts for about a minute. */}
-                <DropdownMenuItem
-                  disabled={busy}
-                  onSelect={() =>
-                    updateClaw.mutate(claw.name, {
-                      onSuccess: () =>
-                        toast.success(
-                          `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
-                        ),
-                      onError: (e: Error) => toast.error(e.message),
-                    })
-                  }
-                >
-                  <RefreshCw /> Update OpenClaw
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
-                  <Shield /> Support access
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </Corner>
-          <SupportAccess
-            box={claw.name}
-            label={claw.label}
-            open={supportOpen}
-            onOpenChange={setSupportOpen}
+      <Corner split={split} at='end-4'>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={menuButton}
+              variant='outline'
+              size='icon'
+              className='rounded-full'
+              aria-label={`More for ${claw.label}`}
+            >
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align='end'
             onCloseAutoFocus={(e) => {
-              e.preventDefault()
-              menuButton.current?.focus()
+              if (supportOpen || avatarOpen) e.preventDefault()
             }}
-          />
-        </>
+          >
+            {/* View backups and Update OpenClaw are off the menu for now
+                (Samuel, 24 Nov 2026); their routes stay. */}
+            {managed && (
+              <DropdownMenuItem onSelect={() => setAvatarOpen(true)}>
+                <Smile /> Change avatar
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+              <LifeBuoy /> Contact support
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Corner>
+      {managed && (
+        <MascotPicker
+          claw={claw}
+          open={avatarOpen}
+          onOpenChange={setAvatarOpen}
+          onCloseAutoFocus={backToMenu}
+        />
       )}
+      <ContactSupport
+        agent={claw}
+        open={supportOpen}
+        onOpenChange={setSupportOpen}
+        onCloseAutoFocus={backToMenu}
+      />
     </>
   )
 }

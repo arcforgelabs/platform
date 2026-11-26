@@ -2,7 +2,7 @@
 """Run one Internal test-box sweep from a commit on main. Root only.
 
     sudo -n platform-testbox plan main|<40-character commit on main> [<plan id> ...]
-    sudo -n platform-testbox sweep <deploy record issue> main|<commit> [<plan id> ...]
+    sudo -n platform-testbox sweep <journal> main|<commit> [<plan id> ...]
     sudo -n platform-testbox show <run id>
 
 plan   lists the plans and the cost of the sweep, and the Crabbox commands it
@@ -45,7 +45,7 @@ ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-testbox"
 REF = re.compile(r"main|[0-9a-f]{40}")
 PLAN_ID = re.compile(r"(vultr|linode)-[a-z0-9][a-z0-9-]{2,40}")
-DEPLOY = re.compile(r"[1-9][0-9]{0,6}")
+DEPLOY = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")  # the journal name on the gateway
 RUN = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 RESULTS = "/var/lib/arcforge/testbox"
 

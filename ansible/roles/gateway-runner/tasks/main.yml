@@ -98,16 +98,16 @@
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 
-- name: Install the order runner (off until its activation Deploy record)
+- name: Install the order runner (off until its activation journal)
   ansible.builtin.include_tasks: order-runner.yml
 
-- name: Install the backup runner (off until its activation Deploy record)
+- name: Install the backup runner (off until its activation journal)
   ansible.builtin.include_tasks: backup-runner.yml
 
-- name: Install the missed payment lock (off until the go-live Deploy record)
+- name: Install the missed payment lock (off until the go-live journal)
   ansible.builtin.include_tasks: billing-watch.yml
 
-- name: Install the ClawRouter job (off until its activation Deploy record)
+- name: Install the ClawRouter job (off until its activation journal)
   ansible.builtin.include_tasks: clawrouter.yml
 
 - name: Write the secret register dates for Grafana
@@ -128,7 +128,7 @@
 - name: Finish every other part of the gateway before the stack-key Agent
   ansible.builtin.meta: flush_handlers
 
-- name: Run the stack-key OpenBao Agent (off until its Deploy record)
+- name: Run the stack-key OpenBao Agent (off until its journal)
   ansible.builtin.include_role:
     name: openbao-agent
   vars:

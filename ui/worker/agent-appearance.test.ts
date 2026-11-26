@@ -20,7 +20,11 @@ beforeAll(async () => {
     })
   )
   db = (await mf.getD1Database('DB', 'appearance')) as unknown as D1Database
-  const sql = ['0014_agent_appearance.sql', '0017_agent_mascot.sql']
+  const sql = [
+    '0014_agent_appearance.sql',
+    '0017_agent_mascot.sql',
+    '0023_agent_label.sql',
+  ]
     .map((f) => readFileSync('worker/migrations/' + f, 'utf8'))
     .join(';\n')
     .replace(/^--.*$/gm, '')

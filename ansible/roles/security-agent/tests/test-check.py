@@ -58,6 +58,41 @@ class CheckTests(unittest.TestCase):
                     self.assertRegex(output, r'(returned|exit) 7')
 
 
+class UncheckedStepsTests(unittest.TestCase):
+    """An unchecked step never shows as "no change" (Deploy for ClawRouter, 25 Nov 2026)."""
+
+    def run_check(self, packages, wazuh=True, check=True):
+        task = next(t for t in yaml.safe_load((ROLE / 'tasks/main.yml').read_text())
+                    if t.get('name') == 'Report the steps this dry run could not check as changes')
+        with tempfile.TemporaryDirectory() as directory:
+            play = Path(directory) / 'play.yml'
+            play.write_text(yaml.safe_dump([{'hosts': 'localhost', 'gather_facts': False, 'connection': 'local',
+                'vars': {'security_agent_wazuh': wazuh},
+                'pre_tasks': [{'ansible.builtin.set_fact': {'ansible_facts': {'packages': {p: [] for p in packages}}},
+                               'check_mode': False}] if packages is not None else [],
+                'tasks': [task]}]))
+            env = {**os.environ, 'ANSIBLE_NOCOLOR': '1', 'ANSIBLE_LOCALHOST_WARNING': 'False',
+                   'ANSIBLE_INVENTORY_UNPARSED_WARNING': 'False'}
+            run = subprocess.run(['ansible-playbook', *(['--check'] if check else []), '-i', 'localhost,', str(play)],
+                                 env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run.stdout
+
+    def test_a_missing_package_reads_as_a_change(self):
+        out = self.run_check([])
+        self.assertRegex(out, r'changed=1 ')
+        self.assertIn('Not checked by this dry run: alloy is not installed', out)
+        self.assertIn('Not checked by this dry run: wazuh-agent is not installed', out)
+        self.assertRegex(self.run_check(['wazuh-agent']), r'changed=1 ')
+        self.assertNotIn('wazuh-agent is not installed', self.run_check([], wazuh=False))
+
+    def test_a_complete_preview_with_no_change_stays_unchanged(self):
+        self.assertRegex(self.run_check(['alloy', 'wazuh-agent']), r'changed=0 ')
+
+    def test_apply_has_no_package_facts_and_skips_the_report(self):
+        self.assertRegex(self.run_check(None, check=False), r'changed=0 ')
+
+
 class WazuhDbHasAgentTests(unittest.TestCase):
     """#1157: the role restarts the manager only when global.db lacks the agent."""
 
@@ -100,6 +135,31 @@ class WazuhDbHasAgentTests(unittest.TestCase):
         self.assertIn('security_agent_in_wdb.rc == 1', restart['when'])
         self.assertIn('not ansible_check_mode', restart['when'])
         self.assertEqual(restart['ansible.builtin.systemd_service']['name'], 'wazuh-manager')
+
+
+class BoxStatusTests(unittest.TestCase):
+    """A managed customer box sends the console's two status series only."""
+
+    def test_status_file_sends_two_series_and_no_logs(self):
+        text = (ROLE / 'files/alloy/status.alloy').read_text()
+        self.assertNotIn('loki.', text)
+        self.assertNotIn('prometheus.exporter.unix', text)
+        self.assertIn('regex         = "up|probe_success"', text)
+        self.assertIn('replacement  = "alloy-status"', text)
+        self.assertIn('http://127.0.0.1:18789/healthz', text)
+
+    def test_a_status_box_gets_only_the_status_file_and_needs_the_customer_yes(self):
+        tasks = yaml.safe_load((ROLE / 'tasks/alloy.yml').read_text())
+        pick = next(t for t in tasks if t['name'] == "Pick this host's Alloy files")
+        self.assertIn("['status'] if security_agent_status_only", pick['ansible.builtin.set_fact']['security_agent_alloy_files'])
+        journal = next(t for t in tasks if t['name'] == 'Alloy reads the journal and auth logs')
+        self.assertEqual(journal['when'], 'not security_agent_status_only | bool')
+
+        plays = yaml.safe_load((ROOT / 'ansible/playbooks/openclaw-gateway.yml').read_text())
+        play = next(p for p in plays if p['name'] == 'Box status for the console')
+        self.assertIn('box_status | default(true) is sameas true', play['vars']['security_agent_customer_approved'])
+        self.assertFalse(play['vars']['security_agent_wazuh'])
+        self.assertEqual(play['tasks'][0]['when'], 'security_agent_customer_approved | bool')
 
 
 if __name__ == '__main__':

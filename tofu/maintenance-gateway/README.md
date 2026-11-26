@@ -178,7 +178,7 @@ Activation still requires scoped credentials, reviewed application OIDC
 selection and explicit staff enrollment, a scoped
 Cloudflare plan from
 prod-forge-gateway, host/runtime installation, bounded dispatch and certificate
-acceptance, and a Deploy record. Require an authenticated no-change customer
+acceptance, and a journal. Require an authenticated no-change customer
 plan before applying the extraction to existing customers. No Haven, Arc, Cato
 or customer ingress migration, new bare-metal stack, destroy, or provider action
 is authorized by this source slice. Parent Arc owns actual approved deployment

@@ -46,7 +46,7 @@ Grafana sends the reminders (Samuel's choice, 12 Nov 2026). The daily GitHub job
 
 A register with a problem (`--check` fails) writes nothing. The old file stays, and "Key register not read" fires 2 days later. So keep `--check` green: it runs in CI.
 
-The alert closes when the row has a new date and a role run has copied it. Until then a key past its date sends a critical email every hour. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a Deploy record.
+The alert closes when the row has a new date and a role run has copied it. Until then a key past its date sends a critical email every hour. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a journal.
 
 Run it by hand:
 
@@ -63,7 +63,7 @@ python3 -I scripts/secrets/test-expiry-watch
 
 ## Rotation
 
-Cloudflare child tokens rotate in batches (#629). When a "Key due within 30 days" alert names Cloudflare stack tokens, an agent opens a Deploy record, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run finds each token in the gateway env files, mints it again with the same scope and a 90-day expiry, proves it, swaps its lines and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that sit in no env file and have no skip entry with a reason.
+Cloudflare child tokens rotate in batches (#629). When a "Key due within 30 days" alert names Cloudflare stack tokens, an agent opens a journal, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run finds each token in the gateway env files, mints it again with the same scope and a 90-day expiry, proves it, swaps its lines and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that sit in no env file and have no skip entry with a reason.
 
 Not automated yet: Linode children (wait for the Linode parent in OpenBao, #244), keys that also sit in SOPS or tofu state, and keys that only a console makes.
 

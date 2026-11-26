@@ -16,8 +16,8 @@
 # mint job reads once and then revokes its wrapping token. The staff token is
 # revoked on exit, and lives at most 15 minutes in any case.
 #
-# --expect <file> replaces the typed yes with Samuel's queue go:
-# the file is `scripts/gateway/queue-check reads` for the approved queue
+# --expect <file> replaces the typed yes with the bound order (no typed line):
+# the file is `scripts/gateway/queue-check reads` for the journal
 # record, one path per line. The batch is approved only when the waiting
 # paths are exactly those paths; else nothing is approved. The YubiKey
 # sign-in is still his.
@@ -77,7 +77,7 @@ if [ -n "$expect" ]; then
   [ "$(printf '%s\n' "${paths[@]}" | sort)" = "$(grep -v '^$' "$expect" | sort)" ] \
     || fail "the waiting reads are not the reads on the approved queue record ($expect)"
   answer=yes
-  echo "Approved by the queue go: the waiting reads are the reads on its record."
+  echo "Approved by the order: the waiting reads are the reads on its record."
 else
   read -r -p "Approve these $count reads? Type yes: " answer || answer=""
 fi

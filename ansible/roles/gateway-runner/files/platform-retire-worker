@@ -25,7 +25,7 @@ Steps, each stopping the run on any surprise:
    apply. Each delete is its own plan, which must be exactly that one delete.
 
 Values are never printed. Provider errors print only their type. The keys
-expire after one hour and one day; the Deploy record lists both for revoke.
+expire after one hour and one day; the journal lists both for revoke.
 """
 import datetime
 import importlib.machinery
@@ -268,7 +268,7 @@ def main(argv: list[str]) -> int:
         return 1
     except Exception as error:
         # Provider and transport errors can carry credentials. Type only.
-        print(f"platform-retire-worker: stopped ({type(error).__name__}); reconcile on the Deploy record before retry", file=sys.stderr)
+        print(f"platform-retire-worker: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1
     finally:
         if lock is not None:

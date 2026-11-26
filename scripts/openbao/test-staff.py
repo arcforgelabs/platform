@@ -302,8 +302,8 @@ expect = WORK / "expect"
 expect.write_text("kv-admin/data/linode/parent\nkv-admin/data/cloudflare/master\n")
 (e_acc, e_wrap), (f_acc, f_wrap) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
 run, _ = approve_batch(["--expect", str(expect), e_acc, f_acc], "")
-check(run.returncode == 0 and unwraps(e_wrap) and unwraps(f_wrap) and b"Approved by the queue go" in run.stdout,
-      "staff-approve.sh --expect: the queue go stands for the yes when the waiting reads match its record")
+check(run.returncode == 0 and unwraps(e_wrap) and unwraps(f_wrap) and b"Approved by the order" in run.stdout,
+      "staff-approve.sh --expect: the order stands for the yes when the waiting reads match its record")
 expect.write_text("kv-admin/data/linode/parent\n")
 (g_acc, g_wrap), (h_acc, _) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
 run, _ = approve_batch(["--expect", str(expect), g_acc, h_acc], "yes\n")

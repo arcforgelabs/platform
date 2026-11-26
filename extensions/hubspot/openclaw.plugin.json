@@ -2,7 +2,7 @@
   "id": "arcforgelabs-hubspot",
   "name": "HubSpot by Arc Forge",
   "description": "Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.",
-  "version": "0.1.3",
+  "version": "0.1.8",
   "configSchema": {
     "type": "object",
     "required": [
@@ -126,6 +126,27 @@
             "type": "string",
             "minLength": 1,
             "description": "The agent that runs the call follow-up."
+          },
+          "followUpPrompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Optional call-to-tasks prompt; replaces the built-in prompt."
+          },
+          "wakeOn": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "call.hs_call_summary",
+                "note.creation",
+                "call.creation",
+                "call.hs_call_body",
+                "call.hs_call_has_transcript"
+              ]
+            },
+            "description": "HubSpot events that wake the agent. Unset: call.hs_call_summary and note.creation. Empty: none."
           }
         },
         "additionalProperties": false
@@ -181,6 +202,14 @@
     "webhook.agentId": {
       "label": "Follow-up agent",
       "help": "The agent that reads each new call or note and makes HubSpot tasks."
+    },
+    "webhook.followUpPrompt": {
+      "label": "Call follow-up prompt",
+      "help": "Optional. The prompt the agent follows for each new call or note. Leave empty to use the built-in prompt."
+    },
+    "webhook.wakeOn": {
+      "label": "Events that wake the agent",
+      "help": "Pick which HubSpot events start a follow-up. call.hs_call_summary = HubSpot's AI call summary is ready; note.creation = a new note; call.creation = a new call; call.hs_call_body = the rep's call notes change; call.hs_call_has_transcript = a transcript is ready. Leave unset for the summary and new notes."
     }
   },
   "contracts": {

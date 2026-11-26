@@ -113,7 +113,7 @@ a token that was never made does not block it (revoke --missing-ok).
 
 Uses the root-owned main resolver, source unpacker and gateway locks. No
 caller stack, file, path, credential, shell or option is admitted, and "main"
-is not a commit: the caller names the reviewed SHA. A Deploy record remains
+is not a commit: the caller names the reviewed SHA. A journal remains
 an operational prerequisite.
 """
 import importlib.machinery
@@ -188,7 +188,7 @@ KEY_SLOTS = {
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
-    # slots"). Each is placed once, in the Deploy record that uses it, over the
+    # slots"). Each is placed once, in the journal that uses it, over the
     # sandbox key (replace-key): live credits, then ClawRouter activation.
     "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
     "metronome-gateway": ("clawrouter/metronome-key",),
@@ -197,6 +197,14 @@ KEY_SLOTS = {
     # each account's router grant. Placed in the ClawRouter activation record;
     # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
     "openai-boxes": ("clawrouter/openai-boxes-key",),
+    # Arc Forge's Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash
+    # through ClawRouter on Baseten, zero data retention): ensure-box copies
+    # it into each account's baseten grant when the box template allows
+    # provider baseten. Same class as openai-boxes.
+    "baseten-boxes": ("clawrouter/baseten-boxes-key",),
+    # Arc Forge's Meta Model API key (Muse Ember), the same class: copied into
+    # each account's meta grant when the box template allows provider meta.
+    "meta-boxes": ("clawrouter/meta-boxes-key",),
     # The Twilio SendGrid key "arcforge-website-contacts" of tofu/website
     # (#1385: Marketing contacts and suppressions write, no mail send). The
     # Worker holds it as a secret binding, so plan and apply both need it.

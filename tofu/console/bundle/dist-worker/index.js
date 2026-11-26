@@ -874,15 +874,24 @@ async function verifyAccess(request, options) {
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
     ),
-    ...typeof authTime === "number" && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
+    ...typeof authTime === "number" && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {},
+    ...typeof payload.iat === "number" && Number.isSafeInteger(payload.iat) ? { issuedAt: payload.iat } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
 async function verifyService(request, options) {
+  if (!options.clientId)
+    throw new AccessError("the runner API is not configured");
+  const clientId = await serviceClientId(request, options);
+  if (clientId !== options.clientId)
+    throw new AccessError("not the runner service token");
+}
+__name(verifyService, "verifyService");
+async function serviceClientId(request, options) {
   const token = request.headers.get("cf-access-jwt-assertion");
   if (!token) throw new AccessError("no Access token");
-  if (!options.teamDomain || !options.audience || !options.clientId)
-    throw new AccessError("the runner API is not configured");
+  if (!options.teamDomain || !options.audience)
+    throw new AccessError("the service API is not configured");
   let payload;
   try {
     ;
@@ -899,10 +908,11 @@ async function verifyService(request, options) {
     throw new AccessError("Access token is not valid");
   }
   const email = typeof payload.email === "string" ? payload.email.trim() : "";
-  if (payload.common_name !== options.clientId || email)
-    throw new AccessError("not the runner service token");
+  if (typeof payload.common_name !== "string" || !payload.common_name || email)
+    throw new AccessError("not a service token");
+  return payload.common_name;
 }
-__name(verifyService, "verifyService");
+__name(serviceClientId, "serviceClientId");
 
 // src/components/mascots.json
 var mascots_default = {
@@ -1247,7 +1257,7 @@ var mascots = Object.keys(mascots_default);
 async function withAppearances(db, claws, records) {
   if (!db || claws.length === 0) return claws;
   const select = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
+    "SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
   ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
   let saved = await select();
   const known = new Set(saved.results.map((r) => r.box_id));
@@ -1274,24 +1284,31 @@ async function withAppearances(db, claws, records) {
         )
       ),
       ...bare.map(
-        (box2) => db.prepare(
+        (box3) => db.prepare(
           `UPDATE agent_appearance SET mascot = (
          SELECT m.value FROM json_each(?2) m
          ORDER BY (SELECT COUNT(*) FROM agent_appearance a WHERE a.account_id = agent_appearance.account_id AND a.mascot = m.value), random()
          LIMIT 1)
        WHERE box_id = ?1 AND mascot IS NULL`
-        ).bind(box2, JSON.stringify(mascots))
+        ).bind(box3, JSON.stringify(mascots))
       )
     ]);
     saved = await select();
   }
   const appearances = new Map(
-    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
+    saved.results.map(({ box_id, label, ...appearance }) => [
+      box_id,
+      { appearance, label }
+    ])
   );
-  return claws.map((claw) => ({
-    ...claw,
-    appearance: appearances.get(claw.name)
-  }));
+  return claws.map((claw) => {
+    const saved2 = appearances.get(claw.name);
+    return {
+      ...claw,
+      ...saved2?.label ? { label: saved2.label } : {},
+      appearance: saved2?.appearance
+    };
+  }).sort((a, b) => a.label.localeCompare(b.label));
 }
 __name(withAppearances, "withAppearances");
 
@@ -1299,6 +1316,7 @@ __name(withAppearances, "withAppearances");
 var MATRIX = {
   "account.read": ["owner", "admin", "member"],
   "account.close": ["owner"],
+  "account.rename": ["owner", "admin"],
   "members.read": ["owner", "admin", "member"],
   "members.invite": ["owner", "admin"],
   "members.remove": ["owner", "admin"],
@@ -1315,6 +1333,15 @@ var MATRIX = {
   "boxes.backups.manage": ["owner", "admin"],
   // Approve, refuse or remove a computer on a box (routes/devices.ts).
   "boxes.devices.manage": ["owner", "admin"],
+  // Change a box's user-owned connector fields (routes/connector.ts).
+  "boxes.settings.manage": ["owner", "admin"],
+  // The agent's mascot on its card (routes/appearance.ts).
+  "boxes.appearance.manage": ["owner", "admin"],
+  // Open, read and answer support tickets (routes/tickets.ts). A User sees
+  // only the tickets they opened; Owners and Admins see every ticket.
+  "support.tickets": ["owner", "admin", "member"],
+  // What a box's agent may do with tickets (routes/ticket-access.ts).
+  "boxes.tickets.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   "signin.manage": ["owner"],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -1365,14 +1392,120 @@ function mayBlock(caller, target, self) {
 }
 __name(mayBlock, "mayBlock");
 
+// worker/box-status.ts
+var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
+var SEEN = 'max by (box) (last_over_time(up{collector="alloy-status"}[1d]))';
+var CHECKS = 24;
+var STEP = 60;
+var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
+function parseRead(raw) {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
+      return v;
+  } catch {
+  }
+  return null;
+}
+__name(parseRead, "parseRead");
+async function query(read2, promql, fetcher) {
+  const res = await fetcher(
+    `${read2.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box3 = r.metric?.box;
+    const value = Number(r.value?.[1]);
+    if (box3 && Number.isFinite(value)) out.set(box3, value);
+  }
+  return out;
+}
+__name(query, "query");
+async function history(read2, end, fetcher) {
+  const start2 = end - (CHECKS - 1) * STEP;
+  const res = await fetcher(
+    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box3 = r.metric?.box;
+    if (!box3) continue;
+    const points2 = /* @__PURE__ */ new Map();
+    for (const [at2, v] of r.values ?? []) {
+      const value = Number(v);
+      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
+    }
+    out.set(box3, points2);
+  }
+  return out;
+}
+__name(history, "history");
+function checksOf(points2, end) {
+  const checks = [];
+  if (!points2) return checks;
+  for (let i = CHECKS - 1; i >= 0; i--) {
+    const at2 = end - i * STEP;
+    const v = points2.get(at2);
+    if (v === void 0 && checks.length === 0) continue;
+    checks.push({
+      at: new Date(at2 * 1e3).toISOString(),
+      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
+    });
+  }
+  return checks;
+}
+__name(checksOf, "checksOf");
+async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
+  const out = /* @__PURE__ */ new Map();
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || boxes.length === 0) return out;
+  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
+  try {
+    const [now, seen, past] = await Promise.all([
+      query(read2, NOW, fetcher),
+      query(read2, SEEN, fetcher),
+      history(read2, end, fetcher)
+    ]);
+    for (const box3 of boxes) {
+      const checks = checksOf(past.get(box3), end);
+      if (now.get(box3) === 1) out.set(box3, { status: "online", checks });
+      else if (now.has(box3) || seen.has(box3))
+        out.set(box3, { status: "offline", checks });
+    }
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+  return out;
+}
+__name(boxStatuses, "boxStatuses");
+
 // worker/routes/context.ts
 var headers = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json(body7, status2 = 200) {
-  return new Response(JSON.stringify(body7), { status: status2, headers });
+function json(body8, status2 = 200) {
+  return new Response(JSON.stringify(body8), { status: status2, headers });
 }
 __name(json, "json");
 
@@ -1617,7 +1750,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text5) => text5.charAt(0).toUpperCase() + text5.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text6) => text6.charAt(0).toUpperCase() + text6.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1827,12 +1960,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body7) {
+  _parseResponseBody(body8) {
     try {
-      return JSON.parse(body7);
+      return JSON.parse(body8);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body7;
+        e.rawBody = body8;
       }
       throw e;
     }
@@ -1955,11 +2088,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body7 = requestData || (methodHasPayload ? "" : void 0);
+    const body8 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body7
+      body: body8
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1979,12 +2112,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body7 = this._res.body;
-    if (body7 && typeof body7.cancel === "function" && !body7.locked) {
-      body7.cancel().catch(() => {
+    const body8 = this._res.body;
+    if (body8 && typeof body8.cancel === "function" && !body8.locked) {
+      body8.cancel().catch(() => {
       });
-    } else if (body7 && typeof body7.destroy === "function") {
-      body7.destroy();
+    } else if (body8 && typeof body8.destroy === "function") {
+      body8.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -1993,15 +2126,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text5;
+    let text6;
     try {
-      text5 = await this._requestTimeout.guard(this._res.text());
+      text6 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text5);
+    return this._parseResponseBody(text6);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -21137,8 +21270,8 @@ var Stripe = class _Stripe {
       return {};
     }
     const isString = typeof config === "string";
-    const isObject4 = config === Object(config) && !Array.isArray(config);
-    if (!isObject4 && !isString) {
+    const isObject5 = config === Object(config) && !Array.isArray(config);
+    if (!isObject5 && !isString) {
       throw new Error("Config must either be an object or a string");
     }
     if (isString) {
@@ -21355,20 +21488,20 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body7) => {
+  return async (method, path, body8) => {
     const res = await fetch(METRONOME + path, {
       method,
       headers: {
         authorization: "Bearer " + key,
         "content-type": "application/json"
       },
-      body: body7 === void 0 ? void 0 : JSON.stringify(body7),
+      body: body8 === void 0 ? void 0 : JSON.stringify(body8),
       signal: AbortSignal.timeout(1e4)
     });
-    const text5 = await res.text();
+    const text6 = await res.text();
     let data;
     try {
-      data = text5 ? JSON.parse(text5) : null;
+      data = text6 ? JSON.parse(text6) : null;
     } catch {
       data = null;
     }
@@ -21661,8 +21794,8 @@ function parseDsn(value) {
 }
 __name(parseDsn, "parseDsn");
 var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-function redact(text5) {
-  return text5.replace(EMAIL, "[email]");
+function redact(text6) {
+  return text6.replace(EMAIL, "[email]");
 }
 __name(redact, "redact");
 function pathOnly(url) {
@@ -21781,8 +21914,8 @@ function scrubEvent(event) {
   return out;
 }
 __name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body7, dsn) {
-  const lines = body7.split("\n");
+function rewriteEnvelope(body8, dsn) {
+  const lines = body8.split("\n");
   let header;
   try {
     header = JSON.parse(lines[0]);
@@ -21861,9 +21994,9 @@ async function handleErrorReport(request, env, fetcher = fetch) {
     return new Response(null, { status: 413 });
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return new Response(null, { status: 204 });
-  const body7 = await readCapped(request, MAX_REPORT);
-  if (body7 === null) return new Response(null, { status: 413 });
-  const envelope = rewriteEnvelope(body7, target.dsn);
+  const body8 = await readCapped(request, MAX_REPORT);
+  if (body8 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body8, target.dsn);
   if (!envelope) return new Response(null, { status: 400 });
   const res = await forward(target, envelope, fetcher);
   return new Response(null, { status: res.ok ? 200 : 502 });
@@ -21917,10 +22050,10 @@ async function reportPurchase(order, env, fetcher = fetch) {
   );
 }
 __name(reportPurchase, "reportPurchase");
-async function send(body7, env, fetcher) {
+async function send(body8, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(body7);
+  const event = JSON.stringify(body8);
   const envelope = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
@@ -22149,8 +22282,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body7 = await result.json();
-  if (!result.ok || body7.success !== true || body7.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body7.action !== "checkout")
+  const body8 = await result.json();
+  if (!result.ok || body8.success !== true || body8.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body8.action !== "checkout")
     reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -22409,12 +22542,12 @@ async function handleCheckout(request, env, accounts) {
     if (path === "/checkout/orders") {
       if (live)
         reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body7 = await input(request);
-      if (!body7 || Object.keys(body7).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body8 = await input(request);
+      if (!body8 || Object.keys(body8).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body7.sku);
+      const product = catalogue(env).find((p) => p.sku === body8.sku);
       if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body7.turnstile_token);
+      await verifyHuman(request, env, body8.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
@@ -22694,11 +22827,656 @@ function clawsFor(email, records, on = []) {
     name: c.name,
     label: c.label || c.name,
     url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
     status: c.status,
     version: c.version
   })).sort((a, b) => a.label.localeCompare(b.label));
 }
 __name(clawsFor, "clawsFor");
+
+// worker/audit.ts
+async function audit(ctx, accountId, action2, target) {
+  if (!ctx.db) return;
+  await ctx.db.prepare(
+    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(accountId, ctx.identity.uid ?? "", action2, target, Date.now()).run();
+}
+__name(audit, "audit");
+
+// worker/support-tickets.ts
+var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
+var STATES = ["open", "waiting", "closed"];
+var TITLE_MAX = 120;
+var BODY_MAX = 4e3;
+var OPEN_MAX = 50;
+var MESSAGES_MAX = 200;
+var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+function newId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes].map((b) => ALPHABET[b % 32]).join("");
+}
+__name(newId, "newId");
+var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
+function toTicket(r) {
+  return {
+    id: r.id,
+    account: r.account_id,
+    box: r.box_id,
+    originBox: r.origin_box,
+    title: r.title,
+    state: r.state,
+    openedBy: r.opened_by,
+    openedName: r.opened_name,
+    source: r.source,
+    created: new Date(r.created_at).toISOString(),
+    updated: new Date(r.updated_at).toISOString()
+  };
+}
+__name(toTicket, "toTicket");
+async function readBody(request, keys, hint) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, hint);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, hint);
+  return value;
+}
+__name(readBody, "readBody");
+function text3(value, max, what) {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (!v || v.length > max)
+    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
+  return v;
+}
+__name(text3, "text");
+async function createTicket(db, input2, now = Date.now()) {
+  const open2 = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
+  ).bind(input2.account).first();
+  if ((open2?.n ?? 0) >= OPEN_MAX)
+    throw new HttpError(
+      400,
+      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
+    );
+  const id = newId();
+  const source = input2.kind === "agent" ? "agent" : "console";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+    ).bind(
+      id,
+      input2.account,
+      input2.box,
+      input2.originBox,
+      input2.title,
+      input2.by,
+      input2.name,
+      source,
+      now,
+      now
+    ),
+    db.prepare(
+      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(id, input2.by, input2.name, input2.kind, input2.body, now)
+  ]);
+  return toTicket({
+    id,
+    account_id: input2.account,
+    box_id: input2.box,
+    origin_box: input2.originBox,
+    title: input2.title,
+    state: "open",
+    opened_by: input2.by,
+    opened_name: input2.name,
+    source,
+    created_at: now,
+    updated_at: now
+  });
+}
+__name(createTicket, "createTicket");
+async function listTickets(db, filter, limit = 200) {
+  const where = [];
+  const args = [];
+  if (filter.account) {
+    where.push("account_id = ?");
+    args.push(filter.account);
+  }
+  if (filter.by) {
+    where.push("opened_by = ?");
+    args.push(filter.by);
+  }
+  if (filter.state) {
+    where.push("state = ?");
+    args.push(filter.state);
+  }
+  const rows2 = await db.prepare(
+    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+  ).bind(...args, limit).all();
+  return rows2.results.map(toTicket);
+}
+__name(listTickets, "listTickets");
+async function getTicket(db, id) {
+  if (!TICKET_ID.test(id)) return null;
+  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id).first();
+  return row ? toTicket(row) : null;
+}
+__name(getTicket, "getTicket");
+async function ticketMessages(db, id) {
+  const rows2 = await db.prepare(
+    "SELECT id, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?"
+  ).bind(id, MESSAGES_MAX).all();
+  return rows2.results.map((m) => ({
+    id: m.id,
+    author: m.author_name,
+    kind: m.author_kind,
+    body: m.body,
+    at: new Date(m.at).toISOString()
+  }));
+}
+__name(ticketMessages, "ticketMessages");
+async function reply(db, ticket, input2, now = Date.now()) {
+  const count = await db.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ?").bind(ticket.id).first();
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      "This ticket is full. Open a new ticket and name this one."
+    );
+  await db.batch([
+    db.prepare(
+      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(ticket.id, input2.by, input2.name, input2.kind, input2.body, now),
+    db.prepare(
+      "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
+    ).bind(input2.state, now, ticket.id)
+  ]);
+}
+__name(reply, "reply");
+async function setState(db, id, state, now = Date.now()) {
+  await db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, now, id).run();
+}
+__name(setState, "setState");
+async function setBox(db, id, box3, now = Date.now()) {
+  await db.prepare(
+    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
+  ).bind(box3, now, id).run();
+}
+__name(setBox, "setBox");
+
+// worker/ticket-access.ts
+var DEFAULT_ACCESS = {
+  own: "write",
+  for: "none",
+  boxes: {},
+  anyBox: "none",
+  account: "none"
+};
+var RANK = { none: 0, read: 1, write: 2 };
+var LEVELS = Object.keys(RANK);
+var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var MAX_BOXES = 50;
+var higher = /* @__PURE__ */ __name((a, b) => RANK[b] > RANK[a] ? b : a, "higher");
+var atLeast = /* @__PURE__ */ __name((have, need) => RANK[have] >= RANK[need], "atLeast");
+function levelFor(access, self, t) {
+  let level3 = access.account;
+  if (t.box) level3 = higher(level3, access.anyBox);
+  if (t.originBox === self) level3 = higher(level3, access.own);
+  if (t.box === self) level3 = higher(level3, access.for);
+  if (t.originBox && t.originBox !== self)
+    level3 = higher(level3, access.boxes[t.originBox]?.opened ?? "none");
+  if (t.box && t.box !== self)
+    level3 = higher(level3, access.boxes[t.box]?.for ?? "none");
+  return level3;
+}
+__name(levelFor, "levelFor");
+function mayOpen(access, self, box3) {
+  if (!atLeast(access.own, "write")) return false;
+  if (box3 === null || box3 === self) return true;
+  return atLeast(levelFor(access, self, { box: box3, originBox: null }), "write");
+}
+__name(mayOpen, "mayOpen");
+function level(value, what) {
+  if (value === void 0) return "none";
+  if (typeof value !== "string" || !LEVELS.includes(value))
+    throw new HttpError(400, `${what} is none, read or write`);
+  return value;
+}
+__name(level, "level");
+function parseAccess(value, accountBoxes2, self) {
+  const keys = ["own", "for", "boxes", "anyBox", "account"];
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, `send {${keys.join(", ")}}`);
+  const v = value;
+  const boxes = {};
+  const raw = v.boxes ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new HttpError(400, "boxes is {<box ID>: {opened, for}}");
+  const entries = Object.entries(raw);
+  if (entries.length > MAX_BOXES)
+    throw new HttpError(400, `Name at most ${MAX_BOXES} boxes.`);
+  for (const [box3, b] of entries) {
+    if (!BOX_ID.test(box3) || box3 === self || !accountBoxes2.has(box3))
+      throw new HttpError(400, `${box3} is not another box of this account`);
+    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "opened" && k !== "for"))
+      throw new HttpError(400, "each box is {opened, for}");
+    const e = b;
+    const entry = {
+      opened: level(e.opened, "opened"),
+      for: level(e.for, "for")
+    };
+    if (entry.opened !== "none" || entry.for !== "none") boxes[box3] = entry;
+  }
+  return {
+    own: level(v.own, "own"),
+    for: level(v.for, "for"),
+    boxes,
+    anyBox: level(v.anyBox, "anyBox"),
+    account: level(v.account, "account")
+  };
+}
+__name(parseAccess, "parseAccess");
+async function readAccess(db, box3) {
+  const row = await db.prepare("SELECT access FROM ticket_agent_access WHERE box_id = ?").bind(box3).first();
+  if (!row) return DEFAULT_ACCESS;
+  return { ...DEFAULT_ACCESS, ...JSON.parse(row.access) };
+}
+__name(readAccess, "readAccess");
+async function saveAccess(db, account2, box3, access, by, now = Date.now()) {
+  await db.prepare(
+    `INSERT INTO ticket_agent_access (box_id, account_id, access, updated_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (box_id) DO UPDATE SET access = ?3, updated_by = ?4, updated_at = ?5`
+  ).bind(box3, account2, JSON.stringify(access), by, now).run();
+}
+__name(saveAccess, "saveAccess");
+
+// worker/connector-tickets.ts
+var PATH = /^\/api\/connector\/tickets(?:\/(s[0-9a-hjkmnp-tv-z]{9})(\/messages)?)?$/;
+var MAX_BODY = 16 * 1024;
+async function body(request, keys) {
+  const hint = `send {${keys.join(", ")}}`;
+  if (!(request.headers.get("content-type") ?? "").startsWith("application/json"))
+    throw new HttpError(400, hint);
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) throw new HttpError(400, "too large");
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, hint);
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => !keys.includes(k)))
+    throw new HttpError(400, hint);
+  return v;
+}
+__name(body, "body");
+async function handleConnectorTickets(request, db, box3, claws) {
+  try {
+    return await route(request, db, box3, claws);
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    throw e;
+  }
+}
+__name(handleConnectorTickets, "handleConnectorTickets");
+async function route(request, db, self, claws) {
+  const m = PATH.exec(new URL(request.url).pathname);
+  if (!m) return json({ error: "not found" }, 404);
+  const records = parseClaws(await claws.get("claws"));
+  const record = records.find((r) => r.name === self && r.account);
+  if (!record) return json({ error: "not found" }, 404);
+  const account2 = record.account;
+  const access = await readAccess(db, self);
+  const name = record.label || self;
+  const log = /* @__PURE__ */ __name((action2, target) => audit(
+    { db, identity: { uid: `agent:${self}` } },
+    account2,
+    action2,
+    target
+  ), "log");
+  if (!m[1]) {
+    if (request.method === "GET") {
+      const all = await listTickets(db, { account: account2 });
+      const tickets = all.filter(
+        (t) => atLeast(levelFor(access, self, t), "read")
+      );
+      return json({ tickets, access, box: self });
+    }
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await body(request, ["title", "body", "box"]);
+    let target = self;
+    if (v2.box === null) target = null;
+    else if (v2.box !== void 0) {
+      const named = records.find(
+        (r) => r.name === v2.box && r.account === account2
+      );
+      if (!named) throw new HttpError(400, "box is not a box of this account");
+      target = named.name;
+    }
+    if (!mayOpen(access, self, target))
+      throw new HttpError(403, "This agent may not open that ticket.");
+    const ticket2 = await createTicket(db, {
+      account: account2,
+      box: target,
+      originBox: self,
+      title: text3(v2.title, TITLE_MAX, "a title"),
+      body: text3(v2.body, BODY_MAX, "the details"),
+      by: `agent:${self}`,
+      name,
+      kind: "agent"
+    });
+    await log("support.ticket", ticket2.id);
+    return json({ ticket: ticket2 }, 201);
+  }
+  const ticket = await getTicket(db, m[1]);
+  const lvl = ticket && ticket.account === account2 ? levelFor(access, self, ticket) : "none";
+  if (!ticket || lvl === "none") throw new HttpError(404, "not found");
+  if (request.method === "GET" && !m[2])
+    return json({ ticket, messages: await ticketMessages(db, ticket.id) });
+  if (lvl !== "write")
+    throw new HttpError(403, "This agent may only read this ticket.");
+  if (m[2]) {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await body(request, ["body"]);
+    await reply(db, ticket, {
+      by: `agent:${self}`,
+      name,
+      kind: "agent",
+      body: text3(v2.body, BODY_MAX, "a reply"),
+      state: "open"
+    });
+    return json({ ok: true }, 201);
+  }
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const v = await body(request, ["state"]);
+  if (v.state !== "open" && v.state !== "closed")
+    throw new HttpError(400, "An agent can close or open a ticket again.");
+  await setState(db, ticket.id, v.state);
+  await log(`support.${v.state}`, ticket.id);
+  return json({ ok: true });
+}
+__name(route, "route");
+
+// worker/connector/contract.ts
+var CONTRACT_VERSION = 1;
+var MASCOTS = new Set(Object.keys(mascots_default));
+var IMAGE_TYPES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/webp"]);
+var MAX_CONSOLE_PICTURE_BYTES = 512 * 1024;
+var MAX_BOX_PICTURE_BYTES = 2 * 1024 * 1024;
+var SHA256 = /^[0-9a-f]{64}$/;
+var VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
+var NAME = /^[^\p{Cc}\p{Zl}\p{Zp}]{1,64}$/u;
+var ContractError = class extends Error {
+  static {
+    __name(this, "ContractError");
+  }
+};
+var isObject4 = /* @__PURE__ */ __name((v) => typeof v === "object" && v !== null && !Array.isArray(v), "isObject");
+function keysAre(v, keys) {
+  const own = Object.keys(v);
+  return own.length === keys.length && keys.every((k) => own.includes(k));
+}
+__name(keysAre, "keysAre");
+function picture(v, from) {
+  if (!isObject4(v)) return false;
+  switch (v.source) {
+    case "mascot":
+      return keysAre(v, ["source", "mascot"]) && MASCOTS.has(v.mascot);
+    case "custom":
+      return keysAre(v, ["source", "sha256", "type", "bytes"]) && typeof v.sha256 === "string" && SHA256.test(v.sha256) && IMAGE_TYPES.has(v.type) && Number.isInteger(v.bytes) && v.bytes > 0 && v.bytes <= (from === "console" ? MAX_CONSOLE_PICTURE_BYTES : MAX_BOX_PICTURE_BYTES);
+    case "remote":
+    case "none":
+      return from === "box" && keysAre(v, ["source"]);
+    case "emoji":
+      return from === "box" && keysAre(v, ["source", "emoji"]) && typeof v.emoji === "string" && v.emoji.length > 0 && v.emoji.length <= 16;
+    default:
+      return false;
+  }
+}
+__name(picture, "picture");
+var FIELDS = {
+  "agent.picture": { owner: "user", check: picture },
+  "agent.name": {
+    owner: "user",
+    check: /* @__PURE__ */ __name((v) => typeof v === "string" && v.trim() === v && NAME.test(v), "check")
+  },
+  "update.channel": {
+    owner: "user",
+    check: /* @__PURE__ */ __name((v) => v === "stable" || v === "beta" || v === "dev", "check")
+  },
+  "update.auto": { owner: "user", check: /* @__PURE__ */ __name((v) => typeof v === "boolean", "check") },
+  "telemetry.metrics": {
+    owner: "platform",
+    check: /* @__PURE__ */ __name((v) => typeof v === "boolean", "check")
+  }
+};
+function ownerOf(name) {
+  return FIELDS[name].owner;
+}
+__name(ownerOf, "ownerOf");
+function isField(name) {
+  return Object.prototype.hasOwnProperty.call(FIELDS, name);
+}
+__name(isField, "isField");
+function parseChange(input2) {
+  if (!isObject4(input2) || Object.keys(input2).length === 0)
+    throw new ContractError("fields must be a non-empty object");
+  const out = {};
+  for (const [name, value] of Object.entries(input2)) {
+    if (!isField(name)) throw new ContractError(`unknown field ${name}`);
+    if (value !== null && !FIELDS[name].check(value, "console"))
+      throw new ContractError(`bad value for ${name}`);
+    out[name] = value;
+  }
+  return out;
+}
+__name(parseChange, "parseChange");
+var RESULTS = /* @__PURE__ */ new Set(["applied", "kept", "failed"]);
+function parseReport(input2) {
+  if (!isObject4(input2)) throw new ContractError("report must be an object");
+  if (!keysAre(input2, [
+    "contract",
+    "applied_version",
+    "fields",
+    "results",
+    "status"
+  ]))
+    throw new ContractError("report has the wrong keys");
+  if (input2.contract !== CONTRACT_VERSION)
+    throw new ContractError("unknown contract version");
+  const applied = input2.applied_version;
+  if (!Number.isSafeInteger(applied) || applied < 0)
+    throw new ContractError("bad applied_version");
+  const { fields, results, status: status2 } = input2;
+  if (!isObject4(fields) || !isObject4(results) || !isObject4(status2))
+    throw new ContractError("report parts must be objects");
+  for (const [name, value] of Object.entries(fields)) {
+    if (!isField(name) || !FIELDS[name].check(value, "box"))
+      throw new ContractError(`bad reported field ${name}`);
+  }
+  for (const [name, value] of Object.entries(results)) {
+    if (!isField(name) || !RESULTS.has(value))
+      throw new ContractError(`bad result for ${name}`);
+  }
+  if (!keysAre(status2, ["openclaw", "connector"]) || typeof status2.openclaw !== "string" || typeof status2.connector !== "string" || !VERSION.test(status2.openclaw) || !VERSION.test(status2.connector))
+    throw new ContractError("bad status");
+  return {
+    contract: CONTRACT_VERSION,
+    applied_version: applied,
+    fields,
+    results,
+    status: { openclaw: status2.openclaw, connector: status2.connector }
+  };
+}
+__name(parseReport, "parseReport");
+
+// worker/connector/store.ts
+var StaleError = class extends Error {
+  static {
+    __name(this, "StaleError");
+  }
+};
+async function readWanted(db, boxId) {
+  const row = await db.prepare(
+    "SELECT version, fields, updated_by, updated_at FROM box_wanted_state WHERE box_id = ?"
+  ).bind(boxId).first();
+  return row ? { ...row, fields: JSON.parse(row.fields) } : null;
+}
+__name(readWanted, "readWanted");
+async function readReported(db, boxId) {
+  const row = await db.prepare(
+    "SELECT applied_version, fields, results, status, reported_at FROM box_reported_state WHERE box_id = ?"
+  ).bind(boxId).first();
+  return row ? {
+    applied_version: row.applied_version,
+    fields: JSON.parse(row.fields),
+    results: JSON.parse(row.results),
+    status: JSON.parse(row.status),
+    reported_at: row.reported_at
+  } : null;
+}
+__name(readReported, "readReported");
+async function changeWanted(db, accountId, boxId, change3, by, now) {
+  const current = await readWanted(db, boxId);
+  const fields = { ...current?.fields ?? {} };
+  for (const [name, value] of Object.entries(change3)) {
+    if (value === null) delete fields[name];
+    else fields[name] = value;
+  }
+  const version = (current?.version ?? 0) + 1;
+  const text6 = JSON.stringify(fields);
+  const result = current ? await db.prepare(
+    `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
+            WHERE box_id = ? AND version = ?`
+  ).bind(version, text6, by, now, boxId, current.version).run() : await db.prepare(
+    `INSERT INTO box_wanted_state (box_id, account_id, version, fields, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
+  ).bind(boxId, accountId, version, text6, by, now).run();
+  if (result.meta.changes !== 1) throw new StaleError("wanted state changed");
+  return { version, fields, updated_by: by, updated_at: now };
+}
+__name(changeWanted, "changeWanted");
+async function keepReport(db, boxId, report2, now) {
+  const wanted = await readWanted(db, boxId);
+  if (report2.applied_version > (wanted?.version ?? 0))
+    throw new StaleError("applied a version the console never wrote");
+  await db.prepare(
+    `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
+         fields = excluded.fields, results = excluded.results,
+         status = excluded.status, reported_at = excluded.reported_at`
+  ).bind(
+    boxId,
+    report2.applied_version,
+    JSON.stringify(report2.fields),
+    JSON.stringify(report2.results),
+    JSON.stringify(report2.status),
+    now
+  ).run();
+  if (!wanted) return;
+  const adopt = {};
+  for (const [name, result] of Object.entries(report2.results)) {
+    if (result !== "kept" || ownerOf(name) !== "user") continue;
+    const value = report2.fields[name];
+    if (name === "agent.picture") {
+      const source = value?.source;
+      adopt[name] = source === "mascot" || source === "custom" ? value : null;
+    } else
+      adopt[name] = value === void 0 ? null : value;
+  }
+  const changed = Object.entries(adopt).filter(
+    ([name, value]) => JSON.stringify(wanted.fields[name] ?? null) !== JSON.stringify(value)
+  );
+  if (!changed.length) return;
+  try {
+    await changeWanted(db, "", boxId, Object.fromEntries(changed), "box", now);
+  } catch (e) {
+    if (!(e instanceof StaleError)) throw e;
+  }
+}
+__name(keepReport, "keepReport");
+function publicWanted(wanted) {
+  return wanted ? {
+    contract: CONTRACT_VERSION,
+    version: wanted.version,
+    fields: wanted.fields
+  } : { contract: CONTRACT_VERSION, version: 0, fields: {} };
+}
+__name(publicWanted, "publicWanted");
+
+// worker/connector-api.ts
+var MAX_REPORT2 = 16 * 1024;
+async function handleConnector(request, env, deps = {}) {
+  if (!env.CONNECTOR_ACCESS_AUD || !env.CHECKOUT_DB)
+    return json({ error: "not found" }, 404);
+  let clientId;
+  try {
+    clientId = await (deps.clientId ?? serviceClientId)(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: env.CONNECTOR_ACCESS_AUD
+    });
+  } catch (e) {
+    if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
+    throw e;
+  }
+  const db = env.CHECKOUT_DB;
+  const row = await db.prepare("SELECT box_id FROM box_connectors WHERE client_id = ?").bind(clientId).first();
+  if (!row) return json({ error: "forbidden" }, 403);
+  const box3 = row.box_id;
+  const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/connector/tickets"))
+    return handleConnectorTickets(request, db, box3, env.CLAWS);
+  if (url.pathname === "/api/connector/wanted") {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const after = Number(url.searchParams.get("after") ?? "0");
+    if (!Number.isSafeInteger(after) || after < 0)
+      return json({ error: "bad after" }, 400);
+    const wanted = await readWanted(db, box3);
+    if ((wanted?.version ?? 0) <= after)
+      return new Response(null, { status: 204 });
+    return json({ box: box3, ...publicWanted(wanted) });
+  }
+  if (url.pathname === "/api/connector/report") {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    if (!(request.headers.get("content-type") ?? "").startsWith(
+      "application/json"
+    ))
+      return json({ error: "unsupported media type" }, 415);
+    const length = Number(request.headers.get("content-length") ?? "NaN");
+    if (!Number.isFinite(length) || length > MAX_REPORT2)
+      return json({ error: "too large" }, 413);
+    const text6 = await request.text();
+    if (text6.length > MAX_REPORT2) return json({ error: "too large" }, 413);
+    let report2;
+    try {
+      report2 = parseReport(JSON.parse(text6));
+    } catch (e) {
+      if (e instanceof ContractError || e instanceof SyntaxError)
+        return json({ error: "bad report" }, 400);
+      throw e;
+    }
+    try {
+      await keepReport(db, box3, report2, (deps.now ?? Date.now)());
+    } catch (e) {
+      if (e instanceof StaleError)
+        return json({ error: "unknown version" }, 409);
+      throw e;
+    }
+    return json({ ok: true });
+  }
+  return json({ error: "not found" }, 404);
+}
+__name(handleConnector, "handleConnector");
 
 // worker/keycloak.ts
 var SIGNIN_RULES = [
@@ -22728,7 +23506,7 @@ var ConflictError = class extends Error {
 };
 var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
 var globalFetch = /* @__PURE__ */ __name((input2, init) => fetch(input2, init), "globalFetch");
 function directoryFrom(env, fetcher = globalFetch) {
@@ -22744,6 +23522,7 @@ function directoryFrom(env, fetcher = globalFetch) {
   return new KeycloakDirectory(env, fetcher);
 }
 __name(directoryFrom, "directoryFrom");
+var ARC_FORGE_ACCOUNT = "c235hc";
 var KeycloakDirectory = class _KeycloakDirectory {
   constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
@@ -22771,16 +23550,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body7 = await res.json();
+    const body8 = await res.json();
     this.token = {
-      value: body7.access_token,
-      until: this.now() + Math.max(0, body7.expires_in - 10) * 1e3
+      value: body8.access_token,
+      until: this.now() + Math.max(0, body8.expires_in - 10) * 1e3
     };
-    return body7.access_token;
+    return body8.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body7, form) {
+  async call(method, path, body8, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -22788,9 +23567,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body7 !== void 0) {
+    else if (body8 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body7);
+      payload = JSON.stringify(body8);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -22800,7 +23579,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body7) {
+  async roleMappings(method, uid, available = false, body8) {
     if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
@@ -22810,9 +23589,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
           authorization: `Bearer ${await this.accessToken()}`,
           "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
           "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
-          ...body7 ? { "content-type": "application/json" } : {}
+          ...body8 ? { "content-type": "application/json" } : {}
         },
-        body: body7 ? JSON.stringify(body7) : void 0
+        body: body8 ? JSON.stringify(body8) : void 0
       }
     );
   }
@@ -22968,6 +23747,19 @@ var KeycloakDirectory = class _KeycloakDirectory {
   async membershipsOf(uid) {
     return (await this.orgsOf(uid)).filter((org) => ACCOUNT_ID2.test(org.alias)).map((org) => ({ id: org.alias, name: accountName(org) })).sort((a, b) => a.name.localeCompare(b.name));
   }
+  // Read through one of the person's accounts: the admin route carries only
+  // the Organizations path family (tofu/keycloak-host admin-api.tf).
+  async nameOf(uid) {
+    const org = (await this.orgsOf(uid))[0];
+    if (!org) return null;
+    const res = await this.call(
+      "GET",
+      `/${org.id}/members/${encodeURIComponent(uid)}`
+    );
+    if (!res.ok) return null;
+    const u = await res.json();
+    return { first: u.firstName ?? "", last: u.lastName ?? "" };
+  }
   async accountsOf(uid) {
     const orgs = await this.orgsOf(uid);
     const out = [];
@@ -22988,11 +23780,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return org ? { id: org.alias, name: accountName(org) } : null;
   }
   // Keycloak's search matches the organisation name or a domain.
-  async accountsNamed(text5) {
+  async accountsNamed(text6) {
     const all = await this.json(
       await this.call(
         "GET",
-        `?search=${encodeURIComponent(text5)}&first=0&max=20&briefRepresentation=true`
+        `?search=${encodeURIComponent(text6)}&first=0&max=20&briefRepresentation=true`
       ),
       "find accounts"
     );
@@ -23089,6 +23881,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
         ),
         "take rule"
       );
+  }
+  // The name the customer sees; the stored name keeps its " (<ID>)" tail.
+  async renameAccount(accountId, name) {
+    const org = await this.mustOrg(accountId);
+    const stored = `${name} (${org.alias})`;
+    if (org.name === stored) return;
+    const res = await this.call("PUT", `/${org.id}`, { ...org, name: stored });
+    if (res.status === 409) throw new ConflictError("that name is taken");
+    await this.ok(res, "rename account");
   }
   async createAccount(uid, name) {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
@@ -23278,7 +24079,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   // The box group owns its grant, next to its users.
   async supportGrant(accountId, boxId) {
-    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true);
     const raw = group?.attributes?.support_grant?.[0];
@@ -23293,7 +24094,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     }
   }
   async setSupportGrant(accountId, boxId, grant) {
-    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
     await this.ok(
@@ -23309,7 +24110,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     );
   }
   async supportGrants(accountId, boxId) {
-    if (boxId !== null && !BOX_ID.test(boxId))
+    if (boxId !== null && !BOX_ID2.test(boxId))
       throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     if (boxId === null) return org.attributes?.support_grants ?? [];
@@ -23317,7 +24118,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return group?.attributes?.support_grants ?? [];
   }
   async setSupportGrants(accountId, boxId, values) {
-    if (boxId !== null && !BOX_ID.test(boxId))
+    if (boxId !== null && !BOX_ID2.test(boxId))
       throw new KeycloakError(404, "no such box");
     if (values.some((v) => typeof v !== "string" || v.length > 255))
       throw new ConflictError("a grant line is too long");
@@ -23342,20 +24143,48 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "set box support grants"
     );
   }
+  // The people who can open a box. Every member opens every box of their
+  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // it, Users operate it. The box groups /operate and /administer add to
+  // that, and the box's no-access list (/blocked) takes a person off.
+  // platform-customer-gateway reads the same lists in the same way.
   async boxUsers(accountId, boxId) {
-    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
-    for (const level2 of ["operate", "administer"]) {
-      const g = await this.group(org, `boxes/${boxId}/${level2}`);
+    const all = accountId === ARC_FORGE_ACCOUNT ? [] : await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "members"
+    );
+    const managers = /* @__PURE__ */ new Set();
+    for (const path of ["owners", "admins"]) {
+      const g = await this.group(org, path);
+      if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id);
+    }
+    for (const u of all)
+      if (u.enabled === true && u.emailVerified === true && u.email)
+        out.set(u.id, {
+          uid: u.id,
+          email: u.email,
+          level: managers.has(u.id) ? "administer" : "operate"
+        });
+    for (const level3 of ["operate", "administer"]) {
+      const g = await this.group(org, `boxes/${boxId}/${level3}`);
       if (!g) continue;
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? "", level: level2 });
+        if (level3 === "administer" || out.get(u.id)?.level !== "administer")
+          out.set(u.id, { uid: u.id, email: u.email ?? "", level: level3 });
     }
+    const blocked = await this.group(org, `boxes/${boxId}/blocked`);
+    if (blocked)
+      for (const u of await this.groupMembers(org, blocked)) out.delete(u.id);
     return [...out.values()];
   }
-  async setBoxUser(accountId, boxId, uid, level2) {
-    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+  async setBoxUser(accountId, boxId, uid, level3) {
+    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const groups = await this.memberGroups(org, uid);
     if (!groups) throw new KeycloakError(404, "not a member");
@@ -23364,7 +24193,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const path = `boxes/${boxId}/${l}`;
       const g = await this.ensureGroup(org, path);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
-      if (l === level2) await this.ok(await this.call("PUT", at2), "set box user");
+      if (l === level3) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
         await this.ok(await this.call("DELETE", at2), "unset box user");
     }
@@ -23389,25 +24218,70 @@ function randomBytes(n) {
 }
 __name(randomBytes, "randomBytes");
 
-// worker/audit.ts
-async function audit(ctx, accountId, action2, target) {
-  if (!ctx.db) return;
-  await ctx.db.prepare(
-    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(accountId, ctx.identity.uid ?? "", action2, target, Date.now()).run();
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t || !identity.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
 }
-__name(audit, "audit");
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.accounts.rename": { roles: ["admin"], stepUp: true },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true },
+  // Read and answer every account's support tickets (routes/tickets.ts).
+  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
+};
+function staffAllowed(role, action2) {
+  return MATRIX2[action2].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action2) {
+  return MATRIX2[action2].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid) {
+  if (!uid) return null;
+  const role = await dir.roleOf(staffAccount, uid);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity, action2) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action2)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action2) && !identity.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
 
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
-var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
+var NAME2 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
-  return NAME.test(name) ? name : null;
+  return NAME2.test(name) ? name : null;
 }
 __name(accountName2, "accountName");
 function ordersFrom(env) {
@@ -23420,7 +24294,7 @@ function ordersFrom(env) {
   };
 }
 __name(ordersFrom, "ordersFrom");
-async function body(request) {
+async function body2(request) {
   try {
     const value = await request.json();
     if (value && typeof value === "object" && !Array.isArray(value))
@@ -23429,10 +24303,11 @@ async function body(request) {
   }
   return {};
 }
-__name(body, "body");
+__name(body2, "body");
 function accountsRoute(orders) {
-  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
+    if (path === "/api/accounts") return emptyAccount(request, ctx);
     const order = path.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
     );
@@ -23469,9 +24344,34 @@ function accountsRoute(orders) {
       );
     }
   }, "route");
-  return route2;
+  return route3;
 }
 __name(accountsRoute, "accountsRoute");
+async function emptyAccount(request, ctx) {
+  if (!ctx.dir || !ctx.identity.uid)
+    return json({ error: "not connected" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await body2(request);
+  if (Object.keys(input2).some((k) => k !== "name"))
+    return json({ error: "Only a name is accepted" }, 400);
+  const name = accountName2(input2.name);
+  if (!name) return json({ error: NAME_ERROR }, 400);
+  const uid = ctx.identity.uid;
+  const owned = (await ctx.dir.accountsOf(uid)).filter(
+    (a) => a.role === "owner"
+  );
+  if (owned.length >= MAX_OWNED)
+    return json(
+      { error: `You own ${MAX_OWNED} accounts, the most allowed` },
+      409
+    );
+  const made = await ctx.dir.createAccount(uid, name);
+  await audit(ctx, made.id, "account.create", made.id);
+  return json(made, 201);
+}
+__name(emptyAccount, "emptyAccount");
+var NAME_ERROR = "Name the account with 1 to 60 letters, digits, spaces or simple punctuation";
 async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
   if (orderId !== void 0) {
@@ -23484,7 +24384,7 @@ async function firstBox(request, ctx, orders, orderId) {
     return json({ products: await orders.products(null) });
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
-  const input2 = await body(request);
+  const input2 = await body2(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
@@ -23495,13 +24395,7 @@ async function firstBox(request, ctx, orders, orderId) {
       400
     );
   const name = accountName2(input2.account_name);
-  if (!name)
-    return json(
-      {
-        error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
-      },
-      400
-    );
+  if (!name) return json({ error: NAME_ERROR }, 400);
   const agentName = agent(input2);
   if (typeof input2.sku !== "string" || !input2.sku)
     return json({ error: "Select an available product" }, 400);
@@ -23572,7 +24466,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   if (request.method === "GET")
     return json({ products: await orders.products(accountId) });
-  const input2 = await body(request);
+  const input2 = await body2(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
@@ -23596,12 +24490,53 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/account-name.ts
+var PATH2 = /^\/api\/(staff\/high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
+var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH2.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.dir?.renameAccount) return json({ error: "not connected" }, 404);
+  const [, staff, account2] = m;
+  if (staff)
+    await authorizeStaff(
+      ctx.dir,
+      ctx.staffAccount,
+      ctx.identity,
+      "staff.accounts.rename"
+    );
+  else await authorize(ctx.dir, ctx.identity, account2, "account.rename");
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+  const name = keys.length === 1 && keys[0] === "name" ? accountName2(value.name) : null;
+  if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
+    throw new HttpError(
+      400,
+      "Give a name of 1 to 60 letters, digits, spaces or plain punctuation."
+    );
+  await ctx.dir.renameAccount(account2, name);
+  await audit(
+    ctx,
+    account2,
+    staff ? "staff.account.rename" : "account.rename",
+    name
+  );
+  return json({ id: account2, name });
+}, "handleAccountName");
+
 // worker/routes/activity.ts
-var PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
+var PATH3 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var STAFF_ROW = /^(support\.)?staff\./;
 var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH.exec(ctx.url.pathname);
+  const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
   const id = m[1];
   if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
@@ -23614,27 +24549,27 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   ).bind(id).all()).results;
   const hidden = /* @__PURE__ */ new Set();
   if (role !== "owner") {
-    for (const box2 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
-      if (box2 && await blockedFrom(ctx.dir, id, box2, ctx.identity.uid))
-        hidden.add(box2);
+    for (const box3 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
+      if (box3 && await blockedFrom(ctx.dir, id, box3, ctx.identity.uid))
+        hidden.add(box3);
   }
-  const names = /* @__PURE__ */ new Map();
-  for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
+  const names2 = /* @__PURE__ */ new Map();
+  for (const p of await ctx.dir.members(id)) names2.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
   if (ctx.staffAccount && ctx.staffAccount !== id)
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
     activity: rows2.filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
-      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
-      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
+      const byStaff = STAFF_ROW.test(r.action) || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
+      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
         /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
-        (uid) => names.get(uid) ?? uid
+        (uid) => names2.get(uid) ?? uid
       );
       return {
         at: r.at,
-        action: r.action.replace(/^staff\./, ""),
+        action: r.action.replace(STAFF_ROW, "$1"),
         target,
         by: who,
         staff: byStaff
@@ -23643,64 +24578,13 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   });
 }, "handleActivity");
 
-// worker/staff.ts
-var SUPPORT_GROUP = "staff/support";
-var STEP_UP_PREFIX = "/api/staff/high/";
-var STEP_UP_SECONDS = 15 * 60;
-var SKEW_SECONDS = 60;
-function stepUpFresh(identity, now = Date.now()) {
-  const t = identity.authTime;
-  if (!t || !identity.amr?.includes("hwk")) return false;
-  const age = now / 1e3 - t;
-  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
-}
-__name(stepUpFresh, "stepUpFresh");
-var MATRIX2 = {
-  "staff.read": { roles: ["admin", "support"], stepUp: false },
-  "staff.invite": { roles: ["admin", "support"], stepUp: false },
-  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
-  "staff.roles": { roles: ["admin"], stepUp: true },
-  "staff.grants.read": { roles: ["admin"], stepUp: false },
-  "staff.support.manage": { roles: ["admin"], stepUp: true },
-  "staff.remove": { roles: ["admin"], stepUp: true },
-  "staff.accounts.create": { roles: ["admin"], stepUp: true },
-  "staff.boxes.build": { roles: ["admin"], stepUp: true },
-  "staff.grants": { roles: ["admin"], stepUp: true }
-};
-function staffAllowed(role, action2) {
-  return MATRIX2[action2].roles.includes(role);
-}
-__name(staffAllowed, "staffAllowed");
-function needsStepUp(action2) {
-  return MATRIX2[action2].stepUp;
-}
-__name(needsStepUp, "needsStepUp");
-async function staffRoleOf(dir, staffAccount, uid) {
-  if (!uid) return null;
-  const role = await dir.roleOf(staffAccount, uid);
-  if (role === "owner") return "admin";
-  if (!role) return null;
-  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
-}
-__name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity, action2) {
-  if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity.uid);
-  if (!role) throw new HttpError(404, "not found");
-  if (!staffAllowed(role, action2)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action2) && !identity.stepUp)
-    throw new HttpError(403, "step-up needed");
-  return role;
-}
-__name(authorizeStaff, "authorizeStaff");
-
 // worker/routes/adoptions.ts
 var ORIGIN = "staff-adoption";
 var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var SKU = /^[a-z][a-z0-9-]{0,39}$/;
 var EMAIL2 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var FIELDS = [
+var FIELDS2 = [
   "subscription_id",
   "email",
   "account_name",
@@ -23744,8 +24628,8 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   } catch {
     throw new HttpError(400, "Send JSON");
   }
-  if (!input2 || typeof input2 !== "object" || Object.keys(input2).some((k) => !FIELDS.includes(k)))
-    throw new HttpError(400, "Only " + FIELDS.join(", "));
+  if (!input2 || typeof input2 !== "object" || Object.keys(input2).some((k) => !FIELDS2.includes(k)))
+    throw new HttpError(400, "Only " + FIELDS2.join(", "));
   const email = typeof input2.email === "string" ? input2.email.trim().toLowerCase() : "";
   const name = accountName2(input2.account_name);
   const agent2 = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
@@ -23850,6 +24734,59 @@ async function claimAdoptedOrders(db, uid, accounts, dir) {
 }
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
+// worker/routes/appearance.ts
+var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
+var LABEL_MAX = 60;
+var names = new Set(Object.keys(mascots_default));
+var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH4.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === m[1] && r.account
+  );
+  if (!record) throw new HttpError(404, "not found");
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    "boxes.appearance.manage"
+  );
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
+  if (m[2] === "label") {
+    const given = one.label;
+    const label = typeof given === "string" ? given.trim() : given;
+    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /[\p{Cc}\p{Cf}]/u.test(label)))
+      return json(
+        {
+          error: `send {"label": <a name of at most ${LABEL_MAX} characters, or null>}`
+        },
+        400
+      );
+    const saved = label || null;
+    const done3 = await ctx.db.prepare("UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2").bind(saved, record.name).run();
+    if (!done3.meta.changes) return json({ error: "not found" }, 404);
+    await audit(ctx, record.account, "box.label", record.name);
+    return json({ label: saved ?? record.label ?? record.name });
+  }
+  const mascot = one.mascot;
+  if (typeof mascot !== "string" || !names.has(mascot))
+    return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400);
+  const done2 = await ctx.db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
+  if (!done2.meta.changes) return json({ error: "not found" }, 404);
+  await audit(ctx, record.account, "box.mascot", `${record.name}/${mascot}`);
+  return json({ mascot });
+}, "handleAppearance");
+
 // worker/routes/backups.ts
 var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
@@ -23857,7 +24794,7 @@ var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST2 = /^\/api\/backups$/;
 var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
-var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX}/now$`);
 var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
 var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
 var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
@@ -23878,7 +24815,7 @@ var BadRequest = class extends Error {
     __name(this, "BadRequest");
   }
 };
-async function body2(request) {
+async function body3(request) {
   let value;
   try {
     value = await request.json();
@@ -23889,7 +24826,7 @@ async function body2(request) {
     throw new BadRequest("send a JSON object");
   return value;
 }
-__name(body2, "body");
+__name(body3, "body");
 function only(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
     throw new BadRequest("unknown field");
@@ -23959,7 +24896,7 @@ async function ask(ctx, db, record, kind, point = null, start2) {
   return json({ request: id, state: "queued" }, 202);
 }
 __name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box2, id) => `imports/${box2}/${id}.tar.gz`, "importObject");
+var importObject = /* @__PURE__ */ __name((box3, id) => `imports/${box3}/${id}.tar.gz`, "importObject");
 function startImport(ctx, db, record, value) {
   only(value, ["bytes"]);
   const { bytes } = value;
@@ -23980,11 +24917,11 @@ function startImport(ctx, db, record, value) {
   });
 }
 __name(startImport, "startImport");
-async function uploading(db, box2, id) {
+async function uploading(db, box3, id) {
   const row = await db.prepare(
     `SELECT state, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id, box2).first();
+  ).bind(id, box3).first();
   if (!row) throw new HttpError(404, "not found");
   if (row.state !== "uploading") throw new BadRequest("this upload is finished");
   return row.object;
@@ -24039,20 +24976,20 @@ async function finishImport(ctx, db, record, id, value) {
   return json({ request: id, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
-function report(text5) {
-  if (!text5) return null;
+function report(text6) {
+  if (!text6) return null;
   try {
-    const value = JSON.parse(text5);
+    const value = JSON.parse(text6);
     return typeof value === "object" && value && !Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
 }
 __name(report, "report");
-function points(text5) {
-  if (!text5) return [];
+function points(text6) {
+  if (!text6) return [];
   try {
-    const list3 = JSON.parse(text5);
+    const list3 = JSON.parse(text6);
     return Array.isArray(list3) ? list3 : [];
   } catch {
     return [];
@@ -24165,7 +25102,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = {
     list: LIST2.exec(path),
     schedule: SCHEDULE.exec(path),
-    now: NOW.exec(path),
+    now: NOW2.exec(path),
     restore: RESTORE.exec(path),
     one: ONE.exec(path),
     exp: EXPORT.exec(path),
@@ -24192,7 +25129,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
       const record = await managedBox(ctx, m.schedule[1]);
       if (method === "DELETE") return notYet();
       if (method !== "POST") return json({ error: "method not allowed" }, 405);
-      const value = await body2(request);
+      const value = await body3(request);
       only(value, ["on"]);
       if (typeof value.on !== "boolean")
         throw new BadRequest('send {"on": true | false}');
@@ -24218,7 +25155,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     if (method !== "POST") return json({ error: "method not allowed" }, 405);
     if (m.imp) {
       const record = await managedBox(ctx, m.imp[1]);
-      return await startImport(ctx, db, record, await body2(request));
+      return await startImport(ctx, db, record, await body3(request));
     }
     if (m.impDone) {
       const record = await managedBox(ctx, m.impDone[1]);
@@ -24227,7 +25164,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
         db,
         record,
         m.impDone[2],
-        await body2(request)
+        await body3(request)
       );
     }
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
@@ -24278,7 +25215,7 @@ function portalFrom(env) {
 }
 __name(portalFrom, "portalFrom");
 function billingRoute(portal) {
-  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
     const m = /^\/api\/accounts\/([^/]+)\/billing\/portal$/.exec(
       ctx.url.pathname
     );
@@ -24329,7 +25266,7 @@ function billingRoute(portal) {
     await audit(ctx, accountId, "billing.portal", order.id);
     return json({ url });
   }, "route");
-  return route2;
+  return route3;
 }
 __name(billingRoute, "billingRoute");
 var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) => portalFrom(c.checkout ?? {}))(
@@ -24345,7 +25282,7 @@ var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
 var USER = new RegExp(
   `^/api/accounts/${ACCOUNT}/boxes/${BOX2}/(users|blocked)/${UID2}$`
 );
-var LEVELS = ["operate", "administer"];
+var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
   return records.filter((r) => r.account === accountId).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
@@ -24376,16 +25313,16 @@ function view(r, users, blocked) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body7;
+  let body8;
   try {
-    body7 = await request.json();
+    body8 = await request.json();
   } catch {
     throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level2 = body7?.level;
-  if (typeof body7 !== "object" || body7 === null || Object.keys(body7).some((k) => k !== "level") || !LEVELS.includes(level2))
+  const level3 = body8?.level;
+  if (typeof body8 !== "object" || body8 === null || Object.keys(body8).some((k) => k !== "level") || !LEVELS2.includes(level3))
     throw new BadRequest2('send {"level": "operate" | "administer"}');
-  return level2;
+  return level3;
 }
 __name(readLevel, "readLevel");
 var BadRequest2 = class extends Error {
@@ -24464,25 +25401,166 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       await queueUsers(ctx, accountId, boxId);
       return json({ box: boxId, uid, blocked: on, applied: false });
     }
-    const level2 = request.method === "PUT" ? await readLevel(request) : null;
-    if (level2 && await dir.inGroup(accountId, uid, blockedGroup))
+    const level3 = request.method === "PUT" ? await readLevel(request) : null;
+    if (level3 && await dir.inGroup(accountId, uid, blockedGroup))
       throw new ConflictError(
         "This person is on the box no-access list. Unblock them first."
       );
-    await dir.setBoxUser(accountId, boxId, uid, level2);
+    await dir.setBoxUser(accountId, boxId, uid, level3);
     await audit(
       ctx,
       accountId,
-      level2 ? `box.user.${level2}` : "box.user.remove",
+      level3 ? `box.user.${level3}` : "box.user.remove",
       `${boxId}/${uid}`
     );
     await queueUsers(ctx, accountId, boxId);
-    return json({ box: boxId, uid, level: level2, applied: false });
+    return json({ box: boxId, uid, level: level3, applied: false });
   } catch (e) {
     if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleBoxes");
+
+// worker/routes/connector.ts
+var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
+var CONNECTED_MS = 3 * 60 * 1e3;
+var BadRequest3 = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function box(ctx, accountId, boxId) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account === accountId
+  );
+  if (!record) throw new HttpError(404, "not found");
+  return record;
+}
+__name(box, "box");
+async function viewer(ctx, accountId, boxId) {
+  const role = await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    accountId,
+    boxId,
+    "boxes.read"
+  );
+  if (role === "owner" || role === "admin") return role;
+  const users = await ctx.dir.boxUsers(accountId, boxId);
+  if (!users.some((u) => u.uid === ctx.identity.uid))
+    throw new HttpError(404, "not found");
+  return role;
+}
+__name(viewer, "viewer");
+async function view2(db, boxId, role, now) {
+  const [wanted, reported] = await Promise.all([
+    readWanted(db, boxId),
+    readReported(db, boxId)
+  ]);
+  const version = wanted?.version ?? 0;
+  return {
+    box: boxId,
+    can_change: allowed(role, "boxes.settings.manage"),
+    owners: Object.fromEntries(
+      Object.keys(FIELDS).map((n) => [n, ownerOf(n)])
+    ),
+    wanted: publicWanted(wanted),
+    reported: reported ? {
+      applied_version: reported.applied_version,
+      fields: reported.fields,
+      results: reported.results,
+      status: reported.status,
+      at: reported.reported_at
+    } : null,
+    connected: !!reported && now - reported.reported_at < CONNECTED_MS,
+    pending: version > (reported?.applied_version ?? 0)
+  };
+}
+__name(view2, "view");
+async function change(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new BadRequest3('send {"fields": {...}}');
+  }
+  if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "fields"))
+    throw new BadRequest3('send {"fields": {...}}');
+  let fields;
+  try {
+    fields = parseChange(value.fields);
+  } catch (e) {
+    if (e instanceof ContractError) throw new BadRequest3(e.message);
+    throw e;
+  }
+  for (const [name, v] of Object.entries(fields)) {
+    if (ownerOf(name) !== "user")
+      throw new HttpError(403, `${name} is kept by Arc Forge`);
+    if (name === "agent.picture" && v?.source === "custom")
+      throw new BadRequest3("upload a custom picture with the picture upload");
+  }
+  return fields;
+}
+__name(change, "change");
+var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
+  const hit = PATH5.exec(ctx.url.pathname);
+  if (!hit) return null;
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const [, accountId, boxId] = hit;
+  try {
+    const record = await box(ctx, accountId, boxId);
+    if (request.method === "GET")
+      return json(
+        await view2(
+          ctx.db,
+          record.name,
+          await viewer(ctx, accountId, boxId),
+          Date.now()
+        )
+      );
+    if (request.method === "PUT") {
+      const role = await authorizeBox(
+        ctx.dir,
+        ctx.identity,
+        accountId,
+        boxId,
+        "boxes.settings.manage"
+      );
+      const fields = await change(request);
+      try {
+        await changeWanted(
+          ctx.db,
+          accountId,
+          record.name,
+          fields,
+          ctx.identity.uid ?? "",
+          Date.now()
+        );
+      } catch (e) {
+        if (e instanceof StaleError)
+          return json(
+            { error: "Someone changed this box a moment ago. Try again." },
+            409
+          );
+        throw e;
+      }
+      await audit(
+        ctx,
+        accountId,
+        "box.settings",
+        `${record.name}/${Object.keys(fields).sort().join(",")}`
+      );
+      return json(await view2(ctx.db, record.name, role, Date.now()));
+    }
+    return json({ error: "method not allowed" }, 405);
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleConnectorSettings");
 
 // worker/routes/credits.ts
 var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
@@ -24498,7 +25576,7 @@ function topUpsFrom(env) {
 }
 __name(topUpsFrom, "topUpsFrom");
 function creditsRoute(topUps) {
-  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
     const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
     if (!m) return null;
     if (!ctx.dir || !ctx.identity.uid)
@@ -24531,7 +25609,7 @@ function creditsRoute(topUps) {
       throw e;
     }
   }, "route");
-  return route2;
+  return route3;
 }
 __name(creditsRoute, "creditsRoute");
 var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
@@ -24540,11 +25618,11 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/devices.ts
-var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/devices`;
+var BASE = `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/devices`;
 var LIST4 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
@@ -24559,20 +25637,20 @@ var DEVICE_KINDS = [
   "device-remove"
 ];
 var AUTO_WINDOW_MS = 10 * 60 * 1e3;
-var BadRequest3 = class extends Error {
+var BadRequest4 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
-async function box(ctx, accountId, boxId) {
+async function box2(ctx, accountId, boxId) {
   const record = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === boxId && r.account === accountId
   );
   if (!record) throw new HttpError(404, "not found");
   return record;
 }
-__name(box, "box");
-async function viewer(ctx, accountId, boxId) {
+__name(box2, "box");
+async function viewer2(ctx, accountId, boxId) {
   const role = await authorize(ctx.dir, ctx.identity, accountId, "boxes.read");
   if (role === "owner" || role === "admin") return role;
   const users = await ctx.dir.boxUsers(accountId, boxId);
@@ -24580,11 +25658,11 @@ async function viewer(ctx, accountId, boxId) {
     throw new HttpError(404, "not found");
   return role;
 }
-__name(viewer, "viewer");
-function parse(text5) {
-  if (!text5) return null;
+__name(viewer2, "viewer");
+function parse(text6) {
+  if (!text6) return null;
   try {
-    const value = JSON.parse(text5);
+    const value = JSON.parse(text6);
     return Array.isArray(value.requests) && Array.isArray(value.devices) ? value : null;
   } catch {
     return null;
@@ -24700,7 +25778,7 @@ async function action(request) {
   }
   const a = value?.action;
   if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "action") || a !== "approve" && a !== "refuse")
-    throw new BadRequest3('send {"action": "approve" | "refuse"}');
+    throw new BadRequest4('send {"action": "approve" | "refuse"}');
   return a;
 }
 __name(action, "action");
@@ -24720,16 +25798,16 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
   const db = ctx.db;
   const [, accountId, boxId] = hit;
   try {
-    const record = await box(ctx, accountId, boxId);
+    const record = await box2(ctx, accountId, boxId);
     if (m.list) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      return await list2(db, record, await viewer(ctx, accountId, boxId));
+      return await list2(db, record, await viewer2(ctx, accountId, boxId));
     }
     if (m.check) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      await viewer(ctx, accountId, boxId);
+      await viewer2(ctx, accountId, boxId);
       return await ask2(ctx, db, record, "devices", null);
     }
     if (m.connect) {
@@ -24743,7 +25821,7 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
       const id = m.decide[3];
-      if (!REQUEST_ID.test(id)) throw new BadRequest3("invalid request id");
+      if (!REQUEST_ID.test(id)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
       const report3 = parse((await lastRead(db, record.name))?.report ?? null);
       const asked = report3?.requests.find((r) => r.id === id);
@@ -24799,12 +25877,12 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       throw new HttpError(404, "not found");
     return await ask2(ctx, db, record, "device-remove", device);
   } catch (e) {
-    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest4) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleDevices");
 var MAX_ITEMS = 100;
-var text3 = /* @__PURE__ */ __name((v) => typeof v === "string" ? v.slice(0, 80) : "", "text");
+var text4 = /* @__PURE__ */ __name((v) => typeof v === "string" ? v.slice(0, 80) : "", "text");
 var roles = /* @__PURE__ */ __name((v) => Array.isArray(v) ? v.filter((r) => typeof r === "string").map((r) => r.slice(0, 32)).slice(0, 8) : [], "roles");
 var time = /* @__PURE__ */ __name((v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null, "time");
 function deviceReport(value) {
@@ -24827,8 +25905,8 @@ function deviceReport(value) {
     out.requests.push({
       id: o.id,
       device_id: o.device_id,
-      name: text3(o.name),
-      platform: text3(o.platform),
+      name: text4(o.name),
+      platform: text4(o.platform),
       roles: roles(o.roles),
       requested_at: time(o.requested_at) ?? 0
     });
@@ -24838,8 +25916,8 @@ function deviceReport(value) {
     if (typeof o.id !== "string" || !DEVICE_ID.test(o.id)) return null;
     out.devices.push({
       id: o.id,
-      name: text3(o.name),
-      platform: text3(o.platform),
+      name: text4(o.name),
+      platform: text4(o.platform),
       roles: roles(o.roles),
       connected: o.connected === true,
       last_seen: time(o.last_seen)
@@ -24851,7 +25929,7 @@ __name(deviceReport, "deviceReport");
 
 // worker/routes/grants.ts
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
+var NAME3 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/(high\/)?accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
     ctx.url.pathname
@@ -24875,7 +25953,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (sku === void 0 || !NAME2.test(sku))
+  if (sku === void 0 || !NAME3.test(sku))
     throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
@@ -24891,7 +25969,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     input2 = null;
   }
   const promotion = input2 && typeof input2 === "object" ? input2.promotion : null;
-  if (typeof promotion !== "string" || !NAME2.test(promotion) || Object.keys(input2).length !== 1)
+  if (typeof promotion !== "string" || !NAME3.test(promotion) || Object.keys(input2).length !== 1)
     throw new HttpError(400, "Give one promotion name");
   const known = coupons(ctx.checkout ?? {})[promotion];
   if (!known || !known.products.includes(sku))
@@ -24904,7 +25982,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleGrants");
 
 // worker/routes/local-gateways.ts
-var route = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
+var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
 function decode2(value, size) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
   const bytes = Uint8Array.from(
@@ -24917,7 +25995,7 @@ function decode2(value, size) {
 }
 __name(decode2, "decode");
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = route.exec(ctx.url.pathname);
+  const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
   const [, account2, id] = match;
   const { db, dir, identity } = ctx;
@@ -24998,24 +26076,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ error: "method not allowed" }, 405);
 }, "handleLocalGateways");
 
-// worker/routes/me-account.ts
-var CLIENT_ID = "console-account";
-var DONE_PATH = "/api/me/account/done";
-var PAGE = "/settings/security";
-var TOKEN_COOKIE = "__Host-af-account";
-var FLOW_COOKIE = "__Host-af-account-flow";
-var FLOW_SECONDS = 600;
-var ADD = {
-  name: "UPDATE_PROFILE",
-  password: "UPDATE_PASSWORD",
-  "code-app": "CONFIGURE_TOTP",
-  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
-  passkey: "webauthn-register-passwordless",
-  "security-key": "webauthn-register"
-};
-var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
-var ID = /^[0-9a-zA-Z-]{1,64}$/;
-var ALIAS = /^[a-z0-9-]{1,32}$/;
+// worker/sealed-cookie.ts
 var enc = new TextEncoder();
 var dec = new TextDecoder();
 function b64url(bytes) {
@@ -25094,9 +26155,32 @@ function setCookie(name, value, seconds) {
   return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
 }
 __name(setCookie, "setCookie");
+
+// worker/routes/me-account.ts
+var enc2 = new TextEncoder();
+var dec2 = new TextDecoder();
+var CLIENT_ID = "console-account";
+var DONE_PATH = "/api/me/account/done";
+var PAGE = "/settings/security";
+var SIGNED_OUT_PATH = "/auth/signed-out";
+var GENERAL = "/settings/general";
+var TOKEN_COOKIE = "__Host-af-account";
+var FLOW_COOKIE = "__Host-af-account-flow";
+var FLOW_SECONDS = 600;
+var ADD = {
+  name: "UPDATE_PROFILE",
+  password: "UPDATE_PASSWORD",
+  "code-app": "CONFIGURE_TOTP",
+  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
+  passkey: "webauthn-register-passwordless",
+  "security-key": "webauthn-register"
+};
+var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
+var ID = /^[0-9a-zA-Z-]{1,64}$/;
+var ALIAS = /^[a-z0-9-]{1,32}$/;
 async function challengeOf(verifier) {
   return b64url(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)))
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc2.encode(verifier)))
   );
 }
 __name(challengeOf, "challengeOf");
@@ -25111,6 +26195,8 @@ async function start(ctx, key, now, opts) {
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
     action: opts.action,
+    ...opts.end ? { end: true } : {},
+    page: opts.page,
     exp: now + FLOW_SECONDS * 1e3
   };
   const q = new URLSearchParams({
@@ -25137,16 +26223,16 @@ async function start(ctx, key, now, opts) {
 __name(start, "start");
 function subOf(token) {
   try {
-    const body7 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
-    return typeof body7.sub === "string" ? body7.sub : null;
+    const body8 = JSON.parse(dec2.decode(fromB64url(token.split(".")[1])));
+    return typeof body8.sub === "string" ? body8.sub : null;
   } catch {
     return null;
   }
 }
 __name(subOf, "subOf");
-function back(done2, cookies) {
+function back(done2, cookies, page = PAGE) {
   const headers2 = new Headers({
-    location: done2 ? `${PAGE}?done=${done2}` : PAGE,
+    location: done2 ? `${page}?done=${done2}` : page,
     "cache-control": "no-store"
   });
   for (const c of cookies) headers2.append("set-cookie", c);
@@ -25160,10 +26246,16 @@ async function done(request, ctx, key, now) {
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
   if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
+  const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
-    return start(ctx, key, now, { silent: false, action: flow.action });
+    return flow.action ? start(ctx, key, now, {
+      silent: false,
+      action: flow.action,
+      page: flow.page
+    }) : back("sign-in", [clearFlow], page);
   const code = p.get("code");
-  if (!code) return back(shown ?? "error", [clearFlow]);
+  if (!code) return back(shown ?? "error", [clearFlow], page);
   const res = await fetch(
     issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/token"),
     {
@@ -25177,33 +26269,78 @@ async function done(request, ctx, key, now) {
       })
     }
   );
-  if (!res.ok) return back("error", [clearFlow]);
-  const body7 = await res.json();
-  const token = body7.access_token ?? "";
+  if (!res.ok) return back("error", [clearFlow], page);
+  const body8 = await res.json();
+  const token = body8.access_token ?? "";
   const sub = subOf(token);
-  if (!sub) return back("error", [clearFlow]);
+  if (!sub) return back("error", [clearFlow], page);
   if (sub !== ctx.identity.uid) {
-    if (body7.refresh_token)
+    if (body8.refresh_token)
       await fetch(
         issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/logout"),
         {
           method: "POST",
           body: new URLSearchParams({
             client_id: CLIENT_ID,
-            refresh_token: body7.refresh_token
+            refresh_token: body8.refresh_token
           })
         }
       ).catch(() => void 0);
-    return back("other-person", [clearFlow]);
+    return back("other-person", [clearFlow], page);
   }
-  const seconds = Math.max(0, Math.min(300, (body7.expires_in ?? 0) - 10));
+  const seconds = Math.max(0, Math.min(300, (body8.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
-  return back(shown, [
-    clearFlow,
-    setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)
-  ]);
+  return back(
+    shown,
+    [clearFlow, setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)],
+    page
+  );
 }
 __name(done, "done");
+async function endKeycloak(ctx, flow, code, clearFlow) {
+  const issuer = ctx.meAccount.issuer;
+  const signedOut = `${ctx.url.origin}${SIGNED_OUT_PATH}`;
+  const go = /* @__PURE__ */ __name((location) => new Response(null, {
+    status: 302,
+    headers: {
+      location,
+      "cache-control": "no-store",
+      "set-cookie": clearFlow
+    }
+  }), "go");
+  if (!code) return go(signedOut);
+  const res = await fetch(issuerUrl(issuer, "/protocol/openid-connect/token"), {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: CLIENT_ID,
+      code,
+      redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+      code_verifier: flow.verifier
+    })
+  }).catch(() => null);
+  const body8 = res?.ok ? await res.json().catch(() => ({})) : {};
+  if (body8.refresh_token) {
+    const out = await fetch(
+      issuerUrl(issuer, "/protocol/openid-connect/logout"),
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          refresh_token: body8.refresh_token
+        })
+      }
+    ).catch(() => null);
+    if (out?.ok) return go(signedOut);
+  }
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    post_logout_redirect_uri: signedOut
+  });
+  if (body8.id_token) q.set("id_token_hint", body8.id_token);
+  return go(`${issuerUrl(issuer, "/protocol/openid-connect/logout")}?${q}`);
+}
+__name(endKeycloak, "endKeycloak");
 var NeedSignIn = class extends Error {
   static {
     __name(this, "NeedSignIn");
@@ -25262,8 +26399,9 @@ async function overview(ctx, token) {
         id: s.id,
         device: [d.browser, d.os].filter(Boolean).join(" on "),
         ip: s.ipAddress ?? "",
-        started: s.started ?? null,
-        lastAccess: s.lastAccess ?? null,
+        // Keycloak gives session times in seconds; the page wants ms.
+        started: s.started ? s.started * 1e3 : null,
+        lastAccess: s.lastAccess ? s.lastAccess * 1e3 : null,
         current: !!s.current
       }))
     ),
@@ -25280,14 +26418,26 @@ var BASE2 = "/api/me/account";
 var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   const { url } = ctx;
   if (url.pathname !== BASE2 && !url.pathname.startsWith(`${BASE2}/`)) return null;
+  const path0 = url.pathname.slice(BASE2.length);
+  if (path0 === "/end" && (!ctx.meAccount || !ctx.identity.uid))
+    return new Response(null, {
+      status: 302,
+      headers: { location: SIGNED_OUT_PATH, "cache-control": "no-store" }
+    });
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
   const key = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
   const path = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path === "/done")
     return done(request, ctx, key, now);
+  if (request.method === "GET" && path === "/end")
+    return start(ctx, key, now, { silent: true, end: true });
+  const page = url.searchParams.get("from") === "general" ? GENERAL : void 0;
   if (request.method === "GET" && path === "/connect")
-    return start(ctx, key, now, { silent: true });
+    return start(ctx, key, now, {
+      silent: url.searchParams.get("ask") !== "1",
+      page
+    });
   if (request.method === "GET" && path === "/action") {
     const p = url.searchParams;
     const add = p.get("add");
@@ -25301,7 +26451,11 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       else if (link && ALIAS.test(link)) action2 = `idp_link:${link}`;
     }
     if (!action2) throw new HttpError(400, "unknown action");
-    return start(ctx, key, now, { silent: true, action: action2 });
+    return start(ctx, key, now, {
+      silent: true,
+      action: action2,
+      page: add === "name" ? GENERAL : page
+    });
   }
   try {
     const token = await held(request, ctx, key, now);
@@ -25333,7 +26487,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 var SEARCH = "/api/staff/accounts";
 var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
 var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -25351,11 +26505,11 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const id = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete = true;
-    if (ACCOUNT_ID8.test(id) || BOX_ID2.test(id)) {
-      const box2 = parseClaws(await ctx.claws.get("claws")).find(
+    if (ACCOUNT_ID8.test(id) || BOX_ID3.test(id)) {
+      const box3 = parseClaws(await ctx.claws.get("claws")).find(
         (r) => r.name === id && r.account
       );
-      for (const accountId2 of [id, box2?.account]) {
+      for (const accountId2 of [id, box3?.account]) {
         if (!accountId2 || found.has(accountId2)) continue;
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
@@ -25418,7 +26572,7 @@ var PATHS = {
 };
 var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
-async function body3(request) {
+async function body4(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -25427,7 +26581,7 @@ async function body3(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body3, "body");
+__name(body4, "body");
 var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const match = Object.entries(PATHS).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
@@ -25444,7 +26598,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await staff("staff.invite");
       const id = customer(m[1]);
-      const email = String((await body3(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body4(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
       await ctx.dir.invite(id, email);
       await audit(ctx, id, "staff.member.invite", email);
@@ -25460,7 +26614,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "PUT role": {
       await staff("staff.roles");
       const id = customer(m[1]);
-      const role = (await body3(request)).role;
+      const role = (await body4(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
       await ctx.dir.setRole(id, m[2], role);
@@ -25531,10 +26685,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH2 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH6 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH2.exec(ctx.url.pathname);
+  const match = PATH6.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -25615,7 +26769,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleSupport");
 
 // worker/support-grants.ts
-var LEVELS2 = {
+var LEVELS3 = {
   "console.view": { lane: "mirror", scope: "account" },
   "box.user": { lane: "mirror", scope: "box" },
   "box.admin": { lane: "mirror", scope: "box" },
@@ -25631,8 +26785,8 @@ var MAX_MS = {
   breakglass: 4 * HOUR
 };
 var ROLES2 = ["support", "support-deep"];
-var ACCOUNT3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -25640,10 +26794,10 @@ function time2(value) {
   return Number.isFinite(t) && new Date(t).toISOString() === value ? t : null;
 }
 __name(time2, "time");
-function text4(value, pattern) {
+function text5(value, pattern) {
   return typeof value === "string" && pattern.test(value);
 }
-__name(text4, "text");
+__name(text5, "text");
 var SOURCES = {
   "console.view": ["customer", "standing", "breakglass"],
   "box.user": ["customer", "standing", "breakglass"],
@@ -25663,14 +26817,14 @@ function fail(message2) {
 }
 __name(fail, "fail");
 function checkGrant(g, now = Date.now()) {
-  if (!Object.prototype.hasOwnProperty.call(LEVELS2, g.level))
+  if (!Object.prototype.hasOwnProperty.call(LEVELS3, g.level))
     fail("unknown level");
-  const level2 = LEVELS2[g.level];
-  if (g.lane !== level2.lane) fail("the level is not in this lane");
-  if (g.scope?.kind !== level2.scope)
-    fail(`the level needs ${level2.scope} scope`);
-  if (!text4(g.scope.account, ACCOUNT3)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text4(g.scope.box, BOX4)) fail("invalid box id");
+  const level3 = LEVELS3[g.level];
+  if (g.lane !== level3.lane) fail("the level is not in this lane");
+  if (g.scope?.kind !== level3.scope)
+    fail(`the level needs ${level3.scope} scope`);
+  if (!text5(g.scope.account, ACCOUNT4)) fail("invalid account id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX5)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -25680,7 +26834,7 @@ function checkGrant(g, now = Date.now()) {
   if (reason2.length < 1 || reason2.length > 500) fail("give a reason");
   const at2 = time2(g.at) ?? fail("invalid start time");
   if (at2 > now + 60 * 1e3) fail("the start time is in the future");
-  if (!Array.isArray(g.holders) || g.holders.some((h) => !text4(h, UUID3)))
+  if (!Array.isArray(g.holders) || g.holders.some((h) => !text5(h, UUID3)))
     fail("invalid holders");
   const personal = g.source === "self" || g.source === "breakglass";
   if (personal && g.holders.length !== 1)
@@ -25696,7 +26850,7 @@ function checkGrant(g, now = Date.now()) {
   };
   if (!a || !kinds[g.source].includes(a.kind))
     fail(personal ? "needs a YubiKey-approved gateway job" : "invalid approval");
-  if (a.kind === "yubikey-job" ? !text4(a.job, UUID3) || !text4(a.approver, UUID3) : !text4(a.uid, UUID3))
+  if (a.kind === "yubikey-job" ? !text5(a.job, UUID3) || !text5(a.approver, UUID3) : !text5(a.uid, UUID3))
     fail("invalid approval");
   if (g.source === "standing") {
     if (g.until !== null) fail("standing access has no end");
@@ -25752,20 +26906,20 @@ function decodeGrant(value, scope, now = Date.now()) {
   const parts = value.split("|");
   if (parts.length < 7 || parts[0] !== "1")
     throw new GrantError("invalid stored grant");
-  const [, level2, source, until, at2, uid] = parts;
+  const [, level3, source, until, at2, uid] = parts;
   const reason2 = parts.slice(6).join("|");
   if (!STORED_SOURCES.includes(source))
     throw new GrantError("invalid stored grant");
   const stored = scope.kind === "box" ? BOX_LEVELS : ACCOUNT_LEVELS;
-  if (!stored.includes(level2))
+  if (!stored.includes(level3))
     throw new GrantError("invalid stored grant");
-  const lvl = level2;
+  const lvl = level3;
   const grant = {
-    lane: LEVELS2[lvl].lane,
+    lane: LEVELS3[lvl].lane,
     level: lvl,
     scope,
     source,
-    role: LEVELS2[lvl].lane === "deep" ? "support-deep" : "support",
+    role: LEVELS3[lvl].lane === "deep" ? "support-deep" : "support",
     holders: [],
     until: until === "" ? null : until,
     at: at2,
@@ -25781,8 +26935,8 @@ var BOX_PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support\/access$/;
 var ACCOUNT_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access$/;
 var SWITCH_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access\/boxes$/;
 async function read(ctx, scope) {
-  const box2 = scope.kind === "box" ? scope.box : null;
-  const lines = await ctx.dir.supportGrants(scope.account, box2);
+  const box3 = scope.kind === "box" ? scope.box : null;
+  const lines = await ctx.dir.supportGrants(scope.account, box3);
   const now = Date.now();
   const grants = [];
   let invalid2 = 0;
@@ -25797,16 +26951,16 @@ async function read(ctx, scope) {
 }
 __name(read, "read");
 async function write(ctx, scope, grants) {
-  const box2 = scope.kind === "box" ? scope.box : null;
+  const box3 = scope.kind === "box" ? scope.box : null;
   const now = Date.now();
   await ctx.dir.setSupportGrants(
     scope.account,
-    box2,
+    box3,
     grants.filter((g) => isOpen(g, now)).map(encodeGrant)
   );
 }
 __name(write, "write");
-async function change(ctx, scope, edit, holds) {
+async function change2(ctx, scope, edit, holds) {
   for (let i = 0; i < 3; i++) {
     await write(ctx, scope, edit((await read(ctx, scope)).grants));
     if (holds((await read(ctx, scope)).grants)) return;
@@ -25815,8 +26969,8 @@ async function change(ctx, scope, edit, holds) {
     "another change was saved at the same time; try again"
   );
 }
-__name(change, "change");
-function view2(g) {
+__name(change2, "change");
+function view3(g) {
   return {
     level: g.level,
     source: g.source,
@@ -25826,8 +26980,8 @@ function view2(g) {
     reason: g.reason
   };
 }
-__name(view2, "view");
-async function body4(request) {
+__name(view3, "view");
+async function body5(request) {
   let value;
   try {
     value = await request.json();
@@ -25838,13 +26992,13 @@ async function body4(request) {
     throw new HttpError(400, "send an object");
   return value;
 }
-__name(body4, "body");
-function level(value, allowedLevels) {
+__name(body5, "body");
+function level2(value, allowedLevels) {
   if (typeof value !== "string" || !allowedLevels.includes(value))
     throw new HttpError(400, `level must be one of ${allowedLevels.join(", ")}`);
   return value;
 }
-__name(level, "level");
+__name(level2, "level");
 function reason(value) {
   const r = typeof value === "string" ? value.trim() : "";
   if (!r || r.length > REASON_MAX)
@@ -25861,7 +27015,7 @@ function build(scope, lvl, until, why, uid, now) {
     end = new Date(t).toISOString();
   }
   const g = {
-    lane: LEVELS2[lvl].lane,
+    lane: LEVELS3[lvl].lane,
     level: lvl,
     scope,
     source: end === null ? "standing" : "customer",
@@ -25890,7 +27044,7 @@ async function scoped(request, ctx, scope, allowedLevels) {
     const { grants, invalid: invalid2 } = await read(ctx, scope);
     const now = Date.now();
     return json({
-      grants: grants.filter((g) => isOpen(g, now)).map(view2),
+      grants: grants.filter((g) => isOpen(g, now)).map(view3),
       invalid: invalid2,
       levels: allowedLevels
     });
@@ -25898,23 +27052,23 @@ async function scoped(request, ctx, scope, allowedLevels) {
   const uid = ctx.identity.uid;
   if (!uid) throw new HttpError(404, "not found");
   if (request.method === "PUT") {
-    const v = await body4(request);
+    const v = await body5(request);
     if (Object.keys(v).some((k) => !["level", "until", "reason"].includes(k)))
       throw new HttpError(400, "send {level, until, reason}");
-    const lvl = level(v.level, allowedLevels);
+    const lvl = level2(v.level, allowedLevels);
     const g = build(scope, lvl, v.until, reason(v.reason), uid, Date.now());
-    await change(
+    await change2(
       ctx,
       scope,
       (grants) => [...grants.filter((x) => x.level !== lvl), g],
       (grants) => grants.some((x) => x.level === lvl && x.at === g.at)
     );
     await audit(ctx, scope.account, "support.access.grant", `${target}/${lvl}`);
-    return json({ grant: view2(g) });
+    return json({ grant: view3(g) });
   }
   if (request.method === "DELETE") {
-    const lvl = level(ctx.url.searchParams.get("level"), allowedLevels);
-    await change(
+    const lvl = level2(ctx.url.searchParams.get("level"), allowedLevels);
+    await change2(
       ctx,
       scope,
       (grants) => grants.filter((x) => x.level !== lvl),
@@ -25931,18 +27085,18 @@ async function bigSwitch(request, ctx, account2) {
     return json({ error: "method not allowed" }, 405);
   const uid = ctx.identity.uid;
   if (!uid) throw new HttpError(404, "not found");
-  const v = await body4(request);
+  const v = await body5(request);
   if (Object.keys(v).some((k) => !["on", "level", "reason"].includes(k)))
     throw new HttpError(400, "send {on, level, reason}");
   if (typeof v.on !== "boolean") throw new HttpError(400, "on is true or false");
   const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account === account2).map((r) => r.name);
   const now = Date.now();
-  const lvl = v.on ? level(v.level, BOX_LEVELS) : null;
+  const lvl = v.on ? level2(v.level, BOX_LEVELS) : null;
   const why = v.on ? reason(v.reason) : "";
-  for (const box2 of boxes) {
-    const scope = { kind: "box", account: account2, box: box2 };
+  for (const box3 of boxes) {
+    const scope = { kind: "box", account: account2, box: box3 };
     const g = lvl ? build(scope, lvl, null, why, uid, now) : null;
-    await change(
+    await change2(
       ctx,
       scope,
       (grants) => {
@@ -25955,7 +27109,7 @@ async function bigSwitch(request, ctx, account2) {
       ctx,
       account2,
       v.on ? "support.access.all-on" : "support.access.all-off",
-      lvl ? `${box2}/${lvl}` : box2
+      lvl ? `${box3}/${lvl}` : box3
     );
   }
   return json({ on: v.on, level: lvl, boxes });
@@ -26007,7 +27161,7 @@ var PATHS2 = {
 };
 var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES3 = ["owner", "admin", "member"];
-async function body5(request) {
+async function body6(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -26016,7 +27170,7 @@ async function body5(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body5, "body");
+__name(body6, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
@@ -26099,7 +27253,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
-      const email = String((await body5(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body6(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
@@ -26119,7 +27273,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
-      const role = (await body5(request)).role;
+      const role = (await body6(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
@@ -26138,7 +27292,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
-      const rule = (await body5(request)).rule;
+      const rule = (await body6(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
@@ -26150,19 +27304,229 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleTeam");
 
+// worker/routes/ticket-access.ts
+var PATH7 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH7.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  const box3 = m[1];
+  const all = parseClaws(await ctx.claws.get("claws"));
+  const account2 = all.find((r) => r.name === box3 && r.account)?.account;
+  if (!account2) throw new HttpError(404, "not found");
+  const records = all.filter((r) => r.account === account2);
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    account2,
+    box3,
+    "boxes.tickets.manage"
+  );
+  const boxes = records.filter((r) => r.name !== box3).map((r) => ({ id: r.name, label: r.label }));
+  if (request.method === "GET")
+    return json({ access: await readAccess(ctx.db, box3), boxes });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, "send {own, for, boxes, anyBox, account}");
+  }
+  const access = parseAccess(value, new Set(boxes.map((b) => b.id)), box3);
+  await saveAccess(ctx.db, account2, box3, access, ctx.identity.uid);
+  await audit(ctx, account2, "box.ticket-access", box3);
+  return json({ access, boxes });
+}, "handleTicketAccess");
+
+// worker/routes/tickets.ts
+var T = "s[0-9a-hjkmnp-tv-z]{9}";
+var ACCOUNT5 = new RegExp(
+  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
+);
+var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
+var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var PICK_BOX = "Pick one of the account's agents, or none.";
+async function accountBox(ctx, account2, value) {
+  if (value === void 0 || value === null || value === "") return null;
+  if (typeof value !== "string" || !BOX_ID4.test(value))
+    throw new HttpError(400, PICK_BOX);
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === value && r.account === account2
+  );
+  if (!record) throw new HttpError(400, PICK_BOX);
+  return record.name;
+}
+__name(accountBox, "accountBox");
+var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const staff = STAFF.exec(path);
+  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2]);
+  const m = ACCOUNT5.exec(path);
+  if (!m) return null;
+  return customerRoute(request, ctx, m[1], m[2], !!m[3]);
+}, "handleTickets");
+async function customerRoute(request, ctx, account2, ticketId, messages) {
+  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  const role = await authorize(
+    ctx.dir,
+    ctx.identity,
+    account2,
+    "support.tickets"
+  );
+  const uid = ctx.identity.uid;
+  const db = ctx.db;
+  const blocked = /* @__PURE__ */ new Map();
+  const hidden = /* @__PURE__ */ __name(async (box3) => {
+    if (!box3 || role === "owner") return false;
+    if (!blocked.has(box3))
+      blocked.set(box3, await blockedFrom(ctx.dir, account2, box3, uid));
+    return blocked.get(box3);
+  }, "hidden");
+  const gone = /* @__PURE__ */ __name(async (t) => await hidden(t.box) || await hidden(t.originBox), "gone");
+  const mayRead = /* @__PURE__ */ __name(async (t) => t.account === account2 && (role !== "member" || t.openedBy === uid) && !await gone(t), "mayRead");
+  if (!ticketId) {
+    if (request.method === "GET") {
+      const all = await listTickets(db, {
+        account: account2,
+        by: role === "member" ? uid : void 0
+      });
+      const tickets = [];
+      for (const t of all) if (!await gone(t)) tickets.push(t);
+      return json({ tickets, role });
+    }
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(
+      request,
+      ["title", "body", "box"],
+      "send {title, body, box?}"
+    );
+    const box3 = await accountBox(ctx, account2, v2.box);
+    if (await hidden(box3)) throw new HttpError(400, PICK_BOX);
+    const ticket2 = await createTicket(db, {
+      account: account2,
+      box: box3,
+      originBox: null,
+      title: text3(v2.title, TITLE_MAX, "a title"),
+      body: text3(v2.body, BODY_MAX, "the details"),
+      by: uid,
+      name: ctx.identity.name || "Customer",
+      kind: "customer"
+    });
+    await audit(ctx, account2, "support.ticket", ticket2.id);
+    return json({ ticket: ticket2 }, 201);
+  }
+  const ticket = await getTicket(db, ticketId);
+  if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
+  if (messages) {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(request, ["body"], "send {body}");
+    await reply(db, ticket, {
+      by: uid,
+      name: ctx.identity.name || "Customer",
+      kind: "customer",
+      body: text3(v2.body, BODY_MAX, "a reply"),
+      // A customer's reply hands the ticket back to Arc Forge.
+      state: "open"
+    });
+    return json({ ok: true }, 201);
+  }
+  if (request.method === "GET")
+    return json({ ticket, messages: await ticketMessages(db, ticket.id) });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  if ("box" in v) {
+    if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
+    const box3 = await accountBox(ctx, account2, v.box);
+    if (await hidden(box3)) throw new HttpError(400, PICK_BOX);
+    await setBox(db, ticket.id, box3);
+    await audit(ctx, account2, "support.box", `${ticket.id}/${box3 ?? "-"}`);
+    return json({ ok: true });
+  }
+  if (v.state !== "open" && v.state !== "closed")
+    throw new HttpError(400, "A customer can close or open a ticket again.");
+  await setState(db, ticket.id, v.state);
+  await audit(ctx, account2, `support.${v.state}`, ticket.id);
+  return json({ ok: true });
+}
+__name(customerRoute, "customerRoute");
+async function staffRoute(request, ctx, ticketId, messages) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.tickets");
+  if (!ctx.db) return json({ error: "not connected" }, 404);
+  const db = ctx.db;
+  if (!ticketId) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const s = ctx.url.searchParams.get("state");
+    const state2 = STATES.find((x) => x === s);
+    return json({ tickets: await listTickets(db, { state: state2 }) });
+  }
+  const ticket = await getTicket(db, ticketId);
+  if (!ticket) throw new HttpError(404, "not found");
+  const pickState = /* @__PURE__ */ __name((value, fallback) => {
+    if (value === void 0 && fallback) return fallback;
+    const state2 = STATES.find((x) => x === value);
+    if (!state2) throw new HttpError(400, "state is open, waiting or closed");
+    return state2;
+  }, "pickState");
+  if (messages) {
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
+    const state2 = pickState(v2.state, "waiting");
+    await reply(db, ticket, {
+      by: ctx.identity.uid,
+      name: ctx.identity.name || "Arc Forge support",
+      kind: "staff",
+      body: text3(v2.body, BODY_MAX, "a reply"),
+      state: state2
+    });
+    await audit(ctx, ticket.account, "support.staff.reply", ticket.id);
+    return json({ ok: true }, 201);
+  }
+  if (request.method === "GET")
+    return json({ ticket, messages: await ticketMessages(db, ticket.id) });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
+  if ("box" in v) {
+    if ("state" in v) throw new HttpError(400, "send {state} or {box}");
+    const box3 = await accountBox(ctx, ticket.account, v.box);
+    await setBox(db, ticket.id, box3);
+    await audit(
+      ctx,
+      ticket.account,
+      "support.staff.box",
+      `${ticket.id}/${box3 ?? "-"}`
+    );
+    return json({ ok: true });
+  }
+  const state = pickState(v.state);
+  await setState(db, ticket.id, state);
+  await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
+  return json({ ok: true });
+}
+__name(staffRoute, "staffRoute");
+
 // worker/runner.ts
 var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
+var MAX_PROGRESS = 24 * 1024;
+var HALT_TAGS = ["console", "orders", "manual"];
 var BACKUP = new RegExp(`^/api/runner/backups/${UUID4}$`);
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
 var PART = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
 var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID4}/import$`);
-var MAX_REPORT2 = 8 * 1024;
+var MAX_REPORT3 = 8 * 1024;
 var MAX_DEVICE_REPORT = 48 * 1024;
 var PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS2 = 1e4;
@@ -26171,8 +27535,8 @@ var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
 var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
 var POINT_KINDS = ["scheduled", "manual", "before-restore"];
 var MAX_POINTS = 200;
-var STATES = ["building", "built", "halted"];
-var MAX_BODY = 1024;
+var STATES2 = ["building", "built", "halted"];
+var MAX_BODY2 = 1024;
 var MAX_LIST_BODY = 32 * 1024;
 var PAGE2 = 20;
 var RECEIPT_START = Date.parse("2026-11-19T00:00:00Z");
@@ -26205,31 +27569,31 @@ async function supportReceipt(db, requestId) {
   return json({ lookup: requestId === null ? "candidate" : "matched", request });
 }
 __name(supportReceipt, "supportReceipt");
-var BadRequest4 = class extends Error {
+var BadRequest5 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
-async function body6(request, max = MAX_BODY) {
+async function body7(request, max = MAX_BODY2) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (!type.startsWith("application/json")) throw new BadRequest4("send JSON");
+  if (!type.startsWith("application/json")) throw new BadRequest5("send JSON");
   if (!Number.isFinite(length) || length > max)
-    throw new BadRequest4("too large");
+    throw new BadRequest5("too large");
   let value;
   try {
     value = JSON.parse(await request.text());
   } catch {
-    throw new BadRequest4("send JSON");
+    throw new BadRequest5("send JSON");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest4("send a JSON object");
+    throw new BadRequest5("send a JSON object");
   return value;
 }
-__name(body6, "body");
+__name(body7, "body");
 function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest4("unknown field");
+    throw new BadRequest5("unknown field");
 }
 __name(only2, "only");
 async function handleRunner(request, env, deps = {}) {
@@ -26259,13 +27623,29 @@ async function handleRunner(request, env, deps = {}) {
     if (path === "/api/runner/orders") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      return json({ orders: await openOrders(db) });
+      return json({ orders: await openOrders(db), ...await latch(db) });
     }
     const order = ORDER.exec(path);
     if (order) {
+      if (request.method === "GET") return await oneOrder(db, order[1]);
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body6(request));
+      return await reportOrder(db, order[1], await body7(request));
+    }
+    const progress = PROGRESS.exec(path);
+    if (progress) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await saveProgress(
+        db,
+        progress[1],
+        await body7(request, MAX_PROGRESS + MAX_BODY2)
+      );
+    }
+    if (path === "/api/runner/halt" || path === "/api/runner/halt/clear") {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await setHalt(db, path.endsWith("/clear"), await body7(request));
     }
     if (path === "/api/runner/backups") {
       if (request.method !== "GET")
@@ -26287,7 +27667,7 @@ async function handleRunner(request, env, deps = {}) {
         env.BOX_EXPORTS,
         backup[1],
         // A devices read carries the box's list; other reports stay small.
-        await body6(request, MAX_DEVICE_REPORT + MAX_BODY)
+        await body7(request, MAX_DEVICE_REPORT + MAX_BODY2)
       );
     }
     const upload = UPLOAD.exec(path);
@@ -26304,7 +27684,7 @@ async function handleRunner(request, env, deps = {}) {
         db,
         env.BOX_EXPORTS,
         done2[1],
-        await body6(request, MAX_LIST_BODY * 16)
+        await body7(request, MAX_LIST_BODY * 16)
       );
     }
     const part = PART.exec(path);
@@ -26326,15 +27706,15 @@ async function handleRunner(request, env, deps = {}) {
       const rows2 = await refusals(db, refused[1]);
       return json({ devices: rows2.map((r) => r.device_id) });
     }
-    const box2 = BOX_BACKUPS.exec(path);
-    if (box2) {
+    const box3 = BOX_BACKUPS.exec(path);
+    if (box3) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportBox(db, box2[1], await body6(request, MAX_LIST_BODY));
+      return await reportBox(db, box3[1], await body7(request, MAX_LIST_BODY));
     }
     return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof BadRequest4) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest5) return json({ error: e.message }, 400);
     throw e;
   }
 }
@@ -26346,7 +27726,7 @@ async function openOrders(db) {
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
-              r.state, r.stage, r.box_id
+              r.state, r.stage, r.box_id, r.progress
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
           AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
@@ -26362,25 +27742,84 @@ async function openOrders(db) {
     agent_name: r.agent_name,
     paid_at: r.paid_at,
     subscription_id: r.subscription_id ?? null,
-    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null }
+    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
+    progress: r.progress ?? null
   }));
 }
 __name(openOrders, "openOrders");
+async function latch(db) {
+  const [halt, halted] = await db.batch([
+    db.prepare("SELECT tag FROM runner_halt WHERE id = 1"),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
+    )
+  ]);
+  return {
+    halt: halt.results[0]?.tag ?? null,
+    halted: halted.results[0]?.n ?? 0
+  };
+}
+__name(latch, "latch");
+async function oneOrder(db, orderId) {
+  const row = await db.prepare(
+    `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.id = ? AND o.paid_at IS NOT NULL`
+  ).bind(orderId).first();
+  if (!row) return json({ error: "not found" }, 404);
+  return json({
+    order: {
+      order_id: row.order_id,
+      runner: row.state === null ? null : { state: row.state, stage: row.stage, box_id: row.box_id },
+      progress: row.progress
+    }
+  });
+}
+__name(oneOrder, "oneOrder");
+async function saveProgress(db, orderId, value) {
+  only2(value, ["progress"]);
+  const { progress } = value;
+  if (typeof progress !== "string" || progress.length === 0 || progress.length > MAX_PROGRESS)
+    throw new BadRequest5("progress is one signed value");
+  const done2 = await db.prepare(
+    `UPDATE runner_orders SET progress = ?2, updated_at = ?3
+        WHERE order_id = ?1 AND state != 'built'`
+  ).bind(orderId, progress, Date.now()).run();
+  if (!done2.meta.changes)
+    return json({ error: "no started order that is not built" }, 404);
+  return json({ order_id: orderId });
+}
+__name(saveProgress, "saveProgress");
+async function setHalt(db, clear, value) {
+  only2(value, ["tag"]);
+  const { tag: tag2 } = value;
+  if (!HALT_TAGS.includes(tag2))
+    throw new BadRequest5("tag is console, orders or manual");
+  if (clear)
+    await db.prepare("DELETE FROM runner_halt WHERE id = 1 AND tag = ?").bind(tag2).run();
+  else
+    await db.prepare(
+      "INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)"
+    ).bind(tag2, Date.now()).run();
+  return json(await latch(db));
+}
+__name(setHalt, "setHalt");
 async function reportOrder(db, orderId, value) {
   only2(value, ["state", "stage", "box_id"]);
   const { state, stage } = value;
   const boxId = value.box_id ?? null;
-  if (!STATES.includes(state))
-    throw new BadRequest4("state is building, built or halted");
+  if (!STATES2.includes(state))
+    throw new BadRequest5("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest4("stage is a whole number from 0 to 9");
-  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID3.test(boxId)))
-    throw new BadRequest4("invalid box id");
+    throw new BadRequest5("stage is a whole number from 0 to 9");
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID5.test(boxId)))
+    throw new BadRequest5("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
-    throw new BadRequest4("a built order names its box at stage 9");
+    throw new BadRequest5("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
-         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND account_id IS NOT NULL
+         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
          AND agent_name IS NOT NULL`
   ).bind(orderId).first();
   if (!paid) return json({ error: "not found" }, 404);
@@ -26422,7 +27861,7 @@ async function reportBackup(db, exports, id, value) {
   const object = value.object ?? null;
   const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
-    throw new BadRequest4("state is running, done or failed");
+    throw new BadRequest5("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
   ).bind(id).first();
@@ -26431,19 +27870,19 @@ async function reportBackup(db, exports, id, value) {
   const listing = DEVICE_KINDS.includes(row.kind);
   if (listing && report2 !== null) {
     const list3 = state !== "running" ? deviceReport(report2) : null;
-    if (!list3) throw new BadRequest4("report is the finished devices job's list");
+    if (!list3) throw new BadRequest5("report is the finished devices job's list");
     reportText = JSON.stringify(list3);
     if (reportText.length > MAX_DEVICE_REPORT)
-      throw new BadRequest4("the devices list is too long");
+      throw new BadRequest5("the devices list is too long");
   } else if (report2 !== null) {
     reportText = JSON.stringify(report2);
-    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
-      throw new BadRequest4("report is the finished import job's report");
+    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT3)
+      throw new BadRequest5("report is the finished import job's report");
   }
   if (listing) {
-    if (object !== null) throw new BadRequest4("a devices read names no object");
+    if (object !== null) throw new BadRequest5("a devices read names no object");
     if (row.kind === "devices" && state === "done" && reportText === null)
-      throw new BadRequest4("a done devices read gives its list");
+      throw new BadRequest5("a done devices read gives its list");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
       if (row.state === state) return json({ id, state });
@@ -26455,7 +27894,7 @@ async function reportBackup(db, exports, id, value) {
     return json({ id, state });
   }
   if (row.kind === "import") {
-    if (object !== null) throw new BadRequest4("an import names no object");
+    if (object !== null) throw new BadRequest5("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
       if (row.state === state) return json({ id, state });
@@ -26471,14 +27910,14 @@ async function reportBackup(db, exports, id, value) {
   }
   if (object !== null) {
     if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
-      throw new BadRequest4(
+      throw new BadRequest5(
         "object is the export archive of this ask, when done"
       );
   } else if (row.kind === "export" && state === "done")
-    throw new BadRequest4("a done export names its archive");
+    throw new BadRequest5("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
   if (!finished && typeof object === "string" && !await exports?.head(object))
-    throw new BadRequest4("the archive is not in the export bucket");
+    throw new BadRequest5("the archive is not in the export bucket");
   if (finished) {
     if (row.state === state && row.object === object) return json({ id, state });
     return json({ error: "the ask is finished" }, 409);
@@ -26513,16 +27952,16 @@ __name(importArchive, "importArchive");
 async function reportBox(db, boxId, value) {
   only2(value, ["state", "points"]);
   if (value.state !== "on" && value.state !== "off")
-    throw new BadRequest4("state is on or off");
+    throw new BadRequest5("state is on or off");
   const list3 = value.points;
   if (!Array.isArray(list3) || list3.length > MAX_POINTS)
-    throw new BadRequest4(`points is a list of at most ${MAX_POINTS}`);
+    throw new BadRequest5(`points is a list of at most ${MAX_POINTS}`);
   const points2 = list3.map((p) => {
     if (typeof p !== "object" || p === null || Array.isArray(p))
-      throw new BadRequest4("a point is {id, at, kind}");
+      throw new BadRequest5("a point is {id, at, kind}");
     const { id, at: at2, kind } = p;
     if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id !== "string" || !POINT_KEY.test(id) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
-      throw new BadRequest4("a point is {id, at, kind}");
+      throw new BadRequest5("a point is {id, at, kind}");
     return { id, at: at2, kind };
   });
   await db.prepare(
@@ -26534,9 +27973,9 @@ async function reportBox(db, boxId, value) {
 __name(reportBox, "reportBox");
 async function exportAsk(db, id) {
   const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id).first();
-  if (!row || row.kind !== "export") throw new BadRequest4("not an export ask");
+  if (!row || row.kind !== "export") throw new BadRequest5("not an export ask");
   if (row.state !== "running")
-    throw new BadRequest4("report the export running first");
+    throw new BadRequest5("report the export running first");
   return `exports/${row.box_id}/${id}.tar.gz`;
 }
 __name(exportAsk, "exportAsk");
@@ -26553,14 +27992,14 @@ async function putPart(db, exports, id, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (n < 1 || n > MAX_PARTS2) throw new BadRequest4("part is 1 to 10000");
+  if (n < 1 || n > MAX_PARTS2) throw new BadRequest5("part is 1 to 10000");
   if (!uploadId || uploadId.length > 1024)
-    throw new BadRequest4("name the upload");
+    throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
-    throw new BadRequest4("a part is 1 byte to 32 MiB");
+    throw new BadRequest5("a part is 1 byte to 32 MiB");
   const key = await exportAsk(db, id);
   const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest4("send the whole part");
+  if (bytes.byteLength !== length) throw new BadRequest5("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
@@ -26570,13 +28009,13 @@ async function finishUpload(db, exports, id, value) {
   only2(value, ["upload", "parts"]);
   const { upload, parts } = value;
   if (typeof upload !== "string" || !upload || upload.length > 1024)
-    throw new BadRequest4("name the upload");
+    throw new BadRequest5("name the upload");
   if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
-    throw new BadRequest4("parts is a list of {part, etag}");
+    throw new BadRequest5("parts is a list of {part, etag}");
   const list3 = parts.map((p, i) => {
     const { part, etag } = p ?? {};
     if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
-      throw new BadRequest4("parts is a list of {part, etag}, in order");
+      throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
   const key = await exportAsk(db, id);
@@ -26585,14 +28024,50 @@ async function finishUpload(db, exports, id, value) {
 }
 __name(finishUpload, "finishUpload");
 
+// worker/session.ts
+var SESSION_COOKIE = "__Host-af-session";
+var SESSION_PATH = "/api/session";
+var IDLE_MS = 60 * 60 * 1e3;
+var COOKIE_SECONDS = 10 * 60 * 60;
+var MOVE_MS = 60 * 1e3;
+function whoOf(identity) {
+  return identity.uid || identity.email;
+}
+__name(whoOf, "whoOf");
+async function checkSession(request, identity, key, now, use) {
+  const who = whoOf(identity);
+  const held2 = await open(key, cookieOf(request, SESSION_COOKIE), now);
+  const signedIn = (identity.issuedAt ?? now / 1e3) * 1e3;
+  const last = Math.max(
+    held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
+    signedIn
+  );
+  if (now - last > IDLE_MS) return { idle: true };
+  const used = use && now - last >= MOVE_MS ? now : last;
+  const leftMs = IDLE_MS - (now - used);
+  if (held2 && held2.who === who && held2.used === used)
+    return { idle: false, leftMs };
+  const clock = { who, used, exp: now + COOKIE_SECONDS * 1e3 };
+  return {
+    idle: false,
+    leftMs,
+    cookie: setCookie(SESSION_COOKIE, await seal(key, clock), COOKIE_SECONDS)
+  };
+}
+__name(checkSession, "checkSession");
+
 // worker/sign-out.ts
 var SIGN_OUT = "/auth/sign-out";
 var SIGNED_OUT = "/auth/signed-out";
 var CLIENT_ID2 = "console-account";
-var COOKIES = ["__Host-af-account", "__Host-af-account-flow"];
-function accessLogout(origin, teamDomain) {
-  const team2 = `${teamDomain.replace(/\/+$/, "")}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
-  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team2)}`;
+var COOKIES = [
+  "__Host-af-account",
+  "__Host-af-account-flow",
+  "__Host-af-session"
+];
+var END_TRIP = "/api/me/account/end";
+function accessLogout(origin) {
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
 }
 __name(accessLogout, "accessLogout");
 function to(location, clear) {
@@ -26612,9 +28087,10 @@ function handleSignOut(request, env) {
   if (request.method !== "GET")
     return new Response(null, { status: 405, headers: { allow: "GET" } });
   const origin = env.CONSOLE_ORIGIN || url.origin;
-  const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN);
+  const access = accessLogout(origin);
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true);
+  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true);
   const q = new URLSearchParams({
     client_id: CLIENT_ID2,
     post_logout_redirect_uri: `${origin}${SIGNED_OUT}`
@@ -26644,16 +28120,16 @@ async function supportChat(env, uid) {
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text5) {
-  const enc2 = new TextEncoder();
+async function hmac2(key, text6) {
+  const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
-    enc2.encode(key),
+    enc3.encode(key),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
   );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text5));
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
   return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 __name(hmac2, "hmac");
@@ -26683,12 +28159,17 @@ var routes = [
   handleBoxes,
   handleSupport,
   handleSupportAccess,
+  handleTickets,
+  handleTicketAccess,
   handleBackups,
   handleDevices,
+  handleConnectorSettings,
   handleMeAccount,
-  handleLocalGateways
+  handleLocalGateways,
+  handleAppearance,
+  handleAccountName
 ];
-var MAX_BODY2 = 8 * 1024;
+var MAX_BODY3 = 8 * 1024;
 var MAX_IMPORT_DONE_BODY = 32 * 1024;
 var IMPORT_DONE_PATH = /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/;
 function writeRefused(request, env) {
@@ -26710,7 +28191,7 @@ function writeRefused(request, env) {
   }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY2;
+  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
   if (!Number.isFinite(length) || length > max)
     return json({ error: "too large" }, 413);
   return null;
@@ -26735,6 +28216,38 @@ async function handleApi(request, env, deps = {}) {
   }
   identity.stepUp = stepUp && stepUpFresh(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
+  let sessionCookie;
+  if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
+    const check = await checkSession(
+      request,
+      identity,
+      await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
+      Date.now(),
+      url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
+    );
+    if (check.idle) return json({ error: "idle" }, 401);
+    sessionCookie = check.cookie;
+    if (url.pathname === SESSION_PATH && request.method === "GET")
+      return withCookie(
+        json({ leftSeconds: Math.floor(check.leftMs / 1e3) }),
+        sessionCookie
+      );
+  }
+  return withCookie(
+    await routeApi(request, env, url, identity, deps),
+    sessionCookie
+  );
+}
+__name(handleApi, "handleApi");
+var SIGN_OUT_TRIP = /* @__PURE__ */ new Set(["/api/me/account/end", "/api/me/account/done"]);
+function withCookie(res, cookie) {
+  if (!cookie) return res;
+  const out = new Response(res.body, res);
+  out.headers.append("set-cookie", cookie);
+  return out;
+}
+__name(withCookie, "withCookie");
+async function routeApi(request, env, url, identity, deps) {
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
@@ -26749,8 +28262,8 @@ async function handleApi(request, env, deps = {}) {
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
-    for (const route2 of routes) {
-      const res = await route2(request, ctx);
+    for (const route3 of routes) {
+      const res = await route3(request, ctx);
       if (res) return res;
     }
     if (request.method !== "GET") return json({ error: "not found" }, 404);
@@ -26766,7 +28279,7 @@ async function handleApi(request, env, deps = {}) {
     throw e;
   }
 }
-__name(handleApi, "handleApi");
+__name(routeApi, "routeApi");
 async function builtIn(url, env, ctx) {
   const { identity, dir } = ctx;
   switch (url.pathname) {
@@ -26780,9 +28293,12 @@ async function builtIn(url, env, ctx) {
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
+      const kc = dir?.nameOf && identity.uid ? await dir.nameOf(identity.uid).catch(() => null) : null;
+      const full = kc ? `${kc.first} ${kc.last}`.trim() : "";
       return json({
         email: identity.email,
-        name: identity.name,
+        name: full || identity.name,
+        firstName: kc?.first.trim() || null,
         uid: identity.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.
@@ -26801,10 +28317,18 @@ async function builtIn(url, env, ctx) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
+      const claws = clawsFor(identity.email, records, on);
+      const live = await boxStatuses(
+        env,
+        claws.map((c) => c.name)
+      );
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          clawsFor(identity.email, records, on),
+          claws.map((c) => {
+            const box3 = live.get(c.name);
+            return box3 ? { ...c, status: box3.status, checks: box3.checks } : c;
+          }),
           records
         )
       });
@@ -26837,7 +28361,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0

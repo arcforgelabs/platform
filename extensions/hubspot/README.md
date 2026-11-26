@@ -54,7 +54,7 @@ timestamp, keyed by the app's client secret) no older than 5 minutes, and only
 call (`0-48`) and note (`0-46`) events for the configured `portalId`. It
 answers 200 at once and starts one agent turn per record in the session
 `agent:<agentId>:hubspot:<call|note>:<id>`, which follows the bundled
-`hubspot-call-follow-up` skill: read the transcript, make HubSpot tasks, add a
+`hubspot-inbound-triage` skill: read the transcript, make HubSpot tasks, add a
 source note, and save business facts to Knowledge. `hubspot-task-care` covers
 priority, stale tasks and edits in chat.
 
@@ -63,12 +63,25 @@ webhook: {
   clientSecret: { source: "store", provider: "default", id: "HUBSPOT_WEBHOOK_SECRET" },
   publicUrl: "https://<box>-hooks.example.com", // the origin HubSpot calls
   agentId: "<agent id>",
+  // Optional: the call-to-tasks prompt each turn follows. Leave it out to use
+  // the built-in prompt (DEFAULT_FOLLOW_UP_PROMPT in src/webhook.ts).
+  followUpPrompt: "<your prompt>",
 }
 ```
 
+The prompt is a guiding prompt to workshop, kept apart from the skills. The
+`hubspot` skill holds the fixed HubSpot formats and the portal walk; the
+business's own workflows belong in Knowledge, not in the package.
+
 In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
-subscriptions Calls (created; property change `hs_call_has_transcript`,
-`hs_call_body`) and Notes (created). The app's client secret goes in the store
+subscriptions Calls (created; property change `hs_call_summary`,
+`hs_call_body`, `hs_call_has_transcript`) and Notes (created). The app sends
+all of them; the plugin setting `webhook.wakeOn` (Control UI: Plugins >
+HubSpot > "Events that wake the agent") picks which ones start a follow-up,
+so a change needs no release or app upload. Unset, it wakes on
+`call.hs_call_summary` (HubSpot's AI summary is ready) and `note.creation`;
+an empty list wakes on nothing. Other events are dropped after the signature
+check. The app's client secret goes in the store
 as `HUBSPOT_WEBHOOK_SECRET`; its access token as `HUBSPOT_TOKEN`. Scopes for
 the follow-up: contacts, companies, deals and tickets read/write (engagements
 use the contacts scopes), `crm.objects.owners.read`, and
@@ -77,11 +90,25 @@ use the contacts scopes), `crm.objects.owners.read`, and
 The tools perform live writes when invoked. Reads retry bounded 429/5xx responses; writes do not auto-retry.
 No customer write is used as a release test. Requires OpenClaw 2026.9.3 or newer; no upper bound.
 
+## HubSpot API version
+
+The tools call HubSpot's dated API version `2026-09` (`V` in `src/operations.ts`).
+HubSpot ends support for numbered v4 paths on 30 March 2027 and for v1 to v3 in
+September 2027. Workflows (`hs_workflows`) stay on `/automation/v4/flows` until
+HubSpot ships a stable dated flows path (2027-03 is beta). A test fails on any
+other numbered path. Lists use the dated search (`POST /crm/lists/2026-09/search`)
+for `list`, with `after` as the numeric offset. Version `2026-09` applies the
+portal's own field rules on writes, so a write can return HTTP 400 with
+`MISSING_CONDITIONAL_REQUIRED_PROPERTY`.
+
 ## Development
 
 ```sh
 npm install
 npm test
 npm run build
-npm run plugin:validate
 ```
+
+`openclaw.plugin.json` is written by hand. `src/index.test.ts` fails when its tool list,
+id or config keys differ from the entry. The entry uses `openclaw/plugin-sdk/plugin-entry`,
+not the deprecated `openclaw/plugin-sdk/tool-plugin`, because it also serves the webhook route.

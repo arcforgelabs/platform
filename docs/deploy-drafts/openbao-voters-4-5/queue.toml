@@ -1,7 +1,7 @@
 # SOURCE DRAFT ONLY: zero IDs and uppercase placeholders must be replaced.
 # Five OpenBao voters (record.md beside this file). #1217 merges inside this
 # queue, after the agent and plugin jobs and before the tools job.
-queue = 0
+queue = "openbao-voters-4-5"  # the journal name on the gateway
 mode = "queue"
 
 [[job]]

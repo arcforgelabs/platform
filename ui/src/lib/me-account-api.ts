@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, demo, sendJson } from '@/lib/api'
+import { apiErrorOf, demo, sendJson } from '@/lib/api'
 
 // The person's own account (ui/worker/routes/me-account.ts). The Worker
 // reads it from Keycloak as the person; Keycloak never shows its own page.
@@ -56,6 +56,13 @@ const demoAccount: MeAccount = {
   ],
 }
 
+// The page needs a fresh Keycloak sign-in: it shows a button for it.
+export class NeedAccountSignIn extends Error {
+  constructor() {
+    super('Keycloak sign-in needed')
+  }
+}
+
 const CONNECT_KEY = 'me-account-connect'
 const CONNECT_WAIT = 2 * 60 * 1000
 
@@ -85,10 +92,17 @@ function clearConnect() {
   }
 }
 
-// The button on the page: start the trip by hand, once.
-export function connectMeAccount() {
+// The button on the page: start the trip by hand, once. ask: open the
+// sign-in page when Keycloak has no session.
+// The page a trip to the sign-in pages comes back to: General or Security.
+function fromHere(url: string): string {
+  if (window.location.pathname !== '/settings/general') return url
+  return `${url}${url.includes('?') ? '&' : '?'}from=general`
+}
+
+export function connectMeAccount(opts: { ask?: boolean } = {}) {
   markConnect()
-  window.location.assign(`${BASE}/connect`)
+  window.location.assign(fromHere(`${BASE}/connect${opts.ask ? '?ask=1' : ''}`))
 }
 
 export function useMeAccount() {
@@ -103,24 +117,34 @@ export function useMeAccount() {
       // The short-lived token has run out: get a new one, with no page when
       // the person is still signed in, and come back here.
       if (res.status === 401) {
-        const { connect } = (await res.json().catch(() => ({}))) as {
-          connect?: string
-        }
+        const { connect } = (await res
+          .clone()
+          .json()
+          .catch(() => ({}))) as { connect?: string }
         // Go once. If the trip came back with no token (for example, the
         // sign-in pages are signed in as another person), going again loops
         // the page without end (Samuel, 24 Nov 2026). Then show the error
         // and let the person start again by hand.
-        if (connect?.startsWith('/api/me/account/') && !connectedRecently()) {
-          markConnect()
-          window.location.assign(connect)
-          return new Promise<MeAccount>(() => {})
+        if (connect?.startsWith('/api/me/account/')) {
+          if (!connectedRecently()) {
+            markConnect()
+            window.location.assign(fromHere(connect))
+            return new Promise<MeAccount>(() => {})
+          }
+          // Not an ApiError: a 401 ApiError means the Access session ended,
+          // and the app then reloads or shows the signed-out page
+          // (session.ts). Here only the Keycloak token is missing, and the
+          // page asks with a button.
+          throw new NeedAccountSignIn()
         }
       }
-      if (!res.ok) throw new ApiError(res.status)
+      if (!res.ok) throw await apiErrorOf(res)
       clearConnect()
       return (await res.json()) as MeAccount
     },
     staleTime: 60 * 1000,
+    // A refetch on focus could start the trip again and reload the page.
+    refetchOnWindowFocus: false,
   })
 }
 

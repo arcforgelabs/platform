@@ -1,10 +1,4 @@
-import type {
-  Billing,
-  ClawBackups,
-  SupportRequest,
-  Team,
-  Usage,
-} from './console-api'
+import type { Billing, ClawBackups, Team, Usage } from './console-api'
 
 // Synthetic data for demo mode (VITE_DEMO=1). Names, hosts and amounts are
 // made up. Prices are placeholders until the price list is set.
@@ -78,80 +72,10 @@ export const demoUsage: Usage = {
   ],
 }
 
-export const demoSupport: SupportRequest[] = [
-  {
-    id: 'req-104',
-    title: 'Quote PDF shows old logo',
-    app: 'Field',
-    state: 'fixing',
-    reporter: 'Sam Ortiz',
-    inCarePlan: true,
-    updated: '2026-10-26T07:00:00Z',
-    steps: [
-      {
-        label: 'Reported',
-        at: '2026-10-26T09:12:00+11:00',
-        note: 'From the app',
-      },
-      {
-        label: 'Reproduced',
-        at: '2026-10-26T09:40:00+11:00',
-        note: 'Cause found',
-      },
-      { label: 'Fixing', note: 'Fix in review' },
-      { label: 'Live', note: 'You get an email and can rate it' },
-    ],
-  },
-  {
-    id: 'req-101',
-    title: 'Add a site visit field',
-    app: 'Flow',
-    state: 'waiting',
-    reporter: 'Jordan Lee',
-    inCarePlan: false,
-    updated: '2026-10-25T03:00:00Z',
-    steps: [
-      {
-        label: 'Reported',
-        at: '2026-10-24T10:00:00+11:00',
-        note: 'From this console',
-      },
-      { label: 'Your reply', note: 'We asked which form needs the field' },
-    ],
-  },
-  {
-    id: 'req-097',
-    title: 'Agent cannot read inbox',
-    app: 'Acme assistant',
-    state: 'live',
-    reporter: 'Priya Nair',
-    inCarePlan: true,
-    updated: '2026-10-23T02:00:00Z',
-    steps: [
-      { label: 'Reported', at: '2026-10-22T08:30:00+11:00' },
-      { label: 'Fixed', at: '2026-10-22T14:10:00+11:00' },
-      { label: 'Live', at: '2026-10-23T13:00:00+11:00', note: 'Rate the fix' },
-    ],
-  },
-  {
-    id: 'req-090',
-    title: 'Invoice email bounced',
-    app: 'Field',
-    state: 'closed',
-    reporter: 'Jordan Lee',
-    inCarePlan: true,
-    rating: 'good',
-    updated: '2026-10-14T02:00:00Z',
-    steps: [
-      { label: 'Reported', at: '2026-10-13T09:00:00+11:00' },
-      { label: 'Live', at: '2026-10-13T15:00:00+11:00' },
-      { label: 'Rated', at: '2026-10-14T13:00:00+11:00', note: 'Good' },
-    ],
-  },
-]
-
 export const demoBilling: Billing = {
   plan: 'Business',
+  email: 'billing@acme.example',
+  card: 'Visa ••••4242',
   renews: '2026-12-01',
   items: [
     {

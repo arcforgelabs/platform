@@ -63,7 +63,7 @@ upstream code. npm never runs on the gateway. To take a new upstream release,
 build it the same way, replace `bundle/`, update `RELEASE` and open a pull
 request.
 
-## Order (Deploy record)
+## Order (journal)
 
 1. `tofu/bootstrap` apply: makes the bucket `arcforge-platform-tfstate-crabbox-coordinator`.
 2. `platform-tofu new-state-key tofu/crabbox-coordinator`.

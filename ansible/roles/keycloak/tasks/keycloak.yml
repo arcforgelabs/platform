@@ -7,16 +7,16 @@
     group: root
     mode: "0755"
 
-- name: Make the providers folder
+- name: Make the build folder
   ansible.builtin.file:
-    path: "{{ keycloak_dir }}/providers"
+    path: "{{ keycloak_build_dir }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
 
-# Keycloak builds itself again at start when a provider changes ("start",
-# not "start --optimized").
+# The theme is baked into the image (Containerfile), and the image starts with
+# "start --optimized": no rebuild at start.
 - name: Check the fetched theme JAR on the gateway against the pin
   ansible.builtin.stat:
     path: "{{ keycloak_theme_jar }}"
@@ -35,14 +35,39 @@
       No theme JAR matching keycloak_theme_sha256 at keycloak_theme_jar. Run
       this playbook with `platform-keycloak playbook`, which fetches it.
 
-- name: Install the login theme from the platform release
+- name: Put the login theme from the platform release in the build folder
   ansible.builtin.copy:
     src: "{{ keycloak_theme_jar }}"
-    dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
+    dest: "{{ keycloak_build_dir }}/arcforge-keycloak-theme.jar"
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
+
+- name: Write the image build file
+  ansible.builtin.template:
+    src: Containerfile.j2
+    dest: "{{ keycloak_build_dir }}/Containerfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look for the built image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ keycloak_built_image }}"]
+  register: keycloak_image_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# The old container keeps serving sign-ins while this runs. A change to the
+# base image, the theme or the build file gives a new tag (defaults), so the
+# image is built once for each pin, and again after a failed run.
+- name: Build the optimized Keycloak image
+  ansible.builtin.command:
+    argv: [docker, build, --pull=false, --file, Containerfile, --tag, "{{ keycloak_built_image }}", .]
+    chdir: "{{ keycloak_build_dir }}"
+  when: keycloak_image_have.rc != 0
+  changed_when: true
 
 - name: Write the compose file
   ansible.builtin.template:
@@ -51,7 +76,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
 
 - name: Install the keycloak service
   ansible.builtin.copy:
@@ -76,7 +100,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
+  notify: Reload systemd
 
 - name: Enable and start keycloak
   ansible.builtin.systemd_service:
@@ -85,5 +109,32 @@
     state: started
     daemon_reload: true
 
-- name: Run the handlers now, so the checks see the new config
+- name: Run the handlers now
   ansible.builtin.meta: flush_handlers
+
+# Compose swaps only the services whose image or config changed (env files
+# included): a new theme or Keycloak image replaces the Keycloak container
+# and leaves PostgreSQL running. It does nothing when nothing changed, so it
+# runs every time and a failed earlier run cannot lose a swap. --wait waits
+# for the healthchecks (Keycloak: /health/ready). The old way,
+# `systemctl restart keycloak`, ran `docker compose down` and stopped the
+# database too.
+- name: Swap the containers that changed
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --wait, --wait-timeout, "300", --remove-orphans]
+    chdir: "{{ keycloak_dir }}"
+  register: keycloak_swap
+  changed_when: keycloak_swap.stderr is search('Recreate|Creat|Starting')
+
+# The folder of the old theme mount. The container no longer reads it.
+- name: Remove the old theme mount folder
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}/providers"
+    state: absent
+
+# Built images of earlier pins. The running image is in use, so it stays.
+- name: Remove built Keycloak images that no container uses
+  ansible.builtin.command:
+    argv: [docker, image, prune, --all, --force, --filter, label=org.arcforge.keycloak-build=1]
+  register: keycloak_prune
+  changed_when: "'Total reclaimed space: 0B' not in keycloak_prune.stdout"

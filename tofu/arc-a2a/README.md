@@ -35,7 +35,7 @@ cutover.
 
 ## Haven settings (stock keys only)
 
-Haven's owner sets these keys with `openclaw config`, under a Deploy record,
+Haven's owner sets these keys with `openclaw config`, under a journal,
 then restarts the Gateway. The token goes into the Gateway environment as
 upstream shows; it never goes into a config file, chat or git.
 
@@ -58,9 +58,9 @@ No `url` and no `outboundToken`: Claude has no inbound address, so Arc
 never calls Claude. Arc-started work stays on GitHub issues. Upstream
 defaults stay: 30 requests a minute, a 120 s reply wait.
 
-## Order (Deploy record)
+## Order (journal)
 
-Deploy record #531. State on 13 November 2026:
+Journal #531. State on 13 November 2026:
 
 | Step | State |
 |---|---|
@@ -85,7 +85,7 @@ with `job-start` and answers with the job id; any later task (from this
 thread or another) can ask for `job-read <id> <offset>`
 ([detached jobs](../../docs/gateway-operator-route.md#detached-jobs-and-live-output-1170)).
 The door gives no approval: a peer cannot resolve an approval, and the Deploy
-record and Samuel's go still come first.
+record and Samuel's order still come first.
 
 ## Credentials
 
@@ -108,7 +108,7 @@ to two places only:
   `Authorization: Bearer <peer_token>`, `CF-Access-Client-Id` and
   `CF-Access-Client-Secret`. The proxy adds them; Claude never sees a value.
   Samuel makes this entry. How the values reach his screen without chat is
-  decided at that step of the Deploy record. Not checked yet: that one
+  decided at that step of the journal. Not checked yet: that one
   Network secret can carry three headers for one host.
 
 ## Rotate

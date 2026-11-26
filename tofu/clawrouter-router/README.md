@@ -37,6 +37,17 @@ source never builds on the gateway or a workstation with keys. To move to a
 new release: change `tag` and `commit` in `RELEASE`, take the artifact of the
 failing check, commit it, and read the upstream migrations first.
 
+`patches/` holds our own reviewed changes to upstream source. The build
+applies them in name order after checkout, and a patch that does not apply
+stops the build. `0001-gpt-6.2-sol.patch` is upstream's GPT-6.2 rows
+(198a6d7, daaa24c), which landed after the pinned commit. `0002-model-rows.patch`
+adds model rows that upstream does not have yet (Muse Ember, Baseten DeepSeek
+V4.1 Flash 1017, Baseten Kimi K3.1 Pro), and the supplier's list price on the Baseten V4.1 Flash
+row. A box policy budget is a hard cap, and the router refuses a model with
+no price (`pricing_required`), so each row needs its price. To change a
+row: edit the provider file in an upstream checkout at the `RELEASE` commit,
+write the patch with `git diff`, and take the new artifact. Remove a row from the patch when upstream adds it.
+
 ## Vars and secrets
 
 The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the vars (Access team
