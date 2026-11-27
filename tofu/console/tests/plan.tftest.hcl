@@ -80,6 +80,7 @@ run "worker_from_the_bundle" {
 
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
   }
 
   assert {
@@ -175,6 +176,7 @@ run "account_routes_with_their_bindings" {
     keycloak_client_secret        = "test-client-secret"
     keycloak_access_client_id     = "test-id.access"
     keycloak_access_client_secret = "test-access-secret"
+    console_pg_setup              = false
   }
 
   assert {
@@ -914,7 +916,10 @@ run "support_desk_url_is_an_origin" {
 # PlanetScale Postgres (postgres.tf, docs/plans/planetscale-postgres.md).
 run "no_postgres_when_off" {
   command = plan
-  variables { console_bundle_dir = "tests/fixtures/bundle" }
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+  }
 
   assert {
     condition     = length(cloudflare_hyperdrive_config.console_pg) == 0 && length(cloudflare_hyperdrive_config.console_pg_admin) == 0 && length(random_password.console_pg) == 0
@@ -929,7 +934,10 @@ run "no_postgres_when_off" {
 
 run "postgres_setup_needs_the_organization" {
   command = plan
-  variables { console_pg_setup = true }
+  variables {
+    console_pg_setup         = true
+    planetscale_organization = ""
+  }
   expect_failures = [var.console_pg_setup]
 }
 
@@ -974,6 +982,7 @@ run "postgres_on_binds_the_two_logins" {
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
     console_pg         = true
+    console_pg_setup   = false
     console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
   }
 

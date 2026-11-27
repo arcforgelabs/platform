@@ -46,8 +46,8 @@ run "the_switches_as_they_stand" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "STRIPE_TAX", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN", "STEP_UP_AUD"])
-    error_message = "With no apply-env values, the Worker gets the runner API, the order database, the checkout bindings and Stripe Tax, the staff step-up audience, and no credits or fixed GST binding."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "STRIPE_TAX", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN", "STEP_UP_AUD", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"])
+    error_message = "With no apply-env values, the Worker gets the runner API, the order database, the checkout bindings and Stripe Tax, the staff step-up audience, the Postgres setup config and four login passwords (console_pg_setup on), and no credits or fixed GST binding."
   }
 
   assert {
