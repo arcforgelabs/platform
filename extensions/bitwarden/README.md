@@ -75,3 +75,11 @@ npm test
 npm run build
 npm run plugin:validate
 ```
+
+Real-flow proof, with no real account (needs Docker, Chrome and Node 24):
+
+```sh
+e2e/run.sh
+```
+
+It starts a throwaway Vaultwarden (a Bitwarden-compatible server) and makes a test account by script. It installs the role's OpenClaw and Bitwarden CLI versions, and installs the plugin with the role's steps. Then it runs one chat turn with a stand-in model and answers the Approve card: Allow once must fill and sign in, and Deny must not run. Last, it searches every gateway file for the test values. CI runs it when the plugin or its role task changes.
