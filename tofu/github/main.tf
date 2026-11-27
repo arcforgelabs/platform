@@ -138,8 +138,12 @@ resource "github_repository_ruleset" "ci_gate" {
 
 # Release channels (docs/releasing.md), as upstream openclaw/openclaw: main is
 # dev; release/YYYY.M.N carries one train's beta and stable tags for outside
-# users. A release branch takes fixes only, as cherry-pick pull requests with
-# the same check as main.
+# users. A release branch takes fixes only, as `git cherry-pick -x` of main
+# commits pushed straight to the branch, as upstream does. No pull request or
+# required check here: one CI run on the branch head is the check, and the
+# gateway tools take a release commit only when every commit main lacks is a
+# clean pick of a main commit and platform/ci-gate passed on that commit
+# (platform-role-self, reviewed_train). No delete, no force push.
 resource "github_repository_ruleset" "release_branches" {
   name        = "release branches"
   repository  = "platform"
@@ -158,28 +162,6 @@ resource "github_repository_ruleset" "release_branches" {
     non_fast_forward        = true
     required_linear_history = true
     required_signatures     = false
-
-    pull_request {
-      required_approving_review_count   = 0
-      require_code_owner_review         = false
-      dismiss_stale_reviews_on_push     = true
-      require_last_push_approval        = false
-      required_review_thread_resolution = false
-      allowed_merge_methods             = ["squash"]
-    }
-
-    required_status_checks {
-      strict_required_status_checks_policy = false
-      do_not_enforce_on_create             = true
-
-      dynamic "required_check" {
-        for_each = local.required_checks
-        content {
-          context        = required_check.value
-          integration_id = local.github_actions_app_id
-        }
-      }
-    }
   }
 
   bypass_actors {

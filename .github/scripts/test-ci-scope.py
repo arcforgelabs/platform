@@ -152,6 +152,15 @@ class Reuse(Repo):
         self.assertIn("checks_roles=false\n", out)
         self.assertIn("check_docs=true\n", out)
 
+    def test_a_release_branch_push_runs_every_lane_and_reuses_nothing(self):
+        self.commit("docs/c.md")
+        own = {"refs/heads/main"}
+        with mock.patch.dict(os.environ, {"REF": "refs/heads/release/2026.11.4"}):
+            out = self.run_push(own, "", green=self.two, before=self.two)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("reused=\n", out)
+        self.assertIn("checks_roles=false\n", self.run_push(own, "", green=self.two, before=self.two))
+
     def test_main_push_on_doubt_runs_every_lane(self):
         self.commit("docs/c.md")
         git("checkout", "-q", "-b", "side", self.one)

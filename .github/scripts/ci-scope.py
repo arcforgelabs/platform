@@ -350,9 +350,15 @@ def main():
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
     repo, token = os.environ.get("REPO", ""), os.environ.get("GH_TOKEN", "")
-    if event == "push":
+    # A push to a release branch (release/YYYY.M.N) is the one check of a
+    # deploy run's picks, as upstream validates a release branch head: it runs
+    # every lane and reuses nothing.
+    release_push = event == "push" and os.environ.get("REF", "").startswith("refs/heads/release/")
+    if event == "push" and not release_push:
         before = base if base and set(base) != {"0"} else ""
         base = push_base(last_green(repo, token) if repo and token else "", before, head) or ""
+    if release_push:
+        base = ""
     diff = changed(event, base, head)
     every = diff is None or bool(SCRIPT_FILES & set(diff))
     workflow_on = set()
@@ -365,7 +371,8 @@ def main():
     files = tracked() if reuse_lanes else []
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
-    reuse_on = event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
+    reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
+                and not release_push)
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]
