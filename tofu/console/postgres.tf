@@ -39,7 +39,8 @@
 variable "planetscale_organization" {
   type        = string
   description = "The PlanetScale organization that Cloudflare linked (the dashboard shows it). Not a secret."
-  default     = ""
+  # Linked by the Cloudflare dashboard sitting, 27 Nov 2026.
+  default     = "samuel-arcforge"
 }
 
 variable "console_pg_database" {
@@ -62,7 +63,8 @@ variable "console_pg_host" {
 variable "console_pg_setup" {
   type        = bool
   description = "Bind CONSOLE_PG_ADMIN and the two login passwords, for the runner API's pg/setup and pg/copy. Turn off after the cutover."
-  default     = false
+  # Step 1 of the order above: on since the database was made, 27 Nov 2026.
+  default     = true
 
   validation {
     condition     = !var.console_pg_setup || var.planetscale_organization != ""

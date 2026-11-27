@@ -202,7 +202,8 @@ Worker arcforge-console
 ```
 
 `postgres.tf`, plan [docs/plans/planetscale-postgres.md](../../docs/plans/planetscale-postgres.md).
-Both flags are off by default: no Hyperdrive config, no password, and the
+`console_pg_setup` is on (org `samuel-arcforge`, since 27 Nov 2026):
+the admin config and the four passwords exist. `console_pg` is off, so the
 Worker stays on D1.
 
 | Variable | Effect |
