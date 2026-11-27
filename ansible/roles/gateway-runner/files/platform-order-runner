@@ -227,7 +227,7 @@ BUILDS = {
         # The Vultr plans of tofu/modules/team-cloud, smallest first. The
         # first is the module default: a box on it has no plan line. A
         # resize goes only up this list (Vultr resizes up only).
-        "plans": ("vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"),
+        "plans": ("vx1-g-2c-8g-120s", "vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"),
     },
 }
 

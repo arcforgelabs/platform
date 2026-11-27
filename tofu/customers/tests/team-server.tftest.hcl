@@ -129,7 +129,7 @@ run "team_cloud_box_is_one_vultr_instance_with_a_worktree_volume" {
     error_message = "The gateways output lists the cloud box beside the Linode."
   }
   assert {
-    condition     = module.team_cloud["c7k2mq"].plan == "vx1-m-2c-16g-120s"
+    condition     = module.team_cloud["c7k2mq"].plan == "vx1-g-2c-8g-120s"
     error_message = "A team cloud box with no plan line is on the module's first plan."
   }
 }

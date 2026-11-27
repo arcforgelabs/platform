@@ -14,7 +14,7 @@ step with `../team-server`.
 | Resource | What it is |
 |---|---|
 | `vultr_firewall_group.gateway` | No rule: Vultr drops all inbound traffic |
-| `vultr_instance.gateway` | `prod-gw-<box id>-<instance>`, `vx1-m-2c-16g-120s` (2 vCPU, 16 GB, 120 GB NVMe) in Sydney, Ubuntu 26.04, IPv6 off, Vultr backups off (the box has its own R2 backups), the customer tags |
+| `vultr_instance.gateway` | `prod-gw-<box id>-<instance>`, `vx1-g-2c-8g-120s` (2 vCPU, 8 GB, 120 GB NVMe; the default since 27 November 2026, earlier boxes pin `vx1-m-2c-16g-120s`) in Sydney, Ubuntu 26.04, IPv6 off, Vultr backups off (the box has its own R2 backups), the customer tags |
 | `vultr_block_storage.worktrees` | 40 GB NVMe block volume, attached live. The `openclaw-gateway` role makes it the Btrfs mount `/srv/openclaw-worktrees` (layout `block-volume`); state stays on ext4 root, as upstream's Optimal setup asks |
 
 ## Size

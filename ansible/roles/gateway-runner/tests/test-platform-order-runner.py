@@ -2730,7 +2730,7 @@ class CatalogueSizes(unittest.TestCase):
         for sku in ("team-plus", "team-max"):
             self.assertEqual(catalogue[sku]["price_state"], "draft")
             self.assertEqual(r.build_of(sku, catalogue), "team-cloud")
-        self.assertEqual(r.plan_of("team", catalogue), "vx1-m-2c-16g-120s")
+        self.assertEqual(r.plan_of("team", catalogue), "vx1-g-2c-8g-120s")
         self.assertEqual(r.plan_of("team-max", catalogue), "vx1-m-4c-32g-240s")
         with tempfile.TemporaryDirectory() as d:
             checkout(d, catalogue)
@@ -2763,7 +2763,7 @@ class CatalogueSizes(unittest.TestCase):
     def test_the_parser_refuses_a_plan_line_the_build_does_not_have(self):
         good = team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": "team-cloud",
                                      "plan": "vx1-m-4c-32g-240s"}})
-        for bad in (good.replace("vx1-m-4c-32g-240s", "vx1-m-2c-16g-120s"),
+        for bad in (good.replace("vx1-m-4c-32g-240s", "vx1-g-2c-8g-120s"),
                     good.replace("vx1-m-4c-32g-240s", "vx1-huge"),
                     team_file({"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "plan": "vx1-g-4c-16g-240s"}})):
             with self.subTest(bad=bad), self.assertRaises(Refused):

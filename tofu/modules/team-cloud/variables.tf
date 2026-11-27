@@ -127,14 +127,14 @@ variable "region" {
 
 variable "plan" {
   type        = string
-  description = "VX1 memory optimised: 2 vCPU, 16 GB, 120 GB NVMe, US$70.08 a month in Sydney (Vultr /v2/plans, 23 November 2026). A new box starts here (Samuel, 23 November 2026: start small, grow in place). A bigger plan is an in-place resize (Vultr: up only): the catalogue sizes team-plus and team-max (platform#814), written as the box's plan line by the order runner."
-  default     = "vx1-m-2c-16g-120s"
+  description = "VX1 general purpose: 2 vCPU, 8 GB, 120 GB NVMe, about US$55.48 a month in Sydney. A new box starts here (Samuel, 27 November 2026: Team starts on 8 GB; 23 November 2026: start small, grow in place). A bigger plan is an in-place resize (Vultr: up only): vx1-m-2c-16g-120s (the first default, kept for boxes built on it), then the catalogue sizes team-plus and team-max (platform#814), written as the box's plan line by the order runner."
+  default     = "vx1-g-2c-8g-120s"
   # null (a box with no plan line in its customer file) is the default.
   nullable = false
 
   validation {
-    condition     = contains(["vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"], var.plan)
-    error_message = "A team cloud box is vx1-m-2c-16g-120s, or one of the reviewed resize steps vx1-g-4c-16g-240s and vx1-m-4c-32g-240s."
+    condition     = contains(["vx1-g-2c-8g-120s", "vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"], var.plan)
+    error_message = "A team cloud box is vx1-g-2c-8g-120s, or one of the reviewed resize steps vx1-m-2c-16g-120s, vx1-g-4c-16g-240s and vx1-m-4c-32g-240s."
   }
 }
 
