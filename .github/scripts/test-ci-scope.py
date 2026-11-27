@@ -138,7 +138,7 @@ class Reuse(Repo):
         return git("rev-parse", "HEAD")
 
     def test_main_push_compares_with_the_last_green_commit(self):
-        # A newer push cancelled the run of "three": the run of "four" tests both.
+        # The run of "three" did not pass: the run of "four" tests both.
         three = self.commit("ansible/x.yml")
         four = self.commit("docs/c.md")
         out = self.run_push(set(), "", before=three)

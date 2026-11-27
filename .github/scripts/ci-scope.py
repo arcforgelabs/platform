@@ -3,13 +3,13 @@
 SCOPES is a JSON map of lane -> path globs. A pull request or a push to main
 turns a lane on when a changed path matches one of its globs. A push compares
 the new main commit with the newest main commit whose CI push run passed (the
-last green commit), so a run that a newer push cancelled leaves no commit
-untested. When that commit is the pushed commit itself (a re-run), the push
-compares with the commit before it (github.event.before), as the upstream
-ci.yml does. A manual run, a change to this script or its test, a failed
-lookup of the last green commit, or a last green commit that is not an
-ancestor of the pushed commit or is more than MAX_GREEN_GAP commits behind it
-turns every lane on. Prints one `lane=true|false` line per lane for
+last green commit), so a failed or cancelled run leaves no commit untested.
+When that commit is the pushed commit itself (a re-run), the push compares
+with the commit before it (github.event.before), as the upstream ci.yml does.
+A manual run, a change to this script or its test, a failed lookup of the
+last green commit, or a last green commit that is not an ancestor of the
+pushed commit or is more than MAX_GREEN_GAP commits behind it turns every
+lane on. Prints one `lane=true|false` line per lane for
 $GITHUB_OUTPUT.
 
 A change to .github/workflows/ci.yml turns on only the lanes it can affect: a

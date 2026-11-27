@@ -29,9 +29,10 @@ permissions:
   contents: read
 # A newer push to a pull request cancels its run in progress. A push to main
 # or to a release branch has its own group for each commit and is never
-# cancelled, as upstream: each commit gets a finished platform/ci-gate, which
-# a deploy or a release cut of that exact commit needs (Samuel, 27 Nov). A
-# manual run has its own group.
+# cancelled (the cancel rule follows upstream). Each commit gets a finished
+# platform/ci-gate, which a deploy or a release cut of that exact commit needs
+# (Samuel, 27 Nov). A burst of merges starts one run for each merge. A manual
+# run has its own group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -847,6 +848,15 @@ jobs:
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
+    # Four parts run side by side, so the longest is about 4 minutes, not 11
+    # (Samuel, 27 Nov; measured on 64dd2c0c: tool shelf 3.1, OpenBao server
+    # 2.7, OpenBao Agent and Raft 2.4, the rest 3.2). The tool shelf and the two
+    # OpenBao parts start only when their own inputs change, as their steps did.
+    # The gate and lane-pass-markers read the one result of all the parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(format('["base"{0}{1}]', needs.preflight.outputs.roles_tool_shelf == 'true' && ',"tool-shelf"' || '', needs.preflight.outputs.roles_openbao == 'true' && ',"openbao-server","openbao-agent"' || '')) }}
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
@@ -856,8 +866,10 @@ jobs:
       with:
         persist-credentials: false
     - name: Test PR failure classification against main
+      if: matrix.part == 'base'
       run: node --test scripts/ci-known-main-red.test.mjs
     - name: Platform PR maintainer wrapper refuses unsafe landing inputs
+      if: matrix.part == 'base'
       run: python3 -I scripts/github-alignment/test-pr-workflow.py
     - name: Install the versions.yaml Ansible core by checksum
       run: |
@@ -889,9 +901,10 @@ jobs:
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
-      if: needs.preflight.outputs.roles_tool_shelf == 'true'
+      if: matrix.part == 'tool-shelf'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: aba85749b4943efe44e22c89d4331be5f578fefd
@@ -904,17 +917,22 @@ jobs:
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # About 5 minutes. Runs only when its own inputs change (roles-tool-shelf:
       # the role, Ansible, and every shelf source; test-ci-scope.py checks the list).
-      if: needs.preflight.outputs.roles_tool_shelf == 'true'
+      if: matrix.part == 'tool-shelf'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
     - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
     - name: Org Actions pin writes only the ClawHub entry (#1644)
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
     - name: Bounded reviewed-main plan route (offline)
+      if: matrix.part == 'base'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
@@ -938,22 +956,26 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
+      if: matrix.part == 'base'
       run: |
         python3 -I scripts/secrets/test-expiry-watch
         python3 -I ansible/roles/gateway-runner/tests/test-platform-secret-register.py
     - name: platform-openbao takes one known step and one commit on main
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
+      if: matrix.part == 'base'
       run: python3 -I scripts/openbao/test-transit-check.py
     - name: OpenBao audit upload uses its own R2 credentials
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
     - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
+      if: matrix.part == 'base' || matrix.part == 'openbao-server'
       run: |
         python3 -m venv "$RUNNER_TEMP/agent-venv"
         "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
-    - name: OpenBao policies, staff sign-in and machine sign-in (Agent), on a throwaway loopback server
-      # About 5.5 minutes. Runs only when its own inputs change (upstream declared inputs).
-      if: needs.preflight.outputs.roles_openbao == 'true'
+    - name: Get the pinned bao, SOPS and age
+      if: matrix.part == 'openbao-server' || matrix.part == 'openbao-agent'
       run: |
         read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
         curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
@@ -968,11 +990,19 @@ jobs:
         curl -fsSLo "$RUNNER_TEMP/age.tgz" "$url"
         echo "$sha  $RUNNER_TEMP/age.tgz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age age/age-keygen
+    - name: OpenBao policies and staff sign-in, on a throwaway loopback server
+      # About 2.7 minutes. Runs only when its own inputs change (upstream declared inputs).
+      if: matrix.part == 'openbao-server'
+      run: |
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
         # retry and no redirect replay, against a throwaway TLS server.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
+    - name: OpenBao machine sign-in (Agent), unseal and Raft repair, on throwaway loopback servers
+      # About 2.4 minutes. Runs only when its own inputs change (upstream declared inputs).
+      if: matrix.part == 'openbao-agent'
+      run: |
         # The Agent role admits only its enrolled machines, each with its own
         # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
@@ -981,38 +1011,50 @@ jobs:
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-recover.py
     - name: platform-wazuh takes only its fixed steps
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
     - name: staff-keycloak-fetch-client trusts a rebuilt host once
+      if: matrix.part == 'base'
       run: bash scripts/staff-keycloak/test-fetch-admin-client
     - name: platform-workstation runs one joined device's own jobs from a commit on main
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-workstation.py
     - name: platform-customer-gateway runs one customer's playbook from a commit on main
+      if: matrix.part == 'base'
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
         "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
         python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
         python3 -I scripts/cloudflare/test-team-tunnel-proof.py
     - name: platform-testbox runs one test-box sweep from a commit on main
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-testbox.py
     - name: The test-box sweep refuses a bad plan, a paid run with no record, and a key in argv
+      if: matrix.part == 'base'
       run: |
         python3 -I scripts/testbox/testbox check
         python3 -I scripts/testbox/test-testbox
     - name: The staging island checks its settings, caps Boat spend and deletes every sandbox it starts
+      if: matrix.part == 'base'
       run: |
         python3 -I scripts/island/island check
         python3 -I scripts/island/test-island
         python3 -I ansible/roles/gateway-runner/tests/test-platform-island.py
     - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
     - name: platform-keycloak takes one known step and one commit on main
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-keycloak.py
     - name: The Keycloak deploy steps read keys from OpenBao and never print or pass them in argv
+      if: matrix.part == 'base'
       run: bash scripts/keycloak/test-gateway-deploy.sh
     - name: Deploy keys are made once, and only their public half reaches the stacks
+      if: matrix.part == 'base'
       run: |
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
     - name: Connector package lifecycle in a throwaway Ubuntu container
+      if: matrix.part == 'base'
       run: |
         docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
           --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
@@ -1021,24 +1063,32 @@ jobs:
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           bash /repo/ansible/roles/gateway-runner/tests/cloudflared-package-test.sh
     - name: Gateway package pin and nonactivation configuration contract
+      if: matrix.part == 'base'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
     - name: OpenBao audit uploads use a separate R2 key and endpoint
+      if: matrix.part == 'base'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: OpenBao three-voter check (offline)
+      if: matrix.part == 'base'
       run: python3 -I scripts/openbao/test-raft-check.py
     - name: Vault clients pick a healthy voter (Agent picker and bao_any_addr, offline)
+      if: matrix.part == 'base'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I scripts/openbao/test-agent-pick.py'
     - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
+      if: matrix.part == 'base'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
     - name: OpenBao snapshot freshness after leader failover (native PromQL)
+      if: matrix.part == 'base'
       run: |
         # Extract only the test tool: no package install or daemon start.
         promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
         (cd "$promtool_dir" && apt-get download promtool && dpkg-deb -x ./*.deb .)
         PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
     - name: Failed container setup stops before attack verdicts
+      if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule
+      if: matrix.part == 'base'
       run: |
         # /run is noexec, like the host's: a provider must never start from it.
         docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
@@ -1046,15 +1096,6 @@ jobs:
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
-    - name: Mark these lane inputs as passed (unchanged-input reuse)
-      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      working-directory: .
-      run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
   checks-ui:
     # The Platform console front end (ui/, moved from arcforgelabs/console).
     # Steps copied from that repo's ci.yml, run in ui/.
@@ -1561,9 +1602,11 @@ jobs:
     # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
-    # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on.
+    # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
+    # saves checks-roles on every runner: that lane runs in parts, and only the
+    # one result of all its parts says the lane passed.
     needs: [preflight, checks-roles, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && needs.preflight.outputs.blacksmith == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-roles.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1574,27 +1617,27 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
-    - if: needs.checks-ui.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-ui.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
-    - if: needs.checks-extensions.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
-    - if: needs.checks-ui-sign-in.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-ui-sign-in.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
-    - if: needs.checks-customers-recommended-setup.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-customers-recommended-setup.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
-    - if: needs.checks-security-monitoring.result == 'success'
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-security-monitoring.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
