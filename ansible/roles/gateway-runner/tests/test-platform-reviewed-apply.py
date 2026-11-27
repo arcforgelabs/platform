@@ -23,7 +23,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "website", "edge-rules", "customers")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "tailscale", "website", "edge-rules", "github", "customers")
 
 
 def load(name, path):
@@ -52,6 +52,18 @@ SIX = plan(*[row(f'linode_instance.voter["{n}"]', ["create"]) for n in range(6)]
 
 
 class Counts(unittest.TestCase):
+    def test_tofu_github_applies_only_the_release_rulesets(self):
+        ra.github_rows(plan(row("github_repository_ruleset.release_branches", ["update"]),
+                            row("github_repository_ruleset.release_tags", ["create"]),
+                            row("github_repository_ruleset.main", ["no-op"])))
+        for address, actions in (("github_repository_ruleset.main", ["update"]),
+                                 ("github_repository_ruleset.ci_gate", ["update"]),
+                                 ("github_actions_repository_permissions.platform", ["update"]),
+                                 ("github_repository_ruleset.release_branches", ["delete"]),
+                                 ("github_repository_ruleset.release_branches", ["delete", "create"])):
+            with self.subTest(address=address, actions=actions), self.assertRaisesRegex(ra.Refused, "only the release rulesets"):
+                ra.github_rows(plan(row(address, actions)))
+
     def test_creates_and_updates_are_counted(self):
         self.assertEqual(ra.counts(SIX), (6, 0))
         self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"]))), (1, 1))
@@ -1042,6 +1054,22 @@ class HooksApply(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "0 add, 1 change"):
                 ra.main([ra.SUPPORT_STACK, SHA, "1", "0"])
 
+    def test_a_role_self_refusal_prints_its_reason(self):
+        # #1867 05c: not_older refused an old pin with platform-role-self's own Refused,
+        # and the receipt said only "stopped (Refused)".
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder, "platform-role-self")
+            fake.write_text("class Refused(Exception):\n    pass\nLOCK_DIR = '/x'\nROLE_LOCK = 'r'\n"
+                            "def host_lock(*a, **k):\n    raise Refused('2fb83daca178 is not newer than 8525043, the commit this host installed last')\n")
+            err = io.StringIO()
+            # main() sets the module's RS; patch it so the fake does not reach other tests.
+            with patch.object(ra, "ROLE_SELF", str(fake)), patch.object(ra.os, "geteuid", return_value=0), \
+                    patch.object(ra, "RS", ra.RS), patch.object(ra, "WARP_MODE", False), contextlib.redirect_stderr(err):
+                self.assertEqual(ra.main(["warp", self.stack, SHA]), 1)
+            self.assertIn("refused: 2fb83daca178 is not newer than 8525043", err.getvalue())
+            self.assertNotIn("stopped (", err.getvalue())
+
     def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": "arc-operator"})
@@ -1167,20 +1195,27 @@ class WarpApply(unittest.TestCase):
         self.assertTrue(oc.needs_go(wire) and oc.needs_go(keys))
 
 
+# The field names of the live read on #1867 (05w, 26 Nov 2026), synthetic values.
 ORG = {"name": "Arc Forge", "auth_domain": "arcforge.cloudflareaccess.com", "session_duration": "24h",
        "allow_authenticate_via_warp": False, "auto_redirect_to_identity": False, "is_ui_read_only": False,
        "login_design": {"header_text": "Arc Forge"}, "custom_pages": {}, "warp_auth_session_duration": None,
+       "cache_device_posture": False, "has_migrated_private_apps": True, "trusted_accounts": ["acct-1"],
+       "warp_auth_non_browser_401": False,
        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-11-26T00:00:00Z"}
 
 
-def org_api(before, after=None):
-    """A fake GET/PUT of the organization: GET gives before, then after (default: before plus the PUT body)."""
-    state = {"now": dict(before), "puts": []}
+def org_api(before, after=None, refuse=0):
+    """A fake GET/PUT of the organization: GET gives before, then after (default: before plus the PUT body).
+    The first `refuse` PUTs get a 4xx and write nothing."""
+    state = {"now": dict(before), "puts": [], "refuse": refuse}
 
     def call(body=None):
         if body is None:
             return dict(state["now"])
         state["puts"].append(body)
+        if state["refuse"]:
+            state["refuse"] -= 1
+            raise ra.WriteRefused("HTTP 400, codes 12000")
         state["now"] = dict(before, **body) if after is None else dict(after)
         return dict(state["now"])
     return call, state
@@ -1189,22 +1224,112 @@ def org_api(before, after=None):
 class WarpSession(unittest.TestCase):
     """#1842: one account setting, written back with every other field unchanged."""
 
-    def test_sets_only_the_session_duration(self):
+    def test_sets_only_the_session_duration_and_sends_back_every_other_field(self):
         call, state = org_api(ORG)
         self.assertEqual(ra.warp_session(call), 0)
         [body] = state["puts"]
         self.assertEqual(body["warp_auth_session_duration"], "24h")
-        self.assertTrue(set(body) <= set(ra.ORG_FIELDS))
+        # The four fields of the live read go back as they were, except the computed trusted_accounts.
+        for name in ("cache_device_posture", "has_migrated_private_apps", "warp_auth_non_browser_401"):
+            self.assertEqual(body[name], ORG[name], name)
+        for name in ("trusted_accounts", "created_at", "updated_at"):
+            self.assertNotIn(name, body)
         self.assertEqual({k: v for k, v in body.items() if k != "warp_auth_session_duration"},
-                         {k: v for k, v in ORG.items() if k in ra.ORG_FIELDS and v is not None
+                         {k: v for k, v in ORG.items() if k not in ra.ORG_READ_ONLY and v is not None
                           and k != "warp_auth_session_duration"})
-        self.assertNotIn("created_at", body)
 
-    def test_an_unknown_field_stops_before_a_write(self):
-        call, state = org_api(dict(ORG, new_cloudflare_field=True))
-        with self.assertRaisesRegex(ra.Refused, "new_cloudflare_field"):
+    def test_a_refused_full_body_retries_once_with_the_provider_fields(self):
+        call, state = org_api(ORG, refuse=1)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(len(state["puts"]), 2)
+        self.assertTrue(set(state["puts"][1]) <= set(ra.ORG_FIELDS))
+        self.assertNotIn("has_migrated_private_apps", state["puts"][1])
+        self.assertIn("warp_auth_non_browser_401", state["puts"][1])
+        call, state = org_api(ORG, refuse=2)
+        with self.assertRaisesRegex(ra.Refused, "refused the write again"):
             ra.warp_session(call)
-        self.assertEqual(state["puts"], [])
+        self.assertEqual(state["now"], ORG)
+
+    def test_a_4xx_on_the_put_is_a_refusal_and_other_errors_are_not(self):
+        import io, urllib.error
+        def fail(code, body=b'{"errors": [{"code": 12130}]}'):
+            def urlopen(request, timeout):
+                raise urllib.error.HTTPError(request.full_url, code, "x", {}, io.BytesIO(body))
+            return urlopen
+        call = ra.cloudflare_org("tok")
+        with patch.object(ra.urllib.request, "urlopen", fail(400)), self.assertRaisesRegex(ra.WriteRefused, "HTTP 400, codes 12130"):
+            call({"name": "x"})
+        with patch.object(ra.urllib.request, "urlopen", fail(400, b"not json")), self.assertRaisesRegex(ra.WriteRefused, "codes none"):
+            call({"name": "x"})
+        for code, body in ((500, {"name": "x"}), (403, None)):
+            with self.subTest(code=code), patch.object(ra.urllib.request, "urlopen", fail(code)), \
+                    self.assertRaises(urllib.error.HTTPError):
+                call(body)
+
+    def test_an_off_token_inactivity_goes_back_as_the_full_object(self):
+        # #1867 05w: Cloudflare 12062 refuses {"enabled": false} alone on the PUT (both bodies).
+        live = dict(ORG, service_token_inactivity={"enabled": False})
+        state = {"now": dict(live), "puts": []}
+
+        def strict(body=None):
+            if body is None:
+                return dict(state["now"])
+            state["puts"].append(body)
+            if set(body.get("service_token_inactivity", {})) != {"enabled", "action", "inactivity_threshold_days"}:
+                raise ra.WriteRefused("HTTP 400, codes 12062: access.api.error.invalid_org_config")
+            # The read may give back only enabled, as before the write.
+            state["now"] = dict(live, warp_auth_session_duration=body["warp_auth_session_duration"])
+            return dict(state["now"])
+        self.assertEqual(ra.warp_session(strict), 0)
+        [body] = state["puts"]
+        self.assertEqual(body["service_token_inactivity"],
+                         {"enabled": False, "action": "disable", "inactivity_threshold_days": 90})
+        # The read-back may also show the full object: still off, so not a moved field.
+        call, _ = org_api(live)
+        self.assertEqual(ra.warp_session(call), 0)
+        # The retry body keeps the full object; values that were read win over the defaults.
+        call, state = org_api(live, refuse=1)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][1]["service_token_inactivity"], state["puts"][0]["service_token_inactivity"])
+        part = dict(ORG, service_token_inactivity={"enabled": False, "action": "notify", "inactivity_threshold_days": None})
+        call, state = org_api(part)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][0]["service_token_inactivity"],
+                         {"enabled": False, "action": "notify", "inactivity_threshold_days": 90})
+        # An off rule that comes back with other values than were sent is a moved field.
+        call, _ = org_api(live, after=dict(live, warp_auth_session_duration="24h", service_token_inactivity={
+            "enabled": False, "action": "notify", "inactivity_threshold_days": 30}))
+        with self.assertRaisesRegex(ra.Applied, "service_token_inactivity"):
+            ra.warp_session(call)
+        # A missing or other-shaped field is left alone.
+        for other in ("x", None):
+            call, state = org_api(dict(ORG, service_token_inactivity=other))
+            self.assertEqual(ra.warp_session(call), 0)
+            self.assertEqual(state["puts"][0].get("service_token_inactivity"), other)
+        # An inactivity rule that is on is never filled in, and turning it on is a moved field.
+        on = dict(ORG, service_token_inactivity={"enabled": True, "action": "notify", "inactivity_threshold_days": 30})
+        call, state = org_api(on)
+        self.assertEqual(ra.warp_session(call), 0)
+        self.assertEqual(state["puts"][0]["service_token_inactivity"], on["service_token_inactivity"])
+        call, _ = org_api(live, after=dict(on, warp_auth_session_duration="24h"))
+        with self.assertRaisesRegex(ra.Applied, "service_token_inactivity"):
+            ra.warp_session(call)
+
+    def test_a_refusal_names_cloudflares_own_reason(self):
+        import io, urllib.error
+        reply = {"errors": [{"code": 12062, "message": "access.api.error.invalid_org_config", "error_chain": [
+            {"message": "service_token_inactivity must include enabled, inactivity_threshold_days, and action"}]}]}
+
+        def urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 400, "x", {}, io.BytesIO(json.dumps(reply).encode()))
+        with patch.object(ra.urllib.request, "urlopen", urlopen), \
+                self.assertRaisesRegex(ra.WriteRefused, "12062: access.api.error.invalid_org_config: "
+                                       "service_token_inactivity must include"):
+            ra.cloudflare_org("tok")({"name": "x"})
+        self.assertEqual(ra.api_reasons({"errors": [{"code": 1, "message": "a\x1bb" + "c" * 300}]}), "1: ab" + "c" * 198)
+        self.assertEqual(ra.api_reasons({"errors": [{"code": "a\nb", "error_chain": None, "message": 5}, "x"]}), "ab")
+        for bad in ({}, {"errors": "x"}, {"errors": {}}, []):
+            self.assertEqual(ra.api_reasons(bad), "none")
 
     def test_a_set_duration_is_left_alone(self):
         call, state = org_api(dict(ORG, warp_auth_session_duration="12h"))
@@ -1219,7 +1344,7 @@ class WarpSession(unittest.TestCase):
         with self.assertRaisesRegex(ra.Applied, "strict_service_token_auth"):
             ra.warp_session(call)
         call, _ = org_api(ORG, after=dict(ORG))
-        with self.assertRaisesRegex(ra.Applied, "session duration"):
+        with self.assertRaisesRegex(ra.Applied, "warp_auth_session_duration"):
             ra.warp_session(call)
 
     def test_the_key_file_must_be_root_only_with_one_token(self):
@@ -1262,6 +1387,54 @@ class WarpSession(unittest.TestCase):
         wire = [("/usr/local/sbin/platform-reviewed-apply", "warp-session", SHA)]
         self.assertEqual(oc.route(f"1842 warp-session {SHA}"), wire)
         self.assertEqual(oc.lane_key(wire), "reviewed-apply.warp-session")
+        self.assertTrue(oc.needs_go(wire))
+
+
+class SeatExpiry(unittest.TestCase):
+    """#822: seat expiry after one month, the same one-field write as warp-session."""
+
+    def test_sets_only_the_seat_expiry(self):
+        call, state = org_api(ORG)
+        self.assertEqual(ra.seat_expiry(call), 0)
+        [body] = state["puts"]
+        self.assertEqual(body["user_seat_expiration_inactive_time"], "730h")
+        self.assertEqual({k: v for k, v in body.items() if k != "user_seat_expiration_inactive_time"},
+                         {k: v for k, v in ORG.items() if k not in ra.ORG_READ_ONLY and v is not None
+                          and k != "user_seat_expiration_inactive_time"})
+        self.assertIn("user_seat_expiration_inactive_time", ra.ORG_FIELDS)
+
+    def test_a_set_time_is_left_alone_and_a_moved_field_stops(self):
+        call, state = org_api(dict(ORG, user_seat_expiration_inactive_time="2190h"))
+        self.assertEqual(ra.seat_expiry(call), 0)
+        self.assertEqual(state["puts"], [])
+        call, _ = org_api(ORG, after=dict(ORG, user_seat_expiration_inactive_time="730h", warp_auth_session_duration="1h"))
+        with self.assertRaisesRegex(ra.Applied, "warp_auth_session_duration"):
+            ra.seat_expiry(call)
+        call, _ = org_api(ORG, after=dict(ORG))
+        with self.assertRaisesRegex(ra.Applied, "user_seat_expiration_inactive_time"):
+            ra.seat_expiry(call)
+
+    def test_arguments_sudo_and_operator_routes(self):
+        for argv in (["seat-expiry"], ["seat-expiry", "main"], ["seat-expiry", SHA, "730h"]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+        for account in ("arc-operator", "roboforge-operator"):
+            template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+            rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": account})
+            rules = [r.strip() for line in rendered.splitlines() if "NOPASSWD:" in line and line.startswith(account)
+                     for r in line.split("NOPASSWD:", 1)[1].split(", ")]
+
+            def allowed(args):
+                return any(r.partition(" ")[0] == "/usr/local/sbin/platform-reviewed-apply"
+                           and re.fullmatch(r.partition(" ")[2].strip("^$"), args) for r in rules)
+            self.assertTrue(allowed(f"seat-expiry {SHA}"), account)
+            for bad in ("seat-expiry main", f"seat-expiry {SHA} 730h", "seat-expiry"):
+                self.assertFalse(allowed(bad), bad)
+        oc = load("operator_command", FILES / "platform-operator-command")
+        wire = [("/usr/local/sbin/platform-reviewed-apply", "seat-expiry", SHA)]
+        self.assertEqual(oc.route(f"822 seat-expiry {SHA}"), wire)
+        self.assertEqual(oc.lane_key(wire), "reviewed-apply.seat-expiry")
         self.assertTrue(oc.needs_go(wire))
 
 

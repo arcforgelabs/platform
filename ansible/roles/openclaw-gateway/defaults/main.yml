@@ -113,6 +113,23 @@ openclaw_gateway_clawrouter_audio: true
 # transcript library. Auto-start stays empty (it is Discord voice only).
 openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
 openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# Box stats (platform#1543; Samuel approved 25 Nov 2026: stats on every box,
+# critical for support and our own product work). On for every managed box
+# that sends box status, unless its customer file says `box_stats: false`.
+# On, the box gets the stock diagnostics-otel plugin at its own OpenClaw
+# version, metrics only, sent to Grafana Alloy on the same box
+# (127.0.0.1:4318). Traces, logs and content capture stay off. Alloy keeps a
+# closed list of about 30 series and sends them to our Grafana stack with the
+# box id (security-agent files/alloy/box-stats.alloy). No prompt, answer,
+# model name, tool name or file path leaves the box.
+openclaw_gateway_box_stats: >-
+  {{ openclaw_gateway_profile | default('customer') == 'customer'
+     and (openclaw_gateway_customer | default({})).box_status | default(true) is sameas true
+     and (openclaw_gateway_customer | default({})).box_stats | default(true) is sameas true }}
+# The stock @openclaw plugins tasks/plugins.yml installs on this box.
+openclaw_gateway_stock_plugins: >-
+  {{ (openclaw_gateway_meeting_plugins if openclaw_gateway_meeting_capture | bool else [])
+     + (['diagnostics-otel'] if openclaw_gateway_box_stats | bool else []) }}
 # Reach Google over IPv4 only (26 Nov 2026). Google refuses work (Workspace)
 # account sign-ins from our hosting IPv6 ranges after the password and MFA
 # pass; the same sign-in over IPv4 works. tasks/google-ipv4.yml loads an
@@ -140,13 +157,13 @@ openclaw_gateway_desktop_dir: "{{ openclaw_gateway_home }}/.arcforge/desktop"
 # with the XFCE desktop parts, a terminal and the dark Adwaita theme (files/desktop/xsettings.xml). No recommends: they pull a
 # display manager and Xorg, which a VNC desktop does not need.
 # Desktop photos (files/desktop/wallpapers, Unsplash License: free, no credit
-# needed). Every box gets all four. Its first background is mountain (Samuel's
-# number 1, 26 Nov 2026). A customer file line `wallpaper: <name>` chooses
+# needed). Every box gets all four. Its first background is forest (team poll,
+# 27 Nov 2026). A customer file line `wallpaper: <name>` chooses
 # another. The box owner can change it in the desktop.
 openclaw_gateway_desktop_wallpapers: [mountain, water, forest, pines]
 openclaw_gateway_desktop_wallpaper_dir: /usr/share/backgrounds/arcforge
 openclaw_gateway_desktop_wallpaper: >-
-  {{ (openclaw_gateway_customer | default({})).wallpaper | default('mountain') }}
+  {{ (openclaw_gateway_customer | default({})).wallpaper | default('forest') }}
 # The dock (files/desktop/xfce4-panel.xml): launcher plugin id and its application.
 openclaw_gateway_desktop_dock:
   - {id: 1, app: google-chrome}
@@ -204,9 +221,33 @@ openclaw_gateway_hubspot: "{{ (openclaw_gateway_customer | default({})).hubspot 
 openclaw_gateway_hubspot_source: "{{ role_path }}/../../../extensions/hubspot"
 openclaw_gateway_hubspot_files: [package.json, package-lock.json, tsconfig.json, openclaw.plugin.json, README.md, LICENSE, src, skills]
 
+# Bitwarden autofill (Samuel 27 Nov 2026: test on the team server first). Off
+# unless the box's customer file says `bitwarden: true`. On, the box builds
+# Bitwarden Autofill by Arc Forge from this commit's reviewed source
+# (extensions/bitwarden, tasks/bitwarden.yml), installs the pinned Bitwarden
+# CLI, and turns the plugin on in member mode with the Approve card. The claw
+# member's keys are protected store secrets BW_CLIENTID, BW_CLIENTSECRET and
+# BW_PASSWORD that the box admin types into a masked prompt.
+openclaw_gateway_bitwarden: "{{ (openclaw_gateway_customer | default({})).bitwarden | default(false) | bool }}"
+openclaw_gateway_bitwarden_source: "{{ role_path }}/../../../extensions/bitwarden"
+openclaw_gateway_bitwarden_files: [package.json, package-lock.json, tsconfig.json, openclaw.plugin.json, README.md, LICENSE, src, skills]
+openclaw_gateway_bitwarden_cli_version: "2026.11.1"
+openclaw_gateway_bitwarden_cli_prefix: "{{ openclaw_gateway_home }}/.arcforge/bitwarden-cli"
+
 # true runs the real chat turns in checks.yml (platform-customer-gateway
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false
+
+# The customer isolation gate in sandbox-test (checks.yml): the other boxes'
+# ids (the playbook sets them from customers/), and the Arc Forge R2 buckets a
+# box key must never reach: console exports, the team and internal backups,
+# and the customers OpenTofu state.
+openclaw_gateway_other_box_ids: []
+openclaw_gateway_isolation_buckets:
+  - arcforge-box-exports
+  - arcforge-team-backups
+  - arcforge-aegis-backups
+  - arcforge-platform-tfstate-customers
 
 # true runs the restore gate in checks.yml (platform-customer-gateway
 # restore-test): a fresh offsite backup, restored and started as a throwaway
@@ -288,6 +329,14 @@ openclaw_gateway_enforced_settings:
     reason: Reference to the HubSpot webhook secret the box admin typed.
   - path: plugins.entries.arcforgelabs-hubspot.config.webhook.publicUrl
     reason: The hooks host on this box's tunnel.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.command
+    reason: The bw CLI this role installs.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.clientId
+    reason: Reference to the claw member API key id the box admin typed.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.clientSecret
+    reason: Reference to the claw member API key secret the box admin typed.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.masterPassword
+    reason: Reference to the claw member master password the box admin typed.
   - path: plugins.entries.voice-call.config.provider
     reason: The phone number runs on this box's Twilio sub-account.
   - path: plugins.entries.voice-call.config.twilio
@@ -300,6 +349,13 @@ openclaw_gateway_enforced_settings:
     reason: Only the voice host on this box's tunnel.
   - path: plugins.entries.voice-call.config.fromNumber
     reason: The number bought for this box.
+  # Box stats (openclaw_gateway_box_stats), where the box sends them.
+  - path: diagnostics.enabled
+    reason: Box stats for Arc Forge support need the diagnostic events on.
+  - path: diagnostics.otel
+    reason: Metrics only, to Alloy on this box; traces, logs and content capture stay off.
+  - path: plugins.entries.diagnostics-otel.enabled
+    reason: The stock plugin that sends the box stats to Alloy on this box.
   # Plan switches.
   - path: update.channel
     reason: The release channel the box's plan sets.

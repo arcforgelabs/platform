@@ -69,7 +69,7 @@ export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
     if (!ACCOUNT_ID.test(accountId)) throw new HttpError(404, 'not found')
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
-    if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
+    if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
     await authorize(ctx.dir, ctx.identity, accountId, 'billing.manage')
     const port = portal(ctx)
     if (!port) return json({ error: 'Billing is not connected yet' }, 503)
@@ -89,8 +89,9 @@ export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
       (wanted !== undefined && typeof wanted !== 'string')
     )
       return json({ error: 'Only a box is accepted' }, 400)
+    const db = await ctx.data.forAccount(accountId)
     const orders = (
-      await ctx.db
+      await db
         .prepare(
           'SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at'
         )

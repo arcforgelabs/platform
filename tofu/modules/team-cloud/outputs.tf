@@ -83,3 +83,8 @@ output "account" {
 output "hooks_hostname" {
   value = local.hooks_hostname
 }
+
+output "plan" {
+  description = "The Vultr plan of the host (platform#814: a bigger size is an in-place resize, up only)."
+  value       = vultr_instance.gateway.plan
+}

@@ -138,7 +138,10 @@
     mode: "0644"
     force: false
   loop: "{{ openclaw_gateway_desktop_dock_apps.results }}"
-  when: item.stat.exists | default(false)
+  # remote_src copies run even in a check run, and fail while the launcher folder is only predicted.
+  when:
+    - item.stat.exists | default(false)
+    - not ansible_check_mode
 
 - name: Give a dock button a plainer icon where the dock list names one
   ansible.builtin.lineinfile:

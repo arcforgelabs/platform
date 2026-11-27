@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { audit } from './audit'
+import { d1Data } from './db'
 
 const identity = { email: 'a@example.test', name: 'A', uid: 'u1', orgs: [] }
 
@@ -13,7 +14,12 @@ describe('audit', () => {
         }),
       }),
     } as unknown as D1Database
-    await audit({ db, identity }, 'cabcde', 'member.invite', 'b@example.test')
+    await audit(
+      { data: d1Data(db), identity },
+      'cabcde',
+      'member.invite',
+      'b@example.test'
+    )
     expect(rows).toHaveLength(1)
     expect(rows[0].slice(1, 5)).toEqual([
       'cabcde',

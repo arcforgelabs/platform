@@ -124,11 +124,72 @@ def load(name: str, path: str):
     return module
 
 
-def on_main(github, repo: str, token: str, sha: str) -> None:
-    """The commit is main or behind it: main is "identical" or "ahead"."""
+RELEASE_BRANCH = re.compile(r"release/\d{4}\.\d{1,2}\.\d+")
+
+
+def on_main(github, repo: str, token: str, sha: str, trains: bool = True) -> None:
+    """The commit is on main, or (unless trains is False) on a reviewed
+    release branch: the branch is "identical" or "ahead" of it."""
     result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
-    if result.get("status") not in ("identical", "ahead"):
-        raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
+    if result.get("status") in ("identical", "ahead"):
+        return
+    if trains:
+        refs = github("GET", f"/repos/{repo}/git/matching-refs/heads/release/", token)
+        names = [str(r.get("ref", ""))[len("refs/heads/"):] for r in refs] if isinstance(refs, list) else []
+        for branch in (n for n in names if RELEASE_BRANCH.fullmatch(n)):
+            if github("GET", f"/repos/{repo}/compare/{sha}...{branch}?per_page=1", token).get("status") in ("identical", "ahead"):
+                reviewed_train(github, repo, token, branch, sha)
+                return
+    where = "main nor a release branch" if trains else "main"
+    raise Refused(f"{sha[:12]} is on neither {where} (compare status {result.get('status')!r})")
+
+
+def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None:
+    """A release commit counts only when every commit its branch holds that
+    main lacks is a clean `git cherry-pick -x` of a main commit (the same
+    change), and platform/ci-gate passed on the commit itself. Picks are
+    pushed straight to the branch, as upstream does, and one CI run on the
+    branch head checks them together. A pushed commit of new code, or a pick
+    that had to change, is refused: the branch only carries reviewed main code."""
+    ahead = github("GET", f"/repos/{repo}/compare/main...{branch}?per_page=100", token)
+    commits = ahead.get("commits")
+    if not isinstance(commits, list) or ahead.get("ahead_by") != len(commits):
+        raise Refused(f"{branch}: GitHub did not list every commit that main lacks")
+    # A pick must bring a main commit the branch base does not have yet. A pick
+    # of an older main commit (say, one a later commit undid) would put back
+    # code that main has moved past.
+    base = str((ahead.get("merge_base_commit") or {}).get("sha", ""))
+    if commits and not SHA.fullmatch(base):
+        raise Refused(f"{branch}: GitHub did not give the branch base on main")
+    for commit in commits:
+        pick = str(commit.get("sha", ""))
+        picked = PICKED.findall(str((commit.get("commit") or {}).get("message", "")))
+        if len(picked) != 1:
+            raise Refused(f"{branch}: {pick[:12]} is not a `git cherry-pick -x` of one main commit")
+        if github("GET", f"/repos/{repo}/compare/{picked[0]}...main?per_page=1", token).get("status") not in ("identical", "ahead"):
+            raise Refused(f"{branch}: {pick[:12]} names {picked[0][:12]}, which is not on main")
+        if github("GET", f"/repos/{repo}/compare/{base}...{picked[0]}?per_page=1", token).get("status") != "ahead":
+            raise Refused(f"{branch}: {pick[:12]} names {picked[0][:12]}, which the branch base already has")
+        mine = change(github, repo, token, pick)
+        if mine is None or mine != change(github, repo, token, picked[0]):
+            raise Refused(f"{branch}: {pick[:12]} is not the same change as {picked[0][:12]}")
+    ci_gate_passed(repo, sha)
+
+
+def ci_gate_passed(repo: str, sha: str, checks_token=None, github=None) -> None:
+    """platform/ci-gate, from the repository's own Actions, passed on the commit."""
+    if github is None or checks_token is None:
+        tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
+        github = github or tool.github
+        checks_token = checks_token or tool.installation_token({"checks": "read"})
+    runs = github("GET", f"/repos/{repo}/commits/{sha}/check-runs?check_name=platform/ci-gate", checks_token)
+    found = runs.get("check_runs") if isinstance(runs, dict) else None
+    # Only the repository's own Actions run counts; another App with checks
+    # write could post a run of the same name (as platform-order-runner).
+    found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
+             and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
+    if not found or any(c.get("status") != "completed" or c.get("conclusion") != "success" for c in found):
+        raise Refused(f"{sha[:12]}: platform/ci-gate has not passed on this release commit")
 
 
 # The commit this host's last role run (full or tools) took, written before its
@@ -174,9 +235,47 @@ def not_older(github, repo: str, token: str, sha: str, path: str = INSTALLED, fa
     if last is None or last == sha:
         return
     result = github("GET", f"/repos/{repo}/compare/{last}...{sha}?per_page=1", token)
-    if result.get("status") != "ahead":
+    if result.get("status") != "ahead" and not (result.get("status") == "diverged" and picked_into(github, repo, token, last, sha)):
         raise Refused(f"{sha[:12]} is not newer than {last[:12]}, the commit this host installed last "
                       f"(compare status {result.get('status')!r}); a role run never goes back: revert on main and run that commit")
+
+
+PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
+
+
+def picked_into(github, repo: str, token: str, last: str, sha: str) -> bool:
+    """A diverged move is not a step back when each commit that only the last
+    one holds is a `git cherry-pick -x` of a commit that the new one holds: a
+    run on a release branch, then the next run on newer main or a newer branch."""
+    only_last = github("GET", f"/repos/{repo}/compare/{sha}...{last}?per_page=100", token)
+    commits = only_last.get("commits")
+    if not isinstance(commits, list) or not commits or only_last.get("ahead_by") != len(commits):
+        return False
+    for commit in commits:
+        picked = PICKED.findall(str((commit.get("commit") or {}).get("message", "")))
+        if len(picked) != 1:
+            return False
+        if github("GET", f"/repos/{repo}/compare/{picked[0]}...{sha}?per_page=1", token).get("status") not in ("identical", "ahead"):
+            return False
+        mine = change(github, repo, token, str(commit.get("sha", "")))
+        if mine is None or mine != change(github, repo, token, picked[0]):
+            return False  # a pick that had to change is not the commit it names
+    return True
+
+
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.M)
+
+
+def change(github, repo: str, token: str, sha: str):
+    """What a commit changes, without hunk line numbers: a clean pick and its
+    original give the same. None when GitHub does not give every file's patch."""
+    if not SHA.fullmatch(sha):
+        return None
+    files = github("GET", f"/repos/{repo}/commits/{sha}", token).get("files")
+    if not isinstance(files, list) or not files or len(files) >= 300 or any("patch" not in f for f in files):
+        return None
+    return sorted((str(f.get("filename")), str(f.get("previous_filename")), str(f.get("status")),
+                   HUNK.sub("@@", str(f["patch"]))) for f in files)
 
 
 def record(sha: str, path: str = INSTALLED) -> None:
@@ -258,21 +357,23 @@ def tag_commit(github, repo: str, token: str, tag: str) -> str:
         result = github("GET", f"/repos/{repo}/compare/{sha}...{train}?per_page=1", token)
         if result.get("status") not in ("identical", "ahead"):
             raise Refused(f"{tag} ({sha[:12]}) is on neither main nor {train}")
+        reviewed_train(github, repo, token, train, sha)
     return sha
 
 
-def resolve(github, repo: str, token: str, ref: str) -> str:
+def resolve(github, repo: str, token: str, ref: str, trains: bool = True) -> str:
     """The commit to run: main's newest commit for "main", read once; the
-    given commit when it is on main; or the commit of a release tag (by name,
+    given commit when it is on main or a release branch; or the commit of a release tag (by name,
     or the newest of the beta or stable channel). Every later step uses the
-    commit, so one run never mixes two commits."""
+    commit, so one run never mixes two commits. trains=False keeps a
+    commit on main only (customer files: docs/releasing.md, Order builds)."""
     if ref in ("beta", "stable"):
         ref = newest_tag(github, repo, token, ref)
         say(f"platform-role-self: the {ref} tag")
     if TAG.fullmatch(ref):
         return tag_commit(github, repo, token, ref)
     if ref != "main":
-        on_main(github, repo, token, ref)
+        on_main(github, repo, token, ref, trains)
         return ref
     sha = str(github("GET", f"/repos/{repo}/commits/main", token).get("sha", ""))
     if not SHA.fullmatch(sha):

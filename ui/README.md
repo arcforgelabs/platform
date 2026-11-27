@@ -28,6 +28,12 @@ browser ──► Cloudflare Access ──► Platform console Worker (worker/)
 4. The Worker reads the claw list from KV and returns only the claws that
    match the person's email or email domain.
 
+With `CONSOLE_SIGNIN=on` (platform#1927), the console Access app covers only
+`/api/staff/*`. Every other path takes the Worker's own Keycloak sign-in
+(`worker/signin.ts`: client `console-signin`, PKCE, a sealed cookie, and a
+Keycloak refresh every 5 minutes), so a person who uses only the console
+takes no Zero Trust seat. Boxes keep their Access apps.
+
 The Worker never trusts a header without checking the token.
 
 ## Layout

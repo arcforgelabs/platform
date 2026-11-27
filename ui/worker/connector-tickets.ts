@@ -11,10 +11,10 @@
 //
 // ticket-access.ts decides what the agent may read and write; an Owner or
 // Admin sets it (routes/ticket-access.ts).
-import type { Identity } from './access'
-import { audit } from './audit'
+import { auditIn } from './audit'
 import { HttpError } from './authz'
 import { parseClaws } from './claws'
+import type { ConsoleDb } from './db'
 import { json } from './routes/context'
 import {
   BODY_MAX,
@@ -63,7 +63,7 @@ async function body(
 
 export async function handleConnectorTickets(
   request: Request,
-  db: D1Database,
+  db: ConsoleDb,
   box: string,
   claws: KVNamespace
 ): Promise<Response> {
@@ -77,7 +77,7 @@ export async function handleConnectorTickets(
 
 async function route(
   request: Request,
-  db: D1Database,
+  db: ConsoleDb,
   self: string,
   claws: KVNamespace
 ): Promise<Response> {
@@ -91,12 +91,7 @@ async function route(
   const name = record.label || self
   // The agent's changes go to the account's audit list as agent:<box>.
   const log = (action: string, target: string) =>
-    audit(
-      { db, identity: { uid: `agent:${self}` } as Identity },
-      account,
-      action,
-      target
-    )
+    auditIn(db, `agent:${self}`, account, action, target)
 
   if (!m[1]) {
     if (request.method === 'GET') {

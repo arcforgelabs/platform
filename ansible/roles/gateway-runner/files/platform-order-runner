@@ -224,8 +224,17 @@ BUILDS = {
         "types": (BOX_TYPES - {"linode_firewall", "linode_instance"})
         | {"vultr_instance", "vultr_firewall_group", "vultr_block_storage"},
         "host": ".vultr_instance.gateway",
+        # The Vultr plans of tofu/modules/team-cloud, smallest first. The
+        # first is the module default: a box on it has no plan line. A
+        # resize goes only up this list (Vultr resizes up only).
+        "plans": ("vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"),
     },
 }
+
+
+def default_plan(build: str) -> str | None:
+    plans = BUILDS.get(build, {}).get("plans")
+    return plans[0] if plans else None
 
 
 class Refused(Exception):
@@ -366,11 +375,22 @@ def load_catalogue(root: str) -> tuple[dict, set, dict]:
     for sku, entry in catalogue.items():
         if not SKU.fullmatch(sku) or not isinstance(entry, dict):
             raise Refused("a catalogue product has an invalid name or entry")
-        if set(entry) - {"label", "build", "price_state", "draft_price_aud_month", "router_budget_aud_month"}:
+        if set(entry) - {"label", "build", "plan", "grows_from", "price_state", "draft_price_aud_month",
+                         "router_budget_aud_month"}:
             raise Refused("a catalogue product has an unknown field")
         if not isinstance(entry.get("price_state"), str) or entry["price_state"] not in PRICE_STATES:
             raise Refused("a catalogue product has no price state")
         build_of(sku, catalogue)
+        plan_of(sku, catalogue)
+    for sku, entry in catalogue.items():
+        # A bigger size names the products a box may grow from: the same
+        # build, on a smaller plan (platform#814: a resize goes up only).
+        grows = entry.get("grows_from", [])
+        if not isinstance(grows, list) or not all(
+                isinstance(g, str) and g in catalogue and g != sku
+                and build_of(g, catalogue) == build_of(sku, catalogue)
+                and plan_rank(g, catalogue) < plan_rank(sku, catalogue) for g in grows):
+            raise Refused("a catalogue product grows from a product that is not a smaller size of its build")
     if not isinstance(accounts, list) or not all(isinstance(a, str) and ACCOUNT_ID.fullmatch(a) for a in accounts):
         raise Refused("the test-account list is not a list of account IDs")
     if not isinstance(promotions, dict) or not all(
@@ -391,6 +411,29 @@ def build_of(sku: str, catalogue: dict) -> str:
     return build
 
 
+def plan_of(sku: str, catalogue: dict) -> str | None:
+    """The Vultr plan the catalogue gives this product: its plan field, or
+    the build's default. None for a build with no plan list."""
+    build = build_of(sku, catalogue)
+    plans = BUILDS[build].get("plans")
+    plan = catalogue[sku].get("plan")
+    if plans is None:
+        if plan is not None:
+            raise Refused("a catalogue product names a plan for a build with no plan list")
+        return None
+    if plan is None:
+        return plans[0]
+    if not isinstance(plan, str) or plan not in plans:
+        raise Refused("a catalogue product names a plan its build does not have")
+    return plan
+
+
+def plan_rank(sku: str, catalogue: dict) -> int:
+    plans = BUILDS[build_of(sku, catalogue)].get("plans") or ()
+    plan = plan_of(sku, catalogue)
+    return plans.index(plan) if plan in plans else -1
+
+
 # ---- Stage 3: the customer file --------------------------------------------
 
 def q(value: str) -> str:
@@ -398,11 +441,17 @@ def q(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
-def emit(account: str, boxes: dict, form: int = FORM) -> str:
+def emit(account: str, boxes: dict, form: int = FORM, removed: dict | None = None) -> str:
     """The canonical text of a runner-written version 2 file.
 
     form 0 is the text from before the form line (docs/code-data-contract.md):
     only parse() asks for it, to read such a file back byte for byte.
+
+    removed: the boxes an Owner deleted (platform#819), each with the order
+    or grant that made it, the delete ask (removal) and its build. They stay
+    in the file as the record, so no box ID is used again, but no reader
+    builds them: tofu/customers, tofu/console, the playbook and the box jobs
+    read only boxes. A file whose every box is deleted has `boxes: {}`.
     """
     lines = [
         MARKER,
@@ -410,7 +459,7 @@ def emit(account: str, boxes: dict, form: int = FORM) -> str:
         f"id: {account}",
         "login: arcforge",
         f"support_email: {q(SUPPORT_EMAIL)}",
-        "boxes:",
+        "boxes:" if boxes else "boxes: {}",
     ]
     for box in sorted(boxes, key=lambda b: (b != account, b)):
         lines.append(f"  {box}:")
@@ -420,17 +469,41 @@ def emit(account: str, boxes: dict, form: int = FORM) -> str:
         # A standard box has no build line, so its file never changes form.
         if boxes[box].get("build", STANDARD) != STANDARD:
             lines.append(f"    build: {q(boxes[box]['build'])}")
+        # A bigger plan than the build's first (platform#814): a box on the
+        # default plan has no plan line, so its file never changes form.
+        if "plan" in boxes[box]:
+            lines.append(f"    plan: {q(boxes[box]['plan'])}")
+    if removed:
+        lines.append("removed:")
+        for box in sorted(removed, key=lambda b: (b != account, b)):
+            entry = removed[box]
+            source = "grant" if "grant" in entry else "order"
+            lines.append(f"  {box}:")
+            lines.append(f"    {source}: {q(entry[source])}")
+            lines.append(f"    removal: {q(entry['removal'])}")
+            if entry.get("build", STANDARD) != STANDARD:
+                lines.append(f"    build: {q(entry['build'])}")
     return "\n".join(lines) + "\n"
 
 
 def parse(text: str, account: str) -> dict:
-    """{box: {agent_name, order[, build]}} of a runner-written file, or Refused.
+    """{box: {agent_name, order[, build]}} of a runner-written file, or Refused."""
+    return parse_full(text, account)[0]
+
+
+def parse_removed(text: str | None, account: str) -> dict:
+    """{box: {order|grant, removal[, build]}}: the deleted boxes of a file."""
+    return {} if text is None else parse_full(text, account)[1]
+
+
+def parse_full(text: str, account: str) -> tuple[dict, dict]:
+    """(boxes, removed) of a runner-written file, or Refused.
 
     Only the exact canonical form is read. A file a person wrote or changed
     (a version 1 file, an email_code file, a staff list, comments) is refused:
     the runner never edits it.
     """
-    boxes = {}
+    boxes, removed = {}, {}
     lines = text.split("\n")
     if lines[-1] != "":
         raise Refused("the customer file is not in the runner's form")
@@ -440,25 +513,35 @@ def parse(text: str, account: str) -> dict:
     if m_form:
         form = int(m_form.group(1))
         lines = lines[:1] + lines[2:]
-    head = [MARKER, f"id: {account}", "login: arcforge", f"support_email: {q(SUPPORT_EMAIL)}", "boxes:"]
-    if lines[:5] != head:
+    head = [MARKER, f"id: {account}", "login: arcforge", f"support_email: {q(SUPPORT_EMAIL)}"]
+    if lines[:4] != head or len(lines) < 6 or lines[4] not in ("boxes:", "boxes: {}"):
         raise Refused("the customer file is not in the runner's form")
     body = lines[5:-1]
+    cut = body.index("removed:") if "removed:" in body else len(body)
+    live, gone = body[:cut], body[cut + 1:]
+    if (lines[4] == "boxes: {}") != (not live) or ("removed:" in body and not gone):
+        raise Refused("the customer file is not in the runner's form")
     i = 0
-    while i < len(body):
-        if i + 3 > len(body):
+    while i < len(live):
+        if i + 3 > len(live):
             raise Refused("the customer file is not in the runner's form")
-        m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", body[i])
-        m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', body[i + 1])
-        m_order = re.fullmatch(r'    (order|grant): "([^"\\]*)"', body[i + 2])
+        m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", live[i])
+        m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', live[i + 1])
+        m_order = re.fullmatch(r'    (order|grant): "([^"\\]*)"', live[i + 2])
         if not (m_box and m_name and m_order):
             raise Refused("the customer file is not in the runner's form")
         box, name, order = m_box.group(1), m_name.group(1), m_order.group(2)
         i += 3
-        m_build = re.fullmatch(r'    build: "([^"\\]*)"', body[i]) if i < len(body) else None
+        m_build = re.fullmatch(r'    build: "([^"\\]*)"', live[i]) if i < len(live) else None
         if m_build:
             i += 1
             if m_build.group(1) not in BUILDS or m_build.group(1) == STANDARD:
+                raise Refused("the customer file is not in the runner's form")
+        m_plan = re.fullmatch(r'    plan: "([^"\\]*)"', live[i]) if i < len(live) else None
+        if m_plan:
+            i += 1
+            build = m_build.group(1) if m_build else STANDARD
+            if m_plan.group(1) not in (BUILDS[build].get("plans") or ())[1:]:
                 raise Refused("the customer file is not in the runner's form")
         if box in boxes or not AGENT_NAME.fullmatch(name) or not UUID.fullmatch(order):
             raise Refused("the customer file is not in the runner's form")
@@ -470,11 +553,36 @@ def parse(text: str, account: str) -> dict:
         boxes[box] = {"agent_name": name, source: order}
         if m_build:
             boxes[box]["build"] = m_build.group(1)
-    if account not in boxes:
+        if m_plan:
+            boxes[box]["plan"] = m_plan.group(1)
+    i = 0
+    while i < len(gone):
+        if i + 3 > len(gone):
+            raise Refused("the customer file is not in the runner's form")
+        m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", gone[i])
+        m_order = re.fullmatch(r'    (order|grant): "([^"\\]*)"', gone[i + 1])
+        m_removal = re.fullmatch(r'    removal: "([^"\\]*)"', gone[i + 2])
+        if not (m_box and m_order and m_removal):
+            raise Refused("the customer file is not in the runner's form")
+        box = m_box.group(1)
+        i += 3
+        m_build = re.fullmatch(r'    build: "([^"\\]*)"', gone[i]) if i < len(gone) else None
+        if m_build:
+            i += 1
+            if m_build.group(1) not in BUILDS or m_build.group(1) == STANDARD:
+                raise Refused("the customer file is not in the runner's form")
+        if (box in boxes or box in removed or not UUID.fullmatch(m_order.group(2))
+                or not UUID.fullmatch(m_removal.group(1)) or (box.startswith("c") and box != account)):
+            raise Refused("the customer file is not in the runner's form")
+        removed[box] = {m_order.group(1): m_order.group(2), "removal": m_removal.group(1)}
+        if m_build:
+            removed[box]["build"] = m_build.group(1)
+    # The account's own box is the first box, until its Owner deletes it.
+    if account not in boxes and account not in removed:
         raise Refused("the customer file is not in the runner's form")
-    if emit(account, boxes, form) != text:
+    if emit(account, boxes, form, removed) != text:
         raise Refused("the customer file is not in the runner's form")
-    return boxes
+    return boxes, removed
 
 
 def source_module(name: str, path: str):
@@ -524,19 +632,22 @@ def used_box_ids(folder: str) -> set:
     return used
 
 
-def render_file(order: dict, existing: str | None, used: set, choose, build: str = STANDARD) -> tuple[str, str, bool]:
+def render_file(order: dict, existing: str | None, used: set, choose, build: str = STANDARD,
+                plan: str | None = None) -> tuple[str, str, bool]:
     """(box id, new file text, new) for this order.
 
     existing: the text of customers/<account>.yaml on main, or None.
     used: every ID in use (used_box_ids). choose(): five random characters.
     build: build_of() for the order's product; it is written once, with the
-    box. An order already in the file is that box again (new is False): a
+    box. plan: plan_of() for the product; written only when it is not the
+    build's first plan. An order already in the file is that box again (new is False): a
     replay never builds a second box, and never changes its build type.
     """
     if build not in BUILDS:
         raise Refused("the product's build type is not one the runner builds")
     account = order["account_id"]
     boxes = {} if existing is None else parse(existing, account)
+    removed = parse_removed(existing, account)
     for box, entry in boxes.items():
         if entry.get("order") == order["order_id"]:
             return box, existing, False
@@ -554,7 +665,11 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     boxes[box] = {"agent_name": order["agent_name"], "order": order["order_id"]}
     if build != STANDARD:
         boxes[box]["build"] = build
-    return box, emit(account, boxes), True
+    if plan is not None and plan != default_plan(build):
+        if plan not in (BUILDS[build].get("plans") or ()):
+            raise Refused("the product's plan is not one its build has")
+        boxes[box]["plan"] = plan
+    return box, emit(account, boxes, removed=removed), True
 
 
 def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=()):
@@ -586,11 +701,12 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
     current()
     existing, used = inventory(account)
     boxes = parse(existing, account)
+    removed = parse_removed(existing, account)
     entry = {"agent_name": slots[box], "grant": grant_id}
     if box in boxes and boxes[box] != entry or box not in boxes and box in used:
         raise Refused("slot already belongs to another source")
     boxes[box] = entry
-    rendered = emit(account, boxes)
+    rendered = emit(account, boxes, removed=removed)
     binding = json.dumps(g, sort_keys=True)
     with open(f"{ledger}.{box}.lock", "a") as lock, closing(sqlite3.connect(ledger)) as db:
         try:
@@ -831,6 +947,7 @@ CONSOLE = "https://platform.arcforge.au"
 STRIPE = "https://api.stripe.com"
 SUBSCRIPTION = re.compile(r"sub_[A-Za-z0-9]{8,64}")
 STATES = ("building", "built", "halted")
+REMOVAL_STATES = ("removing", "removed", "halted")
 
 
 HALT_TAGS = ("console", "orders", "manual")
@@ -892,6 +1009,34 @@ class RunnerAPI:
         if tag not in HALT_TAGS:
             raise Refused("an invalid halt tag")
         self.call("POST", f"{self.base}/api/runner/halt/clear", self.headers, {"tag": tag})
+
+    def removals(self) -> list:
+        """The console's box delete asks not yet done (routes/removals.ts)."""
+        answer = self.call("GET", self.base + "/api/runner/removals", self.headers)
+        rows = answer.get("removals") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of box deletes")
+        return rows
+
+    def report_removal(self, removal_id: str, state: str, stage: int) -> None:
+        if not UUID.fullmatch(removal_id) or state not in REMOVAL_STATES or not 0 <= stage <= 9:
+            raise Refused("an invalid box delete report to the runner API")
+        self.call("POST", f"{self.base}/api/runner/removals/{removal_id}", self.headers,
+                  {"state": state, "stage": stage})
+
+    def resizes(self) -> list:
+        """The console's box resize asks not yet done (routes/resizes.ts)."""
+        answer = self.call("GET", self.base + "/api/runner/resizes", self.headers)
+        rows = answer.get("resizes") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of box resizes")
+        return rows
+
+    def report_resize(self, resize_id: str, state: str, stage: int) -> None:
+        if not UUID.fullmatch(resize_id) or state not in RESIZE_STATES or not 0 <= stage <= 9:
+            raise Refused("an invalid box resize report to the runner API")
+        self.call("POST", f"{self.base}/api/runner/resizes/{resize_id}", self.headers,
+                  {"state": state, "stage": stage})
 
     def report(self, order_id: str, state: str, stage: int, box: str | None = None) -> None:
         if not UUID.fullmatch(order_id) or state not in STATES or not 0 <= stage <= 9:
@@ -1102,7 +1247,7 @@ def soon(call, deps: dict):
             sleep(SOON_EVERY)
 
 
-def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str) -> str:
+def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str, title: str | None = None) -> str:
     """Open (or find) the order's one-file pull request, and squash-merge it
     once platform/ci-gate passes on its head. Returns the merge commit.
 
@@ -1134,8 +1279,9 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         except HTTPError as error:
             if error.status != 422:  # 422: the branch is there from a stopped tick
                 raise
+        title = title or f"feat(customers): box {box} for account {order['account_id']} (order runner)"
         put = {
-            "message": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "message": title,
             "content": base64.b64encode(rendered.encode()).decode(),
             "branch": branch,
         }
@@ -1148,7 +1294,7 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
                 raise
         gh("PUT", f"/repos/{DATA}/contents/{path}", put)
         pr = gh("POST", f"/repos/{DATA}/pulls", {
-            "title": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "title": title,
             "head": branch,
             "base": "main",
             "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged by the runner when platform/ci-gate passes.",
@@ -1397,7 +1543,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
         check_pair(root, existing)
         build = build_of(order["sku"], catalogue)
         box, rendered, new = render_file(order, existing, used_box_ids(os.path.join(root, CUSTOMERS)),
-                                         deps["choose"], build)
+                                         deps["choose"], build, plan_of(order["sku"], catalogue))
         state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
                  "rendered": rendered, "on_main": not new}
         paid = row.get("paid_at")
@@ -2053,8 +2199,24 @@ def resume(deps: dict, target: str) -> str:
         api.clear_halt(target)
         return f"the console's halt latch {target}, if it was that tag, is cleared"
     if not UUID.fullmatch(target):
-        raise Refused("resume names a halt tag or an order id")
-    row = api.order(target)
+        raise Refused("resume names a halt tag, an order id or a box delete id")
+    try:
+        row = api.order(target)
+    except HTTPError as error:
+        if error.status != 404:
+            raise
+        # Not an order: a stopped box delete or resize goes on, from its facts.
+        stopped = [r for r in api.removals() if isinstance(r, dict) and r.get("removal_id") == target]
+        if stopped and stopped[0].get("state") == "halted":
+            stage = stopped[0].get("stage")
+            api.report_removal(target, "removing", stage if isinstance(stage, int) and 0 <= stage <= 9 else 1)
+            return f"box delete {target} goes on"
+        stopped = [r for r in api.resizes() if isinstance(r, dict) and r.get("resize_id") == target]
+        if stopped and stopped[0].get("state") == "halted":
+            stage = stopped[0].get("stage")
+            api.report_resize(target, "resizing", stage if isinstance(stage, int) and 0 <= stage <= 9 else 1)
+            return f"box resize {target} goes on"
+        return f"{target} is not a stopped order, box delete or box resize: nothing to resume"
     runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
     if runner.get("state") != "halted":
         # Built, going on, or not in the console: a resume value left in the
@@ -2233,6 +2395,608 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         finally:
             for handle in held:
                 deps["release"](handle)
+    return 0
+
+
+# ---- Box delete (platform#819) ----------------------------------------------
+#
+# An account Owner deletes a paid box in the console (ui/worker/routes/
+# removals.ts): they type the box ID again after a fresh sign-in. Samuel,
+# 26 November 2026 (the #814 card): the Owner's confirmed delete is the
+# order for that one box; no go from him. The console only records the ask.
+# This pass checks it again at the point of effect and removes only that box:
+#
+#   1. Verify: Keycloak has the asker as an Owner of the account now; the
+#      customer file on main holds the box with the ask's order (or holds it
+#      as removed by this ask); Stripe's subscription names the same order.
+#   2. Journal: find or open the issue marked order-runner:removal-<id>.
+#   3. A last backup: platform-customer-gateway backup-now on the box.
+#   4. Stripe: cancel the box's subscription now, with no proration and no
+#      refund (Samuel, 5 November 2026). Needs the runner key's Subscriptions
+#      write (Samuel's card, 26 November 2026).
+#   5. The one-file pull request: the box moves from boxes to removed.
+#   6. tofu/customers in the box's own state: the backup bucket leaves the
+#      state first (state rm: the bucket and its copies stay in R2), then a
+#      plan that only deletes that box's own resources, applied, then an
+#      empty plan.
+#   7. tofu/console: the box leaves the console's box list.
+#   8. Close the journal; report removed.
+#
+# Kept: the backup bucket and its copies (30 days or more; their deletion is
+# a later reviewed step), the box's backup passphrase in OpenBao, its
+# Keycloak groups and its audit rows. Nothing is hard-deleted but the box.
+
+# A Keycloak user ID (the console's requested_by).
+KEYCLOAK_UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+BUCKET = "cloudflare_r2_bucket"
+
+
+def bucket_address(box: str, build: str) -> str:
+    """The backup bucket of a box in its own state (modules/gateway-edge r2.tf)."""
+    if not BOX_ID.fullmatch(box) or build not in BUILDS:
+        raise Refused("invalid box or build")
+    return f'module.{BUILDS[build]["module"]}["{box}"].module.edge.{BUCKET}.backups'
+
+
+def render_removal(existing: str, account: str, box: str, order_id: str, removal_id: str) -> tuple[str, bool]:
+    """(the file with the box moved to removed, changed). Not changed when
+    this ask already moved it. Refused for any other state of the file."""
+    boxes, removed = parse_full(existing, account)
+    if box in removed:
+        if removed[box].get("removal") != removal_id or removed[box].get("order") != order_id:
+            raise Refused("the file holds the box as removed by another ask")
+        return existing, False
+    entry = boxes.get(box)
+    if entry is None or entry.get("order") != order_id:
+        raise Refused("the customer file does not hold the box with the ask's order")
+    del boxes[box]
+    removed[box] = {"order": order_id, "removal": removal_id}
+    if entry.get("build", STANDARD) != STANDARD:
+        removed[box]["build"] = entry["build"]
+    return emit(account, boxes, removed=removed), True
+
+
+def check_removal_plan(plan: dict, box: str, build: str) -> list:
+    """The addresses a one-box delete plan deletes, or Refused.
+
+    Every change is a delete under the box's own module, never of the backup
+    bucket (it must have left the state first), and the host is one of them.
+    Nothing else changes.
+    """
+    if not BOX_ID.fullmatch(box) or build not in BUILDS:
+        raise Refused("invalid box or build")
+    prefix = f'module.{BUILDS[build]["module"]}["{box}"].'
+    gone, other = [], []
+    for c in changes(plan):
+        address, actions = c["address"], c["change"]["actions"]
+        if address.startswith(prefix) and actions == ["delete"] and c.get("type") != BUCKET:
+            gone.append(address)
+        else:
+            other.append((address, actions))
+    if other:
+        raise Refused(f"the plan changes more than deleting the box: {len(other)} other changes")
+    if not any(a.endswith(BUILDS[build]["host"]) for a in gone):
+        raise Refused("the plan does not delete the box's host")
+    return sorted(gone)
+
+
+def bucket_in_plan(plan: dict, box: str, build: str) -> bool:
+    address = bucket_address(box, build)
+    return any(c.get("address") == address for c in plan.get("resource_changes", []))
+
+
+def check_console_unlist(plan: dict, box: str, account: str) -> bool:
+    """True: exactly one update of the box list that takes only this box
+    out. False: the list already has no record of the box (an empty plan).
+    Anything else is Refused: another record changes, or a record is added."""
+    found = changes(plan)
+    if not found:
+        same = [c for c in plan.get("resource_changes", []) if c.get("address") == CLAWS_KV]
+        if len(same) == 1 and not any(isinstance(r, dict) and r.get("name") == box
+                                      for r in box_list(same[0], "after")):
+            return False
+        raise Refused("the console plan holds no box list, or the box is still in it")
+    if [(c["address"], c["change"]["actions"]) for c in found] != [(CLAWS_KV, ["update"])]:
+        raise Refused("the console plan is not exactly one update of the box list")
+    before, after = box_list(found[0], "before"), box_list(found[0], "after")
+    taken = [r for r in before if r not in after]
+    if [r for r in after if r not in before]:
+        raise Refused("the console plan adds or changes a record of the box list")
+    if len(taken) != 1 or not is_box(taken[0], box, account):
+        raise Refused("the console plan does not take out exactly the deleted box")
+    return True
+
+
+def removal_marker(removal_id: str) -> str:
+    return record_marker(f"removal-{removal_id}")
+
+
+def stripe_writer(key: str, call=https):
+    """Cancel one subscription now, with the runner key (Subscriptions write)."""
+    headers = {"Authorization": f"Bearer {key}", "User-Agent": "arcforge-platform-order-runner"}
+
+    def cancel(sub_id: str) -> dict:
+        if not SUBSCRIPTION.fullmatch(sub_id):
+            raise Refused("invalid subscription id")
+        try:
+            return call("DELETE", f"{STRIPE}/v1/subscriptions/{sub_id}", headers,
+                        {"prorate": "false", "invoice_now": "false"}, form=True)
+        except HTTPError as error:
+            if error.status in (401, 403):
+                raise Refused("the runner's Stripe key cannot cancel a subscription: it needs Subscriptions write") from None
+            raise
+    return cancel
+
+
+def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dict:
+    """Stage 1: the ask from the console row, checked again. Returns
+    {removal_id, account, box, order_id, sub, build, moved}."""
+    if not isinstance(row, dict):
+        raise Refused("the console gave a box delete that is not an object")
+    rid, account, box = row.get("removal_id"), row.get("account_id"), row.get("box_id")
+    order_id, uid, sub_id = row.get("order_id"), row.get("requested_by"), row.get("subscription_id")
+    def ok(value, pattern):
+        return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+    if not (ok(rid, UUID) and ok(account, ACCOUNT_ID) and ok(box, BOX_ID) and ok(order_id, UUID)
+            and ok(uid, KEYCLOAK_UID) and ok(sub_id, SUBSCRIPTION)):
+        raise Refused("the console gave a box delete with an invalid field")
+    if existing is None:
+        raise Refused("the account has no customer file on main")
+    boxes, removed = parse_full(existing, account)
+    if box in boxes and boxes[box].get("order") == order_id:
+        build, moved = boxes[box].get("build", STANDARD), False
+    elif box in removed and removed[box].get("removal") == rid and removed[box].get("order") == order_id:
+        build, moved = removed[box].get("build", STANDARD), True
+    else:
+        raise Refused("the customer file does not hold the box with the ask's order")
+    if is_owner(account, uid) is not True:
+        raise Refused("Keycloak does not have the asker as an Owner of the account")
+    sub = stripe_get(f"/v1/subscriptions/{sub_id}")
+    metadata = sub.get("metadata") if isinstance(sub, dict) and isinstance(sub.get("metadata"), dict) else {}
+    if metadata.get("order_id") != order_id:
+        raise Refused("Stripe's subscription does not name the box's order")
+    return {"removal_id": rid, "account": account, "box": box, "order_id": order_id, "sub": sub_id,
+            "status": sub.get("status"), "build": build, "moved": moved}
+
+
+def open_removal_record(gh, ask: dict) -> int:
+    number = find_record(gh, f"removal-{ask['removal_id']}")
+    if number is not None:
+        return number
+    made = gh("POST", f"/repos/{TRACKER}/issues", {
+        "title": f"Deploy: order runner — delete box {ask['box']} of account {ask['account']}",
+        "body": removal_marker(ask["removal_id"]) + "\n"
+                + f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
+                "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. "
+                "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, "
+                "delete the box's own resources (the backup bucket stays), the console list. "
+                "Kept: the backups (30 days or more), the backup passphrase, the Keycloak groups.",
+        "labels": LABELS,
+    })
+    if not isinstance(made, dict) or not isinstance(made.get("number"), int):
+        raise Refused("GitHub did not open the journal")
+    return made["number"]
+
+
+def remove_box(row: dict, deps: dict, main_sha: str) -> None:
+    """Stages 1 to 8 of one box delete. Each stage can run again: it looks at
+    the facts (the file, Stripe, the plans) before it changes anything."""
+    api, gh = deps["api"], deps["gh"]
+    rid = row.get("removal_id")
+    path = f"{CUSTOMERS}/{row.get('account_id')}.yaml"
+    if not isinstance(row.get("account_id"), str) or not ACCOUNT_ID.fullmatch(row["account_id"]):
+        raise Refused("the console gave a box delete with an invalid account")
+
+    existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
+    ask = verify_removal(row, existing, deps["stripe"], deps["owner"])
+    box, account, build = ask["box"], ask["account"], ask["build"]
+    seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
+    record = open_removal_record(gh, ask)
+
+    def step(stage, text=None):
+        api.report_removal(rid, "removing", stage)
+        if text:
+            comment(gh, record, text)
+
+    step(2)
+    if not ask["moved"] and seen < 3:
+        deps["gateway"]("backup-now", box, main_sha)
+        step(3, f"Stage 3: a last verified backup of `{box}` is in `{box}-gw-backups`.")
+    if ask["status"] != "canceled":
+        deps["cancel"](ask["sub"])
+        step(4, f"Stage 4: Stripe subscription `{ask['sub']}` cancelled now, with no proration and no refund.")
+    sha = main_sha
+    if not ask["moved"]:
+        rendered, _ = render_removal(existing, account, box, ask["order_id"], rid)
+        sha = pull_request(gh, {"order_id": f"removal-{rid}", "account_id": account}, box, path, rendered, main_sha,
+                           title=f"feat(customers): delete box {box} of account {account} (order runner)")
+        step(5, f"Stage 5: `{path}` moves `{box}` to removed, merged as {sha}.")
+    with deps["checkout"](sha) as dest:
+        stack, tofu = box_state(box), deps["tofu"]
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        planfile, plan = saved_plan(tofu, dest, stack, f"removal-{rid}-customers", deps["state"])
+        if bucket_in_plan(plan, box, build):
+            # The bucket and its copies stay in R2: it leaves the state only.
+            tofu(dest, stack, "state", "rm", bucket_address(box, build))
+            planfile, plan = saved_plan(tofu, dest, stack, f"removal-{rid}-customers", deps["state"])
+        if changes(plan):
+            gone = check_removal_plan(plan, box, build)
+            tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+            _, after = saved_plan(tofu, dest, stack, f"removal-{rid}-customers-after", deps["state"])
+            if changes(after):
+                raise Refused(f"{stack} is not empty after the delete")
+            step(6, f"Stage 6: `{stack}` at {sha}: deleted {len(gone)} resources of box `{box}`; "
+                    f"`{box}-gw-backups` left the state and stays in R2; the next plan is empty.")
+    with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
+        # The live console code with the newest customer files (stage 5 of
+        # an order does the same), or this commit for one worker in tests.
+        with (console_tree(deps) if "main" in deps else contextlib.nullcontext(None)) as live, \
+                (deps["checkout"](sha) if "main" not in deps else contextlib.nullcontext(None)) as here:
+            tree = live[0] if live else here
+            stack, tofu = "tofu/console", deps["tofu"]
+            tofu(tree, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+            planfile, plan = saved_plan(tofu, tree, stack, f"removal-{rid}-console", deps["state"])
+            if check_console_unlist(plan, box, account):
+                tofu(tree, stack, "apply", "-input=false", "-no-color", planfile)
+                _, after = saved_plan(tofu, tree, stack, f"removal-{rid}-console-after", deps["state"])
+                if check_console_unlist(after, box, account):
+                    raise Refused("tofu/console still lists the box after the apply")
+            step(7, f"Stage 7: the console no longer lists `{box}`.")
+    api.report_removal(rid, "removed", 8)
+    comment(gh, record, f"Stage 8: box `{box}` deleted. Its backups stay in `{box}-gw-backups`. Closing.")
+    gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
+
+
+def removal_tick(deps: dict, main_sha: str) -> int:
+    """One pass over the console's box delete asks: the first one that is
+    not stopped and whose account no other worker holds. 0: nothing to do or
+    one done; 1: one stopped."""
+    api = deps["api"]
+    try:
+        rows = api.removals()
+    except HTTPError:
+        return 0
+    for row in rows:
+        if not isinstance(row, dict) or row.get("state") == "halted":
+            continue
+        rid, account = row.get("removal_id"), row.get("account_id")
+        if not (isinstance(rid, str) and UUID.fullmatch(rid) and isinstance(account, str) and ACCOUNT_ID.fullmatch(account)):
+            continue
+        held = []
+        if "lease" in deps:
+            for name in (f"removal-{rid}", f"order-account-{account}"):
+                handle = deps["lease"](name)
+                if handle is None:
+                    break
+                held.append(handle)
+            else:
+                handle = True
+            if handle is None:
+                for h in held:
+                    deps["release"](h)
+                continue
+        try:
+            remove_box(row, deps, main_sha)
+            print(f"platform-order-runner: box delete {rid}: done")
+            return 0
+        except Wait as waiting:
+            print(f"platform-order-runner: box delete {rid}: waiting: {waiting}")
+            continue
+        except Exception as error:
+            reason = str(error) if isinstance(error, Refused) else type(error).__name__
+            try:
+                number = find_record(deps["gh"], f"removal-{rid}")
+                if number is not None:
+                    detail = getattr(error, "detail", "")
+                    comment(deps["gh"], number, f"Stopped: {reason}. This box delete is stopped; other work goes on. "
+                            f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{rid}\"`, then a role run."
+                            + (f"\n\nError lines:\n\n```text\n{detail}\n```" if detail else ""))
+                api.report_removal(rid, "halted", int(row.get("stage") or 1) if isinstance(row.get("stage"), int) else 1)
+            except Exception:
+                pass
+            print(f"platform-order-runner: box delete {rid}: halted: {reason}")
+            return 1
+        finally:
+            for h in held:
+                deps["release"](h)
+    return 0
+
+
+# ---- A box resize (platform#814) ---------------------------------------------
+#
+# The account's Owner grows a Team box in the console to a bigger size of
+# the same build (catalogue grows_from). The console only records the ask
+# (ui/worker/routes/resizes.ts); this lane does it:
+#
+#   1. The ask, checked again: the Owner (Keycloak), the box on main with
+#      the ask's order, a bigger plan of the same build, a target price on
+#      sale (locked in live mode), and Stripe's subscription of the order.
+#   2. Journal: find or open the issue marked order-runner:resize-<id>.
+#   3. Stripe: the subscription's one item moves to the target price, with
+#      the prorated part charged now (always_invoice). A card that fails
+#      stops the ask before the box changes (error_if_incomplete).
+#   4. The one-file pull request: the box gets its new plan line.
+#   5. tofu/customers in the box's own state: one in-place update of the
+#      host's plan and nothing else, applied, then an empty plan. Vultr
+#      resizes up only and restarts the box once.
+#   6. Close the journal; report resized.
+
+RESIZE_STATES = ("resizing", "resized", "halted")
+
+
+def resize_marker(resize_id: str) -> str:
+    return record_marker(f"resize-{resize_id}")
+
+
+def stripe_resizer(key: str, call=https):
+    """Move one subscription item to another price, the prorated part
+    charged now, with the runner key (Subscriptions write)."""
+    base = {"Authorization": f"Bearer {key}", "User-Agent": "arcforge-platform-order-runner"}
+
+    def change(sub_id: str, item_id: str, price_id: str, resize_id: str) -> dict:
+        if not (SUBSCRIPTION.fullmatch(sub_id) and STRIPE_ITEM.fullmatch(item_id)
+                and STRIPE_PRICE.fullmatch(price_id) and UUID.fullmatch(resize_id)):
+            raise Refused("invalid subscription change")
+        headers = {**base, "Idempotency-Key": f"order-runner-resize-{resize_id}"}
+        try:
+            return call("POST", f"{STRIPE}/v1/subscriptions/{sub_id}", headers, {
+                "items[0][id]": item_id, "items[0][price]": price_id,
+                "proration_behavior": "always_invoice", "payment_behavior": "error_if_incomplete",
+            }, form=True)
+        except HTTPError as error:
+            if error.status in (401, 403):
+                raise Refused("the runner's Stripe key cannot change a subscription: it needs Subscriptions write") from None
+            if error.status == 402:
+                raise Refused("Stripe could not charge the card for the bigger size; the box is not changed") from None
+            raise
+    return change
+
+
+STRIPE_ITEM = re.compile(r"si_[A-Za-z0-9]{8,64}")
+STRIPE_PRICE = re.compile(r"price_[A-Za-z0-9]{8,64}")
+
+
+def price_sku(price: dict) -> str | None:
+    """The catalogue product of a Stripe price (verify_order's rule)."""
+    meta = price.get("metadata") if isinstance(price.get("metadata"), dict) else {}
+    return meta.get("sku") if "sku" in meta else price.get("lookup_key")
+
+
+def verify_resize(row: dict, existing: str | None, stripe_get, is_owner, catalogue: dict,
+                  test_accounts: set) -> dict:
+    """Stage 1: the ask from the console row, checked again. Returns
+    {resize_id, account, box, order_id, sub, item, price, from_plan,
+    to_plan, to_sku, moved, paid}."""
+    if not isinstance(row, dict):
+        raise Refused("the console gave a box resize that is not an object")
+    rid, account, box = row.get("resize_id"), row.get("account_id"), row.get("box_id")
+    order_id, uid, sub_id, to_sku = (row.get("order_id"), row.get("requested_by"),
+                                     row.get("subscription_id"), row.get("to_sku"))
+
+    def ok(value, pattern):
+        return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+    if not (ok(rid, UUID) and ok(account, ACCOUNT_ID) and ok(box, BOX_ID) and ok(order_id, UUID)
+            and ok(uid, KEYCLOAK_UID) and ok(sub_id, SUBSCRIPTION) and ok(to_sku, SKU)):
+        raise Refused("the console gave a box resize with an invalid field")
+    if to_sku not in catalogue or not catalogue[to_sku].get("grows_from"):
+        raise Refused("the resize names a product that is not a bigger size")
+    if existing is None:
+        raise Refused("the account has no customer file on main")
+    entry = parse(existing, account).get(box)
+    if entry is None or entry.get("order") != order_id:
+        raise Refused("the customer file does not hold the box with the ask's order")
+    build = entry.get("build", STANDARD)
+    plans = BUILDS[build].get("plans")
+    to_plan = plan_of(to_sku, catalogue)
+    if not plans or build_of(to_sku, catalogue) != build:
+        raise Refused("the box's build has no bigger size")
+    from_plan = entry.get("plan", plans[0])
+    moved = from_plan == to_plan
+    if not moved and plans.index(to_plan) <= plans.index(from_plan):
+        raise Refused("a resize goes only to a bigger plan")
+    if is_owner(account, uid) is not True:
+        raise Refused("Keycloak does not have the asker as an Owner of the account")
+
+    sub = stripe_get(f"/v1/subscriptions/{sub_id}?expand[]=discounts")
+    if not isinstance(sub, dict):
+        raise Refused("Stripe gave no subscription")
+    metadata = sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
+    if metadata.get("order_id") != order_id:
+        raise Refused("Stripe's subscription does not name the box's order")
+    if sub.get("status") != "active" or sub.get("cancel_at_period_end") is True:
+        raise Refused("the box's subscription is not active, or ends at the end of the month")
+    if sub.get("discounts"):
+        # A grant's coupon covers one product: a new price would bill a
+        # box that staff gave for free. Support moves such a box.
+        raise Refused("the box's subscription has a discount; a resize goes through support")
+    items = sub.get("items", {}).get("data") if isinstance(sub.get("items"), dict) else None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict) or items[0].get("quantity") != 1:
+        raise Refused("the subscription does not hold exactly one price")
+    item = items[0]
+    held = price_sku(item.get("price") if isinstance(item.get("price"), dict) else {})
+    if held != to_sku and (held not in catalogue or held not in catalogue[to_sku].get("grows_from", [])):
+        raise Refused("the box's paid product does not grow to the asked size")
+    livemode = sub.get("livemode")
+    if livemode is True and catalogue[to_sku].get("price_state") != "locked":
+        raise Refused("the bigger size has a draft price: it is not on sale")
+    if livemode is not True and account not in test_accounts:
+        raise Refused("a test-mode subscription resizes only a listed test account")
+    price_id = None
+    if held != to_sku:
+        found = stripe_get(f"/v1/prices?lookup_keys[]={to_sku}&active=true")
+        data = found.get("data") if isinstance(found, dict) else None
+        prices = [p for p in data if isinstance(p, dict)] if isinstance(data, list) else []
+        if (len(prices) != 1 or price_sku(prices[0]) != to_sku or prices[0].get("livemode") is not livemode
+                or not ok(prices[0].get("id"), STRIPE_PRICE)
+                or (prices[0].get("recurring") or {}).get("interval") != "month"):
+            raise Refused("Stripe has no one monthly price of the bigger size in the subscription's mode")
+        price_id = prices[0]["id"]
+    if not ok(item.get("id"), STRIPE_ITEM):
+        raise Refused("Stripe gave a subscription item with an invalid id")
+    return {"resize_id": rid, "account": account, "box": box, "order_id": order_id, "sub": sub_id,
+            "item": item["id"], "price": price_id, "build": build, "from_plan": from_plan,
+            "to_plan": to_plan, "to_sku": to_sku, "moved": moved, "paid": held == to_sku}
+
+
+def render_resize(existing: str, account: str, box: str, order_id: str, plan: str) -> tuple[str, bool]:
+    """(the file with the box on its new plan, changed)."""
+    boxes, removed = parse_full(existing, account)
+    entry = boxes.get(box)
+    if entry is None or entry.get("order") != order_id:
+        raise Refused("the customer file does not hold the box with the ask's order")
+    plans = BUILDS[entry.get("build", STANDARD)].get("plans") or ()
+    if plan not in plans:
+        raise Refused("the plan is not one the box's build has")
+    if entry.get("plan", plans[0]) == plan:
+        return existing, False
+    entry["plan"] = plan
+    return emit(account, boxes, removed=removed), True
+
+
+def check_resize_plan(plan: dict, box: str, build: str, to_plan: str) -> str:
+    """The host address a one-box resize plan updates, or Refused.
+
+    Exactly one change: an in-place update of the box's host whose plan goes
+    up the build's list to to_plan (Vultr resizes up only). No other value of the host changes, except
+    what the provider works out after the resize (unknown in the plan).
+    """
+    if not BOX_ID.fullmatch(box) or not BUILDS.get(build, {}).get("plans"):
+        raise Refused("invalid box or build")
+    host = f'module.{BUILDS[build]["module"]}["{box}"]{BUILDS[build]["host"]}'
+    found = changes(plan)
+    if [(c["address"], c["change"]["actions"]) for c in found] != [(host, ["update"])]:
+        raise Refused(f"the plan is not one in-place update of the box's host: {len(found)} changes")
+    change = found[0]["change"]
+    before, after = change.get("before") or {}, change.get("after") or {}
+    unknown = change.get("after_unknown") or {}
+    plans = BUILDS[build]["plans"]
+    if (after.get("plan") != to_plan or to_plan not in plans or before.get("plan") not in plans
+            or plans.index(before.get("plan")) >= plans.index(to_plan)):
+        raise Refused("the plan does not move the host up to the asked plan")
+    other = sorted(k for k in set(before) | set(after)
+                   if k != "plan" and not unknown.get(k) and before.get(k) != after.get(k))
+    if other:
+        raise Refused(f"the plan changes more of the host than its plan: {', '.join(other)}")
+    return host
+
+
+def open_resize_record(gh, ask: dict) -> int:
+    number = find_record(gh, f"resize-{ask['resize_id']}")
+    if number is not None:
+        return number
+    made = gh("POST", f"/repos/{TRACKER}/issues", {
+        "title": f"Deploy: order runner — resize box {ask['box']} of account {ask['account']}",
+        "body": resize_marker(ask["resize_id"]) + "\n"
+                + f"The account Owner chose a bigger size for box `{ask['box']}` in the console: "
+                f"`{ask['to_sku']}` (`{ask['from_plan']}` to `{ask['to_plan']}`). "
+                "Stages: Stripe moves the subscription to the bigger price (the prorated part is charged now), "
+                "the one-file pull request, one in-place resize of the host (Vultr restarts it once).",
+        "labels": LABELS,
+    })
+    if not isinstance(made, dict) or not isinstance(made.get("number"), int):
+        raise Refused("GitHub did not open the journal")
+    return made["number"]
+
+
+def resize_box(row: dict, deps: dict, main_sha: str, root) -> None:
+    """Stages 1 to 6 of one box resize. Each stage can run again: it looks
+    at the facts (Stripe, the file, the plan) before it changes anything."""
+    api, gh = deps["api"], deps["gh"]
+    rid = row.get("resize_id")
+    if not isinstance(row.get("account_id"), str) or not ACCOUNT_ID.fullmatch(row["account_id"]):
+        raise Refused("the console gave a box resize with an invalid account")
+    path = f"{CUSTOMERS}/{row['account_id']}.yaml"
+    catalogue, test_accounts, _ = load_catalogue(root())
+    existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
+    ask = verify_resize(row, existing, deps["stripe"], deps["owner"], catalogue, test_accounts)
+    box, account, build = ask["box"], ask["account"], ask["build"]
+    record = open_resize_record(gh, ask)
+
+    def step(stage, text=None):
+        api.report_resize(rid, "resizing", stage)
+        if text:
+            comment(gh, record, text)
+
+    step(2)
+    if not ask["paid"]:
+        deps["resize"](ask["sub"], ask["item"], ask["price"], rid)
+        step(3, f"Stage 3: Stripe subscription `{ask['sub']}` moved to `{ask['to_sku']}`; "
+                "the prorated part of this month is charged now.")
+    sha = main_sha
+    if not ask["moved"]:
+        rendered, _ = render_resize(existing, account, box, ask["order_id"], ask["to_plan"])
+        sha = pull_request(gh, {"order_id": f"resize-{rid}", "account_id": account}, box, path, rendered, main_sha,
+                           title=f"feat(customers): resize box {box} of account {account} to {ask['to_plan']} (order runner)")
+        step(4, f"Stage 4: `{path}` gives `{box}` plan `{ask['to_plan']}`, merged as {sha}.")
+    with deps["checkout"](sha) as dest:
+        stack, tofu = box_state(box), deps["tofu"]
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        planfile, plan = saved_plan(tofu, dest, stack, f"resize-{rid}-customers", deps["state"])
+        if changes(plan):
+            host = check_resize_plan(plan, box, build, ask["to_plan"])
+            tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+            _, after = saved_plan(tofu, dest, stack, f"resize-{rid}-customers-after", deps["state"])
+            if changes(after):
+                raise Refused(f"{stack} is not empty after the resize")
+            step(5, f"Stage 5: `{stack}` at {sha}: `{host}` resized in place to `{ask['to_plan']}`; "
+                    "the next plan is empty.")
+    api.report_resize(rid, "resized", 6)
+    comment(gh, record, f"Stage 6: box `{box}` runs on `{ask['to_plan']}`. Closing.")
+    gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
+
+
+def resize_tick(deps: dict, main_sha: str, root) -> int:
+    """One pass over the console's box resize asks, like removal_tick."""
+    api = deps["api"]
+    try:
+        rows = api.resizes()
+    except HTTPError:
+        return 0
+    for row in rows:
+        if not isinstance(row, dict) or row.get("state") == "halted":
+            continue
+        rid, account = row.get("resize_id"), row.get("account_id")
+        if not (isinstance(rid, str) and UUID.fullmatch(rid) and isinstance(account, str) and ACCOUNT_ID.fullmatch(account)):
+            continue
+        held = []
+        if "lease" in deps:
+            for name in (f"resize-{rid}", f"order-account-{account}"):
+                handle = deps["lease"](name)
+                if handle is None:
+                    break
+                held.append(handle)
+            else:
+                handle = True
+            if handle is None:
+                for h in held:
+                    deps["release"](h)
+                continue
+        try:
+            resize_box(row, deps, main_sha, root)
+            print(f"platform-order-runner: box resize {rid}: done")
+            return 0
+        except Wait as waiting:
+            print(f"platform-order-runner: box resize {rid}: waiting: {waiting}")
+            continue
+        except Exception as error:
+            reason = str(error) if isinstance(error, Refused) else type(error).__name__
+            try:
+                number = find_record(deps["gh"], f"resize-{rid}")
+                if number is not None:
+                    detail = getattr(error, "detail", "")
+                    comment(deps["gh"], number, f"Stopped: {reason}. This box resize is stopped; other work goes on. "
+                            f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{rid}\"`, then a role run."
+                            + (f"\n\nError lines:\n\n```text\n{detail}\n```" if detail else ""))
+                api.report_resize(rid, "halted", int(row.get("stage") or 1) if isinstance(row.get("stage"), int) else 1)
+            except Exception:
+                pass
+            print(f"platform-order-runner: box resize {rid}: halted: {reason}")
+            return 1
+        finally:
+            for h in held:
+                deps["release"](h)
     return 0
 
 
@@ -2429,14 +3193,16 @@ def run_once(grant_request=None) -> int:
                         overlay_customers(dest, other)
                 yield dest
 
-        api = stripe = progress = None
+        api = stripe = progress = cancel = resize = None
         if grant_request is None:
             with open(RUNNER_API_TOKEN) as f:
                 token = json.load(f)
             api = RunnerAPI(token)
             progress = Progress(api, progress_key(token), STATE)
             with open(STRIPE_KEY) as f:
-                stripe = stripe_reader(f.read().strip())
+                key = f.read().strip()
+            stripe, cancel, resize = stripe_reader(key), stripe_writer(key), stripe_resizer(key)
+            del key
 
         def owner(account, uid):
             try:
@@ -2505,7 +3271,9 @@ def run_once(grant_request=None) -> int:
 
         alphabet = ALPHABET
         deps = {
-            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
+            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "cancel": cancel, "resize": resize,
+            "owner": owner,
+            "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
@@ -2526,7 +3294,15 @@ def run_once(grant_request=None) -> int:
 
             if grant_request is not None:
                 return run_fixed_grant(grant_request, root(), main_sha, deps)
-            return tick(deps, root, main_sha)
+            done = tick(deps, root, main_sha)
+            if done or os.path.exists(HALT) or api.latch is not None:
+                return done
+            # No order built or stopped in this pass: one box delete, then
+            # one box resize.
+            done = removal_tick(deps, main_sha)
+            if done:
+                return done
+            return resize_tick(deps, main_sha, root)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
         # the next tick tries again. Type only: errors can carry secrets.

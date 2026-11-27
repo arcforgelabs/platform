@@ -120,12 +120,14 @@ class MeetingPluginPins(unittest.TestCase):
 
 
 class AuditGate(unittest.TestCase):
-    def gate(self, findings, check=False, repairable=None, hubspot=None, limited=None):
+    def gate(self, findings, check=False, repairable=None, hubspot=None, limited=None, bitwarden=None):
         extra = {} if repairable is None else {"openclaw_gateway_audit_repairable": repairable}
         if hubspot is not None:
             extra["openclaw_gateway_hubspot"] = hubspot
         if limited is not None:
             extra["openclaw_gateway_limited_access"] = limited
+        if bitwarden is not None:
+            extra["openclaw_gateway_bitwarden"] = bitwarden
         result, _ = run(gate_tasks(), findings, check=check, extra=extra)
         return result
 
@@ -141,6 +143,11 @@ class AuditGate(unittest.TestCase):
         result = self.gate(TRUSTED + lossless(("lossless-claw", "other")))
         self.assertTrue(self.noted(result))
         self.assertIn("[warn] plugins.extensions_no_allowlist: Found 2 extension(s)", result.stdout)
+
+    def test_reviewed_bitwarden_is_accepted_only_on_a_bitwarden_box(self):
+        extensions = ("arcforgelabs-bitwarden-autofill", "lossless-claw")
+        self.assertFalse(self.noted(self.gate(TRUSTED + lossless(extensions), bitwarden=True)))
+        self.assertTrue(self.noted(self.gate(TRUSTED + lossless(extensions), bitwarden=False)))
 
     def test_reviewed_hubspot_is_accepted_only_on_a_hubspot_box(self):
         for extensions in (("arcforgelabs-hubspot",), ("arcforgelabs-hubspot", "lossless-claw")):

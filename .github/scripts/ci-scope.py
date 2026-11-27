@@ -3,13 +3,13 @@
 SCOPES is a JSON map of lane -> path globs. A pull request or a push to main
 turns a lane on when a changed path matches one of its globs. A push compares
 the new main commit with the newest main commit whose CI push run passed (the
-last green commit), so a run that a newer push cancelled leaves no commit
-untested. When that commit is the pushed commit itself (a re-run), the push
-compares with the commit before it (github.event.before), as the upstream
-ci.yml does. A manual run, a change to this script or its test, a failed
-lookup of the last green commit, or a last green commit that is not an
-ancestor of the pushed commit or is more than MAX_GREEN_GAP commits behind it
-turns every lane on. Prints one `lane=true|false` line per lane for
+last green commit), so a failed or cancelled run leaves no commit untested.
+When that commit is the pushed commit itself (a re-run), the push compares
+with the commit before it (github.event.before), as the upstream ci.yml does.
+A manual run, a change to this script or its test, a failed lookup of the
+last green commit, or a last green commit that is not an ancestor of the
+pushed commit or is more than MAX_GREEN_GAP commits behind it turns every
+lane on. Prints one `lane=true|false` line per lane for
 $GITHUB_OUTPUT.
 
 A change to .github/workflows/ci.yml turns on only the lanes it can affect: a
@@ -350,9 +350,15 @@ def main():
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
     repo, token = os.environ.get("REPO", ""), os.environ.get("GH_TOKEN", "")
-    if event == "push":
+    # A push to a release branch (release/YYYY.M.N) is the one check of a
+    # deploy run's picks, as upstream validates a release branch head: it runs
+    # every lane and reuses nothing.
+    release_push = event == "push" and os.environ.get("REF", "").startswith("refs/heads/release/")
+    if event == "push" and not release_push:
         before = base if base and set(base) != {"0"} else ""
         base = push_base(last_green(repo, token) if repo and token else "", before, head) or ""
+    if release_push:
+        base = ""
     diff = changed(event, base, head)
     every = diff is None or bool(SCRIPT_FILES & set(diff))
     workflow_on = set()
@@ -365,7 +371,8 @@ def main():
     files = tracked() if reuse_lanes else []
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
-    reuse_on = event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
+    reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
+                and not release_push)
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]

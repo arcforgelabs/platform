@@ -60,7 +60,7 @@ all three to be harmless if they leak:
   could read the device list: names, tailnet addresses, tags, operating
   system, posture attributes. No key.
 - **Write keys** (the OAuth client that can change the tailnet) are only in
-  `apply/tailscale.env`, read by the explicit operator apply. No plan gets
+  `apply/tailscale.env`, read by the explicit operator apply or the bounded Arc route `1118 tofu-apply-tailscale SHA <adds> <changes>` (exact counts, no delete). No plan gets
   write keys; preserve the manual source boundary and
   its documented binding gap in the gateway runbook.
 

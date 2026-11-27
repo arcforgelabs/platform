@@ -29,7 +29,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^hooks
 # #1842: the WARP sign-in switch of one built box's gateway Access app, in its own state, exact 0/1.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp tofu/customers@box-[bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp-session [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+# #822: the account's seat expiry (one month with no sign-in), one setting, read back with every other field unchanged.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^seat-expiry [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the order's digest or -, the YubiKey wires.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
 # #1676: the window's phase, and a close of the one window that this process runs.
@@ -80,15 +82,19 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key) [0-9a-f]{40}$
+# The console copy's restore test or restore of one named copy (#1918).
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(pg-restore-test|pg-restore) [0-9]{8}T[0-9]{6}Z [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) [0-9a-f]{40}$
 # Stage 7 backup key of one box: the box ID only, then the SHA.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-key [bc][0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40}$
 # Console-made keys of the order: one key on the job's input for one fixed
 # slot, written by the installed place-key; and the remove of the one-time
 # Vultr owner key. No file, name, commit or option from the caller.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|website-sendgrid-plan|website-sendgrid-apply)$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|boat|website-sendgrid-plan|website-sendgrid-apply)$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^remove-key vultr-owner$
+# The staging island on Boat (docs/plans/staging-island.md): the plan, one probe, the sweep; a journal names each paid step.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-island ^(plan|(probe|sweep) [a-z0-9][a-z0-9-]{2,63}) [0-9a-f]{40}$
 {% endfilter %}
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}

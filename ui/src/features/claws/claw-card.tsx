@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Ellipsis, LifeBuoy, Smile } from 'lucide-react'
+import { Ellipsis, LifeBuoy, Maximize2, Smile, Trash2 } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
 import {
   type AgentPicture,
@@ -7,8 +7,8 @@ import {
   useBlobMotion,
 } from '@/lib/agent-picture'
 import { lineColor } from '@/lib/agent-status'
-import { type Check, CHECKS_MAX, type Claw } from '@/lib/api'
-import { useBackups } from '@/lib/console-api'
+import { type Check, CHECKS_MAX, type Claw, useMe } from '@/lib/api'
+import { useBackups, useBoxRemoval, useBoxResizes } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -26,7 +26,9 @@ import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { ContactSupport } from '@/features/support/new-request'
 import { AgentName } from './agent-name'
+import { DeleteBox } from './delete-box'
 import { MascotPicker } from './mascot-picker'
+import { ResizeBox } from './resize-box'
 
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
 // box's latest checks in a fixed number of marks, newest on the right. Green
@@ -319,7 +321,8 @@ function Corner({
 }
 
 // The three-dot menu (Samuel, 25 Nov 2026): Contact support for everyone on
-// the agent; Change avatar for an Owner or Admin. Staff access to the box is
+// the agent; Change avatar for an Owner or Admin; Delete box for the
+// account Owner (platform#1026). Staff access to the box is
 // not set from this menu. The Open button opens the agent.
 export function ClawActions({
   claw,
@@ -330,8 +333,24 @@ export function ClawActions({
   split?: boolean
 }) {
   const { managed } = useUpdateState(claw.name)
+  const { data: me } = useMe()
+  const owner =
+    Boolean(claw.account) &&
+    me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
+  // Delete box shows only while the delete is open and the box has no ask.
+  const removal = useBoxRemoval(claw.name, Boolean(owner))
+  const canDelete = owner && removal.isSuccess && removal.data === null
+  // Resize box shows only when a bigger size is on sale and no resize or
+  // delete of the box is open.
+  const resizes = useBoxResizes(claw.name, Boolean(owner))
+  const sizes = resizes.data?.sizes ?? []
+  const openResize =
+    resizes.data?.resize && resizes.data.resize.state !== 'resized'
+  const canResize = canDelete && sizes.length > 0 && !openResize
   const [supportOpen, setSupportOpen] = useState(false)
   const [avatarOpen, setAvatarOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [resizeOpen, setResizeOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
   const backToMenu = (e: Event) => {
     e.preventDefault()
@@ -355,7 +374,8 @@ export function ClawActions({
           <DropdownMenuContent
             align='end'
             onCloseAutoFocus={(e) => {
-              if (supportOpen || avatarOpen) e.preventDefault()
+              if (supportOpen || avatarOpen || deleteOpen || resizeOpen)
+                e.preventDefault()
             }}
           >
             {/* View backups and Update OpenClaw are off the menu for now
@@ -368,6 +388,19 @@ export function ClawActions({
             <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
               <LifeBuoy /> Contact support
             </DropdownMenuItem>
+            {canResize && (
+              <DropdownMenuItem onSelect={() => setResizeOpen(true)}>
+                <Maximize2 /> Resize box
+              </DropdownMenuItem>
+            )}
+            {canDelete && (
+              <DropdownMenuItem
+                variant='destructive'
+                onSelect={() => setDeleteOpen(true)}
+              >
+                <Trash2 /> Delete box
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </Corner>
@@ -385,6 +418,23 @@ export function ClawActions({
         onOpenChange={setSupportOpen}
         onCloseAutoFocus={backToMenu}
       />
+      {canResize && (
+        <ResizeBox
+          claw={claw}
+          sizes={sizes}
+          open={resizeOpen}
+          onOpenChange={setResizeOpen}
+          onCloseAutoFocus={backToMenu}
+        />
+      )}
+      {owner && (
+        <DeleteBox
+          claw={claw}
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          onCloseAutoFocus={backToMenu}
+        />
+      )}
     </>
   )
 }

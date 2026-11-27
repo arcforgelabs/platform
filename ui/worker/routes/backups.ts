@@ -30,6 +30,7 @@
 import { audit } from '../audit'
 import { authorizeBox, blockedFrom, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
+import type { ConsoleData, ConsoleDb } from '../db'
 import { json, type Route, type RouteContext } from './context'
 
 const BOX = '([bc][0-9a-hjkmnp-tv-z]{5})'
@@ -105,7 +106,7 @@ async function managedBox(
   return record
 }
 
-async function openRequest(db: D1Database, boxId: string) {
+async function openRequest(db: ConsoleDb, boxId: string) {
   await db
     .prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ?1
@@ -124,7 +125,7 @@ async function openRequest(db: D1Database, boxId: string) {
 
 async function ask(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   kind: Kind,
   point: string | null = null,
@@ -177,7 +178,7 @@ const importObject = (box: string, id: string) => `imports/${box}/${id}.tar.gz`
 
 function startImport(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -201,7 +202,7 @@ function startImport(
 }
 
 // The ask of an upload still in progress, for this box.
-async function uploading(db: D1Database, box: string, id: string) {
+async function uploading(db: ConsoleDb, box: string, id: string) {
   const row = await db
     .prepare(
       `SELECT state, object FROM backup_requests
@@ -216,7 +217,7 @@ async function uploading(db: D1Database, box: string, id: string) {
 
 async function putImportPart(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   id: string,
   n: number,
@@ -242,7 +243,7 @@ async function putImportPart(
 
 async function finishImport(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   id: string,
   value: Record<string, unknown>
@@ -307,7 +308,7 @@ function points(text: string | null | undefined): Point[] {
   }
 }
 
-async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
+async function list(ctx: RouteContext, data: ConsoleData): Promise<Response> {
   if (!ctx.dir || !ctx.identity.uid) return json({ error: 'not found' }, 404)
   const managed = new Set(
     (await ctx.dir.accountsOf(ctx.identity.uid))
@@ -327,6 +328,7 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
     .sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name))
   const out = []
   for (const r of boxes) {
+    const db = await data.forAccount(r.account!)
     const seen = await db
       .prepare('SELECT state, points FROM box_backups WHERE box_id = ?')
       .bind(r.name)
@@ -417,7 +419,7 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
 
 async function download(
   ctx: RouteContext,
-  db: D1Database,
+  db: ConsoleDb,
   record: ClawRecord,
   requestId: string
 ): Promise<Response> {
@@ -482,20 +484,26 @@ export const handleBackups: Route = async (request, ctx) => {
   }
   if (!Object.values(m).some(Boolean)) return null
   // Fail closed until the order database and the Keycloak bindings exist.
-  if (!ctx.db || !ctx.dir) return json({ error: 'not connected' }, 404)
-  const db = ctx.db
+  if (!ctx.data || !ctx.dir) return json({ error: 'not connected' }, 404)
+  const data = ctx.data
+  // The box, after the caller is authorised for it, and its account's rows.
+  const managed = async (boxId: string) => {
+    const record = await managedBox(ctx, boxId)
+    return { record, db: await data.forAccount(record.account!) }
+  }
   const method = request.method
   try {
     if (m.list) {
       if (method !== 'GET') return json({ error: 'method not allowed' }, 405)
-      return await list(ctx, db)
+      return await list(ctx, data)
     }
     if (m.dl) {
       if (method !== 'GET') return json({ error: 'method not allowed' }, 405)
-      return await download(ctx, db, await managedBox(ctx, m.dl[1]), m.dl[2])
+      const { record, db } = await managed(m.dl[1])
+      return await download(ctx, db, record, m.dl[2])
     }
     if (m.schedule) {
-      const record = await managedBox(ctx, m.schedule[1])
+      const { record, db } = await managed(m.schedule[1])
       if (method === 'DELETE') return notYet()
       if (method !== 'POST') return json({ error: 'method not allowed' }, 405)
       const value = await body(request)
@@ -511,7 +519,7 @@ export const handleBackups: Route = async (request, ctx) => {
     }
     if (m.part) {
       if (method !== 'PUT') return json({ error: 'method not allowed' }, 405)
-      const record = await managedBox(ctx, m.part[1])
+      const { record, db } = await managed(m.part[1])
       return await putImportPart(
         ctx,
         db,
@@ -523,11 +531,11 @@ export const handleBackups: Route = async (request, ctx) => {
     }
     if (method !== 'POST') return json({ error: 'method not allowed' }, 405)
     if (m.imp) {
-      const record = await managedBox(ctx, m.imp[1])
+      const { record, db } = await managed(m.imp[1])
       return await startImport(ctx, db, record, await body(request))
     }
     if (m.impDone) {
-      const record = await managedBox(ctx, m.impDone[1])
+      const { record, db } = await managed(m.impDone[1])
       return await finishImport(
         ctx,
         db,
@@ -536,11 +544,16 @@ export const handleBackups: Route = async (request, ctx) => {
         await body(request)
       )
     }
-    if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), 'now')
-    if (m.exp)
-      return await ask(ctx, db, await managedBox(ctx, m.exp[1]), 'export')
-    if (m.update)
-      return await ask(ctx, db, await managedBox(ctx, m.update[1]), 'update')
+    const asked = m.now ?? m.exp ?? m.update
+    if (asked) {
+      const { record, db } = await managed(asked[1])
+      return await ask(
+        ctx,
+        db,
+        record,
+        m.now ? 'now' : m.exp ? 'export' : 'update'
+      )
+    }
     // Restore (Samuel, 17 November 2026): not in V0. Arc Forge support
     // restores by hand in V0.5, through tested support lanes; automatic
     // restore is V1. The route stays, so the answer is clear.

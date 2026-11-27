@@ -2,6 +2,7 @@
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
 import type { CheckoutEnv } from '../checkout'
+import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
 
 export type RouteContext = {
@@ -9,20 +10,30 @@ export type RouteContext = {
   identity: Identity
   // Null until the Keycloak bindings exist: routes then answer 404.
   dir: AccountsDirectory | null
-  // The account audit table (0003_account_audit.sql); audit.ts writes it.
-  db?: D1Database
+  // The console database (data.ts). Ask it for forAccount(id) once the
+  // person is authorised for that account, or system() on staff routes.
+  data?: ConsoleData
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
   // Plain box exports (routes/backups.ts), written by the gateway's backup
   // runner. Absent: export downloads answer 404.
   exports?: R2Bucket
-  // Hints for the gateway jobs (box.users, box.build, box.destroy).
+  // Hints for the gateway jobs (box.users, box.build, box.destroy, box.resize).
   queue?: Queue<unknown>
   // Stripe and order bindings, for the order routes (Part 1).
   checkout?: CheckoutEnv
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
   staffAccount?: string
+  // The Owner's box delete is open (tofu/console box_removals). Unset: the
+  // delete routes answer 404 (routes/removals.ts).
+  removalsOpen?: boolean
+  // The console signs people in itself (signin.ts, platform#1927). Unset:
+  // Cloudflare Access in front of every path, as before.
+  consoleSignIn?: boolean
+  // The bigger box sizes on sale (tofu/console box_resizes, JSON). Unset or
+  // empty: the resize routes answer 404 (routes/resizes.ts).
+  resizeSizes?: string
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

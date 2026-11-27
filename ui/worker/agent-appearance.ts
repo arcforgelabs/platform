@@ -1,6 +1,7 @@
 import mascotSprites from '../src/components/mascots.json'
 import shellColors from '../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw, ClawRecord } from './claws'
+import type { ConsoleDb } from './db'
 
 const palettes = Object.keys(shellColors)
 const mascots = Object.keys(mascotSprites)
@@ -14,24 +15,42 @@ type StoredAppearance = {
   label: string | null
 }
 
+// D1 binds at most 100 parameters to one query, so a long IN list is asked
+// for in parts.
+const PART = 90
+const marks = (part: string[]) => part.map(() => '?').join(', ')
+async function inChunks<T>(
+  values: string[],
+  ask: (part: string[]) => Promise<{ results: T[] }>
+): Promise<T[]> {
+  const out: T[] = []
+  for (let i = 0; i < values.length; i += PART)
+    out.push(...(await ask(values.slice(i, i + PART))).results)
+  return out
+}
+
 // D1 owns the assignment across users and browsers. Existing agents need one
 // read, no write. Prefer unused characters per account; after all 49 are used,
 // choose randomly among the least-used ones. The pixel mascot (one of 20) is
 // picked the same way, so a new box gets a random one that its account does
 // not have yet. The batch runs in order.
 export async function withAppearances(
-  db: D1Database | undefined,
+  db: ConsoleDb | undefined,
   claws: Claw[],
   records: ClawRecord[]
 ): Promise<Claw[]> {
   if (!db || claws.length === 0) return claws
-  const select = () =>
-    db
-      .prepare(
-        'SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))'
-      )
-      .bind(JSON.stringify(claws.map((c) => c.name)))
-      .all<StoredAppearance>()
+  const names = claws.map((c) => c.name)
+  const select = async () => ({
+    results: await inChunks(names, (part) =>
+      db
+        .prepare(
+          `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${marks(part)})`
+        )
+        .bind(...part)
+        .all<StoredAppearance>()
+    ),
+  })
   let saved = await select()
   const known = new Set(saved.results.map((r) => r.box_id))
   const missing = claws.filter((c) => !known.has(c.name))
@@ -40,36 +59,63 @@ export async function withAppearances(
   if (missing.length || bare.length) {
     const account = (name: string) =>
       records.find((r) => r.name === name)?.account ?? 'legacy'
+    // How often each palette and mascot is used in each account, counted
+    // here so the boxes of one batch also get different ones. The same SQL
+    // runs on D1 and Postgres (#1909).
+    const accounts = [
+      ...new Set([...missing.map((c) => c.name), ...bare].map(account)),
+    ]
+    const used = new Map<string, Map<string, number>>()
+    const tally = (acct: string, kind: string, value: string | null) => {
+      if (!value) return
+      const key = `${acct}/${kind}`
+      const m = used.get(key) ?? new Map<string, number>()
+      m.set(value, (m.get(value) ?? 0) + 1)
+      used.set(key, m)
+    }
+    const rows = await inChunks(accounts, (part) =>
+      db
+        .prepare(
+          `SELECT account_id, palette, mascot FROM agent_appearance WHERE account_id IN (${marks(part)})`
+        )
+        .bind(...part)
+        .all<{ account_id: string; palette: string; mascot: string | null }>()
+    )
+    for (const r of rows) {
+      tally(r.account_id, 'palette', r.palette)
+      tally(r.account_id, 'mascot', r.mascot)
+    }
+    // Randomly among the least-used.
+    const pick = (acct: string, kind: string, from: readonly string[]) => {
+      const m = used.get(`${acct}/${kind}`)
+      const count = (v: string) => m?.get(v) ?? 0
+      const least = Math.min(...from.map(count))
+      const options = from.filter((v) => count(v) === least)
+      const chosen = options[Math.floor(Math.random() * options.length)]
+      tally(acct, kind, chosen)
+      return chosen
+    }
     await db.batch([
-      ...missing.map((claw) =>
-        db
+      ...missing.map((claw) => {
+        const acct = account(claw.name)
+        return db
           .prepare(
             `INSERT INTO agent_appearance (box_id, account_id, palette, mascot)
-       SELECT ?1, ?2, value, (
-         SELECT m.value FROM json_each(?4) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND mascot = m.value), random()
-         LIMIT 1)
-       FROM json_each(?3)
-       ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
-       LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
+             VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
           )
           .bind(
             claw.name,
-            account(claw.name),
-            JSON.stringify(palettes),
-            JSON.stringify(mascots)
+            acct,
+            pick(acct, 'palette', palettes),
+            pick(acct, 'mascot', mascots)
           )
-      ),
+      }),
       ...bare.map((box) =>
         db
           .prepare(
-            `UPDATE agent_appearance SET mascot = (
-         SELECT m.value FROM json_each(?2) m
-         ORDER BY (SELECT COUNT(*) FROM agent_appearance a WHERE a.account_id = agent_appearance.account_id AND a.mascot = m.value), random()
-         LIMIT 1)
-       WHERE box_id = ?1 AND mascot IS NULL`
+            'UPDATE agent_appearance SET mascot = ? WHERE box_id = ? AND mascot IS NULL'
           )
-          .bind(box, JSON.stringify(mascots))
+          .bind(pick(account(box), 'mascot', mascots), box)
       ),
     ])
     // Re-read the persisted winner if another first request assigned it too.

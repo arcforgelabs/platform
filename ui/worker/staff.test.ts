@@ -227,3 +227,40 @@ describe('the step-up path', () => {
     expect(audiences).toEqual(['aud'])
   })
 })
+
+describe('GET /api/staff/ready', () => {
+  const env = {
+    ASSETS: {} as Fetcher,
+    CLAWS: {} as KVNamespace,
+    ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+    ACCESS_AUD: 'aud',
+    CONSOLE_ORIGIN: ORIGIN,
+    STAFF_ACCOUNT_ID: STAFF,
+  } as Env
+  const ready = async (role: Role | null, to: string) => {
+    const audiences: string[] = []
+    const res = await handleApi(
+      new Request(`${ORIGIN}/api/staff/ready?to=${encodeURIComponent(to)}`),
+      env,
+      {
+        verify: async (_r, o) => {
+          audiences.push(o.audience)
+          return person()
+        },
+        directory: directory(role).dir,
+      }
+    )
+    return { res, audiences }
+  }
+
+  it('goes back to the staff page after the staff Access sign-in', async () => {
+    const support = await ready('member', '/staff/tickets')
+    expect(support.res.status).toBe(404)
+    const owner = await ready('owner', '/staff/tickets')
+    expect(owner.res.status).toBe(302)
+    expect(owner.res.headers.get('location')).toBe('/staff/tickets')
+    expect(owner.audiences).toEqual(['aud'])
+    const away = await ready('owner', '//evil.example')
+    expect(away.res.headers.get('location')).toBe('/staff')
+  })
+})

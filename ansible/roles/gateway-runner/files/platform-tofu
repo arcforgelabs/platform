@@ -285,7 +285,10 @@ plan() {
 # target the one Alloy push token of a box (stage 8, Samuel's card of 25
 # November 2026), so nothing else of that stack is in the saved plan. The
 # shared state of tofu/customers (the support group, the build token, the
-# boxes built before) is never open to it.
+# boxes built before) is never open to it. For an Owner's box delete
+# (platform#819) it may also take the box's own backup bucket out of the
+# box's own state (state rm), so the bucket and its copies stay in R2 while
+# the delete plan removes the rest of that box.
 order_runner_ok=0
 # >>> order-runner-args
 order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed command
@@ -306,6 +309,9 @@ order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed com
   [[ "$*" =~ ^plan\ -input=false(\ -no-color)?${target}\ -out=${plan}$ ]] && return 0
   [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
   [[ "$*" =~ ^apply\ -input=false(\ -no-color)?\ ${plan}$ ]] && return 0
+  if [ "$stack" = tofu/customers ] && [[ "$*" =~ ^state\ rm\ module\.(gateway|team_server|team_cloud)\[\"([bc][0-9abcdefghjkmnpqrstvwxyz]{5})\"\]\.module\.edge\.cloudflare_r2_bucket\.backups$ ]]; then
+    [ "box-${BASH_REMATCH[2]}" = "${workspace:-}" ] && return 0
+  fi
   return 1
 }
 # <<< order-runner-args
@@ -320,7 +326,7 @@ reviewed_apply_ok=0
 reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='reviewed\.tfplan'
   shift
-  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/website | tofu/edge-rules) ;;
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
     # Shared Access rows (#1439), the fixed c235hc SSH support job (#1534), or
     # the hooks apply of one box's own state (#1722); platform-reviewed-apply
     # checks each row of that saved plan before it applies it.

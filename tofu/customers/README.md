@@ -52,7 +52,15 @@ state and, for a box that the shared state does not list, the box's
 
 To remove a box, remove it from its customer file and apply its own state
 (the same delete rules as before). The empty state object stays in the
-bucket.
+bucket. An Owner's box delete from the console does this through the order
+runner (docs/gateway-access.md, The order runner): the box moves to
+`removed` in its file, and the box's backup bucket leaves its state first
+(`state rm`), so the delete plan never deletes the bucket or its copies.
+
+A `team-cloud` box on a bigger size has a `plan` line in its customer file
+(platform#814), which is the host's Vultr plan. An Owner's resize from the
+console changes it through the order runner: one in-place update of the
+host's plan, up only (Vultr restarts the box once).
 
 ## State and class
 
@@ -153,6 +161,24 @@ Each box Access app accepts the WARP sign-in (`allow_warp` in
 `modules/customer-gateway`), and its own Allow policies still decide. The
 customer follows the steps in the console (Connect a computer). The keys need
 Zero Trust Read (plan) and Write (apply): `docs/secrets/cloudflare-rotation.toml`.
+
+### Exception: Samuel's workstation as a node of the team box
+
+Samuel, 27 Nov 2026: X Forge (his workstation) connects to RoboForge on the
+internal team box c235hc as an OpenClaw node, through this WARP route, with
+no approval for each command. He is the only user of that box for now, and
+one or two high-trust staff would also be acceptable. This is a convenience
+exception, not the target:
+
+- The node gives the agent on c235hc command access to X Forge, and through
+  it to what X Forge can reach (the tailnet, its Bitwarden SSH agent). That
+  goes around the `tag:deploy-lane` ACL of c235hc
+  ([tag exceptions](../../docs/tag-exceptions.md)).
+- The pairing leaves one device token on X Forge (the "nothing on
+  workstation" rule allows it only as a temporary session).
+- End it when a second person who is not high-trust gets access to c235hc,
+  or when deploys move to their own agent, whichever comes first: remove the
+  device in the console, sign X Forge out of the Cloudflare One client.
 
 ## Host key
 

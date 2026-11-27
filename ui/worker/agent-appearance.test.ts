@@ -1,7 +1,9 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { withAppearances } from './agent-appearance'
 import type { Claw } from './claws'
+import { consoleData } from './data'
 import { handleApi, type Env } from './index'
 
 let mf: Miniflare
@@ -121,3 +123,23 @@ it('assigns distinct characters, retains them across reads, and keeps the pixel 
     (await get()).find((c) => c.name === 'agent-0')?.appearance?.style
   ).toBe('pixel')
 }, 30000)
+
+// D1 binds at most 100 parameters to one query: a person on more boxes
+// still gets every box's character.
+it('gives characters to more than 100 boxes', async () => {
+  const records = Array.from({ length: 150 }, (_, i) => ({
+    name: 'many-' + i,
+    label: 'Many ' + i,
+    hostname: 'many-' + i + '.example',
+    account: 'cmany0',
+  }))
+  const claws = records.map((r) => ({
+    name: r.name,
+    label: r.label,
+    url: 'https://' + r.hostname,
+  }))
+  const scoped = consoleData({ CHECKOUT_DB: db })!.system()
+  const first = await withAppearances(scoped, claws, records)
+  expect(first.every((c) => c.appearance?.palette)).toBe(true)
+  expect(await withAppearances(scoped, claws, records)).toEqual(first)
+})

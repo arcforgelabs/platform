@@ -1,6 +1,6 @@
 # Handover: box health metrics for managed boxes
 
-Status: approved by Samuel, 18 November 2026. Nothing is built yet. Tracking issue: [#1543](https://github.com/arcforgelabs/platform/issues/1543).
+Status: approved by Samuel, 18 November 2026; stats on every box approved 25 November 2026. Built 26 November 2026 (section 7). Live after the Grafana apply and a role run on each box. Tracking issue: [#1543](https://github.com/arcforgelabs/platform/issues/1543).
 
 This page is for the agent that builds and runs box health metrics on managed customer boxes. It stands alone. Read the root `AGENTS.md` and [README.md](README.md) first.
 
@@ -75,3 +75,46 @@ Each rule names the box id only and never shows customer content. Set the work s
 - Plugin docs: `vendor/openclaw/docs/gateway/opentelemetry/` and `vendor/openclaw/docs/gateway/prometheus.md`.
 - Earlier plan: [monitoring-plan.md](../plans/monitoring-plan.md), which already named `diagnostics-otel`, by config only.
 - Samuel's rules that apply here: no host-specific monitoring routes, only the platform route. Spend alerts go by email. No customer data on a phone lock screen.
+
+## 7. Built, 26 November 2026
+
+### Measured
+
+On 26 November 2026 we ran OpenClaw 2026.11.10 with the stock `diagnostics-otel` 2026.11.10 and Alloy 1.21.2 in a throwaway container, with a synthetic model that answers or fails. No live box was used.
+
+| Stream | Series |
+|---|---|
+| Plugin, raw, idle Gateway | 531 |
+| Plugin, raw, after 7 chats and 3 failed calls | 2,187 (88 names) |
+| Kept by `box-stats.alloy` | 19 plugin + 6 host + 2 status = 27 |
+| Most the file can send | 25 plugin + 6 host + 2 status = 33 |
+
+The raw stream also carries `target_info` with the host name, the process command line and paths, and model and provider labels on every model metric. None of this is kept.
+
+### What changed from the plan
+
+- **A closed list, not a 150-series limit.** Alloy has no active-series limit for an OTLP push. `box-stats.alloy` keeps 12 metric names, removes every attribute except `outcome` (ok or error) and `openclaw_token` (six types), sums the points that then match, keeps only `_count` and `_sum` of histograms, and keeps only six label names. The count is fixed by the file.
+- **Host metrics are six series, not 480.** Load (1 and 5 minutes), memory available and total, root disk free and size.
+- **Cost.** 33 series × US$6.50 / 1,000 = **about US$0.21 a box a month** (US$21 for 100 boxes), against US$4.10 in section 3.
+- **Series over budget** fires above 50 series a box (warning, daily email), because the measured list allows at most 33.
+
+### Where it is
+
+| Part | File |
+|---|---|
+| Plugin install and settings | `ansible/roles/openclaw-gateway` (`openclaw_gateway_box_stats`, template, `tasks/plugins.yml`) |
+| Lock | `openclaw_gateway_enforced_settings`: `diagnostics.enabled`, `diagnostics.otel`, `plugins.entries.diagnostics-otel.enabled` |
+| Alloy | `ansible/roles/security-agent/files/alloy/box-stats.alloy`, label `collector="alloy-box"` |
+| Alerts | `tofu/grafana/box.tf`, folder `arcforge-box`, six rules, high or warning (email only) |
+| Opt out | customer file `box_stats: false` ([customers/README.md](../../customers/README.md)) |
+| Tests | `tests/test-box-stats.py`, `tests/test-box-settings.py`, `tests/test-recommended-setup.sh`, security-agent `tests/test-check.py`, `tofu/grafana/tests/box-status.tftest.hcl`, the CI Alloy validate step |
+
+All six rule queries were run against the measured series in a local Prometheus. "Model calls failing" fired on 6 failed calls out of 8; "Box silent" fired 700 seconds after the last point.
+
+### Go live
+
+1. `tofu/grafana` apply: one new folder and one new rule group (`box`).
+2. Customer gateway role run for each box (tag `config` is enough after the first full run). The run installs the plugin, writes the settings and adds `box-stats.alloy`.
+3. Check Grafana: `count by (box) ({collector="alloy-box"})` is 31 or less for each box.
+4. Set the "Work stuck" and "Memory pressure" limits again after one week of real data.
+

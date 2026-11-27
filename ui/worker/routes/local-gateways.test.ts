@@ -42,7 +42,7 @@ it('binds one signed response to the issuing owner and account, and makes revoca
       path = '',
       body?: unknown,
       uid = 'owner',
-      account = 'account'
+      account = 'cabcde'
     ) =>
       handleApi(
         new Request(
@@ -77,7 +77,7 @@ it('binds one signed response to the issuing owner and account, and makes revoca
       signature: sign(
         null,
         Buffer.from(
-          JSON.stringify(['arcforge-local-v1', 'account', pairing, name])
+          JSON.stringify(['arcforge-local-v1', 'cabcde', pairing, name])
         ),
         privateKey
       ).toString('base64url'),
@@ -86,7 +86,7 @@ it('binds one signed response to the issuing owner and account, and makes revoca
       (await call('PUT', '/' + pairing, proof, 'different-owner')).status
     ).toBe(409)
     expect(
-      (await call('PUT', '/' + pairing, proof, 'owner', 'other')).status
+      (await call('PUT', '/' + pairing, proof, 'owner', 'cfghjk')).status
     ).toBe(400)
     const clock = vi.spyOn(Date, 'now')
     afterAuthorization = () => clock.mockReturnValue(responseTime + 5 * 60_000)

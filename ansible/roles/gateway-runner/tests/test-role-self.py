@@ -462,11 +462,13 @@ class RoleSelfTests(unittest.TestCase):
                     return {"object": {"type": target, "sha": C}}
                 if path.endswith("...main?per_page=1"):
                     return {"status": main}
+                if "/compare/main...release/" in path:
+                    return {"ahead_by": 0, "commits": []}  # a train with no fix yet
                 return {"status": train}
             return github, calls
         names = ["v2026.11.1-beta.1", "v2026.11.1", "v2026.11.2-beta.1", "v2026.11.2-beta.10",
                  "v2026.11.2-beta.2", "v2026.9.3", "v2026.11.1-rc.1", "accounts-theme-v0.4.0"]
-        with mock.patch("sys.stderr", new_callable=io.StringIO):
+        with mock.patch("sys.stderr", new_callable=io.StringIO), mock.patch.object(rs, "ci_gate_passed", lambda repo, sha: None):
             github, calls = github_for(names)
             self.assertEqual(rs.resolve(github, "o/r", "t", "beta"), C)
             self.assertIn("/repos/o/r/git/ref/tags/v2026.11.2-beta.10", calls)
@@ -478,13 +480,109 @@ class RoleSelfTests(unittest.TestCase):
             self.assertIn("/repos/o/r/git/ref/tags/v2026.11.1", calls)
             github, calls = github_for(names, main="diverged")
             self.assertEqual(rs.resolve(github, "o/r", "t", "v2026.11.1"), C)  # a fix on its train's branch
-            self.assertEqual(calls[-1], "/repos/o/r/compare/" + C + "...release/2026.11.1?per_page=1")
+            self.assertEqual(calls[-2:], ["/repos/o/r/compare/" + C + "...release/2026.11.1?per_page=1",
+                                          "/repos/o/r/compare/main...release/2026.11.1?per_page=100"])
             for github, why in ((github_for(["v2026.11.1-beta.1"])[0], "stable channel has no release tag"),
                                 (github_for([], kind="commit")[0], "not an annotated tag"),
                                 (github_for([], target="tree")[0], "does not name a commit"),
                                 (github_for([], main="diverged", train="behind")[0], "neither main nor release/2026.11.1")):
                 with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, why):
                     rs.resolve(github, "o/r", "t", "stable" if "channel" in why else "v2026.11.1")
+
+    def test_a_commit_on_a_release_branch_of_clean_picks_resolves_as_one_on_main(self):
+        PICK, ORIG, BASE = "e" * 40, "c" * 40, "f" * 40
+        patch = "@@ -10,2 +10,3 @@ def x():\n+    gate()\n"
+        def github_for(branches, on, messages=None, pick_patch=None, orig_on_main=True, ahead_by=None,
+                       orig_after_base="ahead", renamed_from=None):
+            messages = [f"fix: a\n\n(cherry picked from commit {ORIG})"] if messages is None else messages
+            calls = []
+            def github(method, path, token):
+                calls.append(path)
+                if path.endswith("/git/matching-refs/heads/release/"):
+                    return [{"ref": "refs/heads/" + b} for b in branches]
+                if "/compare/main...release/" in path:
+                    return {"ahead_by": len(messages) if ahead_by is None else ahead_by, "merge_base_commit": {"sha": BASE},
+                            "commits": [{"sha": PICK, "commit": {"message": m}} for m in messages]}
+                if path.endswith(f"/compare/{BASE}...{ORIG}?per_page=1"):
+                    return {"status": orig_after_base}
+                if path.endswith("/commits/" + PICK):
+                    moved = {"previous_filename": renamed_from} if renamed_from else {}
+                    return {"files": [{"filename": "f", "status": "modified", **moved,
+                                       "patch": pick_patch or patch.replace("-10,2 +10,3", "-40,2 +41,3")}]}
+                if path.endswith("/commits/" + ORIG):
+                    return {"files": [{"filename": "f", "status": "modified", "patch": patch}]}
+                if path.endswith(f"/compare/{ORIG}...main?per_page=1"):
+                    return {"status": "ahead" if orig_on_main else "diverged"}
+                return {"status": "ahead" if any(path.endswith("..." + b + "?per_page=1") for b in on) else "diverged"}
+            return github, calls
+        gates = []
+        with mock.patch.object(rs, "ci_gate_passed", lambda repo, sha: gates.append(sha)):
+            github, calls = github_for(["release/2026.11.4", "release/2026.12.1"], ["release/2026.12.1"])
+            self.assertEqual(rs.resolve(github, "o/r", "t", SHA), SHA)
+            self.assertEqual(gates, [SHA])  # one CI run on the commit itself
+            github, calls = github_for(["release/2026.11.4"], ["main"])
+            self.assertEqual(rs.resolve(github, "o/r", "t", SHA), SHA)
+            self.assertEqual(len(calls), 1)  # on main: no branch list
+            with self.assertRaisesRegex(rs.Refused, "neither main "):
+                rs.resolve(github_for(["release/2026.12.1"], ["release/2026.12.1"])[0], "o/r", "t", SHA, trains=False)
+            on = (["release/2026.12.1"], ["release/2026.12.1"])
+            for why, github in (
+                    ("new code pushed to the branch", github_for(*on, messages=["feat: not on main"])[0]),
+                    ("a pick of a commit not on main", github_for(*on, orig_on_main=False)[0]),
+                    ("a pick that had to change", github_for(*on, pick_patch="@@ -1 +1,2 @@\n+    gate()\n+    skip()\n")[0]),
+                    ("not every commit listed", github_for(*on, ahead_by=101)[0]),
+                    ("a replay of an older main commit", github_for(*on, orig_after_base="behind")[0]),
+                    ("a pick of what the base already has", github_for(*on, orig_after_base="identical")[0]),
+                    ("a pick that renames another file", github_for(*on, renamed_from="g")[0])):
+                with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, "release/2026.12.1: "):
+                    rs.resolve(github, "o/r", "t", SHA)
+        for branches, on in ((["release/2026.11.4"], []), (["release/x", "feature"], ["release/x", "feature"]), ([], [])):
+            with self.subTest(branches=branches), self.assertRaisesRegex(rs.Refused, "neither main nor a release branch"):
+                rs.resolve(github_for(branches, on)[0], "o/r", "t", SHA)
+
+    def test_a_release_commit_needs_its_own_passed_ci_gate(self):
+        def runs(*found):
+            return lambda method, path, token: {"check_runs": list(found)}
+        ok = {"app": {"slug": "github-actions"}, "status": "completed", "conclusion": "success"}
+        rs.ci_gate_passed("o/r", SHA, "t", runs(ok))
+        for why, found in (("none yet", ()), ("still running", ({**ok, "status": "in_progress", "conclusion": None},)),
+                           ("failed", ({**ok, "conclusion": "failure"},)),
+                           ("another App's run", ({**ok, "app": {"slug": "other"}},)),
+                           ("one of two failed", (ok, {**ok, "conclusion": "cancelled"}))):
+            with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, "ci-gate has not passed"):
+                rs.ci_gate_passed("o/r", SHA, "t", runs(*found))
+
+    def test_a_run_can_leave_a_release_branch_for_a_commit_that_holds_its_picks(self):
+        path = os.path.join(self.dest, "installed")
+        last, fix, other, pick = "b" * 40, "e" * 40, "f" * 40, "a" * 40
+        rs.record(last, path)
+        patch = "@@ -10,2 +10,3 @@ def x():\n+    gate()\n"
+        def github_for(messages, has=(fix,), ahead_by=None, pick_patch=None):
+            def github(method, url, token):
+                if url.endswith(f"/compare/{last}...{SHA}?per_page=1"):
+                    return {"status": "diverged"}
+                if url.endswith(f"/compare/{SHA}...{last}?per_page=100"):
+                    return {"status": "ahead", "ahead_by": len(messages) if ahead_by is None else ahead_by,
+                            "commits": [{"sha": pick, "commit": {"message": m}} for m in messages]}
+                if url.endswith("/commits/" + pick):
+                    return {"files": [{"filename": "f", "status": "modified",
+                                       "patch": pick_patch or patch.replace("-10,2 +10,3", "-40,2 +41,3")}]}
+                if "/commits/" in url:
+                    return {"files": [{"filename": "f", "status": "modified", "patch": patch}]}
+                picked = url.split("/compare/")[1].split("...")[0]
+                return {"status": "ahead" if picked in has else "diverged"}
+            return github
+        older = lambda github: rs.not_older(github, "o/r", "t", SHA, path, path, self.dest)
+        older(github_for([f"fix: a\n\n(cherry picked from commit {fix})"]))  # the same change at other lines
+        for why, github in (("not a pick", github_for(["fix: a hand edit on the branch"])),
+                            ("pick of a commit the new one lacks", github_for([f"fix\n\n(cherry picked from commit {other})"])),
+                            ("one of two is not a pick", github_for([f"fix\n\n(cherry picked from commit {fix})", "feat: new"])),
+                            ("more commits than listed", github_for([f"fix\n\n(cherry picked from commit {fix})"], ahead_by=101)),
+                            ("a pick that had to change", github_for([f"fix\n\n(cherry picked from commit {fix})"],
+                                                                      pick_patch="@@ -1 +1,2 @@\n+    gate()\n+    skip()\n")),
+                            ("no commits", github_for([]))):
+            with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, "never goes back"):
+                older(github)
 
     def test_a_role_run_never_goes_back_to_an_older_commit(self):
         path = os.path.join(self.dest, "installed")

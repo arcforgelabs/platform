@@ -1,8 +1,9 @@
 import { QueryCache, QueryClient } from '@tanstack/react-query'
 import { ApiError, demo } from '@/lib/api'
 
-// A 401 from the API means the Access session ended. One reload sends the
-// browser through Cloudflare Access, which signs the person in again. If the
+// A 401 from the API means the sign-in ended. One reload sends the browser
+// through the sign-in again: Cloudflare Access, or with the console's own
+// sign-in (worker/signin.ts) the Worker's page check, which opens Keycloak. If the
 // API still answers 401 after that reload, Access cannot help (for example
 // an expired session or an Access fault): stop and show the signed-out page,
 // or the page reloads without end.

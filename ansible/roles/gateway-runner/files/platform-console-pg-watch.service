@@ -1,0 +1,19 @@
+# The console database's nightly copy, checked each morning (#1918,
+# ui/worker/pg/backup.ts): the newest copy's time and a restore test
+# (temporary tables, always rolled back), as metrics for Grafana Alloy.
+# tofu/grafana console-backups.tf alerts when the newest copy is older than
+# 26 hours or the last good restore test older than 50 hours. While the copy
+# is off (the runner API answers 404) it writes nothing.
+[Unit]
+Description=Check the console database copy and test its restore
+Wants=network-online.target
+After=network-online.target
+# The security-agent role makes this folder; the order runner token comes
+# from platform-console runner-token. Without either the run is skipped.
+ConditionPathIsDirectory=/var/lib/arcforge/metrics
+ConditionPathExists=/etc/arcforge/secrets/platform/order-runner/runner-api-token.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/platform-console pg-watch main
+TimeoutStartSec=10min

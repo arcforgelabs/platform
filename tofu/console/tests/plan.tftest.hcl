@@ -80,11 +80,17 @@ run "worker_from_the_bundle" {
 
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
   }
 
   assert {
     condition     = cloudflare_workers_script.console["console"].script_name == "arcforge-console" && cloudflare_workers_script.console["console"].assets.directory == "tests/fixtures/bundle/dist"
     error_message = "The Worker is arcforge-console with the bundle's static assets."
+  }
+
+  assert {
+    condition     = cloudflare_workers_script.console["console"].compatibility_flags == toset(["nodejs_compat"])
+    error_message = "The Worker runs with nodejs_compat: the bundle imports node:buffer and node:stream (postgres.js)."
   }
 
   assert {
@@ -170,6 +176,7 @@ run "account_routes_with_their_bindings" {
     keycloak_client_secret        = "test-client-secret"
     keycloak_access_client_id     = "test-id.access"
     keycloak_access_client_secret = "test-access-secret"
+    console_pg_setup              = false
   }
 
   assert {
@@ -691,9 +698,154 @@ run "staff_step_up_on_its_own_path" {
   }
 
   assert {
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high", "platform.arcforge.au/api/high"]
+    error_message = "The step-up app holds the staff path and the customer fresh sign-in path (/api/high), and nothing else."
+  }
+
+  assert {
     condition     = length(cloudflare_zero_trust_access_policy.step_up[0].include) == 1 && alltrue([for r in cloudflare_zero_trust_access_policy.step_up[0].include : r.login_method.id == "idp-step-up"])
     error_message = "The step-up path lets in only a fresh Arc Forge step-up sign-in."
   }
+}
+
+run "console_signin_off_keeps_access_on_the_whole_console" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if contains(["CONSOLE_SIGNIN", "AUTH_LIMITER"], b.name)]) == 0
+    error_message = "Until console_signin, Access covers the whole console and the Worker gets no sign-in switch."
+  }
+}
+
+# platform#1927: the Worker signs customers in at Keycloak; Access keeps
+# only the staff paths, so a person with no box takes no Zero Trust seat.
+run "console_signin_on_leaves_access_on_staff_paths_only" {
+  command = plan
+
+  variables {
+    console_signin                = true
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au/api/staff" && [for d in cloudflare_zero_trust_access_application.console.destinations : d.uri] == ["platform.arcforge.au/api/staff"]
+    error_message = "With console_signin, the console Access app covers only /api/staff."
+  }
+
+  assert {
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high"]
+    error_message = "With console_signin, /api/high leaves the step-up app: the Worker asks Keycloak for the fresh sign-in."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_SIGNIN"]) == "on" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
+    error_message = "With console_signin, the Worker gets the switch and the sign-in rate limit."
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_policy.signed_in.include) == 1 && alltrue([for r in cloudflare_zero_trust_access_policy.signed_in.include : r.oidc.claim_name == "organization" && r.oidc.claim_value == "c235hc" && r.oidc.identity_provider_id == "idp-arcforge"])
+    error_message = "With console_signin, the staff Access app lets in only members of the Arc Forge account, so no customer takes a seat there."
+  }
+}
+
+run "console_signin_needs_the_account_routes" {
+  command = plan
+  variables { console_signin = true }
+
+  expect_failures = [cloudflare_zero_trust_access_application.console]
+}
+
+run "box_removals_off_until_the_runner_takes_them" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "BOX_REMOVALS"]) == 0
+    error_message = "The box delete stays closed until box_removals is set."
+  }
+}
+
+run "box_removals_on" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_db           = true
+    order_db_bound     = true
+    box_removals       = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_REMOVALS"]) == "on"
+    error_message = "box_removals gives the Worker BOX_REMOVALS = on."
+  }
+}
+
+run "box_removals_need_the_order_database" {
+  command = plan
+
+  variables {
+    box_removals = true
+  }
+
+  expect_failures = [var.box_removals]
+}
+
+run "box_resizes_off_until_a_size_is_locked" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "BOX_SIZES"]) == 0
+    error_message = "No size is on sale until box_resizes names one."
+  }
+}
+
+run "box_resizes_refuse_a_draft_size" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_db           = true
+    order_db_bound     = true
+    box_resizes        = ["team-plus"]
+  }
+
+  expect_failures = [terraform_data.box_resizes_check]
+}
+
+run "box_resizes_list_a_locked_size" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    catalogue_file     = "tests/fixtures/catalogue-sizes/boxes.json"
+    order_db           = true
+    order_db_bound     = true
+    box_resizes        = ["team-plus"]
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_SIZES"])) == [{ sku = "team-plus", label = "Team Plus", price_aud_month = 586.36, grows_from = ["team"] }]
+    error_message = "box_resizes gives the Worker each size with its label, price and the sizes it grows from."
+  }
+}
+
+run "box_resizes_need_the_order_database" {
+  command = plan
+
+  variables {
+    box_resizes = ["team-plus"]
+  }
+
+  expect_failures = [var.box_resizes]
 }
 
 run "support_desk_hand_plan_without_the_key" {
@@ -759,4 +911,162 @@ run "support_desk_url_is_an_origin" {
   }
 
   expect_failures = [var.support_desk_url]
+}
+
+# PlanetScale Postgres (postgres.tf, docs/plans/planetscale-postgres.md).
+run "no_postgres_when_off" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg_setup   = false
+  }
+
+  assert {
+    condition     = length(cloudflare_hyperdrive_config.console_pg) == 0 && length(cloudflare_hyperdrive_config.console_pg_admin) == 0 && length(random_password.console_pg) == 0
+    error_message = "No Hyperdrive config and no login password until a Postgres flag is on."
+  }
+
+  assert {
+    condition     = length(setintersection(toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]), toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD", "CONSOLE_WRITE_FREEZE"]))) == 0
+    error_message = "The Worker gets no Postgres binding while both flags are off: it stays on D1."
+  }
+}
+
+run "postgres_setup_needs_the_organization" {
+  command = plan
+  variables {
+    console_pg_setup         = true
+    planetscale_organization = ""
+  }
+  expect_failures = [var.console_pg_setup]
+}
+
+run "postgres_needs_the_host" {
+  command = plan
+  variables { console_pg = true }
+  expect_failures = [var.console_pg]
+}
+
+run "postgres_host_is_only_a_host" {
+  command = plan
+  variables { console_pg_host = "postgres://user:pw@db.example.com:5432" }
+  expect_failures = [var.console_pg_host]
+}
+
+run "postgres_setup_binds_admin_and_passwords" {
+  command = plan
+  variables {
+    console_bundle_dir       = "tests/fixtures/bundle"
+    console_pg_setup         = true
+    planetscale_organization = "arcforge"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg_admin[0].name == "arcforge-console-admin" && jsondecode(cloudflare_hyperdrive_config.console_pg_admin[0].integration).database_name == "arcforge-console" && cloudflare_hyperdrive_config.console_pg_admin[0].caching.disabled
+    error_message = "Setup makes the admin Hyperdrive config on the arcforge-console database, with no read cache."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if contains(["CONSOLE_PG", "CONSOLE_PG_SYSTEM", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"], b.name)]) == toset(["CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"])
+    error_message = "Setup binds the admin config and the four login passwords (two slots), and not the login configs: the Worker stays on D1."
+  }
+
+  assert {
+    condition     = alltrue([for b in cloudflare_workers_script.console["console"].bindings : b.type == "secret_text" if startswith(b.name, "PG_")])
+    error_message = "The login passwords are Worker secrets."
+  }
+}
+
+run "postgres_on_binds_the_two_logins" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_setup   = false
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login_a" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login_a" && alltrue([for c in cloudflare_hyperdrive_config.console_pg : c.caching.disabled && c.origin.host == "aws-ap-southeast-2.pg.psdb.cloud" && c.origin_connection_limit <= 20])
+    error_message = "One Hyperdrive config per scope, slot a, on the given host, with no read cache and a connection limit."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "hyperdrive"]) == toset(["CONSOLE_PG", "CONSOLE_PG_SYSTEM"]) && !anytrue([for b in cloudflare_workers_script.console["console"].bindings : startswith(b.name, "PG_")])
+    error_message = "console_pg binds CONSOLE_PG and CONSOLE_PG_SYSTEM; the passwords and admin config go with setup."
+  }
+}
+
+run "postgres_slot_b_rotates_the_logins" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+    console_pg_slot    = "b"
+  }
+
+  assert {
+    condition     = cloudflare_hyperdrive_config.console_pg["app"].origin.user == "console_app_login_b" && cloudflare_hyperdrive_config.console_pg["system"].origin.user == "console_system_login_b" && length(random_password.console_pg) == 4
+    error_message = "Slot b points both configs at the b logins; both slots keep a password."
+  }
+}
+
+run "postgres_slot_is_a_or_b" {
+  command = plan
+  variables { console_pg_slot = "c" }
+  expect_failures = [var.console_pg_slot]
+}
+
+run "no_backups_or_schedule_when_off" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_cron_trigger.console) == 0 && length(random_bytes.console_pg_backup) == 0 && output.console_pg_backup_key == null
+    error_message = "Without console_pg_backups there is no copy key, no key output and no schedule."
+  }
+}
+
+run "backups_need_postgres" {
+  command = plan
+  variables { console_pg_backups = true }
+  expect_failures = [var.console_pg_backups]
+}
+
+run "backups_bind_the_bucket_key_and_night_schedule" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    console_pg         = true
+    console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
+    console_pg_backups = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.bucket_name if b.name == "PG_BACKUPS" && b.type == "r2_bucket"]) == "arcforge-console-pg-backups" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "PG_BACKUP_KEY"]) == "secret_text" && random_bytes.console_pg_backup[0].length == 32
+    error_message = "console_pg_backups binds the backup bucket and a 32-byte key as a secret."
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_cron_trigger.console["console"].schedules) == 1 && cloudflare_workers_cron_trigger.console["console"].schedules[0].cron == "30 16 * * *"
+    error_message = "The Worker's one schedule is the nightly copy at 16:30 UTC (pg/backup.ts BACKUP_CRON)."
+  }
+}
+
+run "write_freeze_binds_one_plain_flag" {
+  command = plan
+  variables {
+    console_bundle_dir   = "tests/fixtures/bundle"
+    console_write_freeze = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_WRITE_FREEZE"]) == "true" && length(cloudflare_hyperdrive_config.console_pg) == 0
+    error_message = "console_write_freeze gives the Worker CONSOLE_WRITE_FREEZE = true and nothing else."
+  }
 }

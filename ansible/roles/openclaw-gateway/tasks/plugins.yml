@@ -40,10 +40,11 @@
     - not ansible_check_mode
   changed_when: true
 
-# Meeting capture (defaults/main.yml): the stock meeting plugins at the box's
-# own OpenClaw version, installed once. Later versions are the stock update's
-# job (`openclaw update` updates installed plugins), so no drift check here.
-- name: Read the running OpenClaw version for the meeting plugins
+# Meeting capture and box stats (defaults/main.yml): stock plugins at the
+# box's own OpenClaw version, installed once. Later versions are the stock
+# update's job (`openclaw update` updates installed plugins), so no drift
+# check here.
+- name: Read the running OpenClaw version for the stock plugins
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['--version'] }}"
   become: true
@@ -52,16 +53,16 @@
   register: openclaw_gateway_running_version
   changed_when: false
   check_mode: false
-  when: openclaw_gateway_meeting_capture | bool
+  when: openclaw_gateway_stock_plugins | length > 0
 
 - name: The running OpenClaw version reads as a release
   ansible.builtin.assert:
     that: openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+') is not none
     fail_msg: "No release version in: {{ openclaw_gateway_running_version.stdout }}"
     quiet: true
-  when: openclaw_gateway_meeting_capture | bool
+  when: openclaw_gateway_stock_plugins | length > 0
 
-- name: Install the meeting plugins when absent
+- name: Install the stock plugins when absent
   ansible.builtin.command:
     argv: >-
       {{ openclaw_gateway_cli + ['plugins', 'install',
@@ -70,9 +71,8 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  loop: "{{ openclaw_gateway_meeting_plugins }}"
+  loop: "{{ openclaw_gateway_stock_plugins }}"
   when:
-    - openclaw_gateway_meeting_capture | bool
     - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins | selectattr('id', 'equalto', item) | list | length == 0
     - not ansible_check_mode
   changed_when: true
@@ -81,3 +81,8 @@
 - name: HubSpot plugin from the reviewed source
   ansible.builtin.import_tasks: hubspot.yml
   when: openclaw_gateway_hubspot | bool
+
+# Bitwarden autofill (customer file `bitwarden: true`, defaults/main.yml).
+- name: Bitwarden autofill plugin from the reviewed source
+  ansible.builtin.import_tasks: bitwarden.yml
+  when: openclaw_gateway_bitwarden | bool

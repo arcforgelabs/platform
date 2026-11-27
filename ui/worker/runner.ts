@@ -12,6 +12,23 @@
 //   POST /api/runner/orders/:id/progress  {progress}  the runner's own state
 //   POST /api/runner/halt         {tag}  set the halt latch
 //   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
+//   POST /api/runner/pg/setup     {}  Postgres roles, schema, login passwords
+//   POST /api/runner/pg/copy      {write?}  D1 to Postgres; counts and matches
+//   POST /api/runner/pg/copy-back {write?}  Postgres to D1, for a rollback
+//                                 (both only while CONSOLE_PG_ADMIN is bound)
+//   GET  /api/runner/pg/backups   the newest nightly copies (pg/backup.ts):
+//                                 names, sizes and counts
+//   POST /api/runner/pg/restore   {write?, object?}  the newest copy (or
+//                                 that one): write false is the restore
+//                                 test (system scope); write true loads an
+//                                 empty database (CONSOLE_PG_ADMIN bound and
+//                                 the write freeze on)
+//   GET  /api/runner/removals     box delete asks not yet done
+//                                 (routes/removals.ts)
+//   POST /api/runner/removals/:id {state, stage}
+//   GET  /api/runner/resizes      box resize asks not yet done
+//                                 (routes/resizes.ts)
+//   POST /api/runner/resizes/:id {state, stage}
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
@@ -38,6 +55,10 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
+import { consoleData, pgBackupData, pgSetupData } from './data'
+import type { ConsoleDb } from './db'
+import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
+import { copy, copyBack, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
@@ -64,6 +85,23 @@ const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 export const MAX_PROGRESS = 24 * 1024
 const HALT_TAGS = ['console', 'orders', 'manual'] as const
 const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
+const REMOVAL = new RegExp(`^/api/runner/removals/${UUID}$`)
+// What the runner may write over each removal state. A removed box stays
+// removed; a halted one goes back to removing only on a resume.
+const REMOVAL_MOVES: Record<string, readonly string[]> = {
+  requested: ['removing', 'halted'],
+  removing: ['removing', 'removed', 'halted'],
+  halted: ['removing', 'halted'],
+  removed: [],
+}
+const RESIZE = new RegExp(`^/api/runner/resizes/${UUID}$`)
+// What the runner may write over each resize state, as for removals.
+const RESIZE_MOVES: Record<string, readonly string[]> = {
+  requested: ['resizing', 'halted'],
+  resizing: ['resizing', 'resized', 'halted'],
+  halted: ['resizing', 'halted'],
+  resized: [],
+}
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
 const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
@@ -97,7 +135,7 @@ const RECEIPT_START = Date.parse('2026-11-19T00:00:00Z')
 // inclusive; its timestamp is not the submission time.
 const RECEIPT_END = Date.parse('2026-11-19T11:59:08Z')
 
-async function supportReceipt(db: D1Database, requestId: string | null) {
+async function supportReceipt(db: ConsoleDb, requestId: string | null) {
   const { results } = await db
     .prepare(
       `WITH candidates AS (
@@ -106,17 +144,18 @@ async function supportReceipt(db: D1Database, requestId: string | null) {
         FROM backup_requests
         WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
           AND requested_at >= ?1 AND requested_at < ?2
-          AND (?3 IS NULL OR id = ?3)
+          AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
         LIMIT 2
       )
       SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
-             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+             CASE WHEN COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant'
+                  THEN 1 ELSE 0 END AS grant_matches
       FROM candidates c
       LEFT JOIN account_audit a
         ON a.account_id = c.account_id AND a.target = c.box_id
         AND a.actor_uid = c.requested_by AND a.at = c.requested_at
         AND a.action IN ('support.grant', 'support.end')
-      GROUP BY c.request_id`
+      GROUP BY c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at`
     )
     .bind(RECEIPT_START, RECEIPT_END, requestId)
     .all<{ request_id: string; grant_matches: number | null }>()
@@ -162,7 +201,8 @@ export async function handleRunner(
   deps: { verify?: typeof verifyService } = {}
 ): Promise<Response> {
   // Fail closed: no runner app, no token or no order table, no API.
-  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
+  const db = consoleData(env)?.system()
+  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
     return json({ error: 'not found' }, 404)
   try {
     await (deps.verify ?? verifyService)(request, {
@@ -174,7 +214,6 @@ export async function handleRunner(
     if (e instanceof AccessError) return json({ error: 'forbidden' }, 403)
     throw e
   }
-  const db = env.CHECKOUT_DB
   const url = new URL(request.url)
   const path = url.pathname
   try {
@@ -207,10 +246,49 @@ export async function handleRunner(
         await body(request, MAX_PROGRESS + MAX_BODY)
       )
     }
+    if (path === '/api/runner/pg/backups') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (!env.PG_BACKUPS) return json({ error: 'not found' }, 404)
+      return json({ backups: await listBackups(env.PG_BACKUPS) })
+    }
+    if (path === '/api/runner/pg/restore') {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await restoreRoute(env, await body(request))
+    }
+    const pgMode = PG_ROUTES[path]
+    if (pgMode) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await pgRoute(env, pgMode, await body(request))
+    }
     if (path === '/api/runner/halt' || path === '/api/runner/halt/clear') {
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await setHalt(db, path.endsWith('/clear'), await body(request))
+    }
+    if (path === '/api/runner/removals') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return json({ removals: await openRemovals(db) })
+    }
+    const removal = REMOVAL.exec(path)
+    if (removal) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportRemoval(db, removal[1], await body(request))
+    }
+    if (path === '/api/runner/resizes') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return json({ resizes: await openResizes(db) })
+    }
+    const resize = RESIZE.exec(path)
+    if (resize) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportResize(db, resize[1], await body(request))
     }
     if (path === '/api/runner/backups') {
       if (request.method !== 'GET')
@@ -292,7 +370,7 @@ export async function handleRunner(
 // resumes it once Samuel removes the halt latch. The oldest first, halted
 // orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
-async function openOrders(db: D1Database) {
+async function openOrders(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
@@ -326,10 +404,144 @@ async function openOrders(db: D1Database) {
   }))
 }
 
+// Box delete asks the runner has not finished, oldest first, halted ones
+// last. Each names the box, its account, the Owner who asked and the order
+// that built the box, with that order's subscription, so the runner asks
+// Stripe and Keycloak again itself. Nothing here is the authority.
+async function openRemovals(db: ConsoleDb) {
+  const rows = await db
+    .prepare(
+      `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
+              d.requested_by, d.requested_at, o.sku,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_removals d JOIN checkout_orders o ON o.id = d.order_id
+        WHERE d.state IN ('requested', 'removing', 'halted')
+        ORDER BY d.state = 'halted', d.requested_at, d.id LIMIT ?`
+    )
+    .bind(PAGE)
+    .all()
+  return rows.results.map((r) => ({
+    removal_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    sku: r.sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage,
+  }))
+}
+
+async function reportRemoval(
+  db: ConsoleDb,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'stage'])
+  const { state, stage } = value
+  if (
+    typeof state !== 'string' ||
+    !['removing', 'removed', 'halted'].includes(state)
+  )
+    throw new BadRequest('state is removing, removed or halted')
+  if (
+    typeof stage !== 'number' ||
+    !Number.isInteger(stage) ||
+    stage < 0 ||
+    stage > 9
+  )
+    throw new BadRequest('stage is a whole number from 0 to 9')
+  const row = await db
+    .prepare('SELECT state FROM box_removals WHERE id = ?')
+    .bind(id)
+    .first<{ state: string }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  if (!REMOVAL_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409)
+  await db
+    .prepare(
+      'UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5'
+    )
+    .bind(state, stage, Date.now(), id, row.state)
+    .run()
+  return json({ ok: true })
+}
+
+// Box resize asks the runner has not finished, like openRemovals. Each
+// names the box, the Owner who asked, the order that built the box with its
+// subscription, and the size asked. The runner checks all of it again.
+async function openResizes(db: ConsoleDb) {
+  const rows = await db
+    .prepare(
+      `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
+              z.state, z.stage, z.requested_by, z.requested_at,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = z.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_resizes z
+        WHERE z.state IN ('requested', 'resizing', 'halted')
+        ORDER BY z.state = 'halted', z.requested_at, z.id LIMIT ?`
+    )
+    .bind(PAGE)
+    .all()
+  return rows.results.map((r) => ({
+    resize_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    from_sku: r.from_sku,
+    to_sku: r.to_sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage,
+  }))
+}
+
+async function reportResize(
+  db: ConsoleDb,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'stage'])
+  const { state, stage } = value
+  if (
+    typeof state !== 'string' ||
+    !['resizing', 'resized', 'halted'].includes(state)
+  )
+    throw new BadRequest('state is resizing, resized or halted')
+  if (
+    typeof stage !== 'number' ||
+    !Number.isInteger(stage) ||
+    stage < 0 ||
+    stage > 9
+  )
+    throw new BadRequest('stage is a whole number from 0 to 9')
+  const row = await db
+    .prepare('SELECT state FROM box_resizes WHERE id = ?')
+    .bind(id)
+    .first<{ state: string }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  if (!RESIZE_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409)
+  await db
+    .prepare(
+      'UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5'
+    )
+    .bind(state, stage, Date.now(), id, row.state)
+    .run()
+  return json({ ok: true })
+}
+
 // The halt latch and the count of halted orders: the runner reads both with
 // the order list, so a rebuilt gateway stays halted, and the third halted
 // order still sets the latch.
-async function latch(db: D1Database) {
+async function latch(db: ConsoleDb) {
   const [halt, halted] = await db.batch<{ tag?: string; n?: number }>([
     db.prepare('SELECT tag FROM runner_halt WHERE id = 1'),
     db.prepare(
@@ -344,7 +556,7 @@ async function latch(db: D1Database) {
 
 // One order's row, built or not: a resume reads its progress even when the
 // order list's page does not reach it.
-async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
+async function oneOrder(db: ConsoleDb, orderId: string): Promise<Response> {
   const row = await db
     .prepare(
       `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
@@ -375,7 +587,7 @@ async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
 // The runner's signed progress of one order it has started (a runner_orders
 // row). A built order keeps the progress it had: no change after built.
 async function saveProgress(
-  db: D1Database,
+  db: ConsoleDb,
   orderId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -402,7 +614,7 @@ async function saveProgress(
 // Set the halt latch (the first stop stays: a newer tag does not replace
 // it), or clear it only when the same tag is named (a reviewed resume).
 async function setHalt(
-  db: D1Database,
+  db: ConsoleDb,
   clear: boolean,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -418,7 +630,7 @@ async function setHalt(
   else
     await db
       .prepare(
-        'INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)'
+        'INSERT INTO runner_halt (id, tag, at) VALUES (1, ?, ?) ON CONFLICT DO NOTHING'
       )
       .bind(tag, Date.now())
       .run()
@@ -429,7 +641,7 @@ async function setHalt(
 // same built report again is accepted (a retry after a lost answer), so a
 // replay cannot undo what the console shows.
 async function reportOrder(
-  db: D1Database,
+  db: ConsoleDb,
   orderId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -465,7 +677,7 @@ async function reportOrder(
       `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
-         state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
+         state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
        WHERE (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
@@ -480,7 +692,7 @@ async function reportOrder(
 // Backup asks the runner has not finished, oldest first. A running ask
 // stays listed, so a runner that died mid-job finds it again; the job on
 // the box is safe to run twice (a restore keeps its own safety backup).
-async function openBackups(db: D1Database) {
+async function openBackups(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT id, account_id, box_id, kind, point, state, requested_at
@@ -503,7 +715,7 @@ async function openBackups(db: D1Database) {
 // queued -> running -> done or failed. A finished ask stays finished: only
 // the same report again is accepted (a retry after a lost answer).
 async function reportBackup(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   value: Record<string, unknown>
@@ -617,7 +829,7 @@ async function reportBackup(
 // The uploaded archive of a running import ask, for the runner to take to
 // the box (routes/backups.ts writes imports/<box>/<request id>.tar.gz).
 async function importArchive(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string
 ): Promise<Response> {
@@ -646,7 +858,7 @@ async function importArchive(
 
 // What the runner saw on a box: schedule on or off, and its backups.
 async function reportBox(
-  db: D1Database,
+  db: ConsoleDb,
   boxId: string,
   value: Record<string, unknown>
 ): Promise<Response> {
@@ -683,7 +895,7 @@ async function reportBox(
 
 // An export upload belongs to one running export ask. Its object name is
 // fixed by the ask: exports/<box>/<request id>.tar.gz.
-async function exportAsk(db: D1Database, id: string) {
+async function exportAsk(db: ConsoleDb, id: string) {
   const row = await db
     .prepare('SELECT box_id, kind, state FROM backup_requests WHERE id = ?')
     .bind(id)
@@ -695,7 +907,7 @@ async function exportAsk(db: D1Database, id: string) {
 }
 
 async function startUpload(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string
 ): Promise<Response> {
@@ -708,7 +920,7 @@ async function startUpload(
 }
 
 async function putPart(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   n: number,
@@ -732,7 +944,7 @@ async function putPart(
 }
 
 async function finishUpload(
-  db: D1Database,
+  db: ConsoleDb,
   exports: R2Bucket | undefined,
   id: string,
   value: Record<string, unknown>
@@ -753,4 +965,86 @@ async function finishUpload(
   const key = await exportAsk(db, id)
   await exports.resumeMultipartUpload(key, upload).complete(list)
   return json({ object: key })
+}
+
+const PG_ROUTES: Record<string, 'setup' | 'copy' | 'copy-back'> = {
+  '/api/runner/pg/setup': 'setup',
+  '/api/runner/pg/copy': 'copy',
+  '/api/runner/pg/copy-back': 'copy-back',
+}
+
+// The move to Postgres (pg/setup.ts). Only while tofu/console binds
+// CONSOLE_PG_ADMIN; otherwise the routes do not exist.
+async function pgRoute(
+  env: RunnerEnv,
+  mode: 'setup' | 'copy' | 'copy-back',
+  value: Record<string, unknown>
+): Promise<Response> {
+  const pg = pgSetupData(env)
+  if (!pg) return json({ error: 'not found' }, 404)
+  only(value, mode === 'setup' ? [] : ['write'])
+  if (mode === 'setup') return json(await setup(pg.admin, pg.passwords))
+  if (value.write !== undefined && typeof value.write !== 'boolean')
+    throw new BadRequest('write is true or false')
+  if (!pg.d1) return json({ error: 'no D1 database to copy' }, 409)
+  try {
+    return json(
+      await (mode === 'copy' ? copy : copyBack)(pg.admin, pg.d1, {
+        write: value.write === true,
+        onPostgres: pg.onPostgres,
+        frozen: pg.frozen,
+      })
+    )
+  } catch (e) {
+    if (e instanceof CopyRefused) return json({ error: e.message }, 409)
+    throw e
+  }
+}
+
+const BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/
+
+// A nightly copy into Postgres (pg/backup.ts restore). write false is the
+// restore test, as the system scope, whenever the copy is on. write true
+// loads an empty database: it needs the admin pool and the write freeze.
+async function restoreRoute(
+  env: RunnerEnv,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['write', 'object'])
+  if (value.write !== undefined && typeof value.write !== 'boolean')
+    throw new BadRequest('write is true or false')
+  if (
+    value.object !== undefined &&
+    (typeof value.object !== 'string' || !BACKUP_NAME.test(value.object))
+  )
+    throw new BadRequest('object is a backup name from pg/backups')
+  const write = value.write === true
+  const backup = pgBackupData(env)
+  const pg = write ? pgSetupData(env) : undefined
+  if (!env.PG_BACKUPS || !env.PG_BACKUP_KEY || (write ? !pg : !backup))
+    return json({ error: 'not found' }, 404)
+  try {
+    // Nothing else may write while the copy goes in (as pg-copy).
+    if (write && !pg!.frozen)
+      throw new CopyRefused(
+        'restore writes only during the write freeze (tofu/console console_write_freeze)'
+      )
+    const { object, dumped } = await fetchBackup(
+      env.PG_BACKUPS,
+      env.PG_BACKUP_KEY,
+      value.object as string | undefined
+    )
+    return json(
+      await restore(
+        write ? { admin: pg!.admin } : { system: backup!.system },
+        object,
+        dumped,
+        { write }
+      )
+    )
+  } catch (e) {
+    if (e instanceof CopyRefused || e instanceof BackupRefused)
+      return json({ error: e.message }, 409)
+    throw e
+  }
 }

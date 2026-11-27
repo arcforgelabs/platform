@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { fetchApi } from '@/lib/staff-signin'
 
 export type Me = {
   email: string
@@ -102,7 +103,7 @@ const demoClaws: Claw[] = [
 ]
 
 export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchApi(path, {
     credentials: 'same-origin',
     headers: { accept: 'application/json' },
   })
@@ -117,7 +118,7 @@ export async function sendJson<T = unknown>(
   path: string,
   body: unknown = {}
 ): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchApi(path, {
     method,
     credentials: 'same-origin',
     headers: { accept: 'application/json', 'content-type': 'application/json' },

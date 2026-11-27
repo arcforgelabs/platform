@@ -208,6 +208,44 @@ third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
 (`platform_order_runner_resume`) and a role run resume one order or the latch.
 
+**An Owner's box delete** (platform#819; Samuel's card, 26 November 2026:
+the Owner's confirmed delete is the order for that one box, with no go from
+him). The account Owner deletes a paid box in the console: they type the box
+ID again after a sign-in less than 10 minutes old (`ui/worker/routes/removals.ts`).
+The same runner pulls the ask (`GET /api/runner/removals`) when no order is
+in work, and checks it again at the point of effect: Keycloak has the asker
+as an Owner now, the customer file on main holds the box with the ask's
+order, and Stripe's subscription names that order. Then: a last
+`backup-now`, the box's subscription cancelled at once (no proration, no
+refund; the runner's Stripe key needs Subscriptions write), a one-file pull
+request from `order-runner/removal-<id>` that moves the box from `boxes` to
+`removed` in the customer file, the box's backup bucket taken out of the
+box's own state (`state rm`: the bucket and its copies stay in R2), a plan of
+that state that may only delete that box's own resources (never the bucket),
+and a `tofu/console` plan that may only take that box out of the box list.
+The backups, the backup passphrase in OpenBao and the box's Keycloak groups
+stay. Its journal is marked `order-runner:removal-<id>`; a stop marks the ask
+halted, and `platform_order_runner_resume` with the ask's ID lets it go on.
+
+**An Owner's box resize** (platform#814; Samuel's card, 26 November 2026:
+two bigger Team sizes, draft until he locks their prices). The account Owner
+picks a bigger size of the box's build in the console
+(`ui/worker/routes/resizes.ts`); only sizes in `tofu/console` `box_resizes`
+are offered, and that list takes only catalogue sizes with a locked price.
+The runner pulls the ask (`GET /api/runner/resizes`) after the box deletes,
+and checks it again: Keycloak has the asker as an Owner now, the customer
+file on main holds the box with the ask's order, the size is bigger (the
+catalogue's `grows_from` and the build's plan list: up only), the
+subscription is active with no discount, and in live mode the size's price is
+locked. Then: Stripe moves the subscription's one item to the size's price
+(`always_invoice`: the prorated part is charged now; a card that fails stops
+the ask before the box changes), a one-file pull request from
+`order-runner/resize-<id>` that gives the box its `plan` line, and a plan of
+the box's own state that may only update the host's plan in place, applied,
+then an empty plan. Vultr restarts the box once. The runner's Stripe key needs
+Subscriptions write and Products read. Its journal is marked
+`order-runner:resize-<id>`; a stop and a resume work as for a delete.
+
 The gateway keeps no order state that a rebuild loses. The progress of each
 order, its stop and the halt latch live in the console order record
 (`runner_orders.progress` and `runner_halt`, `ui/worker/runner.ts`). The
@@ -222,7 +260,8 @@ for `platform-box-users-sync`.
 terminal) for four commands on the own state of one box
 (`tofu/customers@box-<box id>`) and on `tofu/console` only:
 `init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
-that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
+that file, and `apply` of that saved file (and, in the own state of one box
+only, `state rm` of that box's own backup bucket for a box delete), with any `TF_CLI_ARGS*`,
 `TF_DATA_DIR` or `TF_WORKSPACE` removed. The shared state of `tofu/customers`
 (the support group, the build token) is closed to it. Every other raw command or stack is
 refused, so the runner applies only a plan that its own checks have read. This
@@ -269,6 +308,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <journal> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
+| `sudo -n platform-island plan <main commit>` / `probe <journal> <main commit>` / `sweep <journal> <main commit>` / `show <run id>` | The staging island on Boat ([plan](plans/staging-island.md)): `plan` shows the Boat calls and cost and calls no provider; `probe` starts one small sandbox, reads what a box gets there and deletes it; `sweep` deletes every island sandbox that no run holds. Arc's wires: `1645 island-plan <sha>` (no stop), `1645 island-probe <journal> <sha>` and `1645 island-sweep <journal> <sha>` (YubiKey) |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
@@ -393,11 +433,19 @@ state, through `1118 tofu-apply-customers`.
 one account setting that a WARP sign-in on any Access app needs, the Cloudflare
 One Client Authentication session duration (24h). Cloudflare refuses
 `allow_authenticate_via_warp` until it is set (HTTP 400, code 12130). The job
-reads the account's Zero Trust organization, writes back the same writable
-fields with only `warp_auth_session_duration` set, and reads it again; any
-other field that moved stops it. A duration already set is left alone. It uses
+reads the account's Zero Trust organization, writes back every field it read
+(not the times or the computed `trusted_accounts`) with only
+`warp_auth_session_duration` set, and reads it again; any other field that
+moved stops it. If Cloudflare refuses that body (nothing written), it retries
+once with the fields the provider writes. A duration already set is left alone. It uses
 the tofu/customers apply key (Zero Trust Write). Run it once, before the first
 WARP app change. Lane YubiKey.
+`822 seat-expiry SHA` runs `platform-reviewed-apply seat-expiry SHA`: the
+same job for the account's seat expiry, `user_seat_expiration_inactive_time`
+set to 730h (one month, Cloudflare's smallest value). Cloudflare then removes
+a person from the paid Zero Trust seats after one month with no Access sign-in
+and no WARP use; the next sign-in takes a seat again. A time already set is
+left alone. Lane YubiKey.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
 root copies the console's two Keycloak admin keys (the `console-accounts`
 client, output of `tofu/keycloak`, and the admin route's Access service token,
@@ -461,13 +509,23 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live order. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values|console-pg-setup|console-pg-count|console-pg-copy|console-pg-copy-back|console-pg-backups|console-pg-restore-test|console-pg-restore|console-pg-backup-key SHA`
+(and `1166 console-pg-restore-test-<stamp> SHA`, `console-pg-restore-<stamp> SHA` for one named copy)
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
 main SHA. Root copies a value from OpenTofu state (or, for
 `console-account-values`, from OpenBao) to its fixed file, or mints
-a key with a person's device approval, and prints names only. The state
+a key with a person's device approval, and prints names only. The four
+`console-pg-*` jobs call the console runner API for the move to Postgres
+(#1909) and print table names, row counts and match flags only;
+`console-pg-copy` writes only during the console write freeze, and
+`console-pg-copy-back` (the rollback) only while the console is on Postgres
+and frozen. The nightly copy jobs (#1918) list the copies, run a restore
+test (temporary tables, rolled back) or restore into an empty database
+(only in the write freeze), and print names, counts and match flags only;
+`console-pg-backup-key` keeps the copy key in OpenBao and prints its
+`key_id` only. The state
 bucket job admits only creates of the `stripe` and `clawrouter-access`
 buckets, and its 1 hour token is revoked when it ends. The key input job
 (`1166 order-place-key-<slot>`, `order-replace-key-<slot>`) takes one

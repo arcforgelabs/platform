@@ -147,6 +147,8 @@ KEY_SLOTS = {
     "baseten-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
     # A Meta Model API key (Muse Ember, organization account, Standard mode).
     "meta-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
+    # A Boat API key (boat_..., docs.boat.dev): the staging island's key.
+    "boat": r"boat_[A-Za-z0-9._-]{11,395}",
     # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
     "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
@@ -218,7 +220,7 @@ def request(command, config, data=None):
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the journal's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
@@ -226,6 +228,7 @@ def request(command, config, data=None):
     # #1842: the WARP sign-in switch of one built box, in its own state, Haven only.
     apply = apply or re.fullmatch(r"1842 warp-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1842 warp-session [0-9a-f]{40}", command_checked)
+    apply = apply or re.fullmatch(r"822 seat-expiry [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host|grafana) [0-9a-f]{40}", command_checked)
     receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)
@@ -233,10 +236,12 @@ def request(command, config, data=None):
         raise Refused("the support receipt cannot run as a detached job")
     # Fixed c0test service-state observation, Arc or RoboForge.
     health = re.fullmatch(r"customer-health c0test [0-9a-f]{40}", command_checked)
+    # The staging island on Boat (docs/plans/staging-island.md): plan, probe, sweep; Arc or RoboForge.
+    health = health or re.fullmatch(r"1645 island-(plan|(probe|sweep) " + JOURNAL_NAME + r") [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
-    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key|pg-restore-test-[0-9]{8}T[0-9]{6}Z|pg-restore-[0-9]{8}T[0-9]{6}Z)|order-(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:

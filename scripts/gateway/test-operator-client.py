@@ -106,6 +106,35 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
 
+    def test_island_jobs_are_fixed_and_paid_steps_need_the_yubikey(self):
+        # The staging island on Boat (docs/plans/staging-island.md): plan, probe, sweep.
+        sha = "a" * 40
+        island = "/usr/local/sbin/platform-island"
+        for wire, row, go in (("1645 island-plan " + sha, (island, "plan", sha), False),
+                              ("1645 island-probe island-probe-1 " + sha, (island, "probe", "island-probe-1", sha), True),
+                              ("1645 island-sweep island-probe-1 " + sha, (island, "sweep", "island-probe-1", sha), True)):
+            with self.subTest(wire=wire):
+                rows = forced.commands(wire)
+                self.assertEqual(rows, [row])
+                self.assertEqual(forced.needs_go(rows), go)
+                self.assertTrue(forced.admitted(rows, "arc-operator"))
+                self.assertTrue(forced.admitted(rows, "roboforge-operator"))
+                with self.assertRaisesRegex(client.Refused, "Arc/RoboForge only"):
+                    client.request(wire, {"machine_identity": "prod-arc-maint-01"})
+                with self.assertRaisesRegex(KeyError, "gateway_host"):
+                    client.request(wire, {"machine_identity": "prod-arc-haven"})
+        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-island ^(plan|(probe|sweep) [a-z0-9][a-z0-9-]{2,63}) [0-9a-f]{40}$"
+        self.assertIn(rule, sudo_rows("arc-operator"))
+        self.assertIn(rule.replace("arc-operator", "roboforge-operator", 1), sudo_rows("roboforge-operator"))
+        self.assertNotIn(rule.replace("arc-operator", "aegis-operator", 1), sudo_rows("aegis-operator"))
+        for bad in ("1645 island-plan main", "1645 island-probe " + sha, "1645 island-probe Big " + sha,
+                    "1645 island-run j-1 " + sha, "1645 island-probe j-1 " + sha + " --x", "island-plan " + sha):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    forced.commands(bad)
+                with self.assertRaisesRegex(client.Refused, "invalid command"):
+                    client.request(bad, {})
+
     def test_roboforge_runs_the_deploy_menu_but_never_a_job_on_its_own_box(self):
         sha = "a" * 40
         wire = "customer-health c0test " + sha
@@ -729,7 +758,21 @@ class IntegrationTests(unittest.TestCase):
                  "console-account-values": ("/usr/local/sbin/platform-console", "account-values"),
                  "console-metronome-values": ("/usr/local/sbin/platform-console", "metronome-values"),
                  "console-box-status-values": ("/usr/local/sbin/platform-console", "box-status-values"),
+                 "console-pg-setup": ("/usr/local/sbin/platform-console", "pg-setup"),
+                 "console-pg-count": ("/usr/local/sbin/platform-console", "pg-count"),
+                 "console-pg-copy": ("/usr/local/sbin/platform-console", "pg-copy"),
+                 "console-pg-copy-back": ("/usr/local/sbin/platform-console", "pg-copy-back"),
+                 # The nightly copy (#1918): list, restore test, restore, second key holder.
+                 "console-pg-backups": ("/usr/local/sbin/platform-console", "pg-backups"),
+                 "console-pg-restore-test": ("/usr/local/sbin/platform-console", "pg-restore-test"),
+                 "console-pg-restore": ("/usr/local/sbin/platform-console", "pg-restore"),
+                 "console-pg-backup-key": ("/usr/local/sbin/platform-console", "pg-backup-key"),
+                 # One named copy: its stamp becomes its own argument.
+                 "console-pg-restore-test-20261126T163000Z": ("/usr/local/sbin/platform-console", "pg-restore-test", "20261126T163000Z"),
+                 "console-pg-restore-20261126T163000Z": ("/usr/local/sbin/platform-console", "pg-restore", "20261126T163000Z"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
+                 # Citadel step 7: the two tofu/chatwoot-host Vultr keys.
+                 "order-vultr-keys-chatwoot-host": ("/usr/local/sbin/platform-order-setup", "vultr-keys-chatwoot-host"),
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
                  "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),
@@ -766,6 +809,9 @@ class IntegrationTests(unittest.TestCase):
                      "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
                      "console-account-values main", "console-account-values " + sha + " apply/keycloak.env",
                      "console-metronome-values main", "console-metronome-values " + sha + " --rate 2","console-account-value " + sha,
+                     "console-pg-watch " + sha, "console-pg-restore main", "console-pg-restore-test-20261126 " + sha,
+                     "console-pg-restore-20261126T163000Z main", "console-pg-restore " + sha + " --write",
+                     "console-pg-restore-test-../x " + sha, "console-pg-backups " + sha + " 7",
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
                      "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",
@@ -936,7 +982,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
@@ -1329,6 +1375,8 @@ class GoGate(unittest.TestCase):
             "1287 clawrouter-ensure-box-c0test": True, "1287 clawrouter-refresh-boxes": True,
             "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
             "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
+            "1645 island-plan " + sha: False, "1645 island-probe island-probe-1 " + sha: True,
+            "1645 island-sweep island-probe-1 " + sha: True,
             # No lanes row: gated (they wait for a sitting that lists them).
             **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")},
             "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: True, "1047 retire-worker-hooks " + sha: True,

@@ -72,7 +72,7 @@ UNGATED = frozenset((
     "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
-    "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
+    "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
     "openbao.raft-playbook", "openbao.raft-playbook-check", "openbao.raft-staff", "openbao.seal-migrate",
@@ -86,7 +86,7 @@ UNGATED = frozenset((
     "workstation.check",
 ))
 # 1118 tofu-apply-<stack>: these stacks have a YubiKey row of their own (reviewed-apply.apply-<stack>).
-NAMED_GO_APPLY = frozenset(("chatwoot-host", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website"))
+NAMED_GO_APPLY = frozenset(("chatwoot-host", "tailscale", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website", "github"))
 SITTING_GOS = 16
 WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
 WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
@@ -118,6 +118,8 @@ def lane_key(rows):
             return "reviewed-apply.warp"
         if args[0] == "warp-session":
             return "reviewed-apply.warp-session"
+        if args[0] == "seat-expiry":
+            return "reviewed-apply.seat-expiry"
         if "tofu/customers@box-c235hc" in args:
             return "reviewed-apply.support-plan" if args[0] == "support-plan" else "reviewed-apply.support-c235hc"
         return "reviewed-apply.count" if args[0] == "count" else (
@@ -177,6 +179,10 @@ def route(original):
     warp_session = re.fullmatch(r"1842 warp-session ([0-9a-f]{40})", original)
     if warp_session:
         return [("/usr/local/sbin/platform-reviewed-apply", "warp-session", warp_session[1])]
+    # #822: remove a person from the paid Zero Trust seats after one month with no sign-in.
+    seat_expiry = re.fullmatch(r"822 seat-expiry ([0-9a-f]{40})", original)
+    if seat_expiry:
+        return [("/usr/local/sbin/platform-reviewed-apply", "seat-expiry", seat_expiry[1])]
     support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
     if support:
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
@@ -186,7 +192,7 @@ def route(original):
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the journal's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
@@ -241,15 +247,19 @@ def route(original):
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]
     # #1166: the fixed jobs of the first team server order. No stack, path,
     # target or option; the commit must be a full main SHA (never "main").
-    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values) ([0-9a-f]{40})", original)
+    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
-    order = re.fullmatch(r"1166 order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) ([0-9a-f]{40})", original)
+    # The restore test or a restore of one named copy: its stamp, then the SHA.
+    named = re.fullmatch(r"1166 console-(pg-restore-test|pg-restore)-([0-9]{8}T[0-9]{6}Z) ([0-9a-f]{40})", original)
+    if named:
+        return [("/usr/local/sbin/platform-console", named[1], named[2], named[3])]
+    order = re.fullmatch(r"1166 order-(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) ([0-9a-f]{40})", original)
     if order:
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
     # the installed place-key writes it. remove-key takes the one-time Vultr owner key out again.
-    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|website-sendgrid-plan|website-sendgrid-apply)", original)
+    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|boat|website-sendgrid-plan|website-sendgrid-apply)", original)
     if keyed:
         return [("/usr/local/sbin/platform-order-setup", keyed[1], keyed[2])]
     if original == "1166 order-remove-key-vultr-owner":
@@ -272,6 +282,12 @@ def route(original):
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
     if health:
         return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
+    # The staging island on Boat (docs/plans/staging-island.md, #1645). probe and sweep name the journal.
+    island = re.fullmatch(r"1645 island-(?:(plan)|(probe|sweep) (" + JOURNAL_NAME + r")) ([0-9a-f]{40})", original)
+    if island:
+        if island[1]:
+            return [("/usr/local/sbin/platform-island", "plan", island[4])]
+        return [("/usr/local/sbin/platform-island", island[2], island[3], island[4])]
     bubblewrap = re.fullmatch(r"customer-(bubblewrap-only|bubblewrap-audit) c235hc ([0-9a-f]{40})", original)
     if bubblewrap:
         return [("/usr/local/sbin/platform-customer-gateway", bubblewrap[1], "c235hc", bubblewrap[2])]

@@ -45,6 +45,18 @@ class OrderRunnerScope(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertTrue(s.problems(BRANCH, changes))
 
+    def test_a_box_delete_changes_the_same_one_file(self):
+        delete = "order-runner/removal-44444444-4444-4444-8444-444444444444"
+        self.assertEqual(s.problems(delete, [("M", "customers/c7k2mq.yaml")]), [])
+        self.assertTrue(s.problems(delete, [("D", "customers/c7k2mq.yaml")]))
+        self.assertTrue(s.problems("order-runner/removal-x", [("M", "customers/c7k2mq.yaml")]))
+
+    def test_a_box_resize_changes_the_same_one_file(self):
+        resize = "order-runner/resize-44444444-4444-4444-8444-444444444444"
+        self.assertEqual(s.problems(resize, [("M", "customers/c7k2mq.yaml")]), [])
+        self.assertTrue(s.problems(resize, [("A", "customers/c7k2mq.yaml"), ("M", "x")]))
+        self.assertTrue(s.problems("order-runner/grow-44444444-4444-4444-8444-444444444444", [("M", "customers/c7k2mq.yaml")]))
+
     def test_a_bad_runner_branch_fails(self):
         for ref in ("order-runner/x", "order-runner/", BRANCH + "x"):
             with self.subTest(ref=ref):

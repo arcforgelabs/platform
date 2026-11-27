@@ -28,9 +28,10 @@ export const handleActivity: Route = async (request, ctx) => {
   const role = await authorize(ctx.dir, ctx.identity, id, 'members.invite')
   if (request.method !== 'GET')
     return json({ error: 'method not allowed' }, 405)
-  if (!ctx.db) return json({ activity: [] })
+  if (!ctx.data) return json({ activity: [] })
+  const db = await ctx.data.forAccount(id)
   const rows = (
-    await ctx.db
+    await db
       .prepare(
         'SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50'
       )

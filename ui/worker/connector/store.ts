@@ -2,6 +2,7 @@
 // the wanted state that people change in the console, and the last report
 // of the box connector. Both sides use these helpers: routes/connector.ts
 // for people, connector-api.ts for the connector.
+import type { ConsoleDb } from '../db'
 import {
   CONTRACT_VERSION,
   ownerOf,
@@ -29,7 +30,7 @@ export type Reported = {
 export class StaleError extends Error {}
 
 export async function readWanted(
-  db: D1Database,
+  db: ConsoleDb,
   boxId: string
 ): Promise<Wanted | null> {
   const row = await db
@@ -47,7 +48,7 @@ export async function readWanted(
 }
 
 export async function readReported(
-  db: D1Database,
+  db: ConsoleDb,
   boxId: string
 ): Promise<Reported | null> {
   const row = await db
@@ -77,7 +78,7 @@ export async function readReported(
 // (null drops a field). Two writers at once: the second sees a newer
 // version than it read and gets StaleError, so no change is lost.
 export async function changeWanted(
-  db: D1Database,
+  db: ConsoleDb,
   accountId: string,
   boxId: string,
   change: Partial<Record<FieldName, Fields[FieldName] | null>>,
@@ -117,7 +118,7 @@ export async function changeWanted(
 // sets it back. A picture the console cannot copy (a web address, an emoji,
 // none) drops the console's wish for the picture instead.
 export async function keepReport(
-  db: D1Database,
+  db: ConsoleDb,
   boxId: string,
   report: Report,
   now: number

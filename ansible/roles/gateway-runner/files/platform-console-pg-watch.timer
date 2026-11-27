@@ -1,0 +1,13 @@
+# Each day at 17:30 UTC, one hour after the Worker's copy (16:30 UTC): a
+# good night is then at most 25 h 20 min old when this check writes, below
+# the 26-hour alert; a missed night fires about an hour after the check.
+[Unit]
+Description=Check the console database copy each day
+
+[Timer]
+OnCalendar=*-*-* 17:30:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

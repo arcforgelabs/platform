@@ -127,8 +127,10 @@ variable "region" {
 
 variable "plan" {
   type        = string
-  description = "VX1 memory optimised: 2 vCPU, 16 GB, 120 GB NVMe, US$70.08 a month in Sydney (Vultr /v2/plans, 23 November 2026). A new box starts here (Samuel, 23 November 2026: start small, grow in place). A bigger plan is an in-place resize (Vultr: up only), named here when it is reviewed."
+  description = "VX1 memory optimised: 2 vCPU, 16 GB, 120 GB NVMe, US$70.08 a month in Sydney (Vultr /v2/plans, 23 November 2026). A new box starts here (Samuel, 23 November 2026: start small, grow in place). A bigger plan is an in-place resize (Vultr: up only): the catalogue sizes team-plus and team-max (platform#814), written as the box's plan line by the order runner."
   default     = "vx1-m-2c-16g-120s"
+  # null (a box with no plan line in its customer file) is the default.
+  nullable = false
 
   validation {
     condition     = contains(["vx1-m-2c-16g-120s", "vx1-g-4c-16g-240s", "vx1-m-4c-32g-240s"], var.plan)

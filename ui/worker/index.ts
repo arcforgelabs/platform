@@ -1,6 +1,7 @@
 // The console Worker: static assets, plus a few JSON routes under /api/.
 // Contract with the private platform deploy (README, "Deploy"):
-//   vars ACCESS_TEAM_DOMAIN, ACCESS_AUD, ACCOUNTS_URL (optional)
+//   vars ACCESS_TEAM_DOMAIN, ACCESS_AUD (the staff paths' Access app),
+//   ACCOUNTS_URL (optional)
 //   KV binding CLAWS, key "claws"
 //   customer accounts (optional, all or none): vars KEYCLOAK_ADMIN_ORIGIN,
 //   KEYCLOAK_ISSUER, KEYCLOAK_CLIENT_ID, CONSOLE_ORIGIN; secrets
@@ -16,6 +17,9 @@
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 //   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
 //   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
+//   sign-in (platform#1927): KEYCLOAK_ISSUER and KEYCLOAK_CLIENT_SECRET (the
+//   cookie key) turn on the console's own Keycloak sign-in (signin.ts);
+//   rate limit AUTH_LIMITER (optional)
 import { AccessError, verifyAccess, type Identity } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
@@ -29,6 +33,8 @@ import {
 import { clawsFor, parseClaws } from './claws'
 import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
+import { consoleData, pgBackupData } from './data'
+import { WritesPaused } from './db'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
   ConflictError,
@@ -37,6 +43,7 @@ import {
   type AccountsDirectory,
   type KeycloakEnv,
 } from './keycloak'
+import { BACKUP_CRON, nightly } from './pg/backup'
 import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
@@ -52,6 +59,8 @@ import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
+import { FRESH_PREFIX, freshSignIn, handleRemovals } from './routes/removals'
+import { handleResizes } from './routes/resizes'
 import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
@@ -64,6 +73,15 @@ import { handleRunner, type RunnerEnv } from './runner'
 import { cookieKey } from './sealed-cookie'
 import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
+import {
+  clearSignIn,
+  handleSignIn,
+  hasSession,
+  SIGN_IN,
+  sessionOf,
+  signInOn,
+  type SignInEnv,
+} from './signin'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
   deskOrigin,
@@ -74,6 +92,30 @@ import {
   type SupportDeskEnv,
 } from './support-desk'
 
+// The cutover's write freeze (db.ts): try again in a few minutes.
+const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
+  env.CONSOLE_WRITE_FREEZE === 'true'
+
+// During the freeze a request that may change something is refused at the
+// door, before any outside effect (Keycloak, Stripe, a box): a write route
+// would otherwise call Keycloak first and fail only at its database write.
+// frozenDb (db.ts) stays the second guard. Only the cutover's own runner
+// calls pass: the Postgres jobs and the halt latch, and the browser's error
+// reports (errors.ts forwards them to Sentry and keeps nothing).
+const FROZEN_OPEN =
+  /^\/api\/(runner\/(pg\/(setup|copy|copy-back|restore)|halt|halt\/clear)|errors)$/
+function refusedByFreeze(request: Request, url: URL, env: Env): boolean {
+  if (!frozen(env)) return false
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return false
+  return !FROZEN_OPEN.test(url.pathname)
+}
+
+function paused(): Response {
+  const res = json({ error: new WritesPaused().message, reason: 'paused' }, 503)
+  res.headers.set('retry-after', '300')
+  return res
+}
+
 export interface Env
   extends
     BoxStatusEnv,
@@ -83,19 +125,26 @@ export interface Env
     ErrorsEnv,
     KeycloakEnv,
     RunnerEnv,
+    SignInEnv,
     SupportDeskEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
+  // The Access app on the staff paths /api/staff/* (tofu/console main.tf).
   ACCESS_AUD: string
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
   // The aud tag of the staff step-up Access app (tofu/console/step-up.tf),
-  // on path /api/staff/high. Unset: no staff big action is possible.
+  // on paths /api/staff/high and /api/high. Unset: no staff big action and
+  // no box delete is possible.
   STEP_UP_AUD?: string
   // Plain box exports, written by the gateway's backup runner.
   BOX_EXPORTS?: R2Bucket
+  // "on": the Owner's box delete is open (tofu/console box_removals).
+  BOX_REMOVALS?: string
+  // The bigger box sizes on sale, JSON (tofu/console box_resizes).
+  BOX_SIZES?: string
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -123,6 +172,8 @@ const routes: Route[] = [
   handleLocalGateways,
   handleAppearance,
   handleAccountName,
+  handleRemovals,
+  handleResizes,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -131,9 +182,8 @@ const MAX_IMPORT_DONE_BODY = 32 * 1024
 const IMPORT_DONE_PATH =
   /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/
 
-// Every write: from the console's own page, as JSON, small. Access already
-// checked the person; this stops a cross-site form post riding on the
-// Access cookie.
+// Every write: from the console's own page, as JSON, small. This stops a
+// cross-site form post riding on the sign-in or Access cookie.
 function writeRefused(request: Request, env: Env): Response | null {
   if (request.method === 'GET' || request.method === 'HEAD') return null
   if (!['POST', 'PUT', 'DELETE'].includes(request.method))
@@ -168,6 +218,8 @@ export async function handleApi(
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
     fetcher?: typeof fetch
+    // The console sign-in's token calls and keys (signin.ts), for tests.
+    signIn?: Parameters<typeof sessionOf>[2]
   } = {}
 ): Promise<Response> {
   const url = new URL(request.url)
@@ -177,22 +229,64 @@ export async function handleApi(
   const refused = report ? null : writeRefused(request, env)
   if (refused) return refused
 
-  // The step-up path has its own Access app (a fresh sign-in, 15 minutes),
-  // so its token carries that app's audience, never the console's.
-  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX)
-  if (stepUp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
+  // Who is asking (platform#1927). The staff paths keep their Access apps:
+  // /api/staff/high has the step-up app (a fresh sign-in with a security
+  // key, 15 minutes, audience STEP_UP_AUD), every other /api/staff/ path the
+  // staff app (ACCESS_AUD). Every other path takes the console's own
+  // Keycloak sign-in (signin.ts), so a person with no box takes no Zero
+  // Trust seat.
+  // Until console_signin is on, /api/high (an Owner's fresh sign-in) is on
+  // the step-up app too, as before.
+  const signIn = signInOn(env)
+  const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
+  const staffPath = url.pathname.startsWith('/api/staff/')
+  const stepUpApp =
+    staffHigh || (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+  if (stepUpApp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
   let identity
-  try {
-    identity = await (deps.verify ?? verifyAccess)(request, {
-      teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: stepUp ? (env.STEP_UP_AUD as string) : env.ACCESS_AUD,
+  let signInCookie: string | undefined
+  if (deps.verify || staffPath || !signIn) {
+    try {
+      identity = await (deps.verify ?? verifyAccess)(request, {
+        teamDomain: env.ACCESS_TEAM_DOMAIN,
+        audience: stepUpApp ? (env.STEP_UP_AUD as string) : env.ACCESS_AUD,
+      })
+    } catch (e) {
+      if (e instanceof AccessError)
+        return json({ error: 'not signed in', reason: 'access' }, 401)
+      throw e
+    }
+  } else {
+    const session = await sessionOf(request, env, {
+      fetcher: deps.fetcher,
+      ...deps.signIn,
     })
-  } catch (e) {
-    if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
-    throw e
+    if (!session.identity) {
+      // The sign-out trip is a page visit: go on to the signed-out step.
+      const res = SIGN_OUT_TRIP.has(url.pathname)
+        ? new Response(null, {
+            status: 302,
+            headers: {
+              location: '/auth/signed-out',
+              'cache-control': 'no-store',
+            },
+          })
+        : json({ error: 'not signed in' }, 401)
+      return withCookie(res, session.cookie)
+    }
+    identity = session.identity
+    signInCookie = session.cookie
   }
-  identity.stepUp = stepUp && stepUpFresh(identity)
-  if (report) return handleErrorReport(request, env, deps.fetcher)
+  identity.stepUp = staffHigh && stepUpFresh(identity)
+  // An Owner's box delete: a Keycloak sign-in less than 10 minutes old
+  // (routes/removals.ts sends the person to a fresh sign-in first).
+  identity.fresh =
+    url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity)
+  if (report)
+    return withCookie(
+      await handleErrorReport(request, env, deps.fetcher),
+      signInCookie
+    )
 
   // The idle clock (session.ts). The sign-out trip itself (me-account.ts
   // end and done) must pass after an idle answer.
@@ -205,21 +299,55 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
-    if (check.idle) return json({ error: 'idle' }, 401)
+    if (check.idle)
+      return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
     if (url.pathname === SESSION_PATH && request.method === 'GET')
       return withCookie(
-        json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
-        sessionCookie
+        withCookie(
+          json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
+          sessionCookie
+        ),
+        signInCookie
       )
   }
   return withCookie(
-    await routeApi(request, env, url, identity, deps),
-    sessionCookie
+    withCookie(
+      await routeApi(request, env, url, identity, deps),
+      sessionCookie
+    ),
+    signInCookie
   )
 }
 
 const SIGN_OUT_TRIP = new Set(['/api/me/account/end', '/api/me/account/done'])
+
+// The public files and pages (tofu/console checkout_public_paths): no
+// sign-in. Every other page of the console needs one.
+const PUBLIC_PAGE =
+  /^\/(buy(\/|\/status)?|assets\/.*|fonts\/.*|themes\/.*|theme-boot\.js|favicon\.svg|manifest\.webmanifest)$/
+
+// A page visit with no console session goes to the sign-in first, as the
+// Access app did, so the page never opens empty. The API answers 401 on its
+// own; this only spares the page a round trip.
+async function pageGate(
+  request: Request,
+  url: URL,
+  env: Env
+): Promise<Response | null> {
+  if (!signInOn(env)) return null
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null
+  if (PUBLIC_PAGE.test(url.pathname)) return null
+  if (!(request.headers.get('accept') ?? '').includes('text/html')) return null
+  if (await hasSession(request, env)) return null
+  const q = new URLSearchParams({ to: url.pathname + url.search })
+  const headers = new Headers({
+    location: `${SIGN_IN}?${q}`,
+    'cache-control': 'no-store',
+  })
+  headers.append('set-cookie', clearSignIn())
+  return new Response(null, { status: 302, headers })
+}
 
 function withCookie(res: Response, cookie: string | undefined): Response {
   if (!cookie) return res
@@ -236,16 +364,20 @@ async function routeApi(
   deps: { directory?: AccountsDirectory | null }
 ): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
+  const data = consoleData(env)
   const ctx: RouteContext = {
     url,
     identity,
     dir,
-    db: env.CHECKOUT_DB,
+    data,
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
+    removalsOpen: env.BOX_REMOVALS === 'on',
+    consoleSignIn: signInOn(env),
+    resizeSizes: env.BOX_SIZES,
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
@@ -260,12 +392,24 @@ async function routeApi(
     return await builtIn(url, env, ctx)
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
+    if (e instanceof WritesPaused) return paused()
     if (e instanceof ConflictError) return json({ error: e.message }, 409)
     if (e instanceof KeycloakError)
       return json(
         { error: e.status === 404 ? 'not found' : 'accounts unavailable' },
         e.status === 404 ? 404 : 502
       )
+    throw e
+  }
+}
+
+// A new box's look is saved on first sight; during the freeze it cannot
+// be, so the page shows the boxes without it for those minutes.
+async function looks(...args: Parameters<typeof withAppearances>) {
+  try {
+    return await withAppearances(...args)
+  } catch (e) {
+    if (e instanceof WritesPaused) return args[1]
     throw e
   }
 }
@@ -277,8 +421,14 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       // Live roles, never from the token.
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
-      if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir)
+      // The buyer claim writes: it waits for the end of the freeze.
+      if (identity.uid && !frozen(env))
+        await claimAdoptedOrders(
+          ctx.data?.system(),
+          identity.uid,
+          accounts,
+          dir
+        )
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.
@@ -336,8 +486,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         claws.map((c) => c.name)
       )
       return json({
-        claws: await withAppearances(
-          env.CHECKOUT_DB,
+        // System scope on a person's path: the names are already only
+        // this person's boxes (clawsFor, boxesOn), and legacy boxes have no
+        // account to scope to (data.test.ts lists this file).
+        claws: await looks(
+          ctx.data?.system(),
           claws.map((c) => {
             const box = live.get(c.name)
             return box ? { ...c, status: box.status, checks: box.checks } : c
@@ -385,28 +538,37 @@ export default {
     try {
       // The runner API has its own Access app and token (runner.ts): it never
       // takes a person's sign-in, and a person's route never takes the token.
-      res = url.pathname.startsWith('/auth/')
-        ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
-        : url.pathname.startsWith('/api/runner/')
-          ? await handleRunner(request, env)
-          : url.pathname.startsWith('/api/connector/')
-            ? await handleConnector(request, env)
-            : url.pathname.startsWith('/api/')
-              ? await handleApi(request, env)
-              : url.pathname.startsWith('/checkout/') ||
-                  url.pathname === '/webhooks/stripe'
-                ? await handleCheckout(
-                    request,
-                    env,
-                    directoryFrom(env) ?? undefined
-                  )
-                : await env.ASSETS.fetch(request)
+      res = refusedByFreeze(request, url, env)
+        ? paused()
+        : url.pathname.startsWith('/auth/')
+          ? ((await handleSignIn(request, env)) ??
+            handleSignOut(request, env) ??
+            (await env.ASSETS.fetch(request)))
+          : url.pathname.startsWith('/api/runner/')
+            ? await handleRunner(request, env)
+            : url.pathname.startsWith('/api/connector/')
+              ? await handleConnector(request, env)
+              : url.pathname.startsWith('/api/')
+                ? await handleApi(request, env)
+                : url.pathname.startsWith('/checkout/') ||
+                    url.pathname === '/webhooks/stripe'
+                  ? await handleCheckout(
+                      request,
+                      env,
+                      directoryFrom(env) ?? undefined
+                    )
+                  : ((await pageGate(request, url, env)) ??
+                    (await env.ASSETS.fetch(request)))
     } catch (e) {
-      // An error no route handled: report it (path only), then answer 500.
-      const sent = reportWorkerError(e, url.pathname, env)
-      if (ctx) ctx.waitUntil(sent)
-      else await sent
-      res = json({ error: 'internal error' }, 500)
+      // The cutover's write freeze is not an error: ask to send again later.
+      if (e instanceof WritesPaused) res = paused()
+      else {
+        // An error no route handled: report it (path only), then answer 500.
+        const sent = reportWorkerError(e, url.pathname, env)
+        if (ctx) ctx.waitUntil(sent)
+        else await sent
+        res = json({ error: 'internal error' }, 500)
+      }
     }
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
@@ -443,7 +605,25 @@ export default {
       out.headers.set('cache-control', 'no-store')
     return out
   },
-  async scheduled(_event: ScheduledController, env: Env) {
-    if (env.CHECKOUT_DB) await flushCheckoutOutbox(env)
+  async scheduled(event: ScheduledController, env: Env) {
+    // The nightly copy only reads: it runs in the freeze too.
+    if (event.cron === BACKUP_CRON) {
+      // The schedule exists only with console_pg_backups: a missing
+      // binding is an error, never a quiet night without a copy.
+      try {
+        const backup = pgBackupData(env)
+        if (!backup)
+          throw new Error(
+            'nightly console copy cannot run: a Postgres, bucket or key binding is missing (data.ts pgBackupData)'
+          )
+        await nightly(backup)
+      } catch (e) {
+        await reportWorkerError(e, '/cron/pg-backup', env)
+        throw e
+      }
+      return
+    }
+    // The outbox calls outside services, then writes: not during the freeze.
+    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>

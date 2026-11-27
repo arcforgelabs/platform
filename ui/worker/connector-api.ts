@@ -13,6 +13,7 @@
 // finds the box by its client ID in box_connectors. A token reaches only
 // its own box: the box is never in the path. No row, no box.
 import { AccessError, serviceClientId } from './access'
+import { parseClaws } from './claws'
 import { handleConnectorTickets } from './connector-tickets'
 import { ContractError, parseReport } from './connector/contract'
 import {
@@ -21,13 +22,13 @@ import {
   readWanted,
   StaleError,
 } from './connector/store'
+import { consoleData, type DataEnv } from './data'
 import { json } from './routes/context'
 
-export interface ConnectorEnv {
+export interface ConnectorEnv extends DataEnv {
   ACCESS_TEAM_DOMAIN: string
   // The connector Access app's audience. Unset: the API answers 404.
   CONNECTOR_ACCESS_AUD?: string
-  CHECKOUT_DB?: D1Database
   CLAWS: KVNamespace
 }
 
@@ -39,7 +40,8 @@ export async function handleConnector(
   env: ConnectorEnv,
   deps: { clientId?: typeof serviceClientId; now?: () => number } = {}
 ): Promise<Response> {
-  if (!env.CONNECTOR_ACCESS_AUD || !env.CHECKOUT_DB)
+  const data = consoleData(env)
+  if (!env.CONNECTOR_ACCESS_AUD || !data)
     return json({ error: 'not found' }, 404)
   let clientId
   try {
@@ -51,13 +53,20 @@ export async function handleConnector(
     if (e instanceof AccessError) return json({ error: 'forbidden' }, 403)
     throw e
   }
-  const db = env.CHECKOUT_DB
-  const row = await db
+  // Which box this connector key belongs to: a lookup across all boxes.
+  const row = await data
+    .system()
     .prepare('SELECT box_id FROM box_connectors WHERE client_id = ?')
     .bind(clientId)
     .first<{ box_id: string }>()
   if (!row) return json({ error: 'forbidden' }, 403)
   const box = row.box_id
+  // From here on the box sees only its own account's rows.
+  const account = parseClaws(await env.CLAWS.get('claws')).find(
+    (r) => r.name === box
+  )?.account
+  if (!account) return json({ error: 'forbidden' }, 403)
+  const db = await data.forAccount(account)
   const url = new URL(request.url)
   if (url.pathname.startsWith('/api/connector/tickets'))
     return handleConnectorTickets(request, db, box, env.CLAWS)

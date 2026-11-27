@@ -31,6 +31,7 @@ class PluginDrift(unittest.TestCase):
                         "openclaw_gateway_user": os.environ["USER"],
                         "openclaw_gateway_env": {}, "ansible_become": False,
                         "openclaw_gateway_lossless_version": "1.2.0",
+                        "openclaw_gateway_box_stats": False,
                     },
                     "tasks": [{"ansible.builtin.include_role": {
                         "name": str(ROLE), "tasks_from": "plugins",

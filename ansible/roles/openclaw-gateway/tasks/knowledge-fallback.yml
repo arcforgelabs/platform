@@ -1,0 +1,35 @@
+---
+# Knowledge ships with the pinned OpenClaw (defaults/main.yml), but an
+# existing box on an older release has no Knowledge plugin and rejects the
+# seed (c0test, #1867, 27 Nov 2026: plugins.slots.memory "plugin not found:
+# knowledge"). A seed must not stop a box (drift rule), so such a box keeps
+# its own memory setup: the seeded memory slot, the Knowledge entry and the
+# memory-core switch-off are left out unless the box has them itself. A slot
+# or entry the box already has stays as it is, so a box that chose Knowledge
+# itself still stops at the check. A later role run after an OpenClaw update
+# seeds them. recommended-setup.yml runs this on the first check and again
+# on the moved candidate, because a first check can stop at another key.
+- name: Leave out the Knowledge seed that this OpenClaw cannot load
+  ansible.builtin.set_fact:
+    openclaw_gateway_knowledge_not_seeded: true
+    openclaw_gateway_knowledge_late: "{{ openclaw_gateway_knowledge_late_pass | default(false) | bool }}"
+    openclaw_gateway_config_want: >-
+      {%- set want = openclaw_gateway_config_want -%}
+      {%- set now_plugins = openclaw_gateway_config_now.plugins | default({}, true) -%}
+      {%- set now_slots = now_plugins.slots | default({}, true) -%}
+      {%- set now_entries = now_plugins.entries | default({}, true) -%}
+      {%- set slots = want.plugins.slots | default({}) | dict2items
+            | rejectattr('key', 'in', [] if 'memory' in now_slots else ['memory']) | items2dict -%}
+      {%- set entries = want.plugins.entries | default({}) | dict2items
+            | rejectattr('key', 'in', ['knowledge', 'memory-core'] | reject('in', now_entries) | list) | items2dict -%}
+      {%- set plugins = want.plugins | combine({'entries': entries}) -%}
+      {%- set plugins = plugins | combine({'slots': slots}) if slots else plugins | dict2items | rejectattr('key', 'equalto', 'slots') | items2dict -%}
+      {{ want | combine({'plugins': plugins}) }}
+  when:
+    - openclaw_gateway_knowledge_check.rc | default(0) != 0
+    - "(openclaw_gateway_knowledge_check.stdout | default('') ~ openclaw_gateway_knowledge_check.stderr | default('')) is search('plugin not found: knowledge')"
+
+- name: Note that this box keeps its own memory until its OpenClaw has Knowledge
+  ansible.builtin.debug:
+    msg: The installed OpenClaw has no Knowledge plugin; the memory slot was not seeded and the box keeps its own memory setup.
+  when: openclaw_gateway_knowledge_not_seeded | default(false) | bool

@@ -54,7 +54,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def fetch(rs, sha: str, dest: str, floor: str | None = None) -> None:
-    """The tree of `sha` in the new folder `dest`. Refuses a commit that is not on main."""
+    """The tree of `sha` in the new folder `dest`. Refuses a commit on neither main nor a release branch."""
     # OpenTofu starts the providers from this tree. On a noexec mount every
     # apply would fail after the plan; refuse here, before the token.
     if os.statvfs(os.path.dirname(dest)).f_flag & os.ST_NOEXEC:

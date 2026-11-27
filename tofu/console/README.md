@@ -52,6 +52,32 @@ method exists. Before the go, prove on the real host that the console and the
 step-up Access apps on one hostname each keep their own sign-in (the
 step-up sign-in must not replace the console one).
 
+Console sign-in (`signin.tf`, var `console_signin`, default false; platform#1927):
+
+```text
+customer -> Worker arcforge-console (no Access app on these paths)
+         -> Keycloak client console-signin (tofu/keycloak console-signin.tf):
+            code flow, PKCE S256, state, nonce
+         -> sealed cookie __Host-af-signin; a Keycloak refresh every 5 minutes
+staff    -> the console Access app, now only on <hostname>/api/staff
+```
+
+A Cloudflare Zero Trust seat is taken by an Access sign-in or a WARP device.
+With this on, a customer who uses only the console takes no seat; the box
+Access apps, WARP and the staff paths keep Access. `/api/high` (an Owner's
+fresh sign-in for a box delete) leaves the step-up app: the Worker asks
+Keycloak with `prompt=login` and checks `auth_time` itself.
+
+| Name | Kind | Value |
+|---|---|---|
+| `CONSOLE_SIGNIN` | plain var | `on`. Unset: Access on every path, as before. |
+| `AUTH_LIMITER` | rate limit | 20 sign-in starts or callbacks a minute per address. |
+
+The cookie keys come from `KEYCLOAK_CLIENT_SECRET` by HKDF, one key per
+cookie kind, so there is no new secret. Order: apply `tofu/keycloak` (the
+`console-signin` client), then one console apply with `console_signin = true`
+and the bundle that has `ui/worker/signin.ts`.
+
 Error reports (optional):
 
 | Name | Kind | Value |
@@ -165,6 +191,63 @@ token, gives the Worker the two values, and outputs the token as
 runner-token` places it on the gateway. The routes answer 404 until the Worker also has the
 D1 order database (`order_db_bound`, below).
 
+## PlanetScale Postgres (#1909)
+
+```text
+Worker arcforge-console
+  CONSOLE_PG         -> Hyperdrive arcforge-console-app    -> console_app_login_<slot>
+  CONSOLE_PG_SYSTEM  -> Hyperdrive arcforge-console-system -> console_system_login_<slot>
+  CONSOLE_PG_ADMIN   -> Hyperdrive arcforge-console-admin  (only while setting up)
+                        -> PlanetScale "arcforge-console", Sydney, HA PS-5
+```
+
+`postgres.tf`, plan [docs/plans/planetscale-postgres.md](../../docs/plans/planetscale-postgres.md).
+`console_pg_setup` is on in code (org `samuel-arcforge`, 27 Nov 2026): the
+next apply makes the admin config and the four passwords. `console_pg` is
+off, so the Worker stays on D1. Turn setup off 14 days after the cutover
+and write that date in the cutover journal.
+
+| Variable | Effect |
+| --- | --- |
+| `console_pg_setup` | The admin config (Cloudflare-managed PlanetScale credentials, needs `planetscale_organization`) and the four login passwords as Worker secrets `PG_APP_A_PASSWORD`, `PG_APP_B_PASSWORD`, `PG_SYSTEM_A_PASSWORD`, `PG_SYSTEM_B_PASSWORD`. Then the jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and `console-pg-copy-back` work. Turn it off 14 days after the cutover. |
+| `console_write_freeze` | The cutover's write freeze: plain var `CONSOLE_WRITE_FREEZE = true`. The console reads only, every write answers 503 with Retry-After, and `console-pg-copy` may write. On only for the minutes of the cutover. |
+| `console_pg` | The two login configs (needs `console_pg_host`), with connection limits (app 20, system 10; admin 5). `ui/worker/data.ts` then uses Postgres. The rollback is freeze, `console-pg-copy-back`, then off (plan, Cutover). D1 stays bound. With both flags off the passwords are destroyed, and new ones need `console-pg-setup` before `console_pg` works again. |
+| `console_pg_slot` | `a` (default) or `b`: which login of each scope the two configs use. Rotation: taint the idle slot's `random_password`, apply, `console-pg-setup`, then flip the slot and apply. |
+| `console_pg_backups` | `backups.tf`: the nightly encrypted copy (needs `console_pg`, and the bucket `arcforge-console-pg-backups` from tofu/bootstrap). Binds `PG_BACKUPS` and the key `PG_BACKUP_KEY` (`random_bytes`, register row `console-pg-backup-key`), and the Worker's one schedule, `30 16 * * *`. The runner API's `pg/backups` lists the copies; `pg/restore` (with `console_pg_setup`) tests or loads one. |
+
+The passwords are `random_password` in this stack's encrypted state
+(register rows `console-pg-app-login`, `console-pg-system-login`; two
+slots each). The
+Hyperdrive configs need the console keys' Hyperdrive groups
+(`docs/secrets/cloudflare-rotation.toml`, job `console-key-scopes`).
+
+### Nightly copy
+
+```text
+16:30 UTC  Worker cron -> one REPEATABLE READ copy -> gzip + AES-256-GCM -> R2 arcforge-console-pg-backups (35-day lock)
+17:30 UTC  gateway timer platform-console-pg-watch -> pg/backups + restore test -> Alloy -> Grafana
+```
+
+| Job (`1166 console-<job> SHA`) | Does |
+| --- | --- |
+| `pg-backups` | Lists the newest copies: names, sizes, counts, `key_id`, age. |
+| `pg-restore-test` | Loads the newest copy into temporary tables and rolls back. `console-pg-restore-test-<stamp> SHA` names one copy. Needs `console_pg_backups`. |
+| `pg-restore` | Loads a copy into an empty console database after `console-pg-setup` on a new database. Needs `console_pg_setup` and the write freeze. |
+| `pg-backup-key` | Keeps the copy key (output `console_pg_backup_key`) in OpenBao `secret/console/pg-backup-key` as a second holder. Run it after each apply that makes or replaces the key. Prints the `key_id` only. |
+
+If this stack's state is lost, the key is still in OpenBao
+`secret/console/pg-backup-key` (each earlier version too). No person and no
+job reads it back today: the recovery is a reviewed change that reads it
+with the gateway's OpenBao session and gives it to a new `PG_BACKUP_KEY`.
+
+Alerts (`tofu/grafana/console-backups.tf`): no copy in 26 hours, no good
+restore test in 50 hours, the check has not run in 50 hours. A failed copy
+is also a Worker error report.
+
+Before a migration that is not add-only (a column dropped or renamed, a
+required column with no default), take a fresh copy and run
+`pg-restore-test` after the migration: an older copy may then be refused.
+
 ## Order database
 
 ```text
@@ -196,7 +279,8 @@ buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
                       (rk_live_ live, rk_test_ sandbox). Live: a locked price
                       sells to all; a draft price only with a staff grant
                       (D1 account_grants), whose coupon the Worker applies
-everyone else      -> the console Access app (every /api/* route)
+everyone else      -> the console Access app (every /api/* route), or with
+                      console_signin the Worker's own sign-in
 ```
 
 On since the order runner went live, with the live

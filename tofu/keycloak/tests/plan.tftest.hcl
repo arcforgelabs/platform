@@ -264,6 +264,26 @@ run "console_account_page_acts_as_the_person" {
   }
 }
 
+# platform#1927: the console signs people in itself, with no Access seat.
+run "console_signin_client" {
+  command = plan
+
+  assert {
+    condition     = keycloak_openid_client.console_signin[0].client_id == "console-signin" && keycloak_openid_client.console_signin[0].access_type == "PUBLIC" && keycloak_openid_client.console_signin[0].pkce_code_challenge_method == "S256" && !keycloak_openid_client.console_signin[0].full_scope_allowed && !keycloak_openid_client.console_signin[0].direct_access_grants_enabled && !keycloak_openid_client.console_signin[0].implicit_flow_enabled
+    error_message = "The console sign-in client has no secret, needs PKCE, and has no password or implicit grant."
+  }
+
+  assert {
+    condition     = keycloak_openid_client.console_signin[0].valid_redirect_uris == toset(["https://platform.arcforge.au/auth/callback"]) && length(keycloak_openid_client.console_signin[0].valid_post_logout_redirect_uris) == 0 && length(keycloak_openid_client.console_signin[0].web_origins) == 0
+    error_message = "The console sign-in client returns only to the console's callback."
+  }
+
+  assert {
+    condition     = keycloak_openid_client_default_scopes.console_signin[0].default_scopes == toset(["basic", "profile", "email", "organization"]) && keycloak_generic_protocol_mapper.console_signin_amr[0].protocol_mapper == "oidc-amr-mapper"
+    error_message = "The ID token carries the accounts and the sign-in methods, and no groups."
+  }
+}
+
 run "no_account_page_client_without_a_console" {
   command = plan
 
@@ -272,7 +292,7 @@ run "no_account_page_client_without_a_console" {
   }
 
   assert {
-    condition     = length(keycloak_openid_client.me_account) == 0 && length(keycloak_generic_role_mapper.me_account) == 0
+    condition     = length(keycloak_openid_client.me_account) == 0 && length(keycloak_generic_role_mapper.me_account) == 0 && length(keycloak_openid_client.console_signin) == 0
     error_message = "No console address, no account page client."
   }
 }

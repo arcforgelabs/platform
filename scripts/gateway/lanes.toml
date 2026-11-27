@@ -143,6 +143,22 @@ why = "read-only"
 owner = "Samuel"
 control = "runs in the plan sandbox with the plan keys only (#1312)"
 
+# The staging island on Boat (docs/plans/staging-island.md, #1645). Samuel
+# chose "Boat island, then canary" on 27 Nov 2026, 04:00 UTC.
+[job."island.plan"]
+lane = "no-stop"
+why = "shows the Boat calls and cost of one probe; calls no provider and reads no key"
+owner = "Samuel"
+control = "reviewed main; the route takes only a commit; no key file is opened"
+
+[job."island.probe"]
+lane = "yubikey"
+why = "a first run on a new supplier: starts one small Boat sandbox and deletes it"
+
+[job."island.sweep"]
+lane = "yubikey"
+why = "deletes island sandboxes on Boat"
+
 [job."customer-gateway.health"]
 lane = "no-stop"
 why = "fixed c0test service-state observation (#1515)"
@@ -517,6 +533,14 @@ why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 N
 lane = "yubikey"
 why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its journal"
 
+[job."reviewed-apply.apply-tailscale"]
+lane = "yubikey"
+why = "applies the tailnet policy, DNS, settings and device tags of tofu/tailscale at a reviewed main commit; first use adds the tag:chatwoot owner and the gateway's SSH grant to chatwoot-1 (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
+
+[job."reviewed-apply.apply-github"]
+lane = "yubikey"
+why = "applies only the release branch and release tag rulesets of tofu/github at a reviewed main commit (#1925: release fixes are pushed as cherry-picks, no pull request); any other repository row, a delete or a replace stops the run"
+
 [job."reviewed-apply.apply-website"]
 lane = "yubikey"
 why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its journal"
@@ -558,6 +582,12 @@ lane = "yubikey"
 why = "sets the account's Cloudflare One Client Authentication session duration (24h), which Cloudflare needs before any Access app may take a WARP sign-in (#1842; #1867 stopped on HTTP 400 code 12130, 26 Nov 2026). One account setting, read back with every other organization field unchanged"
 owner = "Samuel"
 control = "reads the organization, writes back the same writable fields with only warp_auth_session_duration set, reads it again; a duration already set is left alone; tofu/customers apply key (Zero Trust Write)"
+
+[job."reviewed-apply.seat-expiry"]
+lane = "yubikey"
+why = "turns on Zero Trust seat expiry: Cloudflare removes a person from the paid seats after one month (730h) with no Access sign-in and no WARP use (#822; Samuel picked option C on 27 Nov 2026, seat expiry in every option). One account setting, read back with every other organization field unchanged"
+owner = "Samuel"
+control = "reads the organization, writes back the same writable fields with only user_seat_expiration_inactive_time set, reads it again; a time already set is left alone; tofu/customers apply key (Zero Trust Write)"
 
 [job."reviewed-apply.apply-edge-rules"]
 lane = "yubikey"
@@ -627,9 +657,45 @@ why = "root reads the console Metronome key and finds or makes the AI use metric
 lane = "yubikey"
 why = "root copies tofu/grafana's box status read token (metrics read, status series only) from state to the console apply key file; no person sees it"
 
+[job."console.pg-setup"]
+lane = "yubikey"
+why = "the console Worker makes the Postgres roles, schema and login passwords through its own set-up binding; the job holds no database credential and prints no password. Samuel, 26 Nov 2026: \"move up the planet scale work to go in v0\""
+
+[job."console.pg-count"]
+lane = "yubikey"
+why = "the console Worker compares D1 and Postgres and writes nothing; prints table names, row counts and match flags only"
+
+[job."console.pg-copy"]
+lane = "yubikey"
+why = "the console Worker replaces the Postgres rows with D1's, only during the console write freeze, and rolls back unless every table matches; prints counts and match flags only"
+
+[job."console.pg-copy-back"]
+lane = "yubikey"
+why = "the console Worker copies the Postgres rows back to D1 for a rollback, only while it is on Postgres and frozen; prints counts and match flags only. Samuel, 26 Nov 2026: \"Allow both\" (the rollback gateway job and a real Postgres in CI)"
+
+[job."console.pg-backups"]
+lane = "yubikey"
+why = "the console Worker lists its newest nightly copies of the console database; prints names, sizes and counts only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
+
+[job."console.pg-restore-test"]
+lane = "yubikey"
+why = "the console Worker loads a nightly copy into temporary tables and always rolls back; prints table names, counts and match flags only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
+
+[job."console.pg-restore"]
+lane = "yubikey"
+why = "the console Worker loads a nightly copy into an empty console database, only during the write freeze with console_pg_setup on; prints counts and match flags only. Samuel, 26 Nov 2026 23:24 UTC: \"Allow both jobs\" (list and restore)"
+
+[job."console.pg-backup-key"]
+lane = "yubikey"
+why = "root keeps the console copy key from tofu/console state in OpenBao as a second holder (review B2 of #1918); no person sees it; prints the key_id only. Samuel, 26 Nov 2026 23:40 UTC: \"Push it as a draft PR\" (this job and the daily copy check)"
+
 [job."order-setup.vultr-keys"]
 lane = "yubikey"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
+
+[job."order-setup.vultr-keys-chatwoot-host"]
+lane = "yubikey"
+why = "root copies the two tofu/chatwoot-host Vultr keys from state to their env files after the tofu/vultr-identities apply; no person sees them (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
 
 [job."order-setup.stripe-state-key"]
 lane = "no-stop"

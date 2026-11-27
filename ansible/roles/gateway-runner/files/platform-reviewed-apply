@@ -8,6 +8,7 @@
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
     platform-reviewed-apply warp-session <full reviewed main SHA> (#1842)
+    platform-reviewed-apply seat-expiry <full reviewed main SHA> (#822)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 
@@ -33,6 +34,13 @@ reads the organization, writes back the same writable fields with only that
 one set, and reads it again: every other field must be unchanged. It uses the
 tofu/customers apply key (Zero Trust Write). A duration already set is left
 as it is, and nothing is written.
+
+seat-expiry (#822) sets one more account setting the same way: Cloudflare
+removes a person from the paid Zero Trust seats after one month (730h, the
+smallest value) with no Access sign-in and no WARP use
+(user_seat_expiration_inactive_time, SEAT_EXPIRY). The person keeps the Arc
+Forge account; the next Access sign-in takes a seat again. A time already set
+is left as it is, and nothing is written.
 
 The shared tofu/customers apply may also create the hooks DNS record of a box
 in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
@@ -69,6 +77,7 @@ Values are never printed. Errors print only their type.
 import importlib.machinery
 import importlib.util
 import json
+import urllib.error
 import urllib.request
 import os
 import re
@@ -108,6 +117,8 @@ PLAN = "reviewed.tfplan"
 # first apply makes the box, its firewall group, its join key, the tunnel
 # and its rule, the Access app and policy and the DNS record. The box has
 # prevent_destroy, so a replace stops at the plan.
+# tofu/tailscale is the tailnet policy, DNS, settings and device tags; its
+# apply had only the operator account until Citadel step 7 (tag:chatwoot).
 # tofu/website is arcforge.au on Cloudflare: Worker, D1, Actions secrets and
 # custom domains; the D1 has prevent_destroy.
 # tofu/edge-rules is the zone custom and rate-limit rules (#1399): first use
@@ -117,7 +128,8 @@ PLAN = "reviewed.tfplan"
 # (c0test) keep their hosts, tunnels and buckets out of this job.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
           "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities",
-          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/website", "tofu/edge-rules", "tofu/customers")
+          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/github",
+          "tofu/customers")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # #1534: one existing own state, one existing SSH app; never the UI or host.
 SUPPORT_STACK = "tofu/customers@box-c235hc"
@@ -136,6 +148,23 @@ SHARED_HOOKS = ("c0test",)
 # account token (GRAFANA_AUTH), so the plan cannot read the IRM user or any
 # stack resource (grafana-plan-stack-read in the register).
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host", "tofu/grafana")
+# tofu/github (#1925): only the release rulesets. Repository settings, the main
+# rulesets and the Actions policy stay with their own owners (the ClawHub pin is
+# platform-tofu --clawhub-allowlist-only); a plan that changes any other row,
+# or deletes or replaces a release ruleset, stops before a write.
+GITHUB_ROWS = ("github_repository_ruleset.release_branches", "github_repository_ruleset.release_tags")
+
+
+def github_rows(plan: dict) -> None:
+    for row in plan.get("resource_changes", []):
+        actions = row["change"]["actions"]
+        if actions in (["no-op"], ["read"]):
+            continue
+        if row["address"] not in GITHUB_ROWS or actions not in (["create"], ["update"]):
+            raise Refused(f"the plan has {actions} for {row['address']}; tofu/github applies only the release rulesets")
+        print(f"platform-reviewed-apply: reviewed: {actions[0]}: {row['address']}", file=sys.stderr)
+
+
 # The only imports an apply may carry: a fixed address list for each stack.
 # An import may come with an update (it counts in <change>), never with a
 # delete or replace. Once applied, the import block is a no-op, so a later plan
@@ -548,6 +577,8 @@ def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
            outputs_change(plan))
     if stack in EXACT:
         got = exact_counts(plan, stack, got)
+    if stack == "tofu/github":
+        github_rows(plan)
     for row in plan.get("resource_changes", []):
         if row["change"].get("importing") is not None:
             print(f"platform-reviewed-apply: the plan imports {row['address']} (a listed import)", file=sys.stderr)
@@ -774,17 +805,60 @@ def repair_roboforge_output(dest: str) -> int:
 WARP_ACCOUNT = "fdc03af65091401927c0557d895df743"  # tofu/customers var.account_id
 WARP_KEY = ("/etc/arcforge/secrets/platform", "apply/customers.env", "CLOUDFLARE_API_TOKEN")
 WARP_SESSION = "24h"  # the same as the enrolment policy and app (tofu/customers/warp.tf)
-# The writable fields of the organization (Cloudflare API, Update your Zero
-# Trust organization). The PUT sends back each one the read gave. A read with
-# any other field (other than the two times) stops the job before a write: a
-# field this list does not know could be reset by the full PUT.
+# seat-expiry (#822): one month with no sign-in, Cloudflare's smallest value.
+SEAT_EXPIRY = "730h"
+# The organization fields the PUT never sends: the two times, and
+# trusted_accounts (computed only in provider 5.27.0). Every other field the
+# read gave goes back as it was, so a field this job does not know is kept,
+# not reset by the full PUT (#1867 05w: the read had cache_device_posture,
+# has_migrated_private_apps, trusted_accounts and warp_auth_non_browser_401).
+ORG_READ_ONLY = ("created_at", "updated_at", "trusted_accounts")
+# If Cloudflare refuses that body (a 4xx writes nothing), one retry sends only
+# the fields that provider 5.27.0 writes (its organization model), which is
+# the body Cloudflare takes from every provider user. The read-back still
+# compares every field.
 ORG_FIELDS = ("allow_authenticate_via_warp", "auth_domain", "auto_redirect_to_identity", "custom_pages",
               "deny_unmatched_requests", "deny_unmatched_requests_exempted_zone_names",
               "disable_end_user_app_creation", "is_ui_read_only", "login_design", "mfa_config",
-              "mfa_piv_key_requirements", "mfa_required_for_all_apps", "name", "service_token_inactivity",
-              "session_duration", "strict_service_token_auth", "ui_read_only_toggle_reason",
-              "user_seat_expiration_inactive_time", "warp_auth_session_duration")
-ORG_READ_ONLY = ("created_at", "updated_at")
+              "mfa_configuration_allowed", "mfa_piv_key_requirements", "mfa_required_for_all_apps", "name",
+              "mfa_ssh_piv_key_requirements",  # the provider's name; the API docs say mfa_piv_key_requirements
+              "service_token_inactivity", "session_duration", "strict_service_token_auth",
+              "ui_read_only_toggle_reason", "user_seat_expiration_inactive_time", "warp_auth_non_browser_401",
+              "warp_auth_session_duration")
+
+
+# #1867 05w (12062, access.api.error.invalid_org_config): the read gives
+# service_token_inactivity as {"enabled": false} only, and the PUT refuses that
+# object unless it also has action and inactivity_threshold_days (another
+# provider user's apply log, boxp/arch PR 14162 and its fix 14164). While
+# enabled is false, the two values do nothing, so the PUT sends the full object
+# with enabled still false, and the read-back takes either shape as unchanged.
+TOKEN_INACTIVITY_OFF = {"enabled": False, "action": "disable", "inactivity_threshold_days": 90}
+
+
+def token_inactivity_off(value) -> bool:
+    """A service_token_inactivity that is off: {"enabled": false}, alone or with any action and day count."""
+    return isinstance(value, dict) and value.get("enabled") is False \
+        and set(value) <= {"enabled", "action", "inactivity_threshold_days"}
+
+
+def api_reasons(reply: dict) -> str:
+    """Cloudflare's own reasons for a refused write: codes, messages and the error chain, short and printable."""
+    parts = []
+    for error in reply.get("errors", []) if isinstance(reply, dict) else []:
+        if not isinstance(error, dict):
+            continue
+        text = ["".join(c for c in str(error.get("code")) if c.isprintable())[:20]]
+        for item in [error] + [e for e in error.get("error_chain", []) or [] if isinstance(e, dict)]:
+            message = item.get("message")
+            if isinstance(message, str) and message:
+                text.append("".join(c for c in message if c.isprintable())[:200])
+        parts.append(": ".join(text))
+    return "; ".join(parts[:5]) or "none"
+
+
+class WriteRefused(Exception):
+    """Cloudflare answered the PUT with a 4xx: nothing was written."""
 
 
 def cloudflare_org(token: str):
@@ -796,8 +870,17 @@ def cloudflare_org(token: str):
                                          data=None if body is None else json.dumps(body).encode(),
                                          headers={"Authorization": "Bearer " + token,
                                                   "Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            got = json.load(reply)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                got = json.load(reply)
+        except urllib.error.HTTPError as error:
+            if body is None or not 400 <= error.code < 500:
+                raise
+            try:
+                reasons = api_reasons(json.load(error))
+            except Exception:
+                reasons = "none"
+            raise WriteRefused(f"HTTP {error.code}, codes {reasons}")
         if not got.get("success") or not isinstance(got.get("result"), dict):
             raise Refused("Cloudflare did not return the organization")
         return got["result"]
@@ -819,35 +902,61 @@ def warp_key(folder: str = WARP_KEY[0]) -> str:
 
 def warp_session(call) -> int:
     """Set warp_auth_session_duration once, with every other field unchanged."""
+    return org_setting(call, "warp_auth_session_duration", WARP_SESSION)
+
+
+def seat_expiry(call) -> int:
+    """Set user_seat_expiration_inactive_time once (#822), with every other field unchanged."""
+    return org_setting(call, "user_seat_expiration_inactive_time", SEAT_EXPIRY)
+
+
+def org_setting(call, field: str, value: str) -> int:
+    """Set one organization field once, with every other field unchanged; a value already set is left alone."""
     before = call()
-    if before.get("warp_auth_session_duration"):
-        print(f"platform-reviewed-apply: warp_auth_session_duration is already "
-              f"{before['warp_auth_session_duration']}; nothing was written", file=sys.stderr)
+    if before.get(field):
+        print(f"platform-reviewed-apply: {field} is already {before[field]}; nothing was written", file=sys.stderr)
         return 0
-    unknown = sorted(set(before) - set(ORG_FIELDS) - set(ORG_READ_ONLY))
-    if unknown:
-        raise Refused("the organization has fields this job does not know: " + ", ".join(unknown))
-    body = {name: before[name] for name in ORG_FIELDS if before.get(name) is not None}
-    body["warp_auth_session_duration"] = WARP_SESSION
+    body = {name: value for name, value in before.items() if name not in ORG_READ_ONLY and value is not None}
+    body[field] = value
+    if token_inactivity_off(body.get("service_token_inactivity")):
+        body["service_token_inactivity"] = dict(TOKEN_INACTIVITY_OFF, **{
+            key: value for key, value in body["service_token_inactivity"].items() if value is not None})
     try:
         call(body)
+    except WriteRefused as refused:
+        print(f"platform-reviewed-apply: Cloudflare refused the full body ({refused}); nothing was written; "
+              "one retry with the provider's own fields", file=sys.stderr)
+        body = {name: value for name, value in body.items() if name in ORG_FIELDS}
+        try:
+            call(body)
+        except WriteRefused as again:
+            raise Refused(f"Cloudflare refused the write again ({again})")
+        except Exception as error:
+            raise Applied(f"the organization write stopped ({type(error).__name__})")
+    except Exception as error:
+        raise Applied(f"the organization write stopped ({type(error).__name__})")
+    try:
         after = call()
     except Exception as error:
-        raise Applied(f"the organization write or its read-back stopped ({type(error).__name__})")
+        raise Applied(f"the organization read-back stopped ({type(error).__name__})")
     moved = sorted(name for name in set(before) | set(after)
-                   if name not in ("warp_auth_session_duration", *ORG_READ_ONLY) and after.get(name) != before.get(name))
+                   if name not in (field, "created_at", "updated_at")
+                   and after.get(name) != before.get(name)
+                   and not (name == "service_token_inactivity" and token_inactivity_off(before.get(name))
+                            and after.get(name) == body.get(name)))
     if moved:
         raise Applied("these organization fields changed too: " + ", ".join(moved))
-    if after.get("warp_auth_session_duration") != WARP_SESSION:
-        raise Applied("the read-back does not show the new session duration")
-    print(f"platform-reviewed-apply: warp_auth_session_duration set to {WARP_SESSION}; "
+    if after.get(field) != value:
+        raise Applied(f"the read-back does not show the new {field}")
+    print(f"platform-reviewed-apply: {field} set to {value}; "
           f"{len(body) - 1} other fields written back unchanged", file=sys.stderr)
     return 0
 
 
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE
-    if len(argv) == 2 and argv[0] == "warp-session" and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    org_jobs = {"warp-session": warp_session, "seat-expiry": seat_expiry}
+    if len(argv) == 2 and argv[0] in org_jobs and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         if os.geteuid() != 0:
             raise SystemExit("run as root")
         try:
@@ -860,8 +969,8 @@ def main(argv: list[str]) -> int:
                     raise Refused("unexpected source repository")
             token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
             RS.resolve(token_tool.github, REPO, token_tool.installation_token({"contents": "read"}), argv[1])
-            print(f"platform-reviewed-apply: warp-session, reviewed main {argv[1]}", file=sys.stderr)
-            return warp_session(cloudflare_org(warp_key()))
+            print(f"platform-reviewed-apply: {argv[0]}, reviewed main {argv[1]}", file=sys.stderr)
+            return org_jobs[argv[0]](cloudflare_org(warp_key()))
         except Applied as applied:
             print(f"platform-reviewed-apply: written, then: {applied}; reconcile on the journal", file=sys.stderr)
             return 1
@@ -945,6 +1054,11 @@ def main(argv: list[str]) -> int:
         print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
+        # platform-role-self's own refusals (not_older, resolve) are its fixed
+        # sentences with commits only: print them like ours (#1867 05c).
+        if RS is not None and isinstance(error, RS.Refused):
+            print(f"platform-reviewed-apply: refused: {error}; nothing was applied", file=sys.stderr)
+            return 1
         # Provider and transport errors can carry credentials. Type only.
         print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1

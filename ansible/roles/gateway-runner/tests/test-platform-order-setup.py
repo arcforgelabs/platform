@@ -133,11 +133,26 @@ class Job(unittest.TestCase):
 
     def test_the_identities_are_the_customers_keys_of_the_stack(self):
         text = (FILES.parents[3] / "tofu/vultr-identities/variables.tf").read_text()
-        for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env")):
+        for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env"),
+                                   ("chatwoot-host-read", "plan/chatwoot-host.env"),
+                                   ("chatwoot-host", "apply/chatwoot-host.env")):
             block = re.search(r"\n    " + re.escape(identity) + r" = \{(.*?)\n    \}", text, re.DOTALL)
             self.assertIsNotNone(block, identity)
             self.assertIn('"' + env_file + '"', block[1])
-        self.assertEqual(m.VULTR_IDENTITIES, ("customers-read", "customers"))
+        self.assertEqual(m.VULTR_IDENTITIES, {"vultr-keys": ("customers-read", "customers"),
+                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host")})
+
+    def test_the_chatwoot_mode_places_only_the_chatwoot_keys_dry_run_first(self):
+        ran = []
+
+        def run(cmd, **kwargs):
+            ran.append(cmd[1:])
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
+             patch.object(m.subprocess, "run", side_effect=run):
+            m.vultr_keys("/trusted", "vultr-keys-chatwoot-host")
+        self.assertEqual(ran, [["--dry-run", "--only", "chatwoot-host-read"], ["--dry-run", "--only", "chatwoot-host"],
+                               ["--only", "chatwoot-host-read"], ["--only", "chatwoot-host"]])
 
 
 class Install(unittest.TestCase):
@@ -155,15 +170,16 @@ class Install(unittest.TestCase):
         self.assertIn("  - src: ansible/roles/gateway-runner/files/platform-order-setup\n    dest: platform-order-setup\n", defaults)
         from jinja2 import Template
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
-        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA),
-                "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
+        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA, "pg-setup " + SHA, "pg-count " + SHA, "pg-copy " + SHA, "pg-copy-back " + SHA, "pg-backups " + SHA, "pg-restore-test " + SHA, "pg-restore " + SHA, "pg-backup-key " + SHA,
+                                     "pg-restore-test 20261126T163000Z " + SHA, "pg-restore 20261126T163000Z " + SHA),
+                "platform-order-setup": ("vultr-keys " + SHA, "vultr-keys-chatwoot-host " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
                                          "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
                                          "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
-               "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "runner-token " + "B" * 40,
+               "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "vultr-keys-chatwoot-host main", "runner-token " + "B" * 40,
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
                "minter-check main", "minter-check " + SHA + " --bucket c0test-gw-backups", "minter-check c0test " + SHA,
@@ -173,14 +189,15 @@ class Install(unittest.TestCase):
                "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "customers-key-scopes main", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
-               "replace-key vultr-owner VULTR_API_KEY")
+               "replace-key vultr-owner VULTR_API_KEY", "pg-watch " + SHA, "pg-restore-test 20261126 " + SHA,
+               "pg-restore ../x " + SHA, "pg-backups 20261126T163000Z " + SHA, "pg-restore-test 20261126T163000Z main")
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             for owner, admitted in good.items():
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
                 for rule in rules:  # sudo reads a rule as a pattern only with both anchors
                     self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
+                self.assertEqual(len(rules), {"platform-console": 2, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                     with self.subTest(account=account, owner=owner, args=args):
@@ -291,6 +308,7 @@ class KeyInput(unittest.TestCase):
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
         sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
         values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
+                  "boat": "boat_" + "q" * 40,
                   "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
             os.chmod(work, 0o700)
@@ -311,7 +329,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):
@@ -1063,7 +1081,7 @@ class ConsoleFirstKeys(RealMint):
     BOTH = ["Access: Apps and Policies Read", "Access: Apps and Policies Write"]
     BASE = ["Access: Organizations, Identity Providers, and Groups Read", "Workers KV Storage Read", "Workers KV Storage Write",
             "Workers Scripts Read", "Workers Scripts Write", "Access: Service Tokens Read", "D1 Read", "D1 Write",
-            "Turnstile Read", "Turnstile Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
+            "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
     ZONE = ["Zone Read", "Workers Routes Write"]
 
     def setUp(self):
@@ -1163,7 +1181,7 @@ class ConsoleFirstKeys(RealMint):
         self.assertEqual(account["resources"], {"com.cloudflare.api.account." + m.ACCOUNT: "*"})
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write"), self.gid("Hyperdrive Write")])
         self.assertEqual(bucket_policy["resources"], {"com.cloudflare.edge.r2.bucket." + m.ACCOUNT + "_default_arcforge-platform-tfstate-console": "*"})
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-write"}])
         self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})  # arcforge.au only
@@ -1184,7 +1202,7 @@ class ConsoleFirstKeys(RealMint):
         account, bucket_policy, zone = body["policies"]
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Read", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read")])
+            "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read", "Hyperdrive Read")])
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-read"}])
         self.assertEqual(zone["permission_groups"], [{"id": self.gid("Zone Read")}])
 
@@ -1215,7 +1233,7 @@ class ConsoleFirstKeys(RealMint):
         account, zone = body["policies"]
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
-            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write"), self.gid("Hyperdrive Write")])
         self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
         self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
 
@@ -1307,7 +1325,7 @@ class KeyScopes(RealMint):
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
-        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write",
+        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write",
                  "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
@@ -1389,10 +1407,10 @@ class ConsoleKeyScopes(KeyScopes):
         day = r"20[0-9]{6}"
         self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/console\.env now holds the token platform-console-apply-" + day
                          + r" in place of platform-console-apply-20261104, which is deleted; added: Access: Service Tokens Write; "
-                         r"D1 Write; Turnstile Write; it expires 20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
+                         r"D1 Write; Turnstile Write; Hyperdrive Write; it expires 20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
         self.assertRegex(self.out, r"(?m)^platform-order-setup: plan/console\.env now holds the token platform-console-plan-" + day
                          + r" in place of platform-console-plan-20261104, which is deleted; added: Access: Service Tokens Read; "
-                         r"D1 Read; Turnstile Read; it expires ")
+                         r"D1 Read; Turnstile Read; Hyperdrive Read; it expires ")
         self.assertTrue(self.out.endswith("platform-order-setup: the console keys hold their permission groups (2 replaced, 0 left as they are)\n"))
         self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
         for kind in ("plan", "apply"):
@@ -1408,8 +1426,8 @@ class ConsoleKeyScopes(KeyScopes):
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
 
     def test_a_second_run_changes_nothing(self):
-        held = {"plan": ["Access: Service Tokens Read", "D1 Read", "Turnstile Read"],
-                "apply": ["Access: Service Tokens Write", "D1 Write", "Turnstile Write"]}
+        held = {"plan": ["Access: Service Tokens Read", "D1 Read", "Turnstile Read", "Hyperdrive Read"],
+                "apply": ["Access: Service Tokens Write", "D1 Write", "Turnstile Write", "Hyperdrive Write"]}
         for token in self.tokens[:2]:
             kind = token["id"][4:]
             token["policies"] = token["policies"] + [{"id": "p2", "effect": "allow", "resources": {},

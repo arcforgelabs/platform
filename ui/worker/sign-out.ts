@@ -4,6 +4,10 @@
 //   1. Keycloak (accounts.arcforge.au): the Arc Forge sign-in itself.
 //   2. Cloudflare Access: the team session, and the console's own cookie.
 //
+// With the console's own sign-in (signin.ts, platform#1927) its cookie
+// __Host-af-signin is a third; it ends at SIGNED_OUT, the last step, so the
+// trip itself still has a person.
+//
 // Access logout alone left the Keycloak session alive, so the next sign-in
 // went through Keycloak silently as the same person, or as whoever last
 // signed in on that browser. And it ended on Cloudflare's own page.
@@ -21,12 +25,16 @@ const SIGNED_OUT = '/auth/signed-out'
 // The public client that may come back to SIGNED_OUT (tofu/keycloak
 // me-account.tf).
 const CLIENT_ID = 'console-account'
-// The console's own cookies: the person's Keycloak token, its trip, and the
-// idle clock (session.ts).
+// The console's own cookies: the person's Keycloak token, its trip, the
+// idle clock (session.ts) and the console sign-in (signin.ts).
+const SIGNIN = '__Host-af-signin'
 const COOKIES = [
   '__Host-af-account',
   '__Host-af-account-flow',
   '__Host-af-session',
+  '__Host-af-signin-flow',
+  '__Host-af-signin-tried',
+  SIGNIN,
 ]
 const END_TRIP = '/api/me/account/end'
 
@@ -46,10 +54,10 @@ function accessLogout(origin: string): string {
   return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`
 }
 
-function to(location: string, clear: boolean): Response {
+function to(location: string, clear: boolean, keep: string[] = []): Response {
   const headers = new Headers({ location, 'cache-control': 'no-store' })
   if (clear)
-    for (const name of COOKIES)
+    for (const name of COOKIES.filter((c) => !keep.includes(c)))
       headers.append(
         'set-cookie',
         `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
@@ -69,7 +77,9 @@ export function handleSignOut(
   const access = accessLogout(origin)
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true)
-  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true)
+  // The trip still needs the console sign-in to know the person: it is
+  // cleared at SIGNED_OUT, the last step.
+  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true, [SIGNIN])
   const q = new URLSearchParams({
     client_id: CLIENT_ID,
     post_logout_redirect_uri: `${origin}${SIGNED_OUT}`,
