@@ -326,7 +326,7 @@ reviewed_apply_ok=0
 reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='reviewed\.tfplan'
   shift
-  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/tailscale | tofu/website | tofu/edge-rules) ;;
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
     # Shared Access rows (#1439), the fixed c235hc SSH support job (#1534), or
     # the hooks apply of one box's own state (#1722); platform-reviewed-apply
     # checks each row of that saved plan before it applies it.

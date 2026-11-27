@@ -75,8 +75,8 @@ paths = ["ansible/**"]
 outside = "a host playbook with its own fixed job and journal"
 
 [[rule]]
-paths = ["customers/**", "catalogue/**", "testboxes/**"]
-outside = "customer, catalogue or test box data: the order runner, the console or a test box sweep"
+paths = ["customers/**", "catalogue/**", "testboxes/**", "island/**"]
+outside = "customer, catalogue, test box or staging island data: the order runner, the console, a test box sweep or an island step"
 
 [[rule]]
 paths = ["ui/**", "extensions/**"]

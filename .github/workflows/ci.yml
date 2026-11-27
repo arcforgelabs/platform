@@ -1001,6 +1001,11 @@ jobs:
       run: |
         python3 -I scripts/testbox/testbox check
         python3 -I scripts/testbox/test-testbox
+    - name: The staging island checks its settings, caps Boat spend and deletes every sandbox it starts
+      run: |
+        python3 -I scripts/island/island check
+        python3 -I scripts/island/test-island
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-island.py
     - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
     - name: platform-keycloak takes one known step and one commit on main

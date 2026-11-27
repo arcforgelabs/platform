@@ -23,7 +23,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "tailscale", "website", "edge-rules", "customers")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "tailscale", "website", "edge-rules", "github", "customers")
 
 
 def load(name, path):
@@ -52,6 +52,18 @@ SIX = plan(*[row(f'linode_instance.voter["{n}"]', ["create"]) for n in range(6)]
 
 
 class Counts(unittest.TestCase):
+    def test_tofu_github_applies_only_the_release_rulesets(self):
+        ra.github_rows(plan(row("github_repository_ruleset.release_branches", ["update"]),
+                            row("github_repository_ruleset.release_tags", ["create"]),
+                            row("github_repository_ruleset.main", ["no-op"])))
+        for address, actions in (("github_repository_ruleset.main", ["update"]),
+                                 ("github_repository_ruleset.ci_gate", ["update"]),
+                                 ("github_actions_repository_permissions.platform", ["update"]),
+                                 ("github_repository_ruleset.release_branches", ["delete"]),
+                                 ("github_repository_ruleset.release_branches", ["delete", "create"])):
+            with self.subTest(address=address, actions=actions), self.assertRaisesRegex(ra.Refused, "only the release rulesets"):
+                ra.github_rows(plan(row(address, actions)))
+
     def test_creates_and_updates_are_counted(self):
         self.assertEqual(ra.counts(SIX), (6, 0))
         self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"]))), (1, 1))

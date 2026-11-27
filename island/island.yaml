@@ -1,0 +1,33 @@
+# The staging island on Boat (docs/plans/staging-island.md).
+# Flat `key: value` lines. `python3 -I scripts/island/island check` refuses a
+# file that breaks a rule; CI runs it.
+
+# Every island sandbox is named island-<run id>-<part>. A sweep deletes any
+# sandbox with this prefix that no run holds.
+name_prefix: island
+
+# The probe: one small sandbox that shows what Boat gives us (OS, cores,
+# memory, /dev/kvm, systemd, Docker), then is deleted.
+probe_type: small
+probe_ttl_minutes: 15
+
+# Boat stops a sandbox by itself after this time, even if our delete fails.
+# It is the fail-safe; the run deletes its sandboxes before this.
+ttl_minutes: 180
+
+# Boat list prices (docs.boat.dev/pricing, read 27 Nov 2026), US dollars an
+# hour, billed each second while a sandbox runs.
+hourly_usd_small: 0.018
+hourly_usd_default: 0.036
+hourly_usd_large: 0.072
+
+# The US$20 Boat plan includes US$20 of machine time a month. The island may
+# use this much of it. A start that could pass it is refused, so the island
+# never makes a wallet charge (Samuel's rule: no spend above the plans we pay for).
+monthly_cap_usd: 15
+# Our own limit on starts. The plan allows 200 a day.
+max_starts_per_day: 20
+
+# The region rule: Boat runs only in the EU. The island holds test data only:
+# no customer data, no production key, no production sign-in.
+data: test-only
