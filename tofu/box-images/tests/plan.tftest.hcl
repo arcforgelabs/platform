@@ -63,7 +63,7 @@ run "test_builder_has_no_way_in_and_no_secret" {
   }
 
   assert {
-    condition     = vultr_instance.probe[0].plan == "vx1-m-2c-16g-120s" && vultr_instance.probe[0].snapshot_id == "66666666-7777-8888-9999-000000000000"
+    condition     = vultr_instance.probe[0].plan == "vx1-g-2c-8g-120s" && vultr_instance.probe[0].snapshot_id == "66666666-7777-8888-9999-000000000000"
     error_message = "The probe starts from the snapshot on the real team cloud plan."
   }
 }

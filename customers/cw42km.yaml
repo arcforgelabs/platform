@@ -8,5 +8,6 @@ boxes:
     agent_name: "Reef"
     order: "aebe579b-088d-4413-a897-e4960265119a"
     build: "team-cloud"
+    plan: "vx1-m-2c-16g-120s"
     hubspot: true
     access: limited

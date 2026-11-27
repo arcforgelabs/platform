@@ -63,14 +63,14 @@ variable "builder_plan" {
 
 variable "target_disk_gb" {
   type        = number
-  description = "The smallest disk of a team cloud box: VX1 vx1-m-2c-16g-120s, 120 GB (tofu/modules/team-cloud). The builder disk must not be larger."
+  description = "The smallest disk of a team cloud box: VX1 vx1-g-2c-8g-120s, 120 GB (tofu/modules/team-cloud). The builder disk must not be larger."
   default     = 120
 }
 
 variable "probe_plan" {
   type        = string
   description = "The probe is the real team cloud plan, so its start time is the time an order would see."
-  default     = "vx1-m-2c-16g-120s"
+  default     = "vx1-g-2c-8g-120s"
 }
 
 variable "wait_builder" {
