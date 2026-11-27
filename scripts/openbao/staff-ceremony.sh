@@ -6,9 +6,12 @@
 # --revoke-stray-root revokes every other root token, such as one a stopped
 # run left valid (#1216). The #1168 repair is now raft-recover (no key).
 #
-# Opens the recovery kit with the YubiKey (PIN and touch) and pipes only the
+# Opens the recovery kit with the YubiKey (PIN and touch), then pipes only the
 # recovery key to `sudo platform-openbao staff <commit>` on prod-forge-gateway
 # (staff-setup.sh). The key never reaches the screen, a file or an argument.
+# Sign in as the samuel operator (all keys verify-required): on a machine
+# where prod-forge-gateway is another login, set OPENBAO_GATEWAY, for example
+# OPENBAO_GATEWAY=gateway-samuel.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -22,5 +25,11 @@ kits=(secrets/recovery/openbao-init-*.sops.json)
 [ "${#kits[@]}" = 1 ] && [ -f "${kits[0]}" ] || { echo "error: expected one recovery kit in secrets/recovery/" >&2; exit 1; }
 # age-plugin-yubikey gives the identity of the key that is plugged in.
 export SOPS_AGE_KEY_CMD="sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'"
-sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}" |
+# Decrypt first, then sign in. In a pipe both ask for a YubiKey PIN on the
+# one terminal at the same time, and the gateway sign-in read the kit PIN
+# (27 Nov 2026). The key stays in this shell's memory and goes to ssh on
+# stdin through printf, a builtin, so it is never an argument or a file.
+key=$(sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}")
+[ -n "$key" ] || { echo "error: the recovery kit gave no key" >&2; exit 1; }
+printf '%s\n' "$key" |
   ssh -T "${OPENBAO_GATEWAY:-prod-forge-gateway}" sudo -n platform-openbao "$step" "$1"
