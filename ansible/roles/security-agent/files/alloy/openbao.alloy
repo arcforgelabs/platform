@@ -30,11 +30,19 @@ prometheus.scrape "openbao" {
 	metrics_path    = "/v1/sys/metrics"
 	params          = {format = ["prometheus"]}
 	scrape_interval = "60s"
-	sample_limit    = 1000
-	forward_to      = [prometheus.relabel.openbao.receiver]
+	// The limit counts every sample OpenBao sends, before the relabel below
+	// keeps three OpenBao metrics plus up, so it does not change what Grafana stores. The
+	// active node sends more than the standbys (per-mount, token and lease
+	// series), and new roles and policies add more. Over the limit the whole
+	// scrape fails, up is 0 and "OpenBao down" fires while OpenBao serves:
+	// prod-forge-openbao from 27 Nov 2026 13:04 UTC, after the RoboForge
+	// staff step. Keep it well above the active node's count.
+	sample_limit = 5000
+	forward_to   = [prometheus.relabel.openbao.receiver]
 }
 
-// OpenBao sends about 610 series a box; the alert rules in
+// A standby sends about 610 series and the active node more (count it on
+// the box when the limit above is next changed); the alert rules in
 // tofu/grafana/security.tf read three of them, plus up. Each series counts
 // against the Grafana Cloud series allowance. Add a metric here in the same
 // pull request as the alert or dashboard that reads it.
