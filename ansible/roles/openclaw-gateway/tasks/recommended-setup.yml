@@ -166,31 +166,18 @@
     # so such a box keeps its own memory setup: the seeded slot, the Knowledge
     # entry and the memory-core switch-off are left out unless the box has
     # them itself. A later role run after an OpenClaw update seeds them.
-    - name: Keep the box's own memory when this OpenClaw has no Knowledge plugin
-      ansible.builtin.set_fact:
-        openclaw_gateway_knowledge_not_seeded: true
-        openclaw_gateway_config_want: >-
-          {%- set want = openclaw_gateway_config_want -%}
-          {%- set now_plugins = openclaw_gateway_config_now.plugins | default({}, true) -%}
-          {%- set now_slots = now_plugins.slots | default({}, true) -%}
-          {%- set now_entries = now_plugins.entries | default({}, true) -%}
-          {%- set slots = want.plugins.slots | default({}) | dict2items
-                | rejectattr('key', 'in', [] if 'memory' in now_slots else ['memory']) | items2dict -%}
-          {%- set entries = want.plugins.entries | default({}) | dict2items
-                | rejectattr('key', 'in', ['knowledge', 'memory-core'] | reject('in', now_entries) | list) | items2dict -%}
-          {%- set plugins = want.plugins | combine({'entries': entries}) -%}
-          {%- set plugins = plugins | combine({'slots': slots}) if slots else plugins | dict2items | rejectattr('key', 'equalto', 'slots') | items2dict -%}
-          {{ want | combine({'plugins': plugins}) }}
-      when:
-        - openclaw_gateway_candidate_check.rc != 0
-        - "(openclaw_gateway_candidate_check.stdout ~ openclaw_gateway_candidate_check.stderr) is search('plugin not found: knowledge')"
-        - (openclaw_gateway_config_now.plugins | default({}, true)).slots | default({}, true) | dict2items
-          | selectattr('value', 'equalto', 'knowledge') | list | length == 0
-
-    - name: Note that this box keeps its own memory until its OpenClaw has Knowledge
+    - name: Say what the installed OpenClaw rejected in the candidate
       ansible.builtin.debug:
-        msg: The installed OpenClaw has no Knowledge plugin; the memory slot was not seeded and the box keeps its own memory setup.
-      when: openclaw_gateway_knowledge_not_seeded | default(false) | bool
+        msg:
+          openclaw: "{{ (openclaw_gateway_running_version | default({})).stdout | default('not read') }}"
+          memory_slot_now: "{{ ((openclaw_gateway_config_now.plugins | default({}, true)).slots | default({}, true)).memory | default('none') }}"
+          rejected: "{{ (openclaw_gateway_candidate_check.stdout ~ ' ' ~ openclaw_gateway_candidate_check.stderr) | truncate(2000) }}"
+      when: openclaw_gateway_candidate_check.rc != 0
+
+    - name: Keep the box's own memory when this OpenClaw has no Knowledge plugin
+      ansible.builtin.include_tasks: knowledge-fallback.yml
+      vars:
+        openclaw_gateway_knowledge_check: "{{ openclaw_gateway_candidate_check }}"
 
     - name: Write the moved config candidate
       ansible.builtin.copy:
@@ -215,14 +202,48 @@
       check_mode: false
       when: openclaw_gateway_candidate_check.rc != 0 or openclaw_gateway_workshop_moved_back | default(false)
 
+    # A first check can stop at another key (a schema error) before it
+    # reaches the plugins, so Knowledge can show up only after the moves.
+    - name: Keep the box's own memory when the moved candidate shows no Knowledge plugin
+      ansible.builtin.include_tasks: knowledge-fallback.yml
+      vars:
+        openclaw_gateway_knowledge_check: "{{ openclaw_gateway_candidate_recheck }}"
+        openclaw_gateway_knowledge_late_pass: true
+      when:
+        - not (openclaw_gateway_knowledge_not_seeded | default(false) | bool)
+        - openclaw_gateway_candidate_recheck.rc | default(0) != 0
+
+    - name: Write the candidate without the Knowledge seed
+      ansible.builtin.copy:
+        dest: "{{ openclaw_gateway_candidate_dir.path }}/openclaw.json"
+        content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"
+        mode: "0600"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      changed_when: false
+      check_mode: false
+      when: openclaw_gateway_knowledge_late | default(false) | bool
+
+    - name: Validate the candidate without the Knowledge seed
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env | combine({'OPENCLAW_CONFIG_PATH': openclaw_gateway_candidate_dir.path ~ '/openclaw.json'}) }}"
+      register: openclaw_gateway_candidate_last
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: openclaw_gateway_knowledge_late | default(false) | bool
+
     - name: Refuse a config the installed OpenClaw rejects, before the Gateway stops
       ansible.builtin.assert:
-        that: (openclaw_gateway_candidate_recheck.rc | default(openclaw_gateway_candidate_check.rc)) == 0
+        that: (openclaw_gateway_candidate_last.rc | default(openclaw_gateway_candidate_recheck.rc) | default(openclaw_gateway_candidate_check.rc)) == 0
         fail_msg: >-
           The installed OpenClaw rejects the merged config; the Gateway was not
           stopped and nothing was written:
-          {{ (openclaw_gateway_candidate_recheck.stdout | default(openclaw_gateway_candidate_check.stdout))
-             ~ ' ' ~ (openclaw_gateway_candidate_recheck.stderr | default(openclaw_gateway_candidate_check.stderr)) }}
+          {{ (openclaw_gateway_candidate_last.stdout | default(openclaw_gateway_candidate_recheck.stdout) | default(openclaw_gateway_candidate_check.stdout))
+             ~ ' ' ~ (openclaw_gateway_candidate_last.stderr | default(openclaw_gateway_candidate_recheck.stderr) | default(openclaw_gateway_candidate_check.stderr)) }}
         quiet: true
   always:
     - name: Remove the config candidate
