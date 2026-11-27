@@ -176,6 +176,7 @@ run "account_routes_with_their_bindings" {
     keycloak_client_secret        = "test-client-secret"
     keycloak_access_client_id     = "test-id.access"
     keycloak_access_client_secret = "test-access-secret"
+    console_pg_setup              = false
   }
 
   assert {
@@ -981,6 +982,7 @@ run "postgres_on_binds_the_two_logins" {
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
     console_pg         = true
+    console_pg_setup   = false
     console_pg_host    = "aws-ap-southeast-2.pg.psdb.cloud"
   }
 
