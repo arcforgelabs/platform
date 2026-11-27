@@ -746,6 +746,9 @@ class BackupJobs(unittest.TestCase):
         self.assertIn("ConditionPathExists=" + m.RUNNER_API_TOKEN + "\n", unit)
         self.assertIn("ConditionPathIsDirectory=" + os.path.dirname(m.PG_WATCH_TEXTFILE) + "\n", unit)
         self.assertIn("ansible.builtin.include_tasks: console-pg-watch.yml\n", (PATH.parents[1] / "tasks/main.yml").read_text())
+        # A first install in check mode only predicts the timer, so it is not started then.
+        tasks = (PATH.parents[1] / "tasks/console-pg-watch.yml").read_text()
+        self.assertIn("when: not (ansible_check_mode and platform_console_pg_watch_units is changed)", tasks)
 
     def test_stamp_args_and_the_watch_mode_parse_and_odd_ones_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:

@@ -18,3 +18,6 @@
     enabled: true
     state: started
     daemon_reload: "{{ platform_console_pg_watch_units is changed }}"
+  # On a first install, check mode only predicts the new unit files, so
+  # the timer does not exist yet to inspect (#1918 first-install stop).
+  when: not (ansible_check_mode and platform_console_pg_watch_units is changed)
