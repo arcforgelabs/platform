@@ -1332,7 +1332,7 @@ class WarpSession(unittest.TestCase):
         with self.assertRaisesRegex(ra.Applied, "strict_service_token_auth"):
             ra.warp_session(call)
         call, _ = org_api(ORG, after=dict(ORG))
-        with self.assertRaisesRegex(ra.Applied, "session duration"):
+        with self.assertRaisesRegex(ra.Applied, "warp_auth_session_duration"):
             ra.warp_session(call)
 
     def test_the_key_file_must_be_root_only_with_one_token(self):
@@ -1375,6 +1375,54 @@ class WarpSession(unittest.TestCase):
         wire = [("/usr/local/sbin/platform-reviewed-apply", "warp-session", SHA)]
         self.assertEqual(oc.route(f"1842 warp-session {SHA}"), wire)
         self.assertEqual(oc.lane_key(wire), "reviewed-apply.warp-session")
+        self.assertTrue(oc.needs_go(wire))
+
+
+class SeatExpiry(unittest.TestCase):
+    """#822: seat expiry after one month, the same one-field write as warp-session."""
+
+    def test_sets_only_the_seat_expiry(self):
+        call, state = org_api(ORG)
+        self.assertEqual(ra.seat_expiry(call), 0)
+        [body] = state["puts"]
+        self.assertEqual(body["user_seat_expiration_inactive_time"], "730h")
+        self.assertEqual({k: v for k, v in body.items() if k != "user_seat_expiration_inactive_time"},
+                         {k: v for k, v in ORG.items() if k not in ra.ORG_READ_ONLY and v is not None
+                          and k != "user_seat_expiration_inactive_time"})
+        self.assertIn("user_seat_expiration_inactive_time", ra.ORG_FIELDS)
+
+    def test_a_set_time_is_left_alone_and_a_moved_field_stops(self):
+        call, state = org_api(dict(ORG, user_seat_expiration_inactive_time="2190h"))
+        self.assertEqual(ra.seat_expiry(call), 0)
+        self.assertEqual(state["puts"], [])
+        call, _ = org_api(ORG, after=dict(ORG, user_seat_expiration_inactive_time="730h", warp_auth_session_duration="1h"))
+        with self.assertRaisesRegex(ra.Applied, "warp_auth_session_duration"):
+            ra.seat_expiry(call)
+        call, _ = org_api(ORG, after=dict(ORG))
+        with self.assertRaisesRegex(ra.Applied, "user_seat_expiration_inactive_time"):
+            ra.seat_expiry(call)
+
+    def test_arguments_sudo_and_operator_routes(self):
+        for argv in (["seat-expiry"], ["seat-expiry", "main"], ["seat-expiry", SHA, "730h"]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+        for account in ("arc-operator", "roboforge-operator"):
+            template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+            rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": account})
+            rules = [r.strip() for line in rendered.splitlines() if "NOPASSWD:" in line and line.startswith(account)
+                     for r in line.split("NOPASSWD:", 1)[1].split(", ")]
+
+            def allowed(args):
+                return any(r.partition(" ")[0] == "/usr/local/sbin/platform-reviewed-apply"
+                           and re.fullmatch(r.partition(" ")[2].strip("^$"), args) for r in rules)
+            self.assertTrue(allowed(f"seat-expiry {SHA}"), account)
+            for bad in ("seat-expiry main", f"seat-expiry {SHA} 730h", "seat-expiry"):
+                self.assertFalse(allowed(bad), bad)
+        oc = load("operator_command", FILES / "platform-operator-command")
+        wire = [("/usr/local/sbin/platform-reviewed-apply", "seat-expiry", SHA)]
+        self.assertEqual(oc.route(f"822 seat-expiry {SHA}"), wire)
+        self.assertEqual(oc.lane_key(wire), "reviewed-apply.seat-expiry")
         self.assertTrue(oc.needs_go(wire))
 
 

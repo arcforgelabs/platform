@@ -52,6 +52,32 @@ method exists. Before the go, prove on the real host that the console and the
 step-up Access apps on one hostname each keep their own sign-in (the
 step-up sign-in must not replace the console one).
 
+Console sign-in (`signin.tf`, var `console_signin`, default false; platform#1927):
+
+```text
+customer -> Worker arcforge-console (no Access app on these paths)
+         -> Keycloak client console-signin (tofu/keycloak console-signin.tf):
+            code flow, PKCE S256, state, nonce
+         -> sealed cookie __Host-af-signin; a Keycloak refresh every 5 minutes
+staff    -> the console Access app, now only on <hostname>/api/staff
+```
+
+A Cloudflare Zero Trust seat is taken by an Access sign-in or a WARP device.
+With this on, a customer who uses only the console takes no seat; the box
+Access apps, WARP and the staff paths keep Access. `/api/high` (an Owner's
+fresh sign-in for a box delete) leaves the step-up app: the Worker asks
+Keycloak with `prompt=login` and checks `auth_time` itself.
+
+| Name | Kind | Value |
+|---|---|---|
+| `CONSOLE_SIGNIN` | plain var | `on`. Unset: Access on every path, as before. |
+| `AUTH_LIMITER` | rate limit | 20 sign-in starts or callbacks a minute per address. |
+
+The cookie keys come from `KEYCLOAK_CLIENT_SECRET` by HKDF, one key per
+cookie kind, so there is no new secret. Order: apply `tofu/keycloak` (the
+`console-signin` client), then one console apply with `console_signin = true`
+and the bundle that has `ui/worker/signin.ts`.
+
 Error reports (optional):
 
 | Name | Kind | Value |
@@ -251,7 +277,8 @@ buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
                       (rk_live_ live, rk_test_ sandbox). Live: a locked price
                       sells to all; a draft price only with a staff grant
                       (D1 account_grants), whose coupon the Worker applies
-everyone else      -> the console Access app (every /api/* route)
+everyone else      -> the console Access app (every /api/* route), or with
+                      console_signin the Worker's own sign-in
 ```
 
 On since the order runner went live, with the live

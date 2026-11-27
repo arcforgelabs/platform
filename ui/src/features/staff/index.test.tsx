@@ -97,7 +97,12 @@ describe('Staff page', () => {
   ])(
     'sends a staff admin to the YubiKey step-up when %s',
     async (_, answer) => {
-      vi.stubGlobal('fetch', answer)
+      // Only the step-up path answers that way: the staff session is fine.
+      vi.stubGlobal('fetch', async (url: string) =>
+        url.startsWith('/api/staff/high/')
+          ? answer()
+          : Response.json({ adoptions: [] })
+      )
       const s = await renderRoute('/staff', { me: staff, adoptions: [] })
       await userEvent.fill(
         s.getByRole('textbox', { name: 'Stripe subscription ID' }),

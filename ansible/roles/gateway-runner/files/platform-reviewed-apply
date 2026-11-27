@@ -8,6 +8,7 @@
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
     platform-reviewed-apply warp-session <full reviewed main SHA> (#1842)
+    platform-reviewed-apply seat-expiry <full reviewed main SHA> (#822)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 
@@ -33,6 +34,13 @@ reads the organization, writes back the same writable fields with only that
 one set, and reads it again: every other field must be unchanged. It uses the
 tofu/customers apply key (Zero Trust Write). A duration already set is left
 as it is, and nothing is written.
+
+seat-expiry (#822) sets one more account setting the same way: Cloudflare
+removes a person from the paid Zero Trust seats after one month (730h, the
+smallest value) with no Access sign-in and no WARP use
+(user_seat_expiration_inactive_time, SEAT_EXPIRY). The person keeps the Arc
+Forge account; the next Access sign-in takes a seat again. A time already set
+is left as it is, and nothing is written.
 
 The shared tofu/customers apply may also create the hooks DNS record of a box
 in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
@@ -777,6 +785,8 @@ def repair_roboforge_output(dest: str) -> int:
 WARP_ACCOUNT = "fdc03af65091401927c0557d895df743"  # tofu/customers var.account_id
 WARP_KEY = ("/etc/arcforge/secrets/platform", "apply/customers.env", "CLOUDFLARE_API_TOKEN")
 WARP_SESSION = "24h"  # the same as the enrolment policy and app (tofu/customers/warp.tf)
+# seat-expiry (#822): one month with no sign-in, Cloudflare's smallest value.
+SEAT_EXPIRY = "730h"
 # The organization fields the PUT never sends: the two times, and
 # trusted_accounts (computed only in provider 5.27.0). Every other field the
 # read gave goes back as it was, so a field this job does not know is kept,
@@ -872,13 +882,22 @@ def warp_key(folder: str = WARP_KEY[0]) -> str:
 
 def warp_session(call) -> int:
     """Set warp_auth_session_duration once, with every other field unchanged."""
+    return org_setting(call, "warp_auth_session_duration", WARP_SESSION)
+
+
+def seat_expiry(call) -> int:
+    """Set user_seat_expiration_inactive_time once (#822), with every other field unchanged."""
+    return org_setting(call, "user_seat_expiration_inactive_time", SEAT_EXPIRY)
+
+
+def org_setting(call, field: str, value: str) -> int:
+    """Set one organization field once, with every other field unchanged; a value already set is left alone."""
     before = call()
-    if before.get("warp_auth_session_duration"):
-        print(f"platform-reviewed-apply: warp_auth_session_duration is already "
-              f"{before['warp_auth_session_duration']}; nothing was written", file=sys.stderr)
+    if before.get(field):
+        print(f"platform-reviewed-apply: {field} is already {before[field]}; nothing was written", file=sys.stderr)
         return 0
     body = {name: value for name, value in before.items() if name not in ORG_READ_ONLY and value is not None}
-    body["warp_auth_session_duration"] = WARP_SESSION
+    body[field] = value
     if token_inactivity_off(body.get("service_token_inactivity")):
         body["service_token_inactivity"] = dict(TOKEN_INACTIVITY_OFF, **{
             key: value for key, value in body["service_token_inactivity"].items() if value is not None})
@@ -901,22 +920,23 @@ def warp_session(call) -> int:
     except Exception as error:
         raise Applied(f"the organization read-back stopped ({type(error).__name__})")
     moved = sorted(name for name in set(before) | set(after)
-                   if name not in ("warp_auth_session_duration", "created_at", "updated_at")
+                   if name not in (field, "created_at", "updated_at")
                    and after.get(name) != before.get(name)
                    and not (name == "service_token_inactivity" and token_inactivity_off(before.get(name))
                             and after.get(name) == body.get(name)))
     if moved:
         raise Applied("these organization fields changed too: " + ", ".join(moved))
-    if after.get("warp_auth_session_duration") != WARP_SESSION:
-        raise Applied("the read-back does not show the new session duration")
-    print(f"platform-reviewed-apply: warp_auth_session_duration set to {WARP_SESSION}; "
+    if after.get(field) != value:
+        raise Applied(f"the read-back does not show the new {field}")
+    print(f"platform-reviewed-apply: {field} set to {value}; "
           f"{len(body) - 1} other fields written back unchanged", file=sys.stderr)
     return 0
 
 
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE
-    if len(argv) == 2 and argv[0] == "warp-session" and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    org_jobs = {"warp-session": warp_session, "seat-expiry": seat_expiry}
+    if len(argv) == 2 and argv[0] in org_jobs and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         if os.geteuid() != 0:
             raise SystemExit("run as root")
         try:
@@ -929,8 +949,8 @@ def main(argv: list[str]) -> int:
                     raise Refused("unexpected source repository")
             token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
             RS.resolve(token_tool.github, REPO, token_tool.installation_token({"contents": "read"}), argv[1])
-            print(f"platform-reviewed-apply: warp-session, reviewed main {argv[1]}", file=sys.stderr)
-            return warp_session(cloudflare_org(warp_key()))
+            print(f"platform-reviewed-apply: {argv[0]}, reviewed main {argv[1]}", file=sys.stderr)
+            return org_jobs[argv[0]](cloudflare_org(warp_key()))
         except Applied as applied:
             print(f"platform-reviewed-apply: written, then: {applied}; reconcile on the journal", file=sys.stderr)
             return 1

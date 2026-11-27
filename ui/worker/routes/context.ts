@@ -28,6 +28,9 @@ export type RouteContext = {
   // The Owner's box delete is open (tofu/console box_removals). Unset: the
   // delete routes answer 404 (routes/removals.ts).
   removalsOpen?: boolean
+  // The console signs people in itself (signin.ts, platform#1927). Unset:
+  // Cloudflare Access in front of every path, as before.
+  consoleSignIn?: boolean
   // The bigger box sizes on sale (tofu/console box_resizes, JSON). Unset or
   // empty: the resize routes answer 404 (routes/resizes.ts).
   resizeSizes?: string

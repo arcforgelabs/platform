@@ -706,6 +706,55 @@ run "staff_step_up_on_its_own_path" {
   }
 }
 
+run "console_signin_off_keeps_access_on_the_whole_console" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if contains(["CONSOLE_SIGNIN", "AUTH_LIMITER"], b.name)]) == 0
+    error_message = "Until console_signin, Access covers the whole console and the Worker gets no sign-in switch."
+  }
+}
+
+# platform#1927: the Worker signs customers in at Keycloak; Access keeps
+# only the staff paths, so a person with no box takes no Zero Trust seat.
+run "console_signin_on_leaves_access_on_staff_paths_only" {
+  command = plan
+
+  variables {
+    console_signin                = true
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au/api/staff" && [for d in cloudflare_zero_trust_access_application.console.destinations : d.uri] == ["platform.arcforge.au/api/staff"]
+    error_message = "With console_signin, the console Access app covers only /api/staff."
+  }
+
+  assert {
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high"]
+    error_message = "With console_signin, /api/high leaves the step-up app: the Worker asks Keycloak for the fresh sign-in."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_SIGNIN"]) == "on" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
+    error_message = "With console_signin, the Worker gets the switch and the sign-in rate limit."
+  }
+}
+
+run "console_signin_needs_the_account_routes" {
+  command = plan
+  variables { console_signin = true }
+
+  expect_failures = [cloudflare_zero_trust_access_application.console]
+}
+
 run "box_removals_off_until_the_runner_takes_them" {
   command = plan
   variables { console_bundle_dir = "tests/fixtures/bundle" }
