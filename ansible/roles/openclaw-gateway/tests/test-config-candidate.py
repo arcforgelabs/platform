@@ -32,6 +32,11 @@ if sys.argv[1:3] == ['config', 'validate']:
     if mode == 'no-workshop' and 'workshop' in config.get('skills', {}):
         print('skills: Unrecognized key: "workshop"'); sys.exit(1)
     plugins = config.get('plugins', {})
+    if mode == 'workshop-then-knowledge' and 'workshop' in config.get('skills', {}):
+        print('skills: Unrecognized key: "workshop"'); sys.exit(1)  # schema first: plugins not reached
+    if mode in ('workshop-then-knowledge', 'knowledge-entry') and 'knowledge' in plugins.get('entries', {}):
+        print(json.dumps({'valid': False, 'issues': [{'path': 'plugins.slots.memory', 'message': 'plugin not found: knowledge'}]}))
+        sys.exit(1)
     if mode.startswith('no-knowledge') and (plugins.get('slots', {}).get('memory') == 'knowledge'
             or (mode == 'no-knowledge-entries' and 'knowledge' in plugins.get('entries', {}))):
         print(json.dumps({'valid': False, 'issues': [{'path': 'plugins.slots.memory', 'message': 'plugin not found: knowledge'}]}))
@@ -146,6 +151,25 @@ class ConfigCandidate(unittest.TestCase):
         self.assertIn('Gateway was not', result.stdout)
         self.assertEqual(written, start)
         self.assertFalse(any(c.startswith('gateway') for c in calls), calls)
+
+    def test_knowledge_found_only_after_a_schema_error_is_still_left_out(self):
+        # The first check stops at a schema key, so Knowledge shows only on the moved candidate.
+        start = {'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}},
+                 'skills': {'workshop': {'autonomous': {'mode': 'off'}}}}
+        result, written, calls, _ = self.run_setup('workshop-then-knowledge', start)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('knowledge', written['plugins']['entries'])
+        self.assertNotIn('memory', written['plugins'].get('slots', {}))
+        self.assertIn('no Knowledge plugin', result.stdout)
+        self.assertIn('rejected', result.stdout)  # the receipt says what the first check refused
+
+    def test_a_box_whose_own_slot_is_knowledge_keeps_it_without_the_seeded_entry(self):
+        # c0test (#1867): the box's slot already names Knowledge; the seeded entry is what this release refuses.
+        start = {'plugins': {'slots': {'memory': 'knowledge'}, 'entries': {'unrelated-test-plugin': {'enabled': True}}}}
+        result, written, _, _ = self.run_setup('knowledge-entry', start)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['plugins']['slots']['memory'], 'knowledge')
+        self.assertNotIn('knowledge', written['plugins']['entries'])
 
     def test_the_same_settings_in_another_key_order_are_not_rewritten(self):
         # Deploy #1828: the check predicted a write that only reordered keys.
