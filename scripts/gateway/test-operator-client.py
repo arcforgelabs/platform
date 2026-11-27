@@ -143,7 +143,11 @@ class IntegrationTests(unittest.TestCase):
         allowed = (wire, "admit " + wire, "job-start-as robo " + wire, "wazuh-status", "role-run " + sha,
                    "tools-run " + sha, "customer-check c0test " + sha, "customer-apply c0test " + sha,
                    "sitting - - | customer-apply c0test " + sha, "job-journal-open install-x https://example.test/o",
-                   "job-start in install-x role-check " + sha, "batch-run install-x " + sha)
+                   "job-start in install-x role-check " + sha, "batch-run install-x " + sha,
+                   # A journal name that names RoboForge is a label, not a target.
+                   "job-journal-open roboforge-first-check https://example.test/o",
+                   "job-journal-read roboforge-first-check", "job-journal-close roboforge-first-check done",
+                   "job-start-as roboforge in roboforge-first-check customer-check cw42km " + sha)
         for form in allowed:
             with self.subTest(form=form), self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, config)
@@ -928,7 +932,7 @@ class IntegrationTests(unittest.TestCase):
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
                      "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha,
                      "keycloak-playbook main", "keycloak-playbook " + sha + " --check", "1333 keycloak-playbook " + sha, "keycloak-realm " + sha,
-                     "keycloak-staff-status main", "keycloak-staff-invite " + sha, "keycloak-staff-status " + sha + " samuel@arcforge.au"):
+                     "keycloak-staff-status main", "keycloak-staff-invite " + sha, "keycloak-staff-status " + sha + " ops.person@arcforge.au"):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:

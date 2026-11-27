@@ -271,7 +271,9 @@ def request(command, config, data=None):
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
     # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.
-    if identity == "prod-gw-c235hc-01" and (team or re.search(r"c235hc|roboforge", command_checked)):
+    # A journal name is a label, not a job target: only job wires are checked (27 Nov 2026,
+    # "job-journal-open roboforge-first-check ..." was refused). job-start in <journal> checks only its wire.
+    if identity == "prod-gw-c235hc-01" and not (journal or reads) and (team or re.search(r"c235hc|roboforge", command_checked)):
         raise Refused("RoboForge never runs a job on its own box; Arc does")
     if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
         raise Refused("health route is Arc/RoboForge only")
