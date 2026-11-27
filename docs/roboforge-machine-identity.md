@@ -88,8 +88,9 @@ its journal. Dependencies below are not permission to bypass a refusal.
 6. Use the installed client and root-owned config on c235hc. A new OpenClaw-user
    process must inherit the authorized supplementary token group; do not restart
    the Gateway to change an existing process's credentials.
-7. From the actual team server request admit customer-health c0test SHA, then
-   one job-start-as roboforge customer-health c0test SHA. Retain/read the job
+7. From the actual team server request admit customer-check cw42km SHA, then
+   one job-start-as roboforge customer-check cw42km SHA (read-only; c0test is
+   out of scope from 27 Nov 2026 and goes away). Retain/read the job
    ID to done. Prove shell/plain-key/wrong-principal/forwarding/Arc-job denials.
    Unknown/lost means reconcile, never blind retry. Record real transport/account,
    source, sanitized state and receipt. Only that closes live proof; no #1515 replay.
@@ -107,8 +108,11 @@ on its own box.
   `server_id` output refuses; this read does not refresh or apply state.
 - `1585 roboforge-install SHA` is in the YubiKey lane. It requires a reviewed
   `hosts/prod-gw-c235hc-01/operator-enrollment.json` with the exact Vultr
-  `server_id` and the trusted Ed25519 `gateway_host_key`. No such record is
-  shipped here. The play connects through the existing build Access transport
+  `server_id` and the trusted Ed25519 `gateway_host_key`. The record comes
+  from binding job `20261127T062152Z-b2cee897` at `8f18a639` and the
+  prod-forge-gateway pin in Haven's `/etc/arcforge/arc-operator-known-hosts`
+  (journal `2026-11-27-roboforge-enrolment`, #1585). The staff ceremony makes the
+  RoboForge signing role only when this record exists. The play connects through the existing build Access transport
   with its enrolled host pin, and checks the static hostname and cloud-init
   Vultr instance ID before any remote mutation. It verifies HTTPS to an unsealed
   voter and proves the operator SSH host key via a separate pinned OpenSSH
