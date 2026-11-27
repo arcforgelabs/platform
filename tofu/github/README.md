@@ -174,6 +174,14 @@ Apply only the new reviewed change from merged main:
 
     sudo -n platform-tofu apply tofu/github <main commit>
 
+Arc's route for the release rulesets only (#1925) is
+`1118 tofu-apply-github <main commit> <adds> <changes>` (YubiKey lane), after
+`tofu-plan-github <main commit>` gives the counts. platform-reviewed-apply
+refuses the plan if it changes any row other than
+`github_repository_ruleset.release_branches` and `.release_tags`, or deletes
+or replaces one of them. Any other drift in the stack stops it: plan, read the
+diff and take that change through its own owner first.
+
 No root shell, workstation apply, arbitrary flags or settings UI writes.
 Inspect the full plan: stop for unrelated changes or deletion. With the flag
 disabled, no organization rule is created. Once enabled, expect one organization
