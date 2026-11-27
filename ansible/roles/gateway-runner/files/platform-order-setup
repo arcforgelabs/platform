@@ -221,6 +221,10 @@ KEY_SLOTS = {
     # Arc Forge's Meta Model API key (Muse Ember), the same class: copied into
     # each account's meta grant when the box template allows provider meta.
     "meta-boxes": ("clawrouter/meta-boxes-key",),
+    # The Boat key of the staging island (docs/plans/staging-island.md, #1645):
+    # platform-island reads it to start and delete island sandboxes. It never
+    # reaches a sandbox.
+    "boat": ("boat-console/api-key",),
     # The Twilio SendGrid key "arcforge-website-contacts" of tofu/website
     # (#1385: Marketing contacts and suppressions write, no mail send). The
     # Worker holds it as a secret binding, so plan and apply both need it.

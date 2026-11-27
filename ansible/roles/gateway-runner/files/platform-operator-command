@@ -253,7 +253,7 @@ def route(original):
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
     # the installed place-key writes it. remove-key takes the one-time Vultr owner key out again.
-    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|website-sendgrid-plan|website-sendgrid-apply)", original)
+    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|boat|website-sendgrid-plan|website-sendgrid-apply)", original)
     if keyed:
         return [("/usr/local/sbin/platform-order-setup", keyed[1], keyed[2])]
     if original == "1166 order-remove-key-vultr-owner":
@@ -276,6 +276,12 @@ def route(original):
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
     if health:
         return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
+    # The staging island on Boat (docs/plans/staging-island.md, #1645). probe and sweep name the journal.
+    island = re.fullmatch(r"1645 island-(?:(plan)|(probe|sweep) (" + JOURNAL_NAME + r")) ([0-9a-f]{40})", original)
+    if island:
+        if island[1]:
+            return [("/usr/local/sbin/platform-island", "plan", island[4])]
+        return [("/usr/local/sbin/platform-island", island[2], island[3], island[4])]
     bubblewrap = re.fullmatch(r"customer-(bubblewrap-only|bubblewrap-audit) c235hc ([0-9a-f]{40})", original)
     if bubblewrap:
         return [("/usr/local/sbin/platform-customer-gateway", bubblewrap[1], "c235hc", bubblewrap[2])]

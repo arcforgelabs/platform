@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""The staging island on Boat: check its settings, show a run, probe Boat, sweep.
+
+    island check                         check island/island.yaml
+    island plan                          show the Boat calls and cost of one probe; calls no provider
+    sudo -n platform-island probe <journal> main|<commit>
+    sudo -n platform-island sweep <journal> main|<commit>
+    sudo -n platform-island show <run id>
+
+The plan is docs/plans/staging-island.md. The island is a copy of our setup on
+Boat (boat.dev) that has no link to production. This file owns the Boat side:
+it starts island sandboxes, records each start, and always deletes them.
+
+probe  starts one small sandbox, reads what Boat gives a box (OS, cores,
+       memory, /dev/kvm, systemd, Docker), saves it, and deletes the sandbox.
+       It is the first live step: the box build needs Ubuntu 26.04, and Boat
+       gives 24.04, so a box runs as a KVM guest if /dev/kvm is there.
+sweep  deletes every sandbox whose name starts with the island prefix. A
+       run and a sweep hold the same lock on the gateway, so a sweep finds
+       only sandboxes that no run holds.
+show   prints one run's saved result.
+
+probe and sweep run on prod-forge-gateway, as root, from a commit on main
+(platform-island). The Boat key is read from its root-only file
+(place-key boat-console/api-key). It is never in argv and never printed. A
+start that could take the island's month over monthly_cap_usd, or the day over
+max_starts_per_day, is refused before Boat is called.
+"""
+import argparse
+import datetime
+import json
+import pathlib
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+CONFIG = REPO / "island" / "island.yaml"
+KEY_FILE = pathlib.Path("/etc/arcforge/secrets/platform/boat-console/api-key")
+RESULTS = pathlib.Path("/var/lib/arcforge/island")
+LEDGER = RESULTS / "ledger.json"
+API = "https://boat.dev/api/v1"
+
+TYPES = ("small", "default", "large")
+FIELDS = {
+    "name_prefix": str, "probe_type": str, "probe_ttl_minutes": int, "ttl_minutes": int,
+    "hourly_usd_small": float, "hourly_usd_default": float, "hourly_usd_large": float,
+    "monthly_cap_usd": float, "max_starts_per_day": int, "data": str,
+}
+PREFIX_RE = re.compile(r"^[a-z][a-z0-9]{2,15}$")
+DEPLOY = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+RUN = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+SANDBOX_ID = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
+KEY_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{16,400}$")
+
+# The probe reads facts only: no file is written on the sandbox, no key goes to it.
+PROBE = (
+    "set +e; . /etc/os-release; echo os=$ID-$VERSION_ID; echo kernel=$(uname -r); "
+    "echo arch=$(uname -m); echo cpus=$(nproc); "
+    "echo ram_mb=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo); "
+    "echo disk_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9); "
+    "if [ -c /dev/kvm ]; then echo kvm=yes; else echo kvm=no; fi; "
+    "echo systemd=$(systemctl is-system-running 2>/dev/null || true); "
+    "echo docker=$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo none); "
+    "echo sudo=$(sudo -n true 2>/dev/null && echo yes || echo no)"
+)
+PROBE_KEYS = ("os", "kernel", "arch", "cpus", "ram_mb", "disk_gb", "kvm", "systemd", "docker", "sudo")
+
+
+class Bad(Exception):
+    pass
+
+
+# ---- Settings ---------------------------------------------------------------
+
+def parse(text: str) -> dict:
+    """Flat `key: value` lines, as testboxes/ uses; no YAML library is needed."""
+    out = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split(" #", 1)[0].rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        if ":" not in line or line.startswith(" "):
+            raise Bad(f"line {n}: not a flat 'key: value' line")
+        key, value = (s.strip() for s in line.split(":", 1))
+        if key in out:
+            raise Bad(f"line {n}: {key} twice")
+        out[key] = value
+    return out
+
+
+def typed(raw: dict) -> dict:
+    out = {}
+    for key, kind in FIELDS.items():
+        if key not in raw:
+            raise Bad(f"{key} is missing")
+        v = raw[key]
+        if kind is int:
+            if not v.isdigit():
+                raise Bad(f"{key} must be a whole number")
+            out[key] = int(v)
+        elif kind is float:
+            try:
+                out[key] = float(v)
+            except ValueError:
+                raise Bad(f"{key} must be a number")
+        else:
+            out[key] = v
+    extra = set(raw) - set(FIELDS)
+    if extra:
+        raise Bad(f"unknown field(s): {', '.join(sorted(extra))}")
+    return out
+
+
+def check_config(c: dict) -> None:
+    if not PREFIX_RE.match(c["name_prefix"]):
+        raise Bad("name_prefix must be 3 to 16 lowercase letters and digits")
+    if c["probe_type"] not in TYPES:
+        raise Bad(f"probe_type must be one of {', '.join(TYPES)}")
+    if not 1 <= c["probe_ttl_minutes"] <= 60:
+        raise Bad("probe_ttl_minutes must be 1 to 60")
+    if not 10 <= c["ttl_minutes"] <= 360:
+        raise Bad("ttl_minutes must be 10 to 360: Boat's own stop is the fail-safe for a lost delete")
+    if any(c[f"hourly_usd_{t}"] <= 0 for t in TYPES):
+        raise Bad("hourly prices must be above zero")
+    # The plan includes US$20 of machine time a month (docs.boat.dev/pricing).
+    if not 0 < c["monthly_cap_usd"] <= 20:
+        raise Bad("monthly_cap_usd must be above 0 and at most 20, the machine time the plan includes")
+    if not 1 <= c["max_starts_per_day"] <= 200:
+        raise Bad("max_starts_per_day must be 1 to 200 (the plan's daily start limit)")
+    if c["data"] != "test-only":
+        raise Bad("data must be test-only: Boat runs in the EU, so the island holds no customer data")
+
+
+def load_config(path: pathlib.Path = CONFIG) -> dict:
+    c = typed(parse(path.read_text()))
+    check_config(c)
+    return c
+
+
+def worst_cost(c: dict, kind: str, minutes: int) -> float:
+    """What one sandbox can cost before Boat stops it by itself."""
+    return round(c[f"hourly_usd_{kind}"] * minutes / 60, 4)
+
+
+# ---- Ledger: every start, so the caps hold across runs -----------------------
+
+def read_ledger(path: pathlib.Path = LEDGER) -> list:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return []
+
+
+def write_ledger(entries: list, path: pathlib.Path = LEDGER) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entries, indent=1) + "\n")
+    tmp.replace(path)
+
+
+def admit(c: dict, entries: list, worst: float, now: datetime.datetime) -> None:
+    """Refuse a start that could pass the month's cap or the day's starts.
+    An entry counts at its worst cost until its delete is recorded with its real time."""
+    month, day = now.strftime("%Y-%m"), now.strftime("%Y-%m-%d")
+    spent = sum(e["cost_usd"] for e in entries if e["at"].startswith(month))
+    starts = sum(1 for e in entries if e["at"].startswith(day))
+    if starts >= c["max_starts_per_day"]:
+        raise Bad(f"refused: {starts} island starts today, the limit is {c['max_starts_per_day']}")
+    if spent + worst > c["monthly_cap_usd"]:
+        raise Bad(f"refused: this month US${spent:.2f} is used and a start can take US${worst:.2f}; "
+                  f"the island cap is US${c['monthly_cap_usd']:.2f}")
+
+
+# ---- Boat --------------------------------------------------------------------
+
+def https(method: str, url: str, headers: dict, body=None, timeout: int = 60):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        **headers, "Accept": "application/json", "User-Agent": "arcforge-island/1",
+        **({"Content-Type": "application/json"} if data is not None else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            text = resp.read().decode() or "{}"
+            return resp.status, json.loads(text)
+    except urllib.error.HTTPError as e:
+        # The status only: a body can echo a request field.
+        return e.code, {}
+
+
+class Boat:
+    """The Boat calls the island makes. The key stays in this object."""
+
+    def __init__(self, key: str, call=https):
+        if not KEY_RE.match(key):
+            raise Bad("the Boat key file does not hold one key")
+        self._auth = {"Authorization": f"Bearer {key}"}
+        self._call = call
+
+    def _go(self, method, path, body=None, headers=None, ok=(200, 201, 202), timeout=60):
+        status, out = self._call(method, API + path, {**self._auth, **(headers or {})}, body, timeout)
+        if status not in ok:
+            raise Bad(f"Boat {method} {path.split('?')[0]} answered {status}")
+        return out
+
+    def create(self, name: str, kind: str, ttl_minutes: int, run: str) -> str:
+        out = self._go("POST", "/sandboxes", {
+            "name": name, "type": kind, "ttlSeconds": ttl_minutes * 60,
+            "labels": {"island": run}, "noEnv": True},
+            headers={"Idempotency-Key": name})
+        sid = (out.get("sandbox") or out).get("id", "")
+        if not SANDBOX_ID.match(sid):
+            raise Bad("Boat gave no sandbox id")
+        return sid
+
+    def wait_running(self, sid: str, sleep=time.sleep, tries: int = 60) -> None:
+        """A create is accepted (202) before the sandbox runs."""
+        for _ in range(tries):
+            out = self._go("GET", f"/sandboxes/{sid}")
+            state = str((out.get("sandbox") or out).get("state", ""))
+            if state == "running":
+                return
+            if state in ("failed", "archived", "deleted", "deleting"):
+                raise Bad(f"sandbox state {state} before it ran")
+            sleep(5)
+        raise Bad("sandbox did not run within 5 minutes")
+
+    def run(self, sid: str, command: str) -> str:
+        # Synchronous: Boat waits up to 30 s by default; the probe takes about 1 s.
+        out = self._go("POST", f"/sandboxes/{sid}/commands", {"command": command}, timeout=90)
+        return str(out.get("stdout", out.get("output", "")))
+
+    def delete(self, sid: str) -> None:
+        self._go("DELETE", f"/sandboxes/{sid}", headers={"X-Ascii-Confirm-Delete": sid}, ok=(200, 202, 204, 404))
+
+    def listing(self) -> list:
+        items, cursor = [], ""
+        for _ in range(50):
+            out = self._go("GET", "/sandboxes?limit=200" + (f"&cursor={cursor}" if cursor else ""))
+            items += out.get("sandboxes", out.get("data", []))
+            cursor = out.get("nextCursor") or ""
+            if not cursor:
+                return items
+        raise Bad("Boat listing did not end")
+
+    def ours(self, prefix: str) -> list:
+        """Island sandboxes that are not deleted: (id, name, state)."""
+        return [(s.get("id", ""), s.get("name", ""), s.get("state", "")) for s in self.listing()
+                if str(s.get("name", "")).startswith(prefix + "-") and s.get("state") not in ("deleted", "deleting")]
+
+
+def read_key(path: pathlib.Path = KEY_FILE) -> str:
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        raise Bad(f"no Boat key at {path}: place it first (place-key boat-console/api-key)")
+
+
+def facts(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        if k in PROBE_KEYS and k not in out:
+            out[k] = v.strip()[:80]
+    return out
+
+
+# ---- Commands ----------------------------------------------------------------
+
+def run_id(now: datetime.datetime) -> str:
+    return now.strftime("%Y%m%dT%H%M%SZ")
+
+
+def save(run: str, result: dict, results: pathlib.Path = RESULTS) -> pathlib.Path:
+    out = results / run
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = out / "result.json"
+    path.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+    return path
+
+
+def probe(c: dict, boat: Boat, deploy: str, commit: str, now=None, ledger: pathlib.Path = LEDGER,
+          results: pathlib.Path = RESULTS, clock=time.time) -> int:
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    run = run_id(now)
+    kind, ttl = c["probe_type"], c["probe_ttl_minutes"]
+    worst = worst_cost(c, kind, ttl)
+    entries = read_ledger(ledger)
+    admit(c, entries, worst, now)
+    name = f"{c['name_prefix']}-{run.lower()}-probe"
+    entry = {"run": run, "name": name, "deploy": deploy, "commit": commit, "type": kind,
+             "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "cost_usd": worst, "deleted": False}
+    # Record before the start: a start that the gateway loses still counts.
+    write_ledger(entries + [entry], ledger)
+    result = {"run": run, "deploy": deploy, "commit": commit, "kind": "probe", "sandbox": name, "type": kind}
+    started, sid = clock(), ""
+    try:
+        sid = boat.create(name, kind, ttl, run)
+        boat.wait_running(sid)
+        result["facts"] = facts(boat.run(sid, PROBE))
+        result["status"] = "pass" if result["facts"].get("os") else "fail"
+    except Bad as e:
+        result["status"], result["error"] = "fail", str(e)
+    except Exception as e:  # a network fault: its type only, never a value
+        result["status"], result["error"] = "fail", type(e).__name__
+    finally:
+        result["deleted"] = cleanup(boat, sid, c["name_prefix"], name)
+        minutes = max(1.0, (clock() - started) / 60)
+        entry.update(deleted=result["deleted"], cost_usd=worst if not result["deleted"] else worst_cost(c, kind, minutes))
+        write_ledger(entries + [entry], ledger)
+        path = save(run, result, results)
+    print(json.dumps(result, indent=1, sort_keys=True))
+    print(f"island: saved {path}", file=sys.stderr)
+    if not result["deleted"]:
+        print(f"island: {name} may be left on Boat; Boat stops it after {ttl} minutes. "
+              "Run sweep under the same journal.", file=sys.stderr)
+        return 2
+    return 0 if result["status"] == "pass" else 1
+
+
+def cleanup(boat: Boat, sid: str, prefix: str, name: str) -> bool:
+    """Delete the sandbox, then list: True only when Boat no longer shows it.
+    With no id (the create answer was lost), the sandbox is found by its name."""
+    try:
+        ids = [sid] if sid else [i for i, n, _ in boat.ours(prefix) if n == name and SANDBOX_ID.match(i)]
+        for i in ids:
+            boat.delete(i)
+        return not any(n == name for _, n, _ in boat.ours(prefix))
+    except Exception as e:
+        print(f"island: cleanup: {e if isinstance(e, Bad) else type(e).__name__}", file=sys.stderr)
+        return False
+
+
+def sweep(c: dict, boat: Boat) -> int:
+    left = boat.ours(c["name_prefix"])
+    for sid, name, state in left:
+        if SANDBOX_ID.match(sid):
+            print(f"island: delete {name} ({state})", file=sys.stderr)
+            boat.delete(sid)
+    after = boat.ours(c["name_prefix"])
+    print(json.dumps({"found": len(left), "left_after": [n for _, n, _ in after]}))
+    return 0 if not after else 1
+
+
+def show(run: str, results: pathlib.Path = RESULTS) -> int:
+    if not RUN.match(run):
+        raise Bad("a run id is <yyyymmdd>T<hhmmss>Z")
+    path = results / run / "result.json"
+    if not path.exists():
+        raise Bad(f"no result for run {run}")
+    print(path.read_text().rstrip())
+    return 0
+
+
+def plan(c: dict) -> int:
+    kind, ttl = c["probe_type"], c["probe_ttl_minutes"]
+    print("probe, one sandbox, deleted at the end:")
+    print(f"  POST {API}/sandboxes  name={c['name_prefix']}-<run>-probe type={kind} ttlSeconds={ttl * 60} noEnv=true")
+    print(f"  POST {API}/sandboxes/<id>/commands  (reads OS, cores, memory, /dev/kvm, systemd, Docker)")
+    print(f"  DELETE {API}/sandboxes/<id>, then GET {API}/sandboxes to show none is left")
+    print(f"worst cost of one probe: US${worst_cost(c, kind, ttl):.4f}, from the US$20 of time the plan includes")
+    print(f"caps: US${c['monthly_cap_usd']:.2f} a month, {c['max_starts_per_day']} starts a day")
+    return 0
+
+
+def commit_of(repo: pathlib.Path = REPO) -> str:
+    """platform-island writes COMMIT next to the unpacked tarball."""
+    path = repo / "COMMIT"
+    sha = path.read_text().strip() if path.exists() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Bad("no COMMIT file: run on prod-forge-gateway with sudo -n platform-island")
+    return sha
+
+
+def main(argv: list) -> int:
+    p = argparse.ArgumentParser(prog="island")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check")
+    sub.add_parser("plan")
+    for name in ("probe", "sweep"):
+        s = sub.add_parser(name)
+        s.add_argument("--deploy", required=True)
+    s = sub.add_parser("show")
+    s.add_argument("run")
+    a = p.parse_args(argv)
+    try:
+        if a.cmd == "show":
+            return show(a.run)
+        c = load_config()
+        if a.cmd == "check":
+            print("island: island/island.yaml is good")
+            return 0
+        if a.cmd == "plan":
+            return plan(c)
+        if not DEPLOY.match(a.deploy):
+            raise Bad("a journal name is 3 to 64 lowercase letters, digits and dashes")
+        commit = commit_of()
+        boat = Boat(read_key())
+        if a.cmd == "probe":
+            return probe(c, boat, a.deploy, commit)
+        return sweep(c, boat)
+    except Bad as e:
+        print(f"island: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

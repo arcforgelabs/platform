@@ -353,6 +353,11 @@ platform_mint_scripts:
   # apply/testbox.env, runs the suite and deletes the box.
   - src: ansible/roles/gateway-runner/files/platform-testbox
     dest: platform-testbox
+  # Runs one staging island step (scripts/island) from a commit on main:
+  # probe or sweep Boat sandboxes with the root-only Boat key
+  # (docs/plans/staging-island.md).
+  - src: ansible/roles/gateway-runner/files/platform-island
+    dest: platform-island
 
 # Independent Aegis trust is opt-in; false is not implicit revocation.
 platform_aegis_operator_enabled: false

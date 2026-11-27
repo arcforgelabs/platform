@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Offline tests for the staging island driver: python3 -I scripts/island/test-island
+
+Boat is faked. Each test is a promise the driver makes before or after it
+spends Boat time: settings rules, the spend and start caps, the key never in
+output, and a delete after every start, also when a step fails.
+"""
+import contextlib
+import datetime
+import importlib.machinery
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+isl = load("island", HERE / "island")
+KEY = "boat_fakekey_do_not_print_0123456789"
+NOW = datetime.datetime(2026, 11, 27, 5, 0, 0, tzinfo=datetime.timezone.utc)
+PROBE_OUT = "os=ubuntu-24.04\nkernel=6.8.0\narch=x86_64\ncpus=2\nram_mb=3900\ndisk_gb=51\nkvm=yes\nsystemd=running\ndocker=29.7.0\nsudo=yes\n"
+
+
+class FakeBoat:
+    """Records each call; can fail one step or lose the create answer."""
+
+    def __init__(self, fail=None, lose_id=False, leftover=()):
+        self.calls, self.fail, self.lose_id = [], fail, lose_id
+        self.live = {f"sbx-{i:04d}": (n, "running") for i, n in enumerate(leftover)}
+
+    def __call__(self, method, url, headers, body, timeout):
+        assert headers["Authorization"] == f"Bearer {KEY}"
+        path = url.removeprefix(isl.API)
+        self.calls.append((method, path.split("?")[0], body, {k: v for k, v in headers.items() if k != "Authorization"}))
+        step = {"POST": "create" if path == "/sandboxes" else "command", "GET": "get", "DELETE": "delete"}[method]
+        if path.startswith("/sandboxes?"):
+            step = "list"
+        if self.fail == step:
+            return 500, {}
+        if step == "create":
+            sid = f"sbx-{len(self.live):04d}"
+            self.live[sid] = (body["name"], "running")
+            return 202, {} if self.lose_id else {"sandbox": {"id": sid}}
+        if step == "get":
+            return 200, {"sandbox": {"state": self.live[path.split("/")[2]][1]}}
+        if step == "command":
+            return 200, {"stdout": PROBE_OUT}
+        if step == "delete":
+            self.live.pop(path.split("/")[2], None)
+            return 202, {}
+        return 200, {"sandboxes": [{"id": i, "name": n, "state": s} for i, (n, s) in self.live.items()]}
+
+
+def config(**over):
+    c = isl.load_config()
+    c.update(over)
+    return c
+
+
+class SettingsTests(unittest.TestCase):
+    def test_the_repo_settings_pass(self):
+        isl.check_config(isl.load_config())
+
+    def test_refusals(self):
+        for over, why in (({"monthly_cap_usd": 25.0}, "above the plan's included time"),
+                          ({"monthly_cap_usd": 0.0}, "no cap"),
+                          ({"ttl_minutes": 0}, "no Boat fail-safe stop"),
+                          ({"ttl_minutes": 2000}, "a lost delete runs for days"),
+                          ({"probe_type": "xlarge"}, "needs the US$100 plan"),
+                          ({"data": "customer"}, "customer data in the EU"),
+                          ({"name_prefix": "Island-1"}, "bad prefix"),
+                          ({"max_starts_per_day": 500}, "above the plan's start limit")):
+            with self.assertRaises(isl.Bad, msg=why):
+                isl.check_config(config(**over))
+
+    def test_unknown_and_doubled_keys(self):
+        with self.assertRaises(isl.Bad):
+            isl.typed({**isl.parse(isl.CONFIG.read_text()), "region": "eu"})
+        with self.assertRaises(isl.Bad):
+            isl.parse("a: 1\na: 2\n")
+
+
+class ProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.ledger = self.dir / "ledger.json"
+
+    def probe(self, fake, c=None, ledger=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = isl.probe(c or config(), isl.Boat(KEY, call=fake), "island-probe-1", "a" * 40,
+                             now=NOW, ledger=ledger or self.ledger, results=self.dir, clock=lambda: 0)
+        self.assertNotIn(KEY, out.getvalue() + err.getvalue(), "the key was printed")
+        return code, out.getvalue()
+
+    def test_probe_reads_facts_and_deletes(self):
+        fake = FakeBoat()
+        code, out = self.probe(fake)
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["facts"]["os"], "ubuntu-24.04")
+        self.assertEqual(result["facts"]["kvm"], "yes")
+        self.assertTrue(result["deleted"])
+        self.assertEqual(fake.live, {})
+        create = fake.calls[0]
+        self.assertEqual(create[2]["type"], "small")
+        self.assertEqual(create[2]["ttlSeconds"], 15 * 60)
+        self.assertTrue(create[2]["noEnv"], "a sandbox must not get the account environment")
+        self.assertEqual(create[3]["Idempotency-Key"], create[2]["name"])
+        delete = [c for c in fake.calls if c[0] == "DELETE"][0]
+        self.assertEqual(delete[3]["X-Ascii-Confirm-Delete"], delete[1].split("/")[2])
+        saved = json.loads((self.dir / result["run"] / "result.json").read_text())
+        self.assertEqual(saved["status"], "pass")
+
+    def test_a_failed_step_still_deletes(self):
+        fake = FakeBoat(fail="command")
+        code, out = self.probe(fake)
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.live, {})
+        self.assertTrue(json.loads(out)["deleted"])
+
+    def test_a_lost_create_answer_deletes_by_name(self):
+        fake = FakeBoat(lose_id=True)
+        code, _ = self.probe(fake)
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.live, {}, "the sandbox was left on Boat")
+
+    def test_a_delete_that_does_not_take_says_so(self):
+        fake = FakeBoat(fail="delete")
+        code, _ = self.probe(fake)
+        self.assertEqual(code, 2)
+        entry = json.loads(self.ledger.read_text())[0]
+        self.assertFalse(entry["deleted"])
+        self.assertEqual(entry["cost_usd"], isl.worst_cost(config(), "small", 15), "a left sandbox counts at worst cost")
+
+    def test_caps_refuse_before_boat_is_called(self):
+        fake = FakeBoat()
+        day = [{"at": "2026-11-27T01:00:00Z", "cost_usd": 0.0}] * 20
+        isl.write_ledger(day, self.ledger)
+        with self.assertRaises(isl.Bad):
+            self.probe(fake)
+        month = [{"at": "2026-11-02T01:00:00Z", "cost_usd": 14.999}]
+        isl.write_ledger(month, self.ledger)
+        with self.assertRaises(isl.Bad):
+            self.probe(fake)
+        self.assertEqual(fake.calls, [])
+        isl.write_ledger([{"at": "2026-10-30T01:00:00Z", "cost_usd": 14.999}], self.ledger)
+        self.assertEqual(self.probe(fake)[0], 0, "last month's use does not count")
+
+    def test_the_start_is_recorded_before_boat_is_called(self):
+        def lost(*a):
+            raise OSError("gateway lost")
+        with self.assertRaises(OSError):
+            with contextlib.redirect_stderr(io.StringIO()):
+                isl.Boat(KEY, call=lost).create("x", "small", 15, "r")
+        fake = FakeBoat(fail="create")
+        self.probe(fake)
+        self.assertEqual(len(json.loads(self.ledger.read_text())), 1)
+
+
+class SweepAndKeyTests(unittest.TestCase):
+    def test_sweep_deletes_only_island_sandboxes(self):
+        fake = FakeBoat(leftover=("island-20261127t010000z-probe", "crabbox-lease-1"))
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(isl.sweep(config(), isl.Boat(KEY, call=fake)), 0)
+        self.assertEqual([n for n, _ in fake.live.values()], ["crabbox-lease-1"])
+        self.assertEqual(json.loads(out.getvalue())["found"], 1)
+
+    def test_key_rules(self):
+        for bad in ("", "short", "has space in it 0123456789", KEY + "\nsecond"):
+            with self.assertRaises(isl.Bad):
+                isl.Boat(bad)
+        with self.assertRaises(isl.Bad):
+            isl.read_key(pathlib.Path(tempfile.mkdtemp()) / "none")
+
+    def test_an_error_answer_prints_no_body(self):
+        boat = isl.Boat(KEY, call=lambda *a: (401, {"echo": KEY}))
+        with self.assertRaises(isl.Bad) as e:
+            boat.listing()
+        self.assertNotIn(KEY, str(e.exception))
+
+    def test_paid_commands_need_the_gateway_commit_file(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(isl.main(["probe", "--deploy", "island-probe-1"]), 1)
+            self.assertEqual(isl.main(["probe", "--deploy", "Bad Name"]), 1)
+
+    def test_show_takes_only_a_run_id(self):
+        with self.assertRaises(isl.Bad):
+            isl.show("../../etc")
+
+
+if __name__ == "__main__":
+    unittest.main()
