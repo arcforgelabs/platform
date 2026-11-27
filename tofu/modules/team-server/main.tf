@@ -31,6 +31,9 @@ module "edge" {
   tunnel_secret          = random_bytes.tunnel_secret.base64
   build_service_token_id = var.build_service_token_id
   support_until          = var.support_until
+  # Connect a computer: the OpenClaw desktop app passes Access with the
+  # person's WARP sign-in (tofu/keycloak warp.tf), as customer-gateway/edge.tf.
+  allow_warp             = true
   tunnel_name            = "${local.box_id}-gw"
   backup_bucket          = "${local.box_id}-gw-backups"
   dns_comment            = "${local.box_id} OpenClaw, tofu/customers"
