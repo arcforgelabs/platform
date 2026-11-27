@@ -103,6 +103,38 @@ class CeremonyTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
 
 
+    def test_decrypt_ends_before_the_gateway_sign_in(self):
+        """27 Nov 2026: in a pipe, sops and ssh asked for their YubiKey PINs
+        at the same time, and ssh read the kit PIN. ssh must start only after
+        sops has ended, and never when sops fails."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "scripts/openbao/staff-ceremony.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(HERE / "staff-ceremony.sh", script)
+            kit = root / "secrets/recovery/openbao-init-synthetic.sops.json"
+            kit.parent.mkdir(parents=True)
+            kit.write_text("{}")
+            tools = root / "bin"
+            tools.mkdir()
+            done = root / "sops-done"
+            (tools / "ssh").write_text(f"#!/bin/sh\n[ -e {done} ] || {{ echo ssh-before-sops-ended >&2; exit 9; }}\n"
+                                       "read -r key; [ \"$key\" = synthetic-recovery-input ] || exit 8\necho ssh-ran\n")
+            for sops, code, ran in (("sleep 1; echo synthetic-recovery-input; touch %s" % done, 0, True),
+                                    ("echo 'A PIN is required' >&2; exit 1", 1, False),
+                                    ("touch %s; true" % done, 1, False)):
+                done.unlink(missing_ok=True)
+                (tools / "sops").write_text("#!/bin/sh\n" + sops + "\n")
+                for tool in tools.iterdir():
+                    tool.chmod(0o755)
+                result = subprocess.run(["bash", str(script), "main"], text=True, capture_output=True,
+                                        env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]})
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual("ssh-ran" in result.stdout, ran, result.stdout + result.stderr)
+                self.assertNotIn("ssh-before-sops-ended", result.stderr)
+                self.assertNotIn("synthetic-recovery-input", result.stdout + result.stderr)
+
+
 class NoLeaderMoveTest(unittest.TestCase):
     """#1216: a step-down while a voter is listed at a loopback address left
     no active node. No script or role may move OpenBao leadership; a future
