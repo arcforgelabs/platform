@@ -61,7 +61,16 @@ resource "cloudflare_zero_trust_access_policy" "signed_in" {
   name             = "Platform console: signed in with Arc Forge sign-in"
   decision         = "allow"
   session_duration = "8h"
-  include          = [{ login_method = { id = local.sign_in } }]
+  # With console_signin the app covers only /api/staff, so it lets in only
+  # members of the Arc Forge account: a customer who opens a staff address
+  # is refused at Access, before the Worker (signin.tf).
+  include = var.console_signin ? [{
+    oidc = {
+      claim_name           = "organization"
+      claim_value          = var.staff_account_id
+      identity_provider_id = local.sign_in
+    }
+  }] : [{ login_method = { id = local.sign_in } }]
 
   lifecycle {
     precondition {
@@ -99,6 +108,10 @@ resource "cloudflare_zero_trust_access_application" "console" {
     precondition {
       condition     = !var.console_signin || local.accounts_on
       error_message = "console_signin needs the account routes (keycloak_issuer and the console-accounts secret): the Worker signs people in with them."
+    }
+    precondition {
+      condition     = !var.console_signin || var.staff_account_id != ""
+      error_message = "console_signin needs staff_account_id: the staff Access app lets in only that account's members."
     }
   }
 }

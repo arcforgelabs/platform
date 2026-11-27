@@ -746,6 +746,11 @@ run "console_signin_on_leaves_access_on_staff_paths_only" {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_SIGNIN"]) == "on" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
     error_message = "With console_signin, the Worker gets the switch and the sign-in rate limit."
   }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_policy.signed_in.include) == 1 && alltrue([for r in cloudflare_zero_trust_access_policy.signed_in.include : r.oidc.claim_name == "organization" && r.oidc.claim_value == "c235hc" && r.oidc.identity_provider_id == "idp-arcforge"])
+    error_message = "With console_signin, the staff Access app lets in only members of the Arc Forge account, so no customer takes a seat there."
+  }
 }
 
 run "console_signin_needs_the_account_routes" {

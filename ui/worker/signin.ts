@@ -39,10 +39,17 @@ export const SIGN_IN = '/auth/sign-in'
 const CALLBACK = '/auth/callback'
 const SIGNIN_COOKIE = '__Host-af-signin'
 const SIGNIN_FLOW_COOKIE = '__Host-af-signin-flow'
+const SIGNIN_TRIED_COOKIE = '__Host-af-signin-tried'
+const TRIED_SECONDS = 30
+const MAX_COOKIE = 3800
+const RETRY_MS = 60 * 1000
 
 const FLOW_SECONDS = 600
 // The longest Keycloak session (tofu/keycloak sso_session_max_lifespan).
 const SESSION_SECONDS = 10 * 60 * 60
+// Parallel API calls at this mark may each spend the same refresh token.
+// That is fine while the realm keeps refresh tokens reusable (tofu/keycloak
+// sets no revoke_refresh_token); turning rotation on would sign people out.
 export const CHECK_MS = 5 * 60 * 1000
 export const GRACE_MS = 15 * 60 * 1000
 // A fresh sign-in (prompt=login) must be this new when it comes back.
@@ -91,6 +98,9 @@ type Held = {
   issuedAt: number
   rt: string
   checked: number
+  // Keycloak could not be reached: ask again only after this time, so an
+  // outage is not one token call for every API call.
+  retry?: number
   exp: number
 }
 
@@ -261,6 +271,11 @@ export async function handleSignIn(
   const redirectUri = `${origin}${CALLBACK}`
 
   if (url.pathname === SIGN_IN) {
+    if (
+      cookieOf(request, SIGNIN_TRIED_COOKIE) &&
+      !(await open<Held>(key, cookieOf(request, SIGNIN_COOKIE), now))
+    )
+      return failed([setCookie(SIGNIN_TRIED_COOKIE, '', 0)])
     const flow: Flow = {
       state: random(24),
       nonce: random(24),
@@ -331,6 +346,10 @@ export async function handleSignIn(
     checked: now,
     exp: now + SESSION_SECONDS * 1000,
   }
+  const sealed = await seal(key, held)
+  // A browser keeps a cookie of about 4 KB at most. A bigger one would be
+  // dropped, and the page would send the person round again.
+  if (sealed.length > MAX_COOKIE) return failed([clearFlow])
   const headers = new Headers({
     location: flow.to,
     'cache-control': 'no-store',
@@ -338,7 +357,13 @@ export async function handleSignIn(
   headers.append('set-cookie', clearFlow)
   headers.append(
     'set-cookie',
-    setCookie(SIGNIN_COOKIE, await seal(key, held), SESSION_SECONDS)
+    setCookie(SIGNIN_COOKIE, sealed, SESSION_SECONDS)
+  )
+  // A short mark: a sign-in that starts again at once with no session
+  // means the browser did not keep the session cookie. Stop there.
+  headers.append(
+    'set-cookie',
+    setCookie(SIGNIN_TRIED_COOKIE, '1', TRIED_SECONDS)
   )
   return new Response(null, { status: 302, headers })
 }
@@ -382,6 +407,8 @@ export async function sessionOf(
   if (!held || typeof held.rt !== 'string' || !UID.test(held.uid))
     return { identity: null }
   if (now - held.checked < CHECK_MS) return { identity: identityOf(held) }
+  if (held.retry && now < held.retry && now - held.checked < GRACE_MS)
+    return { identity: identityOf(held) }
 
   const got = await tokenCall(env, deps, {
     grant_type: 'refresh_token',
@@ -391,10 +418,22 @@ export async function sessionOf(
   // disabled person, its time cap). End it here too.
   if (got && (got.status === 400 || got.status === 401))
     return { identity: null, cookie: clearSignIn() }
-  if (!got || got.status !== 200 || typeof got.json.refresh_token !== 'string')
-    return now - held.checked < GRACE_MS
-      ? { identity: identityOf(held) }
-      : { identity: null }
+  if (
+    !got ||
+    got.status !== 200 ||
+    typeof got.json.refresh_token !== 'string'
+  ) {
+    if (now - held.checked >= GRACE_MS) return { identity: null }
+    const wait: Held = { ...held, retry: now + RETRY_MS }
+    return {
+      identity: identityOf(held),
+      cookie: setCookie(
+        SIGNIN_COOKIE,
+        await seal(key, wait),
+        Math.max(1, Math.floor((held.exp - now) / 1000))
+      ),
+    }
+  }
   const claims = await checkIdToken(got.json.id_token, env, deps)
   // Another person, or no valid ID token: never mix two people.
   if (!claims || claims.uid !== held.uid)
@@ -406,6 +445,7 @@ export async function sessionOf(
     issuedAt: held.issuedAt,
     rt: got.json.refresh_token,
     checked: now,
+    retry: undefined,
   }
   return {
     identity: identityOf(next),

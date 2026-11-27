@@ -33,6 +33,7 @@ const COOKIES = [
   '__Host-af-account-flow',
   '__Host-af-session',
   '__Host-af-signin-flow',
+  '__Host-af-signin-tried',
   SIGNIN,
 ]
 const END_TRIP = '/api/me/account/end'

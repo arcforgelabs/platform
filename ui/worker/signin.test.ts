@@ -275,6 +275,30 @@ describe('GET /auth/callback', () => {
     expect(res.status).toBe(400)
   })
 
+  it('stops a sign-in that starts again at once because the browser kept no session', async () => {
+    const { res } = await signedIn()
+    expect(cookiesOf(res)['__Host-af-signin-tried']).toBe('1')
+    const again = (await handleSignIn(
+      new Request(`${ORIGIN}/auth/sign-in?to=/claws`, {
+        headers: { cookie: '__Host-af-signin-tried=1' },
+      }),
+      env,
+      { now: T0 + 1000 }
+    ))!
+    expect(again.status).toBe(400)
+    // With the session kept, a new sign-in (a fresh one) still starts.
+    const fresh = (await handleSignIn(
+      new Request(`${ORIGIN}/auth/sign-in?to=/claws&fresh=1`, {
+        headers: {
+          cookie: `__Host-af-signin-tried=1; __Host-af-signin=${cookiesOf(res)['__Host-af-signin']}`,
+        },
+      }),
+      env,
+      { now: T0 + 1000 }
+    ))!
+    expect(fresh.status).toBe(302)
+  })
+
   it('goes back only to a console path', async () => {
     for (const bad of [
       '//evil.example',
@@ -373,6 +397,33 @@ describe('the session check', () => {
     expect(
       (await sessionOf(ask(session), other, { now: T0 })).identity
     ).toBeNull()
+  })
+
+  it('asks a Keycloak that cannot be reached once a minute, not on every call', async () => {
+    const { session } = await signedIn()
+    const down = () => {
+      throw new TypeError('network')
+    }
+    const first = await sessionOf(ask(session), env, {
+      fetcher: tokenEndpoint(down).fetcher,
+      keys,
+      now: T0 + CHECK_MS + 1,
+    })
+    const waiting = first.cookie!.split(';')[0].split('=')[1]
+    // No answer left: a call to Keycloak now would throw "no more answers".
+    const next = await sessionOf(ask(waiting), env, {
+      fetcher: tokenEndpoint().fetcher,
+      keys,
+      now: T0 + CHECK_MS + 30_000,
+    })
+    expect(next.identity?.uid).toBe(UID)
+    const kc = tokenEndpoint(down)
+    await sessionOf(ask(waiting), env, {
+      fetcher: kc.fetcher,
+      keys,
+      now: T0 + CHECK_MS + 61_000,
+    })
+    expect(kc.bodies).toHaveLength(1)
   })
 
   it('never takes a flow cookie as a session', async () => {
