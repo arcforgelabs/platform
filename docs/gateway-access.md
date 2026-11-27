@@ -440,6 +440,12 @@ moved stops it. If Cloudflare refuses that body (nothing written), it retries
 once with the fields the provider writes. A duration already set is left alone. It uses
 the tofu/customers apply key (Zero Trust Write). Run it once, before the first
 WARP app change. Lane YubiKey.
+`822 seat-expiry SHA` runs `platform-reviewed-apply seat-expiry SHA`: the
+same job for the account's seat expiry, `user_seat_expiration_inactive_time`
+set to 730h (one month, Cloudflare's smallest value). Cloudflare then removes
+a person from the paid Zero Trust seats after one month with no Access sign-in
+and no WARP use; the next sign-in takes a seat again. A time already set is
+left alone. Lane YubiKey.
 `1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
 root copies the console's two Keycloak admin keys (the `console-accounts`
 client, output of `tofu/keycloak`, and the admin route's Access service token,

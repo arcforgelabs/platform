@@ -1,6 +1,7 @@
 // The console Worker: static assets, plus a few JSON routes under /api/.
 // Contract with the private platform deploy (README, "Deploy"):
-//   vars ACCESS_TEAM_DOMAIN, ACCESS_AUD, ACCOUNTS_URL (optional)
+//   vars ACCESS_TEAM_DOMAIN, ACCESS_AUD (the staff paths' Access app),
+//   ACCOUNTS_URL (optional)
 //   KV binding CLAWS, key "claws"
 //   customer accounts (optional, all or none): vars KEYCLOAK_ADMIN_ORIGIN,
 //   KEYCLOAK_ISSUER, KEYCLOAK_CLIENT_ID, CONSOLE_ORIGIN; secrets
@@ -16,6 +17,9 @@
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 //   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
 //   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
+//   sign-in (platform#1927): KEYCLOAK_ISSUER and KEYCLOAK_CLIENT_SECRET (the
+//   cookie key) turn on the console's own Keycloak sign-in (signin.ts);
+//   rate limit AUTH_LIMITER (optional)
 import { AccessError, verifyAccess, type Identity } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
@@ -69,6 +73,15 @@ import { handleRunner, type RunnerEnv } from './runner'
 import { cookieKey } from './sealed-cookie'
 import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
+import {
+  clearSignIn,
+  handleSignIn,
+  hasSession,
+  SIGN_IN,
+  sessionOf,
+  signInOn,
+  type SignInEnv,
+} from './signin'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
   deskOrigin,
@@ -112,10 +125,12 @@ export interface Env
     ErrorsEnv,
     KeycloakEnv,
     RunnerEnv,
+    SignInEnv,
     SupportDeskEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
+  // The Access app on the staff paths /api/staff/* (tofu/console main.tf).
   ACCESS_AUD: string
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
@@ -167,9 +182,8 @@ const MAX_IMPORT_DONE_BODY = 32 * 1024
 const IMPORT_DONE_PATH =
   /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/
 
-// Every write: from the console's own page, as JSON, small. Access already
-// checked the person; this stops a cross-site form post riding on the
-// Access cookie.
+// Every write: from the console's own page, as JSON, small. This stops a
+// cross-site form post riding on the sign-in or Access cookie.
 function writeRefused(request: Request, env: Env): Response | null {
   if (request.method === 'GET' || request.method === 'HEAD') return null
   if (!['POST', 'PUT', 'DELETE'].includes(request.method))
@@ -204,6 +218,8 @@ export async function handleApi(
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
     fetcher?: typeof fetch
+    // The console sign-in's token calls and keys (signin.ts), for tests.
+    signIn?: Parameters<typeof sessionOf>[2]
   } = {}
 ): Promise<Response> {
   const url = new URL(request.url)
@@ -213,24 +229,64 @@ export async function handleApi(
   const refused = report ? null : writeRefused(request, env)
   if (refused) return refused
 
-  // The step-up path has its own Access app (a fresh sign-in, 15 minutes),
-  // so its token carries that app's audience, never the console's.
+  // Who is asking (platform#1927). The staff paths keep their Access apps:
+  // /api/staff/high has the step-up app (a fresh sign-in with a security
+  // key, 15 minutes, audience STEP_UP_AUD), every other /api/staff/ path the
+  // staff app (ACCESS_AUD). Every other path takes the console's own
+  // Keycloak sign-in (signin.ts), so a person with no box takes no Zero
+  // Trust seat.
+  // Until console_signin is on, /api/high (an Owner's fresh sign-in) is on
+  // the step-up app too, as before.
+  const signIn = signInOn(env)
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
-  const stepUp = staffHigh || url.pathname.startsWith(FRESH_PREFIX)
-  if (stepUp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
+  const staffPath = url.pathname.startsWith('/api/staff/')
+  const stepUpApp =
+    staffHigh || (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+  if (stepUpApp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
   let identity
-  try {
-    identity = await (deps.verify ?? verifyAccess)(request, {
-      teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: stepUp ? (env.STEP_UP_AUD as string) : env.ACCESS_AUD,
+  let signInCookie: string | undefined
+  if (deps.verify || staffPath || !signIn) {
+    try {
+      identity = await (deps.verify ?? verifyAccess)(request, {
+        teamDomain: env.ACCESS_TEAM_DOMAIN,
+        audience: stepUpApp ? (env.STEP_UP_AUD as string) : env.ACCESS_AUD,
+      })
+    } catch (e) {
+      if (e instanceof AccessError)
+        return json({ error: 'not signed in', reason: 'access' }, 401)
+      throw e
+    }
+  } else {
+    const session = await sessionOf(request, env, {
+      fetcher: deps.fetcher,
+      ...deps.signIn,
     })
-  } catch (e) {
-    if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
-    throw e
+    if (!session.identity) {
+      // The sign-out trip is a page visit: go on to the signed-out step.
+      const res = SIGN_OUT_TRIP.has(url.pathname)
+        ? new Response(null, {
+            status: 302,
+            headers: {
+              location: '/auth/signed-out',
+              'cache-control': 'no-store',
+            },
+          })
+        : json({ error: 'not signed in' }, 401)
+      return withCookie(res, session.cookie)
+    }
+    identity = session.identity
+    signInCookie = session.cookie
   }
   identity.stepUp = staffHigh && stepUpFresh(identity)
-  identity.fresh = !staffHigh && stepUp && freshSignIn(identity)
-  if (report) return handleErrorReport(request, env, deps.fetcher)
+  // An Owner's box delete: a Keycloak sign-in less than 10 minutes old
+  // (routes/removals.ts sends the person to a fresh sign-in first).
+  identity.fresh =
+    url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity)
+  if (report)
+    return withCookie(
+      await handleErrorReport(request, env, deps.fetcher),
+      signInCookie
+    )
 
   // The idle clock (session.ts). The sign-out trip itself (me-account.ts
   // end and done) must pass after an idle answer.
@@ -243,21 +299,55 @@ export async function handleApi(
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
     )
-    if (check.idle) return json({ error: 'idle' }, 401)
+    if (check.idle)
+      return withCookie(json({ error: 'idle' }, 401), signInCookie)
     sessionCookie = check.cookie
     if (url.pathname === SESSION_PATH && request.method === 'GET')
       return withCookie(
-        json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
-        sessionCookie
+        withCookie(
+          json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
+          sessionCookie
+        ),
+        signInCookie
       )
   }
   return withCookie(
-    await routeApi(request, env, url, identity, deps),
-    sessionCookie
+    withCookie(
+      await routeApi(request, env, url, identity, deps),
+      sessionCookie
+    ),
+    signInCookie
   )
 }
 
 const SIGN_OUT_TRIP = new Set(['/api/me/account/end', '/api/me/account/done'])
+
+// The public files and pages (tofu/console checkout_public_paths): no
+// sign-in. Every other page of the console needs one.
+const PUBLIC_PAGE =
+  /^\/(buy(\/|\/status)?|assets\/.*|fonts\/.*|themes\/.*|theme-boot\.js|favicon\.svg|manifest\.webmanifest)$/
+
+// A page visit with no console session goes to the sign-in first, as the
+// Access app did, so the page never opens empty. The API answers 401 on its
+// own; this only spares the page a round trip.
+async function pageGate(
+  request: Request,
+  url: URL,
+  env: Env
+): Promise<Response | null> {
+  if (!signInOn(env)) return null
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null
+  if (PUBLIC_PAGE.test(url.pathname)) return null
+  if (!(request.headers.get('accept') ?? '').includes('text/html')) return null
+  if (await hasSession(request, env)) return null
+  const q = new URLSearchParams({ to: url.pathname + url.search })
+  const headers = new Headers({
+    location: `${SIGN_IN}?${q}`,
+    'cache-control': 'no-store',
+  })
+  headers.append('set-cookie', clearSignIn())
+  return new Response(null, { status: 302, headers })
+}
 
 function withCookie(res: Response, cookie: string | undefined): Response {
   if (!cookie) return res
@@ -286,6 +376,7 @@ async function routeApi(
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
     removalsOpen: env.BOX_REMOVALS === 'on',
+    consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
@@ -450,7 +541,9 @@ export default {
       res = refusedByFreeze(request, url, env)
         ? paused()
         : url.pathname.startsWith('/auth/')
-          ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
+          ? ((await handleSignIn(request, env)) ??
+            handleSignOut(request, env) ??
+            (await env.ASSETS.fetch(request)))
           : url.pathname.startsWith('/api/runner/')
             ? await handleRunner(request, env)
             : url.pathname.startsWith('/api/connector/')
@@ -464,7 +557,8 @@ export default {
                       env,
                       directoryFrom(env) ?? undefined
                     )
-                  : await env.ASSETS.fetch(request)
+                  : ((await pageGate(request, url, env)) ??
+                    (await env.ASSETS.fetch(request)))
     } catch (e) {
       // The cutover's write freeze is not an error: ask to send again later.
       if (e instanceof WritesPaused) res = paused()

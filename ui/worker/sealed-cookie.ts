@@ -15,7 +15,12 @@ export function fromB64url(s: string): Uint8Array {
   return Uint8Array.from(b, (c) => c.charCodeAt(0))
 }
 
-export async function cookieKey(source: string): Promise<CryptoKey> {
+// purpose: one key for each kind of cookie, so a value sealed for one kind
+// does not open as another.
+export async function cookieKey(
+  source: string,
+  purpose = 'me-account-cookie-v1'
+): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey(
     'raw',
     enc.encode(source),
@@ -28,7 +33,7 @@ export async function cookieKey(source: string): Promise<CryptoKey> {
       name: 'HKDF',
       hash: 'SHA-256',
       salt: enc.encode('arcforge-console'),
-      info: enc.encode('me-account-cookie-v1'),
+      info: enc.encode(purpose),
     },
     base,
     { name: 'AES-GCM', length: 256 },

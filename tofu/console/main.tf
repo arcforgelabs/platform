@@ -6,6 +6,9 @@
 #          -> Worker arcforge-console (checks Cf-Access-Jwt-Assertion)
 #          -> KV CLAWS, key "claws": the claws each person may open
 #
+# With console_signin on (signin.tf, platform#1927), Access covers only
+# /api/staff, and the Worker signs customers in at Keycloak itself.
+#
 # The Worker filters claws per person, so the Access app lets in anyone who
 # signed in through Arc Forge sign-in. People may make their own sign-in
 # when tofu/keycloak turns self sign-up on (self_registration_enabled); a new
@@ -58,7 +61,16 @@ resource "cloudflare_zero_trust_access_policy" "signed_in" {
   name             = "Platform console: signed in with Arc Forge sign-in"
   decision         = "allow"
   session_duration = "8h"
-  include          = [{ login_method = { id = local.sign_in } }]
+  # With console_signin the app covers only /api/staff, so it lets in only
+  # members of the Arc Forge account: a customer who opens a staff address
+  # is refused at Access, before the Worker (signin.tf).
+  include = var.console_signin ? [{
+    oidc = {
+      claim_name           = "organization"
+      claim_value          = var.staff_account_id
+      identity_provider_id = local.sign_in
+    }
+  }] : [{ login_method = { id = local.sign_in } }]
 
   lifecycle {
     precondition {
@@ -73,10 +85,12 @@ resource "cloudflare_zero_trust_access_application" "console" {
   account_id = var.account_id
   type       = "self_hosted"
   name       = "Platform console"
-  domain     = var.hostname
+  # The whole console, or only /api/staff once console_signin is on
+  # (signin.tf).
+  domain = local.console_access_path
   destinations = [{
     type = "public"
-    uri  = var.hostname
+    uri  = local.console_access_path
   }]
 
   allowed_idps              = [local.sign_in]
@@ -89,6 +103,17 @@ resource "cloudflare_zero_trust_access_application" "console" {
   policies = [
     { id = cloudflare_zero_trust_access_policy.signed_in.id, precedence = 1 },
   ]
+
+  lifecycle {
+    precondition {
+      condition     = !var.console_signin || local.accounts_on
+      error_message = "console_signin needs the account routes (keycloak_issuer and the console-accounts secret): the Worker signs people in with them."
+    }
+    precondition {
+      condition     = !var.console_signin || var.staff_account_id != ""
+      error_message = "console_signin needs staff_account_id: the staff Access app lets in only that account's members."
+    }
+  }
 }
 
 resource "cloudflare_workers_kv_namespace" "claws" {
@@ -144,7 +169,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings)
 }
 
 # Error reports: the page and the Worker send errors to Sentry through the

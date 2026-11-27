@@ -47,6 +47,9 @@ describe('sign out', () => {
       '__Host-af-account',
       '__Host-af-account-flow',
       '__Host-af-session',
+      '__Host-af-signin-flow',
+      '__Host-af-signin-tried',
+      '__Host-af-signin',
     ])
   })
 
@@ -58,6 +61,8 @@ describe('sign out', () => {
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe('/api/me/account/end')
     expect(cleared(res)).toContain('__Host-af-session')
+    // The trip still needs the console sign-in; the last step clears it.
+    expect(cleared(res)).not.toContain('__Host-af-signin')
   })
 
   it('then ends Access on the console only, and opens the console', async () => {

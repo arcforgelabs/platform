@@ -7,7 +7,8 @@
 //                                             fresh sign-in
 //   POST /api/high/claws/:box/removal {confirm}   ask for the delete
 //
-// /api/high sits behind the step-up Access app (tofu/console/step-up.tf):
+// /api/high/ready sends the person to a fresh console sign-in (signin.ts,
+// prompt=login, platform#1927) when the last one is older than 10 minutes:
 // Keycloak asks the person to sign in again. The Worker checks the sign-in
 // time itself (freshSignIn), never the factor: the account's own sign-in
 // rule decides that.
@@ -21,6 +22,7 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import type { ConsoleDb } from '../db'
+import { SIGN_IN } from '../signin'
 import { json, type Route, type RouteContext } from './context'
 
 // The path prefix of the customer fresh sign-in.
@@ -80,12 +82,16 @@ export const handleRemovals: Route = async (request, ctx) => {
   if (path === READY) {
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
     const to = ctx.url.searchParams.get('to') ?? ''
+    const back = BACK.test(to) && !to.startsWith('//') ? to : '/'
+    // Not fresh yet: a fresh console sign-in, then back here. Without the
+    // console sign-in, the step-up Access app in front already asked.
+    const location =
+      ctx.identity.fresh || !ctx.consoleSignIn
+        ? back
+        : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back })}`, fresh: '1' })}`
     return new Response(null, {
       status: 302,
-      headers: {
-        location: BACK.test(to) && !to.startsWith('//') ? to : '/',
-        'cache-control': 'no-store',
-      },
+      headers: { location, 'cache-control': 'no-store' },
     })
   }
   const read = STATE.exec(path)

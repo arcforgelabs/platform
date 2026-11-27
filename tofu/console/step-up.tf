@@ -6,7 +6,8 @@
 # minutes. The Worker checks this app's audience (STEP_UP_AUD) and the
 # security key in amr itself.
 #
-# The same app also holds the customer path /api/high (platform#819): an
+# Until console_signin (signin.tf), the same app also holds the customer
+# path /api/high (platform#819): an
 # account Owner's delete of a box needs a sign-in less than 10 minutes old.
 # There the Worker checks only the sign-in time, never the security key,
 # because the account's own sign-in rule decides the factors.
@@ -48,10 +49,12 @@ resource "cloudflare_zero_trust_access_application" "step_up" {
   type       = "self_hosted"
   name       = "Platform console staff step-up"
   domain     = "${var.hostname}/api/staff/high"
-  destinations = [
-    { type = "public", uri = "${var.hostname}/api/staff/high" },
-    { type = "public", uri = "${var.hostname}/api/high" },
-  ]
+  # /api/high leaves Access with console_signin (signin.tf): the Worker
+  # asks Keycloak for the fresh sign-in itself (prompt=login).
+  destinations = concat(
+    [{ type = "public", uri = "${var.hostname}/api/staff/high" }],
+    var.console_signin ? [] : [{ type = "public", uri = "${var.hostname}/api/high" }],
+  )
 
   allowed_idps              = [local.step_up_idp]
   auto_redirect_to_identity = true

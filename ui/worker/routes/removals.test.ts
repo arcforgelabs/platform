@@ -123,9 +123,16 @@ const person = (uid: string, authAgo = 60): Identity => ({
   authTime: Math.floor(Date.now() / 1000) - authAgo,
 })
 
-// The audience each call was checked against: the step-up app on /api/high.
+// The audience each call was checked against: the step-up app on /api/high
+// until console_signin (platform#1927).
 let audiences: string[] = []
-const call = (method: string, path: string, who: Identity, body?: unknown) => {
+const call = (
+  method: string,
+  path: string,
+  who: Identity,
+  body?: unknown,
+  e: Env = env()
+) => {
   const text = body === undefined ? undefined : JSON.stringify(body)
   return handleApi(
     new Request(`${ORIGIN}${path}`, {
@@ -139,7 +146,7 @@ const call = (method: string, path: string, who: Identity, body?: unknown) => {
           }
         : {},
     }),
-    env(),
+    e,
     {
       verify: async (_req, opts) => {
         audiences.push(opts.audience)
@@ -236,6 +243,38 @@ describe('POST /api/high/claws/:box/removal', () => {
     })
     expect(res.status).toBe(405)
     expect(await rows()).toEqual([])
+  })
+})
+
+describe('GET /api/high/ready', () => {
+  // With the console's own sign-in on (signin.ts).
+  const signIn = {
+    ...env(),
+    CONSOLE_SIGNIN: 'on',
+    KEYCLOAK_ISSUER: 'https://accounts.example/realms/arcforge',
+    KEYCLOAK_CLIENT_SECRET: 'fixture-secret',
+  } as Env
+  const ready = (to: string, who: Identity, e = signIn) =>
+    call('GET', `/api/high/ready?to=${to}`, who, undefined, e)
+
+  it('goes back to the page after a fresh sign-in, else to a fresh sign-in first', async () => {
+    const fresh = await ready('/claws', person(OWNER))
+    expect(fresh.status).toBe(302)
+    expect(fresh.headers.get('location')).toBe('/claws')
+
+    const old = await ready('/claws', person(OWNER, 20 * 60))
+    const to = new URL(old.headers.get('location')!, ORIGIN)
+    expect(to.pathname).toBe('/auth/sign-in')
+    expect(to.searchParams.get('fresh')).toBe('1')
+    expect(to.searchParams.get('to')).toBe('/api/high/ready?to=%2Fclaws')
+
+    const away = await ready('//evil.example', person(OWNER))
+    expect(away.headers.get('location')).toBe('/')
+  })
+
+  it('goes back at once while the step-up Access app asks instead', async () => {
+    const res = await ready('/claws', person(OWNER, 20 * 60), env())
+    expect(res.headers.get('location')).toBe('/claws')
   })
 })
 

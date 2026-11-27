@@ -1,0 +1,1 @@
+import{E as e}from"./index-m2tddcjg.js";var t=e;export{t as component};
