@@ -174,11 +174,12 @@ async function connect() {
 function scan() {
   const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name);
     if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); } }; // links point at installed code, not state
-  walk(STATE); files.push(modelLog, `${WORK}/gateway.log`);
+  walk(STATE); walk(process.env.TMPDIR); files.push(modelLog, `${WORK}/gateway.log`);
   const login = [demo.username, demo.password], keys = [account.clientSecret, account.password];
-  const hit = { login: [], keys: [] };
+  const hit = { login: [], keys: [], control: 0 };
   for (const f of files) {
     const b = fs.readFileSync(f);
+    if (f.startsWith(STATE) && b.includes("E2E-FILL allow")) hit.control++; // the scan can see the chat text
     if (login.some((v) => b.includes(v))) hit.login.push(path.relative(WORK, f));
     if (!/openclaw\.sqlite/.test(path.basename(f)) && keys.some((v) => b.includes(v))) hit.keys.push(path.relative(WORK, f));
   }
@@ -222,6 +223,7 @@ try {
   check("Deny: Bitwarden is not called", bwCalls() === before, `${bwCalls() - before} calls`);
 
   const s = scan();
+  check("Leak scan control: it finds the chat text in the gateway state", s.control > 0, `${s.control} files`);
   check(`No test login value in transcripts, model input or logs (${s.files} files)`, s.login.length === 0, s.login.join(", "));
   check("The keys are only in the gateway secret store", s.keys.length === 0, s.keys.join(", "));
 } catch (e) {
