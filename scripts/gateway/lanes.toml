@@ -521,6 +521,10 @@ why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, A
 lane = "yubikey"
 why = "applies the tailnet policy, DNS, settings and device tags of tofu/tailscale at a reviewed main commit; first use adds the tag:chatwoot owner and the gateway's SSH grant to chatwoot-1 (Citadel step 7, Samuel 23 Nov 2026: \"Yes, start the deploy\")"
 
+[job."reviewed-apply.apply-github"]
+lane = "yubikey"
+why = "applies only the release branch and release tag rulesets of tofu/github at a reviewed main commit (#1925: release fixes are pushed as cherry-picks, no pull request); any other repository row, a delete or a replace stops the run"
+
 [job."reviewed-apply.apply-website"]
 lane = "yubikey"
 why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its journal"

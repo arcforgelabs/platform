@@ -120,7 +120,8 @@ PLAN = "reviewed.tfplan"
 # (c0test) keep their hosts, tunnels and buckets out of this job.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
           "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities",
-          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/customers")
+          "tofu/ci-runner", "tofu/chatwoot-host", "tofu/tailscale", "tofu/website", "tofu/edge-rules", "tofu/github",
+          "tofu/customers")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # #1534: one existing own state, one existing SSH app; never the UI or host.
 SUPPORT_STACK = "tofu/customers@box-c235hc"
@@ -139,6 +140,23 @@ SHARED_HOOKS = ("c0test",)
 # account token (GRAFANA_AUTH), so the plan cannot read the IRM user or any
 # stack resource (grafana-plan-stack-read in the register).
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host", "tofu/grafana")
+# tofu/github (#1925): only the release rulesets. Repository settings, the main
+# rulesets and the Actions policy stay with their own owners (the ClawHub pin is
+# platform-tofu --clawhub-allowlist-only); a plan that changes any other row,
+# or deletes or replaces a release ruleset, stops before a write.
+GITHUB_ROWS = ("github_repository_ruleset.release_branches", "github_repository_ruleset.release_tags")
+
+
+def github_rows(plan: dict) -> None:
+    for row in plan.get("resource_changes", []):
+        actions = row["change"]["actions"]
+        if actions in (["no-op"], ["read"]):
+            continue
+        if row["address"] not in GITHUB_ROWS or actions not in (["create"], ["update"]):
+            raise Refused(f"the plan has {actions} for {row['address']}; tofu/github applies only the release rulesets")
+        print(f"platform-reviewed-apply: reviewed: {actions[0]}: {row['address']}", file=sys.stderr)
+
+
 # The only imports an apply may carry: a fixed address list for each stack.
 # An import may come with an update (it counts in <change>), never with a
 # delete or replace. Once applied, the import block is a no-op, so a later plan
@@ -551,6 +569,8 @@ def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
            outputs_change(plan))
     if stack in EXACT:
         got = exact_counts(plan, stack, got)
+    if stack == "tofu/github":
+        github_rows(plan)
     for row in plan.get("resource_changes", []):
         if row["change"].get("importing") is not None:
             print(f"platform-reviewed-apply: the plan imports {row['address']} (a listed import)", file=sys.stderr)
