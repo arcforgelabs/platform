@@ -27,13 +27,18 @@ start that could take the island's month over monthly_cap_usd, or the day over
 max_starts_per_day, is refused before Boat is called.
 """
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
+import os
 import pathlib
 import re
+import signal
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -41,6 +46,7 @@ CONFIG = REPO / "island" / "island.yaml"
 KEY_FILE = pathlib.Path("/etc/arcforge/secrets/platform/boat-console/api-key")
 RESULTS = pathlib.Path("/var/lib/arcforge/island")
 LEDGER = RESULTS / "ledger.json"
+LOCK = RESULTS / "island.lock"
 API = "https://boat.dev/api/v1"
 
 TYPES = ("small", "default", "large")
@@ -176,13 +182,23 @@ def admit(c: dict, entries: list, worst: float, now: datetime.datetime) -> None:
 
 # ---- Boat --------------------------------------------------------------------
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib copies the Authorization header onto a redirect, to any host. Follow none."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def https(method: str, url: str, headers: dict, body=None, timeout: int = 60):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method, headers={
         **headers, "Accept": "application/json", "User-Agent": "arcforge-island/1",
         **({"Content-Type": "application/json"} if data is not None else {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with OPENER.open(req, timeout=timeout) as resp:
             text = resp.read().decode() or "{}"
             return resp.status, json.loads(text)
     except urllib.error.HTTPError as e:
@@ -238,9 +254,12 @@ class Boat:
     def listing(self) -> list:
         items, cursor = [], ""
         for _ in range(50):
-            out = self._go("GET", "/sandboxes?limit=200" + (f"&cursor={cursor}" if cursor else ""))
-            items += out.get("sandboxes", out.get("data", []))
-            cursor = out.get("nextCursor") or ""
+            out = self._go("GET", "/sandboxes?limit=200" + (f"&cursor={urllib.parse.quote(cursor, safe='')}" if cursor else ""))
+            page = out.get("sandboxes", out.get("data"))
+            if not isinstance(page, list):
+                raise Bad("Boat listing has no sandbox list: check the listing shape before trusting it")
+            items += page
+            cursor = str(out.get("nextCursor") or "")
             if not cursor:
                 return items
         raise Bad("Boat listing did not end")
@@ -251,11 +270,39 @@ class Boat:
                 if str(s.get("name", "")).startswith(prefix + "-") and s.get("state") not in ("deleted", "deleting")]
 
 
-def read_key(path: pathlib.Path = KEY_FILE) -> str:
+def read_key(path: pathlib.Path = KEY_FILE, owner: int = 0) -> str:
     try:
-        return path.read_text().strip()
+        st = path.stat()
     except FileNotFoundError:
         raise Bad(f"no Boat key at {path}: place it first (place-key boat-console/api-key)")
+    if st.st_uid != owner or st.st_mode & 0o077:
+        raise Bad(f"{path} must be root's and mode 0600")
+    return path.read_text().strip()
+
+
+class Stopped(Exception):
+    pass
+
+
+def stop_on_signal(signum, frame):
+    # A killed job still runs its finally step, so the sandbox is deleted.
+    raise Stopped(f"signal {signum}")
+
+
+@contextlib.contextmanager
+def island_lock(path: pathlib.Path = LOCK):
+    """The island's own lock: a probe and a sweep never run together, even if
+    the gateway wrapper that also holds a lock is gone."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Bad("another island step runs now")
+        yield
+    finally:
+        os.close(fd)
 
 
 def facts(text: str) -> dict:
@@ -282,7 +329,7 @@ def save(run: str, result: dict, results: pathlib.Path = RESULTS) -> pathlib.Pat
 
 
 def probe(c: dict, boat: Boat, deploy: str, commit: str, now=None, ledger: pathlib.Path = LEDGER,
-          results: pathlib.Path = RESULTS, clock=time.time) -> int:
+          results: pathlib.Path = RESULTS, clock=time.time, sleep=time.sleep) -> int:
     now = now or datetime.datetime.now(datetime.timezone.utc)
     run = run_id(now)
     kind, ttl = c["probe_type"], c["probe_ttl_minutes"]
@@ -303,10 +350,10 @@ def probe(c: dict, boat: Boat, deploy: str, commit: str, now=None, ledger: pathl
         result["status"] = "pass" if result["facts"].get("os") else "fail"
     except Bad as e:
         result["status"], result["error"] = "fail", str(e)
-    except Exception as e:  # a network fault: its type only, never a value
+    except Exception as e:  # a network fault or a stop (Stopped): its type only, never a value
         result["status"], result["error"] = "fail", type(e).__name__
     finally:
-        result["deleted"] = cleanup(boat, sid, c["name_prefix"], name)
+        result["deleted"] = cleanup(boat, sid, c["name_prefix"], name, sleep=sleep)
         minutes = max(1.0, (clock() - started) / 60)
         entry.update(deleted=result["deleted"], cost_usd=worst if not result["deleted"] else worst_cost(c, kind, minutes))
         write_ledger(entries + [entry], ledger)
@@ -320,14 +367,25 @@ def probe(c: dict, boat: Boat, deploy: str, commit: str, now=None, ledger: pathl
     return 0 if result["status"] == "pass" else 1
 
 
-def cleanup(boat: Boat, sid: str, prefix: str, name: str) -> bool:
+def cleanup(boat: Boat, sid: str, prefix: str, name: str, sleep=time.sleep, tries: int = 12) -> bool:
     """Delete the sandbox, then list: True only when Boat no longer shows it.
-    With no id (the create answer was lost), the sandbox is found by its name."""
+    With no id (the create answer was lost), the sandbox is found by its name.
+    Boat accepts a create before it lists the sandbox, so a name that is not
+    listed is never proof: then the answer is False, and the start keeps its
+    worst cost until a sweep."""
     try:
-        ids = [sid] if sid else [i for i, n, _ in boat.ours(prefix) if n == name and SANDBOX_ID.match(i)]
-        for i in ids:
-            boat.delete(i)
-        return not any(n == name for _, n, _ in boat.ours(prefix))
+        if sid:
+            boat.delete(sid)
+            return not any(n == name for _, n, _ in boat.ours(prefix))
+        for attempt in range(tries):
+            ids = [i for i, n, _ in boat.ours(prefix) if n == name and SANDBOX_ID.match(i)]
+            if ids:
+                for i in ids:
+                    boat.delete(i)
+                return not any(n == name for _, n, _ in boat.ours(prefix))
+            if attempt + 1 < tries:
+                sleep(5)
+        return False
     except Exception as e:
         print(f"island: cleanup: {e if isinstance(e, Bad) else type(e).__name__}", file=sys.stderr)
         return False
@@ -338,7 +396,10 @@ def sweep(c: dict, boat: Boat) -> int:
     for sid, name, state in left:
         if SANDBOX_ID.match(sid):
             print(f"island: delete {name} ({state})", file=sys.stderr)
-            boat.delete(sid)
+            try:
+                boat.delete(sid)
+            except Exception as e:  # go on with the others; the list below shows what is left
+                print(f"island: delete {name}: {e if isinstance(e, Bad) else type(e).__name__}", file=sys.stderr)
     after = boat.ours(c["name_prefix"])
     print(json.dumps({"found": len(left), "left_after": [n for _, n, _ in after]}))
     return 0 if not after else 1
@@ -398,9 +459,12 @@ def main(argv: list) -> int:
             raise Bad("a journal name is 3 to 64 lowercase letters, digits and dashes")
         commit = commit_of()
         boat = Boat(read_key())
-        if a.cmd == "probe":
-            return probe(c, boat, a.deploy, commit)
-        return sweep(c, boat)
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(signum, stop_on_signal)
+        with island_lock():
+            if a.cmd == "probe":
+                return probe(c, boat, a.deploy, commit)
+            return sweep(c, boat)
     except Bad as e:
         print(f"island: {e}", file=sys.stderr)
         return 1

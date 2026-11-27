@@ -34,8 +34,8 @@ PROBE_OUT = "os=ubuntu-24.04\nkernel=6.8.0\narch=x86_64\ncpus=2\nram_mb=3900\ndi
 class FakeBoat:
     """Records each call; can fail one step or lose the create answer."""
 
-    def __init__(self, fail=None, lose_id=False, leftover=()):
-        self.calls, self.fail, self.lose_id = [], fail, lose_id
+    def __init__(self, fail=None, lose_id=False, leftover=(), unlisted=False, page=None):
+        self.calls, self.fail, self.lose_id, self.unlisted, self.page = [], fail, lose_id, unlisted, page
         self.live = {f"sbx-{i:04d}": (n, "running") for i, n in enumerate(leftover)}
 
     def __call__(self, method, url, headers, body, timeout):
@@ -49,15 +49,20 @@ class FakeBoat:
             return 500, {}
         if step == "create":
             sid = f"sbx-{len(self.live):04d}"
-            self.live[sid] = (body["name"], "running")
+            if not self.unlisted:
+                self.live[sid] = (body["name"], "running")
             return 202, {} if self.lose_id else {"sandbox": {"id": sid}}
         if step == "get":
             return 200, {"sandbox": {"state": self.live[path.split("/")[2]][1]}}
         if step == "command":
             return 200, {"stdout": PROBE_OUT}
         if step == "delete":
+            if self.fail == "delete-first" and path.split("/")[2] == "sbx-0000":
+                return 500, {}
             self.live.pop(path.split("/")[2], None)
             return 202, {}
+        if self.page is not None:
+            return 200, self.page
         return 200, {"sandboxes": [{"id": i, "name": n, "state": s} for i, (n, s) in self.live.items()]}
 
 
@@ -99,7 +104,8 @@ class ProbeTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = isl.probe(c or config(), isl.Boat(KEY, call=fake), "island-probe-1", "a" * 40,
-                             now=NOW, ledger=ledger or self.ledger, results=self.dir, clock=lambda: 0)
+                             now=NOW, ledger=ledger or self.ledger, results=self.dir, clock=lambda: 0,
+                             sleep=lambda s: None)
         self.assertNotIn(KEY, out.getvalue() + err.getvalue(), "the key was printed")
         return code, out.getvalue()
 
@@ -134,6 +140,13 @@ class ProbeTests(unittest.TestCase):
         code, _ = self.probe(fake)
         self.assertEqual(code, 1)
         self.assertEqual(fake.live, {}, "the sandbox was left on Boat")
+
+    def test_a_lost_create_answer_that_boat_does_not_list_yet_is_not_called_deleted(self):
+        fake = FakeBoat(lose_id=True, unlisted=True)
+        code, out = self.probe(fake)
+        self.assertEqual(code, 2, "an unlisted name is not proof that no sandbox runs")
+        self.assertFalse(json.loads(out)["deleted"])
+        self.assertEqual(json.loads(self.ledger.read_text())[0]["cost_usd"], isl.worst_cost(config(), "small", 15))
 
     def test_a_delete_that_does_not_take_says_so(self):
         fake = FakeBoat(fail="delete")
@@ -175,6 +188,55 @@ class SweepAndKeyTests(unittest.TestCase):
             self.assertEqual(isl.sweep(config(), isl.Boat(KEY, call=fake)), 0)
         self.assertEqual([n for n, _ in fake.live.values()], ["crabbox-lease-1"])
         self.assertEqual(json.loads(out.getvalue())["found"], 1)
+
+    def test_sweep_goes_on_after_one_delete_fails(self):
+        fake = FakeBoat(fail="delete-first", leftover=("island-a-probe", "island-b-probe"))
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(isl.sweep(config(), isl.Boat(KEY, call=fake)), 1)
+        self.assertEqual(json.loads(out.getvalue())["left_after"], ["island-a-probe"])
+
+    def test_listing_encodes_the_cursor_and_refuses_an_unknown_shape(self):
+        seen = []
+
+        def call(method, url, headers, body, timeout):
+            seen.append(url)
+            return 200, ({"sandboxes": [], "nextCursor": "a+b/c=&d"} if len(seen) == 1 else {"sandboxes": []})
+        isl.Boat(KEY, call=call).listing()
+        self.assertTrue(seen[1].endswith("&cursor=a%2Bb%2Fc%3D%26d"))
+        with self.assertRaises(isl.Bad):
+            isl.Boat(KEY, call=FakeBoat(page={"items": []})).listing()
+
+    def test_a_redirect_is_never_followed(self):
+        import urllib.request
+        handler = isl.NoRedirect()
+        req = urllib.request.Request(isl.API + "/sandboxes", headers={"Authorization": "Bearer " + KEY})
+        self.assertIsNone(handler.redirect_request(req, None, 302, "Found", {}, "http://elsewhere.example/x"))
+        self.assertTrue(any(isinstance(h, isl.NoRedirect) for h in isl.OPENER.handlers))
+
+    def test_one_island_step_at_a_time(self):
+        lock = pathlib.Path(tempfile.mkdtemp()) / "island.lock"
+        with isl.island_lock(lock):
+            with self.assertRaises(isl.Bad):
+                with isl.island_lock(lock):
+                    pass
+        with isl.island_lock(lock):
+            pass
+
+    def test_a_stop_signal_becomes_an_exception(self):
+        with self.assertRaises(isl.Stopped):
+            isl.stop_on_signal(15, None)
+
+    def test_the_key_file_must_be_private(self):
+        import os
+        path = pathlib.Path(tempfile.mkdtemp()) / "api-key"
+        path.write_text(KEY + "\n")
+        os.chmod(path, 0o644)
+        with self.assertRaises(isl.Bad):
+            isl.read_key(path, owner=os.getuid())
+        os.chmod(path, 0o600)
+        self.assertEqual(isl.read_key(path, owner=os.getuid()), KEY)
+        with self.assertRaises(isl.Bad):
+            isl.read_key(path, owner=os.getuid() + 1)
 
     def test_key_rules(self):
         for bad in ("", "short", "has space in it 0123456789", KEY + "\nsecond"):
