@@ -130,6 +130,14 @@ resource "cloudflare_hyperdrive_config" "console_pg_admin" {
   caching = { disabled = true }
   # One job at a time; leave the database's connections to the logins.
   origin_connection_limit = 5
+
+  lifecycle {
+    # With an integration, Cloudflare fills in the origin it manages (host,
+    # user, database) and returns it. This config sets no origin, so the
+    # next plan would try to remove it: an update that never settles
+    # (#1932 apply job 20261127T120732Z-44073be3, second plan 0/1/0).
+    ignore_changes = [origin]
+  }
 }
 
 resource "cloudflare_hyperdrive_config" "console_pg" {
