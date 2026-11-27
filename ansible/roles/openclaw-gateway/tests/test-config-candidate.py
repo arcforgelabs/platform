@@ -31,6 +31,11 @@ if sys.argv[1:3] == ['config', 'validate']:
         print('plugins: Unrecognized key: "synthetic"'); sys.exit(1)
     if mode == 'no-workshop' and 'workshop' in config.get('skills', {}):
         print('skills: Unrecognized key: "workshop"'); sys.exit(1)
+    plugins = config.get('plugins', {})
+    if mode.startswith('no-knowledge') and (plugins.get('slots', {}).get('memory') == 'knowledge'
+            or (mode == 'no-knowledge-entries' and 'knowledge' in plugins.get('entries', {}))):
+        print(json.dumps({'valid': False, 'issues': [{'path': 'plugins.slots.memory', 'message': 'plugin not found: knowledge'}]}))
+        sys.exit(1)
     if mode == 'no-plugin' and 'skill-workshop' in config.get('plugins', {}).get('entries', {}):
         print(json.dumps({'valid': True, 'warnings': [{'path': 'plugins.entries.skill-workshop',
             'message': 'plugin removed: skill-workshop (stale plugin config ignored)'}]}))
@@ -107,6 +112,40 @@ class ConfigCandidate(unittest.TestCase):
         self.assertTrue(validations[-1].endswith(' -'), 'the written config is validated in place')
         self.assertLess(calls.index(validations[1]), next(i for i, c in enumerate(calls) if c.startswith('gateway stop')))
         self.assertEqual(leftovers, [])
+
+    def test_a_release_without_knowledge_keeps_the_box_memory(self):
+        # c0test, #1867 (27 Nov 2026): an older OpenClaw has no Knowledge plugin.
+        result, written, calls, leftovers = self.run_setup('no-knowledge')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        plugins = written['plugins']
+        self.assertNotIn('memory', plugins['slots'])
+        self.assertEqual(plugins['slots']['contextEngine'], 'lossless-claw')
+        self.assertNotIn('knowledge', plugins['entries'])
+        self.assertNotIn('memory-core', plugins['entries'])
+        self.assertTrue(plugins['entries']['lossless-claw']['enabled'])
+        self.assertTrue(plugins['entries']['unrelated-test-plugin']['enabled'])
+        self.assertIn('no Knowledge plugin', result.stdout)
+        validations = [c for c in calls if c.startswith('config validate')]
+        self.assertEqual(len(validations), 3, calls)  # candidate, moved candidate, written config
+        self.assertEqual(leftovers, [])
+
+    def test_a_box_that_chose_its_own_memory_entries_keeps_them(self):
+        start = {'plugins': {'slots': {'memory': 'memory-core'},
+                             'entries': {'memory-core': {'enabled': True}, 'unrelated-test-plugin': {'enabled': True}}}}
+        result, written, _, _ = self.run_setup('no-knowledge-entries', start)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['plugins']['slots']['memory'], 'memory-core')
+        self.assertEqual(written['plugins']['entries']['memory-core'], {'enabled': True})
+        self.assertNotIn('knowledge', written['plugins']['entries'])
+
+    def test_a_box_set_to_knowledge_is_not_rewritten(self):
+        # The box chose Knowledge itself: a rejection there is a real stop.
+        start = {'plugins': {'slots': {'memory': 'knowledge'}, 'entries': {'unrelated-test-plugin': {'enabled': True}}}}
+        result, written, calls, _ = self.run_setup('no-knowledge', start)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Gateway was not', result.stdout)
+        self.assertEqual(written, start)
+        self.assertFalse(any(c.startswith('gateway') for c in calls), calls)
 
     def test_the_same_settings_in_another_key_order_are_not_rewritten(self):
         # Deploy #1828: the check predicted a write that only reordered keys.
