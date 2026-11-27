@@ -196,6 +196,30 @@ know. When a source adds a route or changes the client, the owner runs the
 that source before Arc runs the new route. On 26 November 2026 `role-check` was
 refused as "invalid command" until this play ran.
 
+## A deploy run on one base
+
+Samuel decided on 27 November 2026: each deploy run stays on one tested base.
+A fix that a run needs must not bring other merged work with it. This follows
+upstream: a fix merges to `main` first, then goes to the release branch as a
+cherry-pick.
+
+1. At the start of a run, pick the tested `main` commit for the run. Cut a
+   train from it: **Platform Release**, kind `beta-new`. The run's journal names
+   the branch `release/YYYY.M.N` and the tag.
+2. When a step stops on a code fault, merge the fix to `main` first. Then open
+   one pull request to the run's branch with `git cherry-pick -x <main commit>`.
+   Keep the `(cherry picked from commit …)` line in the squash message.
+3. When its `platform/ci-gate` passes and it merges, re-pin the run to the
+   new branch head (or its next beta tag). Do not take newer `main`.
+
+The gateway tools accept a commit on `main` or on a `release/YYYY.M.N` branch,
+for every source check (`platform-role-self`, `on_main`). A tool never goes
+back: the next commit must be ahead of the last one this host installed. A
+move from a release branch to newer `main`, or to a newer branch, is not a step
+back when each commit that only the old branch holds is a `-x` cherry-pick of
+a commit that the new source holds (`picked_into`). Any other diverged move is
+refused.
+
 ## Cadence
 
 Upstream sets no fixed cadence. In October 2026 a beta train started about once

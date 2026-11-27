@@ -486,6 +486,49 @@ class RoleSelfTests(unittest.TestCase):
                 with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, why):
                     rs.resolve(github, "o/r", "t", "stable" if "channel" in why else "v2026.11.1")
 
+    def test_a_commit_on_a_release_branch_resolves_as_one_on_main(self):
+        def github_for(branches, on):
+            calls = []
+            def github(method, path, token):
+                calls.append(path)
+                if path.endswith("/git/matching-refs/heads/release/"):
+                    return [{"ref": "refs/heads/" + b} for b in branches]
+                return {"status": "ahead" if any(path.endswith("..." + b + "?per_page=1") for b in on) else "diverged"}
+            return github, calls
+        github, calls = github_for(["release/2026.11.4", "release/2026.12.1"], ["release/2026.12.1"])
+        self.assertEqual(rs.resolve(github, "o/r", "t", SHA), SHA)
+        self.assertEqual(calls[-1], "/repos/o/r/compare/" + SHA + "...release/2026.12.1?per_page=1")
+        github, calls = github_for(["release/2026.11.4"], ["main"])
+        self.assertEqual(rs.resolve(github, "o/r", "t", SHA), SHA)
+        self.assertEqual(len(calls), 1)  # on main: no branch list
+        for branches, on in ((["release/2026.11.4"], []), (["release/x", "feature"], ["release/x", "feature"]), ([], [])):
+            with self.subTest(branches=branches), self.assertRaisesRegex(rs.Refused, "neither main nor a release branch"):
+                rs.resolve(github_for(branches, on)[0], "o/r", "t", SHA)
+
+    def test_a_run_can_leave_a_release_branch_for_a_commit_that_holds_its_picks(self):
+        path = os.path.join(self.dest, "installed")
+        last, fix, other = "b" * 40, "e" * 40, "f" * 40
+        rs.record(last, path)
+        def github_for(messages, has=(fix,), ahead_by=None):
+            def github(method, url, token):
+                if url.endswith(f"/compare/{last}...{SHA}?per_page=1"):
+                    return {"status": "diverged"}
+                if url.endswith(f"/compare/{SHA}...{last}?per_page=100"):
+                    return {"status": "ahead", "ahead_by": len(messages) if ahead_by is None else ahead_by,
+                            "commits": [{"commit": {"message": m}} for m in messages]}
+                picked = url.split("/compare/")[1].split("...")[0]
+                return {"status": "ahead" if picked in has else "diverged"}
+            return github
+        older = lambda github: rs.not_older(github, "o/r", "t", SHA, path, path, self.dest)
+        older(github_for([f"fix: a\n\n(cherry picked from commit {fix})"]))
+        for why, github in (("not a pick", github_for(["fix: a hand edit on the branch"])),
+                            ("pick of a commit the new one lacks", github_for([f"fix\n\n(cherry picked from commit {other})"])),
+                            ("one of two is not a pick", github_for([f"fix\n\n(cherry picked from commit {fix})", "feat: new"])),
+                            ("more commits than listed", github_for([f"fix\n\n(cherry picked from commit {fix})"], ahead_by=101)),
+                            ("no commits", github_for([]))):
+            with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, "never goes back"):
+                older(github)
+
     def test_a_role_run_never_goes_back_to_an_older_commit(self):
         path = os.path.join(self.dest, "installed")
         ref, shelves = os.path.join(self.dest, "box-users-sync.ref"), os.path.join(self.dest, "releases")

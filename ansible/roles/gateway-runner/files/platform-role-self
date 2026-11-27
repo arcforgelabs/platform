@@ -124,11 +124,23 @@ def load(name: str, path: str):
     return module
 
 
+RELEASE_BRANCH = re.compile(r"release/\d{4}\.\d{1,2}\.\d+")
+
+
 def on_main(github, repo: str, token: str, sha: str) -> None:
-    """The commit is main or behind it: main is "identical" or "ahead"."""
+    """The commit is on main, or on a release branch (release/YYYY.M.N): the
+    branch is "identical" or "ahead". A release branch takes the same pull
+    request and required check as main (docs/releasing.md), so a deploy run
+    can stay on one tested base and take only cherry-picked fixes."""
     result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
-    if result.get("status") not in ("identical", "ahead"):
-        raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
+    if result.get("status") in ("identical", "ahead"):
+        return
+    refs = github("GET", f"/repos/{repo}/git/matching-refs/heads/release/", token)
+    names = [str(r.get("ref", ""))[len("refs/heads/"):] for r in refs] if isinstance(refs, list) else []
+    for branch in (n for n in names if RELEASE_BRANCH.fullmatch(n)):
+        if github("GET", f"/repos/{repo}/compare/{sha}...{branch}?per_page=1", token).get("status") in ("identical", "ahead"):
+            return
+    raise Refused(f"{sha[:12]} is on neither main nor a release branch (compare status {result.get('status')!r})")
 
 
 # The commit this host's last role run (full or tools) took, written before its
@@ -174,9 +186,29 @@ def not_older(github, repo: str, token: str, sha: str, path: str = INSTALLED, fa
     if last is None or last == sha:
         return
     result = github("GET", f"/repos/{repo}/compare/{last}...{sha}?per_page=1", token)
-    if result.get("status") != "ahead":
+    if result.get("status") != "ahead" and not (result.get("status") == "diverged" and picked_into(github, repo, token, last, sha)):
         raise Refused(f"{sha[:12]} is not newer than {last[:12]}, the commit this host installed last "
                       f"(compare status {result.get('status')!r}); a role run never goes back: revert on main and run that commit")
+
+
+PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
+
+
+def picked_into(github, repo: str, token: str, last: str, sha: str) -> bool:
+    """A diverged move is not a step back when each commit that only the last
+    one holds is a `git cherry-pick -x` of a commit that the new one holds: a
+    run on a release branch, then the next run on newer main or a newer branch."""
+    only_last = github("GET", f"/repos/{repo}/compare/{sha}...{last}?per_page=100", token)
+    commits = only_last.get("commits")
+    if not isinstance(commits, list) or not commits or only_last.get("ahead_by") != len(commits):
+        return False
+    for commit in commits:
+        picked = PICKED.findall(str((commit.get("commit") or {}).get("message", "")))
+        if len(picked) != 1:
+            return False
+        if github("GET", f"/repos/{repo}/compare/{picked[0]}...{sha}?per_page=1", token).get("status") not in ("identical", "ahead"):
+            return False
+    return True
 
 
 def record(sha: str, path: str = INSTALLED) -> None:
@@ -263,7 +295,7 @@ def tag_commit(github, repo: str, token: str, tag: str) -> str:
 
 def resolve(github, repo: str, token: str, ref: str) -> str:
     """The commit to run: main's newest commit for "main", read once; the
-    given commit when it is on main; or the commit of a release tag (by name,
+    given commit when it is on main or a release branch; or the commit of a release tag (by name,
     or the newest of the beta or stable channel). Every later step uses the
     commit, so one run never mixes two commits."""
     if ref in ("beta", "stable"):
