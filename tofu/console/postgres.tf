@@ -37,9 +37,9 @@
 # and console_write_freeze = false. D1 stays bound all the time.
 
 variable "planetscale_organization" {
+  # Linked by the Cloudflare dashboard sitting, 27 Nov 2026.
   type        = string
   description = "The PlanetScale organization that Cloudflare linked (the dashboard shows it). Not a secret."
-  # Linked by the Cloudflare dashboard sitting, 27 Nov 2026.
   default     = "samuel-arcforge"
 }
 
@@ -61,9 +61,9 @@ variable "console_pg_host" {
 }
 
 variable "console_pg_setup" {
+  # Step 1 of the order above: on in code since the database was made, 27 Nov 2026.
   type        = bool
   description = "Bind CONSOLE_PG_ADMIN and the two login passwords, for the runner API's pg/setup and pg/copy. Turn off after the cutover."
-  # Step 1 of the order above: on since the database was made, 27 Nov 2026.
   default     = true
 
   validation {
