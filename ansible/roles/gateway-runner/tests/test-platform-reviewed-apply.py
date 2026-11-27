@@ -848,7 +848,10 @@ class VultrIdentitiesExact(unittest.TestCase):
         return code, [c[0] for c in self.calls]
 
     def test_the_reviewed_list_applies_with_or_without_the_console_grant(self):
-        for first in (plan(*CREATES, CUSTOMERS), plan(*CREATES)):
+        held = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
+        registry_only = fix(user_update("customers", held + ["registry"], held))
+        both = fix(user_update("customers", held[:-1] + ["registry"], held))
+        for first in (plan(*CREATES, CUSTOMERS), plan(*CREATES), plan(*CREATES, registry_only), plan(*CREATES, both)):
             self.calls = []
             with self.subTest(customers_row="customers" in json.dumps(first)):
                 self.assertEqual(self.applied(first), (0, ["init", "plan", "show", "apply", "plan", "show"]))
@@ -856,12 +859,14 @@ class VultrIdentitiesExact(unittest.TestCase):
     def test_anything_off_the_list_never_applies(self):
         other_acl = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall", "dns"]))
         removes = fix(user_update("customers", ["provisioning", "firewall", "subscriptions"], ["provisioning", "firewall"]))
+        removes_more = fix(user_update("customers", ["provisioning", "firewall", "registry", "objstore"],
+                                       ["provisioning", "firewall"]))
         renamed = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall"], name="svc-other"))
         wazuh = fix(user_update("wazuh-host", ["provisioning"], ["provisioning", "firewall"]))
         bad = [
             plan(*CREATES[:-1], row('vultr_user.service["other"]', ["create"]), CUSTOMERS),  # an unlisted user
             plan(*CREATES[:-1], CUSTOMERS),  # a listed user missing
-            plan(*CREATES, other_acl), plan(*CREATES, removes), plan(*CREATES, renamed),
+            plan(*CREATES, other_acl), plan(*CREATES, removes), plan(*CREATES, removes_more), plan(*CREATES, renamed),
             plan(*CREATES, wazuh), plan(*CREATES[1:], wazuh),
             plan(*CREATES, row('vultr_user.service["customers"]', ["delete", "create"], type="vultr_user")),
         ]
