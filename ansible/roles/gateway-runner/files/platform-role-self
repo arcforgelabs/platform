@@ -138,27 +138,50 @@ def on_main(github, repo: str, token: str, sha: str, trains: bool = True) -> Non
         names = [str(r.get("ref", ""))[len("refs/heads/"):] for r in refs] if isinstance(refs, list) else []
         for branch in (n for n in names if RELEASE_BRANCH.fullmatch(n)):
             if github("GET", f"/repos/{repo}/compare/{sha}...{branch}?per_page=1", token).get("status") in ("identical", "ahead"):
-                reviewed_train(github, repo, token, branch)
+                reviewed_train(github, repo, token, branch, sha)
                 return
     where = "main nor a release branch" if trains else "main"
     raise Refused(f"{sha[:12]} is on neither {where} (compare status {result.get('status')!r})")
 
 
-def reviewed_train(github, repo: str, token: str, branch: str) -> None:
-    """Every commit of a release branch that main lacks came in by a merged
-    pull request to that branch. The ruleset gates pull requests, not the
-    creation of a branch, so a branch pushed with its own commits is refused."""
+def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None:
+    """A release commit counts only when every commit its branch holds that
+    main lacks is a clean `git cherry-pick -x` of a main commit (the same
+    change), and platform/ci-gate passed on the commit itself. Picks are
+    pushed straight to the branch, as upstream does, and one CI run on the
+    branch head checks them together. A pushed commit of new code, or a pick
+    that had to change, is refused: the branch only carries reviewed main code."""
     ahead = github("GET", f"/repos/{repo}/compare/main...{branch}?per_page=100", token)
     commits = ahead.get("commits")
     if not isinstance(commits, list) or ahead.get("ahead_by") != len(commits):
         raise Refused(f"{branch}: GitHub did not list every commit that main lacks")
     for commit in commits:
-        sha = str(commit.get("sha", ""))
-        pulls = github("GET", f"/repos/{repo}/commits/{sha}/pulls", token) if SHA.fullmatch(sha) else None
-        if not isinstance(pulls, list) or not any(
-                p.get("merged_at") and (p.get("base") or {}).get("ref") == branch and p.get("merge_commit_sha") == sha
-                for p in pulls):
-            raise Refused(f"{branch}: {sha[:12]} did not come in by a merged pull request to {branch}")
+        pick = str(commit.get("sha", ""))
+        picked = PICKED.findall(str((commit.get("commit") or {}).get("message", "")))
+        if len(picked) != 1:
+            raise Refused(f"{branch}: {pick[:12]} is not a `git cherry-pick -x` of one main commit")
+        if github("GET", f"/repos/{repo}/compare/{picked[0]}...main?per_page=1", token).get("status") not in ("identical", "ahead"):
+            raise Refused(f"{branch}: {pick[:12]} names {picked[0][:12]}, which is not on main")
+        mine = change(github, repo, token, pick)
+        if mine is None or mine != change(github, repo, token, picked[0]):
+            raise Refused(f"{branch}: {pick[:12]} is not the same change as {picked[0][:12]}")
+    ci_gate_passed(repo, sha)
+
+
+def ci_gate_passed(repo: str, sha: str, checks_token=None, github=None) -> None:
+    """platform/ci-gate, from the repository's own Actions, passed on the commit."""
+    if github is None or checks_token is None:
+        tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
+        github = github or tool.github
+        checks_token = checks_token or tool.installation_token({"checks": "read"})
+    runs = github("GET", f"/repos/{repo}/commits/{sha}/check-runs?check_name=platform/ci-gate", checks_token)
+    found = runs.get("check_runs") if isinstance(runs, dict) else None
+    # Only the repository's own Actions run counts; another App with checks
+    # write could post a run of the same name (as platform-order-runner).
+    found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
+             and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
+    if not found or any(c.get("status") != "completed" or c.get("conclusion") != "success" for c in found):
+        raise Refused(f"{sha[:12]}: platform/ci-gate has not passed on this release commit")
 
 
 # The commit this host's last role run (full or tools) took, written before its
@@ -325,7 +348,7 @@ def tag_commit(github, repo: str, token: str, tag: str) -> str:
         result = github("GET", f"/repos/{repo}/compare/{sha}...{train}?per_page=1", token)
         if result.get("status") not in ("identical", "ahead"):
             raise Refused(f"{tag} ({sha[:12]}) is on neither main nor {train}")
-        reviewed_train(github, repo, token, train)
+        reviewed_train(github, repo, token, train, sha)
     return sha
 
 

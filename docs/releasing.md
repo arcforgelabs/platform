@@ -155,12 +155,16 @@ A release branch takes fixes to features that the train already holds. New
 features stay on `main` for the next train.
 
 1. Merge the fix to `main` first.
-2. Open a pull request to `release/YYYY.M.N` with `git cherry-pick -x <main commit>`, one fix per pull request.
-3. When it merges, run **Platform Release**: kind `beta` (before stable) or kind `fix` (after stable: the next free stable number, on its own branch).
+2. Push `git cherry-pick -x <main commit>` straight to `release/YYYY.M.N`, as
+   upstream does. Push several picks together when you can: the push runs one
+   full CI run (every lane) on the branch head.
+3. When `platform/ci-gate` passes on the head, run **Platform Release**: kind
+   `beta` (before stable) or kind `fix` (after stable: the next free stable
+   number, on its own branch).
 
-Upstream pushes cherry-picks to the release branch directly. Platform keeps a
-pull request and `platform/ci-gate` on release branches, so a tag never holds
-code that skipped the required check.
+A release branch carries only reviewed `main` code: the gateway tools refuse a
+release commit unless every commit `main` lacks is a clean `-x` pick of a
+`main` commit, and `platform/ci-gate` passed on that commit (below).
 
 ## Promote to stable
 
@@ -207,20 +211,21 @@ cherry-pick.
 1. At the start of a run, pick the tested `main` commit for the run. Cut a
    train from it: **Platform Release**, kind `beta-new`. The run's journal names
    the branch `release/YYYY.M.N` and the tag.
-2. When a step stops on a code fault, merge the fix to `main` first. Then open
-   one pull request to the run's branch with `git cherry-pick -x <main commit>`.
-   Keep the `(cherry picked from commit …)` line in the squash message.
-3. When its `platform/ci-gate` passes and it merges, re-pin the run to the
-   new branch head (or its next beta tag). Do not take newer `main`.
+2. When a step stops on a code fault, merge the fix to `main` first. Then push
+   `git cherry-pick -x <main commit>` to the run's branch. No pull request.
+3. When `platform/ci-gate` passes on the branch head, re-pin the run to that
+   head (or its next beta tag). Do not take newer `main`.
 
 A pick must apply clean. If it needs a hand edit, do not pick it: cut a new
 train from `main` instead.
 
 The gateway tools accept a commit on `main` or on a `release/YYYY.M.N` branch
-(`platform-role-self`, `on_main`). A release branch counts only when every
-commit that `main` lacks came in by a merged pull request to that branch
-(`reviewed_train`): the ruleset gates pull requests, not the creation of a
-branch. Customer files (`--data`) still come from `main` only.
+(`platform-role-self`, `on_main`). A release commit counts only when every
+commit its branch holds that `main` lacks is a `-x` pick with the same change
+as a commit on `main`, and `platform/ci-gate` from the repository's own Actions
+passed on that commit (`reviewed_train`). So a leaked token or an agent mistake
+can put on the branch only code that was already reviewed and checked on
+`main`. Customer files (`--data`) still come from `main` only.
 
 A tool never goes back: the next commit must be ahead of the last one this
 host installed. A move from a release branch to newer `main`, or to a newer
@@ -239,7 +244,8 @@ Platform cuts beta and stable when the features deserve it, with no timer.
 `tofu/github` holds two rulesets:
 
 - **release branches** (`refs/heads/release/*`): no delete, no force push,
-  squash pull requests only, `platform/ci-gate` required.
+  linear history. Picks are pushed straight to the branch; the gateway tools
+  check them (A deploy run on one base).
 - **release tags** (`refs/tags/v*`): no delete, no move. No bypass.
 
 ## What Platform does not copy

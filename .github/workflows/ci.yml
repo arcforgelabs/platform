@@ -23,6 +23,7 @@ on:
   push:
     branches:
     - main
+    - release/*
   workflow_dispatch:
 permissions:
   contents: read
@@ -135,6 +136,7 @@ jobs:
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
