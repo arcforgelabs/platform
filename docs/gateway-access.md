@@ -1070,7 +1070,9 @@ sitting. A sitting that has key jobs too still has one touch.
 1. The order. `queue-check order` adds `digest` to the approval JSON. The digest is
    SHA-256 over the queue, mode, order link, base, until and job fingerprints. In the record, each
    YubiKey job names its exact gateway command (`wire`), and a key job can name its
-   `key_window` entry. `queue-check sitting <record> --approval <order output>` prints the one
+   `key_window` entry; a wire that runs a key-window job must name that entry, or
+   `queue-check sitting` refuses (the job would ask for a second approval).
+   `queue-check sitting <record> --approval <order output>` prints the one
    gateway line that opens the sitting:
    `sitting <entries>|- <digest>|- | <wire> | <wire> ...` (at most 8 entries and 16 wires).
 2. The sitting. The forced command checks that each wire is a YubiKey route, and that no

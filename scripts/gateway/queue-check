@@ -212,6 +212,22 @@ def signed(approval: dict) -> dict:
 
 WIRE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
 
+# The key-window entries (WINDOW_JOBS in scripts/cloudflare/mint-token). A
+# YubiKey wire that runs one of them needs that entry in the same sitting:
+# without it the window reads no key, and the job asks for a second approval
+# that nobody is waiting for (27 Nov 2026: order-console-key-scopes timed out,
+# so the console apply had no Hyperdrive rights).
+KEY_JOBS = ("order-state-setup", "order-console-key-scopes", "keycloak-host-key-scopes", "customers-key-scopes",
+            "bootstrap-apply-revoke", "widgets-setup", "widgets-finish-mint", "widgets-remint",
+            "stack-keys-clawrouter-access", "stack-keys-clawrouter-router", "stack-keys-website",
+            "stack-keys-chatwoot-host", "clawrouter-rotate-admin-token")
+
+
+def wire_key_job(wire: str):
+    """The key-window entry that this wire runs, or None."""
+    words = wire.split()
+    return next((k for k in KEY_JOBS if k in words), None)
+
 
 def sitting(rec: dict, approval: dict, lanes=None) -> str:
     """The gateway line that opens the sitting: key entries, the digest and the YubiKey wires."""
@@ -228,6 +244,10 @@ def sitting(rec: dict, approval: dict, lanes=None) -> str:
             if not isinstance(j.get("wire"), str) or not WIRE.fullmatch(j["wire"]):
                 raise Refused(f"job {j['id']}: a YubiKey job needs wire = its exact gateway command")
             wires.append(j["wire"])
+            needed = wire_key_job(j["wire"])
+            if needed and j.get("key_window") != needed:
+                raise Refused(f"job {j['id']}: its wire runs {needed}, so it needs key_window = \"{needed}\" "
+                              "(else the job asks for a second approval)")
     if len(entries) > 8 or len(set(entries)) != len(entries) or len(wires) > 16 or len(set(wires)) != len(wires):
         raise Refused("a sitting takes at most 8 different key entries and 16 different YubiKey wires")
     if not entries and not wires:

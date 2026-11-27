@@ -313,5 +313,29 @@ class QueueCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(qc.Refused, "needs wire"):
             qc.sitting(rec, approval)
 
+    def test_a_key_job_wire_needs_its_key_window_entry(self):
+        rec = record()
+        rec["job"][0].update(type="tofu.destroy-target", wire="1166 order-console-key-scopes " + MAIN)
+        rec["job"][1].update(type="openbao.unseal-playbook")
+        approval = bind(rec)
+        with self.assertRaisesRegex(qc.Refused, 'key_window = "order-console-key-scopes"'):
+            qc.sitting(rec, approval)
+        rec["job"][0].update(key_window="widgets-setup")
+        approval = bind(rec)
+        with self.assertRaisesRegex(qc.Refused, "order-console-key-scopes"):
+            qc.sitting(rec, approval)
+        rec["job"][0].update(key_window="order-console-key-scopes")
+        approval = bind(rec)
+        self.assertEqual(qc.sitting(rec, approval), "sitting order-console-key-scopes " + approval["digest"]
+                         + " | 1166 order-console-key-scopes " + MAIN)
+
+    def test_the_key_jobs_match_the_window_jobs_of_mint_token(self):
+        import re
+        with open(os.path.join(HERE, "..", "cloudflare", "mint-token"), encoding="utf-8") as f:
+            text = f.read()
+        block = text[text.index("WINDOW_JOBS = {"):]
+        block = block[:block.index("}")]
+        self.assertEqual(sorted(qc.KEY_JOBS), sorted(re.findall(r'"([a-z0-9-]+)":', block)))
+
 if __name__ == "__main__":
     unittest.main()
