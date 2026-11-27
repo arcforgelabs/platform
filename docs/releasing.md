@@ -212,13 +212,20 @@ cherry-pick.
 3. When its `platform/ci-gate` passes and it merges, re-pin the run to the
    new branch head (or its next beta tag). Do not take newer `main`.
 
-The gateway tools accept a commit on `main` or on a `release/YYYY.M.N` branch,
-for every source check (`platform-role-self`, `on_main`). A tool never goes
-back: the next commit must be ahead of the last one this host installed. A
-move from a release branch to newer `main`, or to a newer branch, is not a step
-back when each commit that only the old branch holds is a `-x` cherry-pick of
-a commit that the new source holds (`picked_into`). Any other diverged move is
-refused.
+A pick must apply clean. If it needs a hand edit, do not pick it: cut a new
+train from `main` instead.
+
+The gateway tools accept a commit on `main` or on a `release/YYYY.M.N` branch
+(`platform-role-self`, `on_main`). A release branch counts only when every
+commit that `main` lacks came in by a merged pull request to that branch
+(`reviewed_train`): the ruleset gates pull requests, not the creation of a
+branch. Customer files (`--data`) still come from `main` only.
+
+A tool never goes back: the next commit must be ahead of the last one this
+host installed. A move from a release branch to newer `main`, or to a newer
+branch, is not a step back when each commit that only the old branch holds is
+a `-x` cherry-pick with the same change as a commit that the new source holds
+(`picked_into`). Any other diverged move is refused.
 
 ## Cadence
 

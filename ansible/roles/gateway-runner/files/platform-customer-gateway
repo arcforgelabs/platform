@@ -1346,7 +1346,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
         if data and data != sha:
-            data = rs.resolve(token_tool.github, repo, token, data)
+            data = rs.resolve(token_tool.github, repo, token, data, trains=False)  # customer files come from main
             other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
             made.append(other)
             with plan_source.tarball(repo, token, data) as stream:

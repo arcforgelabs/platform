@@ -1769,7 +1769,7 @@ tofu() {
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main,
-            resolve=lambda github, repo, token, ref: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
+            resolve=lambda github, repo, token, ref, trains=True: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
@@ -1821,6 +1821,8 @@ class DataCommit(unittest.TestCase):
     def test_only_apply_and_restore_test_take_a_data_commit(self):
         code, data = "e" * 40, "c" * 40
         self.assertEqual(pcg.split_data(["apply", "bx4k9t", code, "--data", data]), (["apply", "bx4k9t", code], data))
+        # Customer files come from main only, never from a release branch.
+        self.assertIn("rs.resolve(token_tool.github, repo, token, data, trains=False)", open(os.path.join(FILES, "platform-customer-gateway")).read())
         self.assertEqual(pcg.split_data(["restore-test", "bx4k9t", code]), (["restore-test", "bx4k9t", code], ""))
         for bad in (["users", "bx4k9t", code, "--data", data], ["apply", "bx4k9t", "main", "--data", data],
                     ["apply", "bx4k9t", code, "--data", "main"], ["apply", "nobox", code, "--data", data]):
