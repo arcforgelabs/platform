@@ -1215,6 +1215,15 @@ jobs:
     # admin password is a throwaway value for this runner only.
     needs: preflight
     if: needs.preflight.outputs.checks_ui_sign_in == 'true'
+    # The two Playwright projects (desktop, phone) run side by side, each with
+    # its own Keycloak, so the job takes about 3 minutes, not 4.7 (Samuel,
+    # 27 Nov; measured on 49d1ef72: the tests 3.6 of it). Each project runs
+    # every spec in the same order as before. The gate and lane-pass-markers
+    # read the one result of both parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, phone]
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
@@ -1258,22 +1267,14 @@ jobs:
     # runner image already has Chromium's system libraries, and an apt refresh
     # fails the job whenever the Ubuntu mirrors do not resolve.
     - run: pnpm test:browser:install
-    - run: pnpm test:sign-in
+    - run: pnpm test:sign-in --project="$PROJECT"
       env:
+        PROJECT: ${{ matrix.project }}
         # Keycloak's own address inside its container, for the provider
         # test's token and userinfo calls (e2e/identity-providers.spec.ts).
         KC_BACKCHANNEL_URL: http://localhost:8080
     - if: failure()
       run: docker logs keycloak
-    - name: Mark these lane inputs as passed (unchanged-input reuse)
-      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      working-directory: .
-      run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
   # Its tests use synthetic customers only, so customers/** is not in its path
   # list: the order runner's one-file pull request (customers/<account>.yaml)
   # does not wait about 4 minutes for it. tofu/customers/** and the role still select it.
@@ -1611,11 +1612,11 @@ jobs:
     # which preflight cannot see (it asks GitHub's caches API). This small
     # GitHub job saves the markers of the lanes that passed there, so
     # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
-    # saves checks-roles and checks-customers-recommended-setup on every runner:
-    # those lanes run in parts, and only the one result of all its parts says
-    # the lane passed.
+    # saves checks-roles, checks-ui-sign-in and checks-customers-recommended-setup
+    # on every runner: those lanes run in parts, and only the one result of all
+    # its parts says the lane passed.
     needs: [preflight, checks-roles, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-roles.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-roles.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1636,7 +1637,7 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
-    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-ui-sign-in.result == 'success'
+    - if: needs.checks-ui-sign-in.result == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
