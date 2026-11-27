@@ -1375,6 +1375,8 @@ class GoGate(unittest.TestCase):
             "1287 clawrouter-ensure-box-c0test": True, "1287 clawrouter-refresh-boxes": True,
             "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
             "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
+            "1645 island-plan " + sha: False, "1645 island-probe island-probe-1 " + sha: True,
+            "1645 island-sweep island-probe-1 " + sha: True,
             # No lanes row: gated (they wait for a sitting that lists them).
             **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")},
             "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: True, "1047 retire-worker-hooks " + sha: True,
