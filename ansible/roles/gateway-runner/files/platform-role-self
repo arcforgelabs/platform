@@ -155,6 +155,12 @@ def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None
     commits = ahead.get("commits")
     if not isinstance(commits, list) or ahead.get("ahead_by") != len(commits):
         raise Refused(f"{branch}: GitHub did not list every commit that main lacks")
+    # A pick must bring a main commit the branch base does not have yet. A pick
+    # of an older main commit (say, one a later commit undid) would put back
+    # code that main has moved past.
+    base = str((ahead.get("merge_base_commit") or {}).get("sha", ""))
+    if commits and not SHA.fullmatch(base):
+        raise Refused(f"{branch}: GitHub did not give the branch base on main")
     for commit in commits:
         pick = str(commit.get("sha", ""))
         picked = PICKED.findall(str((commit.get("commit") or {}).get("message", "")))
@@ -162,6 +168,8 @@ def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None
             raise Refused(f"{branch}: {pick[:12]} is not a `git cherry-pick -x` of one main commit")
         if github("GET", f"/repos/{repo}/compare/{picked[0]}...main?per_page=1", token).get("status") not in ("identical", "ahead"):
             raise Refused(f"{branch}: {pick[:12]} names {picked[0][:12]}, which is not on main")
+        if github("GET", f"/repos/{repo}/compare/{base}...{picked[0]}?per_page=1", token).get("status") != "ahead":
+            raise Refused(f"{branch}: {pick[:12]} names {picked[0][:12]}, which the branch base already has")
         mine = change(github, repo, token, pick)
         if mine is None or mine != change(github, repo, token, picked[0]):
             raise Refused(f"{branch}: {pick[:12]} is not the same change as {picked[0][:12]}")
@@ -266,7 +274,8 @@ def change(github, repo: str, token: str, sha: str):
     files = github("GET", f"/repos/{repo}/commits/{sha}", token).get("files")
     if not isinstance(files, list) or not files or len(files) >= 300 or any("patch" not in f for f in files):
         return None
-    return sorted((str(f.get("filename")), str(f.get("status")), HUNK.sub("@@", str(f["patch"]))) for f in files)
+    return sorted((str(f.get("filename")), str(f.get("previous_filename")), str(f.get("status")),
+                   HUNK.sub("@@", str(f["patch"]))) for f in files)
 
 
 def record(sha: str, path: str = INSTALLED) -> None:

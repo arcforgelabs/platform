@@ -490,9 +490,10 @@ class RoleSelfTests(unittest.TestCase):
                     rs.resolve(github, "o/r", "t", "stable" if "channel" in why else "v2026.11.1")
 
     def test_a_commit_on_a_release_branch_of_clean_picks_resolves_as_one_on_main(self):
-        PICK, ORIG = "e" * 40, "c" * 40
+        PICK, ORIG, BASE = "e" * 40, "c" * 40, "f" * 40
         patch = "@@ -10,2 +10,3 @@ def x():\n+    gate()\n"
-        def github_for(branches, on, messages=None, pick_patch=None, orig_on_main=True, ahead_by=None):
+        def github_for(branches, on, messages=None, pick_patch=None, orig_on_main=True, ahead_by=None,
+                       orig_after_base="ahead", renamed_from=None):
             messages = [f"fix: a\n\n(cherry picked from commit {ORIG})"] if messages is None else messages
             calls = []
             def github(method, path, token):
@@ -500,10 +501,13 @@ class RoleSelfTests(unittest.TestCase):
                 if path.endswith("/git/matching-refs/heads/release/"):
                     return [{"ref": "refs/heads/" + b} for b in branches]
                 if "/compare/main...release/" in path:
-                    return {"ahead_by": len(messages) if ahead_by is None else ahead_by,
+                    return {"ahead_by": len(messages) if ahead_by is None else ahead_by, "merge_base_commit": {"sha": BASE},
                             "commits": [{"sha": PICK, "commit": {"message": m}} for m in messages]}
+                if path.endswith(f"/compare/{BASE}...{ORIG}?per_page=1"):
+                    return {"status": orig_after_base}
                 if path.endswith("/commits/" + PICK):
-                    return {"files": [{"filename": "f", "status": "modified",
+                    moved = {"previous_filename": renamed_from} if renamed_from else {}
+                    return {"files": [{"filename": "f", "status": "modified", **moved,
                                        "patch": pick_patch or patch.replace("-10,2 +10,3", "-40,2 +41,3")}]}
                 if path.endswith("/commits/" + ORIG):
                     return {"files": [{"filename": "f", "status": "modified", "patch": patch}]}
@@ -526,7 +530,10 @@ class RoleSelfTests(unittest.TestCase):
                     ("new code pushed to the branch", github_for(*on, messages=["feat: not on main"])[0]),
                     ("a pick of a commit not on main", github_for(*on, orig_on_main=False)[0]),
                     ("a pick that had to change", github_for(*on, pick_patch="@@ -1 +1,2 @@\n+    gate()\n+    skip()\n")[0]),
-                    ("not every commit listed", github_for(*on, ahead_by=101)[0])):
+                    ("not every commit listed", github_for(*on, ahead_by=101)[0]),
+                    ("a replay of an older main commit", github_for(*on, orig_after_base="behind")[0]),
+                    ("a pick of what the base already has", github_for(*on, orig_after_base="identical")[0]),
+                    ("a pick that renames another file", github_for(*on, renamed_from="g")[0])):
                 with self.subTest(why=why), self.assertRaisesRegex(rs.Refused, "release/2026.12.1: "):
                     rs.resolve(github, "o/r", "t", SHA)
         for branches, on in ((["release/2026.11.4"], []), (["release/x", "feature"], ["release/x", "feature"]), ([], [])):
