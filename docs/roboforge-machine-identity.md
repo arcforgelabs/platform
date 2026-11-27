@@ -118,6 +118,16 @@ on its own box.
   voter and proves the operator SSH host key via a separate pinned OpenSSH
   handshake before the issuer runs. Neither proves route isolation or signed
   operation admission.
+- `1585 roboforge-client SHA` is no-stop. It uses the same instance check and
+  host pin, then copies only `scripts/gateway/operator-client.py` to
+  `/usr/local/libexec/roboforge-operator-client.py`. It refuses unless the box
+  is enrolled, not withdrawn and already has a client. It changes no custody,
+  token, Agent unit or route setting, and it does not restart the Gateway.
+  Use it after a client fix merges (27 Nov 2026: the journal-name guard, #1950).
+- `denial_probe(config)` in the client is the denial proof of step 7. With one
+  five-minute certificate it signs in as another operator account and asks for
+  a remote port forward on its own account. It passes only when the gateway
+  refuses both. It returns fixed words, never ssh diagnostics.
 - `1585 roboforge-withdraw SHA` is in the YubiKey lane and uses the same instance and
   host pin, without requiring the OpenBao path. It stops the Agent and failover
   units and removes the fixed local key, token, and client files. It does not

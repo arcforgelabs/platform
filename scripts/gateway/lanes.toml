@@ -193,6 +193,12 @@ why = "install the Agent and bounded client on the exact reviewed Team instance"
 owner = "Samuel"
 control = "fixed host and strict pin; requires instance and private-path checks before issuance"
 
+[job."customer-gateway.roboforge-client"]
+lane = "no-stop"
+why = "replace only the reviewed operator client on the enrolled c235hc instance; no custody or Agent change"
+owner = "Samuel"
+control = "fixed host and strict pin; refuses unless enrolled and not withdrawn; copies one file"
+
 [job."customer-gateway.roboforge-withdraw"]
 lane = "yubikey"
 why = "stop the Agent and withdraw host-local custody on the exact reviewed Team instance"

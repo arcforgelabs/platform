@@ -189,7 +189,7 @@ def request(command, config, data=None):
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
-    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw)) [0-9a-f]{40}", command_checked)
+    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit) c235hc|1585 roboforge-(?:binding|provider-compare|install|client|withdraw)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
@@ -259,15 +259,7 @@ def request(command, config, data=None):
         raise Refused("the key window status and close run in the foreground only")
     if not window and not journal and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
-    # Owner-installed selection only: role, principal and account are inseparable.
-    identities = {
-        "prod-arc-haven": ("openclaw", "arc-platform-operator", "arc-operator"),
-        "prod-gw-c235hc-01": ("roboforge", "roboforge-platform-operator", "roboforge-operator"),
-        "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
-    }
-    identity = config.get("machine_identity", "prod-arc-haven")
-    if identity not in identities:
-        raise Refused("unrecognized installed machine identity")
+    identity = installed_identity(config)
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
     # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.
@@ -279,7 +271,30 @@ def request(command, config, data=None):
         raise Refused("health route is Arc/RoboForge only")
     if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order or window) and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Arc and RoboForge only")
-    signing_role, principal, account = identities[identity]
+    def run(ssh, account, host, env):
+        argv = ssh + [account + "@" + host, command]
+        return capture(argv, env) if data is None else send_key(argv, env, data)
+    return signed_session(config, identity, run)
+
+
+# Owner-installed selection only: role, principal and account are inseparable.
+IDENTITIES = {
+    "prod-arc-haven": ("openclaw", "arc-platform-operator", "arc-operator"),
+    "prod-gw-c235hc-01": ("roboforge", "roboforge-platform-operator", "roboforge-operator"),
+    "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
+}
+
+
+def installed_identity(config):
+    identity = config.get("machine_identity", "prod-arc-haven")
+    if identity not in IDENTITIES:
+        raise Refused("unrecognized installed machine identity")
+    return identity
+
+
+def signed_session(config, identity, run):
+    """One five-minute certificate for this machine's own principal; run(ssh, account, host, env)."""
+    signing_role, principal, account = IDENTITIES[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
         raise Refused("invalid fixed gateway host")
@@ -329,8 +344,38 @@ def request(command, config, data=None):
         ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-T", "-i", key]
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
-        argv = ssh + [account + "@" + host, command]
-        return capture(argv, env) if data is None else send_key(argv, env, data)
+        return run(ssh, account, host, env)
+
+
+def denial_probe(config, *, timeout=30):
+    """#1585 acceptance: the gateway itself refuses this machine's certificate for another
+    operator account, and refuses a port forward on its own account. It runs no gateway
+    command and returns only fixed words, never ssh diagnostics."""
+    identity = installed_identity(config)
+    own = IDENTITIES[identity][2]
+    wrong = next(other for _, _, other in IDENTITIES.values() if other != own)
+
+    def run(ssh, account, host, env):
+        result = {"identity": identity, "wrong_account": wrong}
+        try:
+            capture(ssh + [wrong + "@" + host, "job-list"], env)
+            result["wrong_account_result"] = "accepted"
+        except Refused as error:
+            denied = getattr(error, "status", None) == 255 and b"Permission denied" in getattr(error, "err", b"")
+            result["wrong_account_result"] = "refused" if denied else "unclear"
+        # -N opens no session, so the forced command never runs; the forward is the only request.
+        forward = [("ClearAllForwardings=no" if part == "ClearAllForwardings=yes" else part) for part in ssh]
+        forward += ["-o", "ExitOnForwardFailure=yes", "-N", "-R", "127.0.0.1:0:127.0.0.1:9", account + "@" + host]
+        try:
+            done = subprocess.run(forward, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, env=env, timeout=timeout)
+            denied = done.returncode == 255 and b"forwarding failed" in done.stderr[:65536]
+            result["forwarding_result"] = "refused" if denied else "unclear"
+        except subprocess.TimeoutExpired:
+            result["forwarding_result"] = "accepted"
+        result["pass"] = result["wrong_account_result"] == result["forwarding_result"] == "refused"
+        return result
+    return signed_session(config, identity, run)
 
 
 def place_key(slot, config, read_secret, *, replace=False):

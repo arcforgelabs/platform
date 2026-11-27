@@ -15,6 +15,38 @@
   tasks:
     - ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
 
+    # roboforge-client (#1585): replace only the reviewed client on an enrolled box. No
+    # custody, token, Agent unit or route setting changes; the Gateway is not restarted.
+    - name: Refresh only the operator client on the enrolled instance
+      when: roboforge_client_only | default(false)
+      block:
+        - name: Require completed enrollment and no withdrawal
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - /var/lib/roboforge-agent-enrollment/enrolled
+            - /var/lib/roboforge-agent-enrollment/withdrawn
+            - /usr/local/libexec/roboforge-operator-client.py
+          register: roboforge_client_state
+
+        - name: Refuse a box that is not enrolled, is withdrawn, or has no client
+          ansible.builtin.assert:
+            that:
+              - roboforge_client_state.results[0].stat.exists
+              - not roboforge_client_state.results[1].stat.exists
+              - roboforge_client_state.results[2].stat.exists
+
+        - name: Install the reviewed operator client
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../scripts/gateway/operator-client.py"
+            dest: /usr/local/libexec/roboforge-operator-client.py
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Stop here; nothing else runs in a client refresh
+          ansible.builtin.meta: end_host
+
     - name: Check both private destinations before issuing anything
       when: not roboforge_withdraw
       block:

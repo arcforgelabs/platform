@@ -7,7 +7,7 @@
     platform-customer-gateway device-list <box id> main|<commit>
     platform-customer-gateway device-approve|device-reject <box id> main|<commit> <request id>
     platform-customer-gateway device-remove <box id> main|<commit> <device id>
-    platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
+    platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-client|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
@@ -332,7 +332,7 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
-ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-withdraw")
+ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-client", "roboforge-withdraw")
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
@@ -536,7 +536,8 @@ def stage_support_host(dest: str, env: dict) -> int:
             raise ValueError("support host staging timed out; reconcile the apply receipt") from None
 
 
-def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
+def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, client_only: bool = False,
+                        lock_fds: tuple[int, ...] = ()) -> int:
     # This record comes only from reviewed source. No live pin discovery, target
     # override, generic inventory or caller-provided Ansible variables.
     manifest = os.path.join(dest, "hosts", binding["host"], "operator-enrollment.json")
@@ -560,6 +561,7 @@ def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, 
         "roboforge_gateway_key": approved["gateway_host_key"],
         "roboforge_origins": [f"https://{voter}.tail652898.ts.net:8200" for voter in voters],
         "roboforge_withdraw": withdraw,
+        "roboforge_client_only": client_only,
     }}}}
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
         json.dump(inventory, stream)
@@ -570,7 +572,7 @@ def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, 
             raise ValueError("customer build transport credentials unavailable")
         run_env = {**ssh_env(json.loads(outputs.stdout), env), "ANSIBLE_SSH_ARGS": ROBOFORGE_SSH_ARGS,
                    "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true", "ANSIBLE_HOST_PATTERN_MISMATCH": "error"}
-        if not withdraw:
+        if not (withdraw or client_only):
             run_env.update(PLATFORM_ROBOFORGE_ISSUE_RECEIPT=ROBOFORGE_ISSUE_RECEIPT,
                            ANSIBLE_KEEP_REMOTE_FILES="false", ANSIBLE_PIPELINING="true")
         result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/roboforge-agent.yml"],
@@ -1310,7 +1312,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         if roboforge_write and mode == "roboforge-withdraw":
             lock_fds += (rs.host_lock("roboforge-issuer"),)
         role_fd = rs.host_lock(rs.ROLE_LOCK, shared=True)
-        if roboforge_job and mode == "roboforge-install" and rs.roboforge_withdrawn():
+        if roboforge_job and mode in ("roboforge-install", "roboforge-client") and rs.roboforge_withdrawn():
             raise ValueError("RoboForge withdrawal is latched outside the selected source")
         if roboforge_job and mode == "roboforge-install" and os.path.lexists(ROBOFORGE_ISSUE_RECEIPT):
             raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
@@ -1410,7 +1412,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if mode == "roboforge-withdraw":
                 rs.latch_roboforge_withdrawal()
             try:
-                run_roboforge_agent(dest, env, binding, withdraw=mode == "roboforge-withdraw", lock_fds=lock_fds)
+                run_roboforge_agent(dest, env, binding, withdraw=mode == "roboforge-withdraw",
+                                    client_only=mode == "roboforge-client", lock_fds=lock_fds)
             except subprocess.TimeoutExpired:
                 raise ValueError("c235hc Agent job timed out; reconcile before retry") from None
             print(json.dumps({**binding, "source": sha, "operation": mode}, sort_keys=True))

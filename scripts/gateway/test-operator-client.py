@@ -211,6 +211,65 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
 
+    def test_client_refresh_is_a_no_stop_arc_only_wire(self):
+        sha = "a" * 40
+        wire = "1585 roboforge-client " + sha
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-client", "c235hc", sha)])
+        self.assertFalse(forced.needs_go(rows))
+        self.assertTrue(forced.admitted(rows, "arc-operator"))
+        self.assertFalse(forced.admitted(rows, "aegis-operator"))
+        self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+        self.assertTrue([row for row in sudo_rows("arc-operator") if "|client|" in row])
+        with self.assertRaisesRegex(KeyError, "gateway_host"):
+            client.request(wire, {"machine_identity": "prod-arc-haven"})
+        with self.assertRaisesRegex(client.Refused, "never runs a job on its own box"):
+            client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
+        for bad in (wire + " c0test", wire.replace(sha, "main")):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+        # The play copies one file on an enrolled box and stops before any custody task.
+        play = (ROOT / "ansible/playbooks/roboforge-agent.yml").read_text()
+        refresh = play.index("Refresh only the operator client")
+        self.assertLess(refresh, play.index("Inspect existing Agent custody"))
+        block = play[refresh:play.index("Check both private destinations")]
+        self.assertIn("/var/lib/roboforge-agent-enrollment/enrolled", block)
+        self.assertIn("meta: end_host", block)
+        self.assertEqual(block.count("ansible.builtin.copy:"), 1)
+
+    def test_denial_probe_passes_only_when_the_gateway_refuses_both(self):
+        config = {"machine_identity": "prod-gw-c235hc-01"}
+        ssh = ["/usr/bin/ssh", "-o", "ClearAllForwardings=yes"]
+
+        def session(cfg, identity, run):
+            return run(list(ssh), "roboforge-operator", "gw.test", {})
+
+        def denied(*_):
+            error = client.Refused("x")
+            error.status, error.err = 255, b"roboforge-operator@gw.test: Permission denied (publickey)."
+            raise error
+        refused = subprocess.CompletedProcess([], 255, b"", b"Error: remote port forwarding failed for listen port 0")
+        with patch.object(client, "signed_session", session), patch.object(client, "capture", side_effect=denied) as cap, \
+                patch.object(client.subprocess, "run", return_value=refused) as run:
+            result = client.denial_probe(config)
+        self.assertEqual(result, {"identity": "prod-gw-c235hc-01", "wrong_account": "arc-operator",
+                                  "wrong_account_result": "refused", "forwarding_result": "refused", "pass": True})
+        self.assertEqual(cap.call_args[0][0][-2:], ["arc-operator@gw.test", "job-list"])
+        argv = run.call_args[0][0]
+        self.assertIn("ClearAllForwardings=no", argv)
+        self.assertIn("-N", argv)
+        self.assertEqual(argv[-1], "roboforge-operator@gw.test")
+        # A sign-in that works, or a forward that holds, fails the probe.
+        with patch.object(client, "signed_session", session), patch.object(client, "capture", return_value=b"{}"), \
+                patch.object(client.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 30)):
+            result = client.denial_probe(config)
+        self.assertEqual((result["wrong_account_result"], result["forwarding_result"], result["pass"]),
+                         ("accepted", "accepted", False))
+        # Arc probes with RoboForge's account.
+        with patch.object(client, "signed_session", lambda c, i, run: run(list(ssh), "arc-operator", "gw.test", {})), \
+                patch.object(client, "capture", side_effect=denied), patch.object(client.subprocess, "run", return_value=refused):
+            self.assertEqual(client.denial_probe({})["wrong_account"], "roboforge-operator")
+
     def test_instance_compare_and_writes_need_exact_named_go_and_remain_arc_only(self):
         sha = "a" * 40
         for mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw"):
@@ -1399,6 +1458,7 @@ class GoGate(unittest.TestCase):
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
             "batch-plan " + sha: False, "batch-run hubspot-cw42km " + sha: False, "batch-status": False, "batch-timer-off": False,
             "batch-timer-on hubspot-cw42km": True, "781 device-pickup 4321": False,
+            "1585 roboforge-client " + sha: False,
         }
 
     def test_the_gate_follows_the_lane_rows(self):

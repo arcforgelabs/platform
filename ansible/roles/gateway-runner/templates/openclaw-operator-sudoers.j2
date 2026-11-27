@@ -45,7 +45,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-cl
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 {% if platform_cert_operator.account == 'arc-operator' %}
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|provider-compare|install|withdraw) c235hc [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|provider-compare|install|client|withdraw) c235hc [0-9a-f]{40}$
 {% endif %}
 # #1515: inspect service state only, without running the customer role.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
