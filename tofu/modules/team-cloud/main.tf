@@ -34,18 +34,18 @@ module "edge" {
   support_until          = var.support_until
   # Connect a computer: the OpenClaw desktop app passes Access with the
   # person's WARP sign-in (tofu/keycloak warp.tf), as customer-gateway/edge.tf.
-  allow_warp             = true
-  tunnel_name            = "${local.box_id}-gw"
-  backup_bucket          = "${local.box_id}-gw-backups"
-  dns_comment            = "${local.box_id} OpenClaw, tofu/customers"
-  staff_email_domain     = var.staff_email_domain
-  staff_emails           = var.staff_emails
-  account_claim          = var.login == "arcforge" ? var.client_id : ""
-  support_group_id       = var.support_group_id
-  account_id             = var.account_id
-  zone_id                = var.zone_id
-  team_name              = var.team_name
-  identity_provider_id   = var.identity_provider_id
+  allow_warp           = true
+  tunnel_name          = "${local.box_id}-gw"
+  backup_bucket        = "${local.box_id}-gw-backups"
+  dns_comment          = "${local.box_id} OpenClaw, tofu/customers"
+  staff_email_domain   = var.staff_email_domain
+  staff_emails         = var.staff_emails
+  account_claim        = var.login == "arcforge" ? var.client_id : ""
+  support_group_id     = var.support_group_id
+  account_id           = var.account_id
+  zone_id              = var.zone_id
+  team_name            = var.team_name
+  identity_provider_id = var.identity_provider_id
 }
 
 # No tailnet: the tunnel starts at first boot and is the only
