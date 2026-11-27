@@ -143,6 +143,22 @@ why = "read-only"
 owner = "Samuel"
 control = "runs in the plan sandbox with the plan keys only (#1312)"
 
+# The staging island on Boat (docs/plans/staging-island.md, #1645). Samuel
+# chose "Boat island, then canary" on 27 Nov 2026, 04:00 UTC.
+[job."island.plan"]
+lane = "no-stop"
+why = "shows the Boat calls and cost of one probe; calls no provider and reads no key"
+owner = "Samuel"
+control = "reviewed main; the route takes only a commit; no key file is opened"
+
+[job."island.probe"]
+lane = "yubikey"
+why = "a first run on a new supplier: starts one small Boat sandbox and deletes it"
+
+[job."island.sweep"]
+lane = "yubikey"
+why = "deletes island sandboxes on Boat"
+
 [job."customer-gateway.health"]
 lane = "no-stop"
 why = "fixed c0test service-state observation (#1515)"

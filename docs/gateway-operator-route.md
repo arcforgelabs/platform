@@ -507,6 +507,7 @@ sitting.
 | `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
 | `baseten-boxes` | `clawrouter/baseten-boxes-key` (Arc Forge's Baseten API key, for DeepSeek V4.1 Flash with zero data retention; `place-key` in the Baseten journal, `replace-key` at a rotation; same class as `openai-boxes`, Samuel 24 Nov 2026) |
 | `meta-boxes` | `clawrouter/meta-boxes-key` (Arc Forge's Meta Model API key from the organization account, Standard mode, for Muse Ember; `place-key` in the ClawRouter models journal, `replace-key` at a rotation; same class as `baseten-boxes`, Samuel 24 Nov 2026) |
+| `boat` | `boat-console/api-key` (the Boat key of the staging island, #1645; `platform-island` reads it; it never reaches a sandbox; `place-key` in the island journal, `replace-key` at a rotation) |
 | `website-sendgrid-plan` | `plan/website.env` `TF_VAR_sendgrid_api_key` (the Twilio SendGrid key `arcforge-website-contacts`, #1385; Arc makes it in the SendGrid console and places it in the same sitting; never in Bitwarden) |
 | `website-sendgrid-apply` | `apply/website.env` `TF_VAR_sendgrid_api_key` (the same key) |
 
