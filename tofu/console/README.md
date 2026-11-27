@@ -202,9 +202,10 @@ Worker arcforge-console
 ```
 
 `postgres.tf`, plan [docs/plans/planetscale-postgres.md](../../docs/plans/planetscale-postgres.md).
-`console_pg_setup` is on (org `samuel-arcforge`, since 27 Nov 2026):
-the admin config and the four passwords exist. `console_pg` is off, so the
-Worker stays on D1.
+`console_pg_setup` is on in code (org `samuel-arcforge`, 27 Nov 2026): the
+next apply makes the admin config and the four passwords. `console_pg` is
+off, so the Worker stays on D1. Turn setup off 14 days after the cutover
+and write that date in the cutover journal.
 
 | Variable | Effect |
 | --- | --- |
