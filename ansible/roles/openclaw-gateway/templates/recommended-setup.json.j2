@@ -225,6 +225,21 @@
   },
 }}}) -%}
 {%- endif -%}
+{#- Bitwarden autofill (defaults/main.yml, tasks/bitwarden.yml): member mode
+    with the OpenClaw Approve card before each fill. The claw member keys are
+    protected store secrets the box admin types into a masked prompt. -#}
+{%- if openclaw_gateway_bitwarden | default(false) | bool -%}
+{%- set _ = setup.plugins.entries.update({'arcforgelabs-bitwarden-autofill': {'enabled': true, 'config': {
+  'mode': 'member',
+  'approval': 'ask',
+  'member': {
+    'command': openclaw_gateway_bitwarden_cli_prefix ~ '/bin/bw',
+    'clientId': {'source': 'store', 'provider': 'default', 'id': 'BW_CLIENTID'},
+    'clientSecret': {'source': 'store', 'provider': 'default', 'id': 'BW_CLIENTSECRET'},
+    'masterPassword': {'source': 'store', 'provider': 'default', 'id': 'BW_PASSWORD'},
+  },
+}}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
    assignments.byGithubLogin and durable users.setRole(profileId, role).
