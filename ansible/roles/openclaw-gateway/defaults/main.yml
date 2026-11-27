@@ -221,6 +221,19 @@ openclaw_gateway_hubspot: "{{ (openclaw_gateway_customer | default({})).hubspot 
 openclaw_gateway_hubspot_source: "{{ role_path }}/../../../extensions/hubspot"
 openclaw_gateway_hubspot_files: [package.json, package-lock.json, tsconfig.json, openclaw.plugin.json, README.md, LICENSE, src, skills]
 
+# Bitwarden autofill (Samuel 27 Nov 2026: test on the team server first). Off
+# unless the box's customer file says `bitwarden: true`. On, the box builds
+# Bitwarden Autofill by Arc Forge from this commit's reviewed source
+# (extensions/bitwarden, tasks/bitwarden.yml), installs the pinned Bitwarden
+# CLI, and turns the plugin on in member mode with the Approve card. The claw
+# member's keys are protected store secrets BW_CLIENTID, BW_CLIENTSECRET and
+# BW_PASSWORD that the box admin types into a masked prompt.
+openclaw_gateway_bitwarden: "{{ (openclaw_gateway_customer | default({})).bitwarden | default(false) | bool }}"
+openclaw_gateway_bitwarden_source: "{{ role_path }}/../../../extensions/bitwarden"
+openclaw_gateway_bitwarden_files: [package.json, package-lock.json, tsconfig.json, openclaw.plugin.json, README.md, LICENSE, src, skills]
+openclaw_gateway_bitwarden_cli_version: "2026.11.1"
+openclaw_gateway_bitwarden_cli_prefix: "{{ openclaw_gateway_home }}/.arcforge/bitwarden-cli"
+
 # true runs the real chat turns in checks.yml (platform-customer-gateway
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false
@@ -316,6 +329,14 @@ openclaw_gateway_enforced_settings:
     reason: Reference to the HubSpot webhook secret the box admin typed.
   - path: plugins.entries.arcforgelabs-hubspot.config.webhook.publicUrl
     reason: The hooks host on this box's tunnel.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.command
+    reason: The bw CLI this role installs.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.clientId
+    reason: Reference to the claw member API key id the box admin typed.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.clientSecret
+    reason: Reference to the claw member API key secret the box admin typed.
+  - path: plugins.entries.arcforgelabs-bitwarden-autofill.config.member.masterPassword
+    reason: Reference to the claw member master password the box admin typed.
   - path: plugins.entries.voice-call.config.provider
     reason: The phone number runs on this box's Twilio sub-account.
   - path: plugins.entries.voice-call.config.twilio

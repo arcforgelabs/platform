@@ -81,3 +81,8 @@
 - name: HubSpot plugin from the reviewed source
   ansible.builtin.import_tasks: hubspot.yml
   when: openclaw_gateway_hubspot | bool
+
+# Bitwarden autofill (customer file `bitwarden: true`, defaults/main.yml).
+- name: Bitwarden autofill plugin from the reviewed source
+  ansible.builtin.import_tasks: bitwarden.yml
+  when: openclaw_gateway_bitwarden | bool

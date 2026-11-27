@@ -168,7 +168,7 @@
     # (tasks/hubspot.yml, only with `hubspot: true`) also lands in the legacy
     # folder. Accept those two findings only while every extension there is
     # one of these reviewed packages, each enabled, and nothing else is there.
-    reviewed_extensions: "{{ ['lossless-claw'] + (['arcforgelabs-hubspot'] if openclaw_gateway_hubspot | default(false) | bool else []) }}"
+    reviewed_extensions: "{{ ['lossless-claw'] + (['arcforgelabs-hubspot'] if openclaw_gateway_hubspot | default(false) | bool else []) + (['arcforgelabs-bitwarden-autofill'] if openclaw_gateway_bitwarden | default(false) | bool else []) }}"
     enabled_line: "{{ reachable.split('\n') | first }}"
     enabled_extensions: >-
       {{ (enabled_line | regex_replace('^Enabled extension plugins: ', '') | regex_replace('[.]$', '')).split(', ')
