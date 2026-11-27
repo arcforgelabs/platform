@@ -40,8 +40,9 @@ its code from one pointer, the **promoted cut**, as an npm dist-tag points
 upstream installs at one version.
 
 - `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
-  one full commit on `main`. The gateway tools refuse a commit that is not on
-  `main`, so a fix tag cut on a side branch cannot be the cut yet. The
+  one full commit on `main` or on a reviewed release branch (for example a
+  beta tag's commit). The gateway tools refuse any other commit
+  (`platform-role-self`, `on_main` and `reviewed_train`). The
   role run in a journal writes it to `/etc/arcforge/platform/order-cut`.
   A merge alone changes nothing. Empty means no promoted cut: orders then run
   the newest `main` while their customer file is unchanged, as before.
@@ -195,6 +196,37 @@ know. When a source adds a route or changes the client, the owner runs the
 "Arc operator client config" play (`ansible/playbooks/openbao-agent.yml`) at
 that source before Arc runs the new route. On 26 November 2026 `role-check` was
 refused as "invalid command" until this play ran.
+
+## A deploy run on one base
+
+Samuel decided on 27 November 2026: each deploy run stays on one tested base.
+A fix that a run needs must not bring other merged work with it. This follows
+upstream: a fix merges to `main` first, then goes to the release branch as a
+cherry-pick.
+
+1. At the start of a run, pick the tested `main` commit for the run. Cut a
+   train from it: **Platform Release**, kind `beta-new`. The run's journal names
+   the branch `release/YYYY.M.N` and the tag.
+2. When a step stops on a code fault, merge the fix to `main` first. Then open
+   one pull request to the run's branch with `git cherry-pick -x <main commit>`.
+   Keep the `(cherry picked from commit …)` line in the squash message.
+3. When its `platform/ci-gate` passes and it merges, re-pin the run to the
+   new branch head (or its next beta tag). Do not take newer `main`.
+
+A pick must apply clean. If it needs a hand edit, do not pick it: cut a new
+train from `main` instead.
+
+The gateway tools accept a commit on `main` or on a `release/YYYY.M.N` branch
+(`platform-role-self`, `on_main`). A release branch counts only when every
+commit that `main` lacks came in by a merged pull request to that branch
+(`reviewed_train`): the ruleset gates pull requests, not the creation of a
+branch. Customer files (`--data`) still come from `main` only.
+
+A tool never goes back: the next commit must be ahead of the last one this
+host installed. A move from a release branch to newer `main`, or to a newer
+branch, is not a step back when each commit that only the old branch holds is
+a `-x` cherry-pick with the same change as a commit that the new source holds
+(`picked_into`). Any other diverged move is refused.
 
 ## Cadence
 

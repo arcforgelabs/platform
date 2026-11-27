@@ -152,7 +152,7 @@ class TofuSourceTests(unittest.TestCase):
                 self.status = status
                 code, said = self.run_main([SHA, str(self.dest)])
                 self.assertEqual(code, 1)
-                self.assertIn("is not on main", said)
+                self.assertIn("on neither main nor a release branch", said)
         self.assertEqual(self.fetches, [])
         self.assertFalse(self.dest.exists())
 
