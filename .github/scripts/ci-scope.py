@@ -353,7 +353,7 @@ def main():
     # A push to a release branch (release/YYYY.M.N) is the one check of a
     # deploy run's picks, as upstream validates a release branch head: it runs
     # every lane and reuses nothing.
-    release_push = event == "push" and os.environ.get("REF", TRUSTED_REF) != TRUSTED_REF
+    release_push = event == "push" and os.environ.get("REF", "").startswith("refs/heads/release/")
     if event == "push" and not release_push:
         before = base if base and set(base) != {"0"} else ""
         base = push_base(last_green(repo, token) if repo and token else "", before, head) or ""
