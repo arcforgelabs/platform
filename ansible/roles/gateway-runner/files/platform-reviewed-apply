@@ -219,7 +219,7 @@ MOVES: dict = {
 # its apply runs with Samuel's owner key, and Arc must see before the write
 # which users change and how (Deploy #1701, 24 Nov 2026). Each create is one
 # address. Each update is one vultr_user.service row whose only change is its
-# ACL list, by exactly the listed ACL names added and removed. A listed update
+# ACL list, by exactly one listed pair of ACL names added and removed. A listed update
 # whose user already holds that ACL (a console grant, Deploy #1701) is absent
 # from the plan: the journal then names one change fewer. Nothing off
 # the list passes. Once applied, the rows leave the plan; the next change to
@@ -235,7 +235,13 @@ EXACT: dict = {
             'random_password.user["chatwoot-host"]', 'vultr_user.service["chatwoot-host"]',
         ),
         # #1694: svc-customers gains firewall for the team-cloud build.
-        "acl": {'vultr_user.service["customers"]': (("firewall",), ())},
+        # 27 Nov 2026 (Samuel's card): the live user also holds "registry",
+        # a console grant that no code uses; the apply removes it. Each pair
+        # is one reviewed (added, removed) ACL change; firewall may already
+        # be held from the 24 Nov console grant.
+        "acl": {'vultr_user.service["customers"]': (
+            (("firewall",), ()), (("firewall",), ("registry",)), ((), ("registry",)),
+        )},
     },
 }
 
@@ -271,7 +277,7 @@ def exact_row(stack: str, row: dict, actions: list) -> str:
     if not isinstance(old, list) or not isinstance(new, list) or not all(isinstance(a, str) for a in old + new):
         raise Refused(f"the plan's update of {address} has no ACL list")
     added, removed = tuple(sorted(set(new) - set(old))), tuple(sorted(set(old) - set(new)))
-    if (added, removed) != tuple(tuple(sorted(x)) for x in rule["acl"][address]):
+    if (added, removed) not in {tuple(tuple(sorted(x)) for x in pair) for pair in rule["acl"][address]}:
         raise Refused(f"the plan's update of {address} adds {list(added)} and removes {list(removed)}, "
                       "not the reviewed ACL change")
     return f"update: {address} acl +{','.join(added) or '-'} -{','.join(removed) or '-'}"
