@@ -40,8 +40,9 @@ its code from one pointer, the **promoted cut**, as an npm dist-tag points
 upstream installs at one version.
 
 - `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
-  one full commit on `main`. The gateway tools refuse a commit that is not on
-  `main`, so a fix tag cut on a side branch cannot be the cut yet. The
+  one full commit on `main` or on a reviewed release branch (for example a
+  beta tag's commit). The gateway tools refuse any other commit
+  (`platform-role-self`, `on_main` and `reviewed_train`). The
   role run in a journal writes it to `/etc/arcforge/platform/order-cut`.
   A merge alone changes nothing. Empty means no promoted cut: orders then run
   the newest `main` while their customer file is unchanged, as before.
