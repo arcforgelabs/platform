@@ -1,1 +1,0 @@
-import{g as e}from"./index-HOtysT3U.js";var t=e;export{t as component};
