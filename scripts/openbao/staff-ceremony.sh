@@ -13,6 +13,7 @@
 # where prod-forge-gateway is another login, set OPENBAO_GATEWAY, for example
 # OPENBAO_GATEWAY=gateway-samuel.
 set -euo pipefail
+set +x # never trace: the recovery key passes through this shell
 cd "$(dirname "$0")/../.."
 
 step=staff
@@ -29,7 +30,9 @@ export SOPS_AGE_KEY_CMD="sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLU
 # one terminal at the same time, and the gateway sign-in read the kit PIN
 # (27 Nov 2026). The key stays in this shell's memory and goes to ssh on
 # stdin through printf, a builtin, so it is never an argument or a file.
+echo "Step 1 of 2: open the recovery kit. Type the YubiKey PIV PIN (prompt 'Enter PIN for YubiKey with serial')." >&2
 key=$(sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}")
 [ -n "$key" ] || { echo "error: the recovery kit gave no key" >&2; exit 1; }
+echo "Step 2 of 2: sign in to the gateway. Type the FIDO PIN (prompt 'Enter PIN for ED25519-SK key'), then touch the key." >&2
 printf '%s\n' "$key" |
   ssh -T "${OPENBAO_GATEWAY:-prod-forge-gateway}" sudo -n platform-openbao "$step" "$1"
