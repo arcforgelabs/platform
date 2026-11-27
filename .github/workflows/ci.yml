@@ -368,6 +368,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 24
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
       name: The bundle is the fork build that RELEASE names
@@ -525,6 +526,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
       uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: '24'
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
       name: Install pinned build tools
@@ -1068,6 +1070,7 @@ jobs:
     - run: corepack enable
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
     - run: pnpm install --frozen-lockfile
     - run: pnpm lint
@@ -1125,6 +1128,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 24
     - name: npm ci, test and build each plugin
       run: |
@@ -1183,6 +1187,7 @@ jobs:
     - run: corepack enable
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
     - run: pnpm install --frozen-lockfile
     - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
@@ -1241,6 +1246,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
       with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: '24'
     - name: Recommended setup passes the pinned OpenClaw release
       run: |
