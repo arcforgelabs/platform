@@ -37,8 +37,8 @@ prometheus.scrape "openbao" {
 	// scrape fails, up is 0 and "OpenBao down" fires while OpenBao serves:
 	// prod-forge-openbao from 27 Nov 2026 13:04 UTC, after the RoboForge
 	// staff step. Keep it well above the active node's count.
-	sample_limit    = 5000
-	forward_to      = [prometheus.relabel.openbao.receiver]
+	sample_limit = 5000
+	forward_to   = [prometheus.relabel.openbao.receiver]
 }
 
 // A standby sends about 610 series and the active node more (count it on
