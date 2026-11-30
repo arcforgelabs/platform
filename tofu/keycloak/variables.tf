@@ -35,7 +35,7 @@ variable "account_id" {
 variable "team_name" {
   type        = string
   description = "The Zero Trust team name. Cloudflare Access returns each sign-in to its callback."
-  default     = "steep-queen-0096"
+  default     = "arcforgelabs"
 }
 
 variable "zone_name" {

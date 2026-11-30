@@ -196,7 +196,7 @@ Stop if the approved account differs. Do not accept a redirect to another team.
 ```bash
 (
   set -euo pipefail
-  expected_access_host=steep-queen-0096.cloudflareaccess.com
+  expected_access_host=arcforgelabs.cloudflareaccess.com
   response=$(curl -sS -o /dev/null -w '%{http_code}\n%{redirect_url}' https://work.arcforge.space)
   status=${response%%$'\n'*}
   redirect=${response#*$'\n'}

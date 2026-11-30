@@ -35,7 +35,7 @@ variable "admin_api_hostname" {
 variable "team_name" {
   type        = string
   description = "The Zero Trust team name; cloudflared checks Access tokens for this team."
-  default     = "steep-queen-0096"
+  default     = "arcforgelabs"
 }
 
 locals {
