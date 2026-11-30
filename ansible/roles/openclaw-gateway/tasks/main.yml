@@ -50,6 +50,18 @@
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]
 
+- name: Install canonical Auto Review on team Gateways
+  ansible.builtin.import_tasks: autoreview.yml
+  when: >-
+    openclaw_gateway_profile == 'team' or (openclaw_gateway_customer | default({})).build | default('standard')
+    in ['team-server', 'team-cloud']
+  vars:
+    autoreview_revision: 20eb80f4324479ee764101f0ce940b1b823c7d42
+    autoreview_archive_sha256: 25a5517cf1435c9bdb4721f5b027988fe90f25a7d879bd23b6cea640877f48e0
+    autoreview_tree_sha256: 0a66b82924e30cd3d5dff1993a30f150701ebc62b14bf57356c650d17bdca726
+    autoreview_root: /opt/arcforge/autoreview
+  tags: [openclaw, autoreview]
+
 - name: Install the explicit Octopool client on the enrolled team Gateway
   ansible.builtin.import_tasks: octopool.yml
   when:
