@@ -20,10 +20,12 @@ const secretRef = Type.Object(
 
 const configSchema = Type.Object(
   {
-    apiToken: Type.Union([Type.String({minLength: 1}), secretRef], {
-      description:
-        "Fergus company Personal Access Token. Prefer a host-managed SecretRef including source store.",
-    }),
+    apiToken: Type.Optional(
+      Type.Union([Type.String({minLength: 1}), secretRef], {
+        description:
+          "Fergus company Personal Access Token. Prefer a host-managed SecretRef including source store.",
+      }),
+    ),
     companyId: Type.Optional(
       Type.String({
         description: "Optional company guid from GET /company. Verified on fergus_status when set.",
@@ -84,7 +86,7 @@ export default defineToolPlugin({
   id: "arcforgelabs-fergus",
   name: "Fergus by Arc Forge",
   description:
-    "Unofficial Fergus trades job-management tools: jobs, quotes, calendar, customers, stock, and more. Not affiliated with Fergus.",
+    "Community Fergus trades job-management tools: jobs, quotes, calendar, customers, stock, and more. Not affiliated with Fergus.",
   configSchema,
   tools: (tool) => [
     tool({

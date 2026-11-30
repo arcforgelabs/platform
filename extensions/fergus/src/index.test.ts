@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import entry from "./index.js";
@@ -28,6 +28,42 @@ describe("fergus plugin", () => {
   it("declares the full official-API tool surface", () => {
     expect(getToolPluginMetadata(entry)?.id).toBe("arcforgelabs-fergus");
     expect(getToolPluginMetadata(entry)?.tools.map((tool) => tool.name)).toEqual(expectedTools);
+  });
+
+  it("allows installation before authentication and separates the optional settings", () => {
+    const manifest = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "../openclaw.plugin.json"), "utf8"),
+    );
+    expect(manifest.configSchema).not.toHaveProperty("required");
+    expect(getToolPluginMetadata(entry)?.configSchema).toEqual(manifest.configSchema);
+    expect(manifest.configGroups.map(({properties}: {properties: string[]}) => properties)).toEqual([
+      ["apiToken"],
+      ["companyId", "maxRequestsPerMinute", "timezone"],
+    ]);
+    expect(manifest.uiHints.apiToken.sensitive).toBe(true);
+    for (const field of ["companyId", "maxRequestsPerMinute", "timezone"]) {
+      expect(manifest.uiHints[field].advanced).toBe(true);
+    }
+  });
+
+  it.each([
+    [{}, "Fergus is not connected"],
+    [{apiToken: {source: "store", provider: "default", id: "SYNTHETIC"}}, "did not resolve"],
+  ])("does not make a request without a resolved PAT", async (pluginConfig, expected) => {
+    const tools = new Map<string, {name: string; execute: (id: string, params: object) => Promise<unknown>}>();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    try {
+      entry.register({
+        pluginConfig,
+        registerTool: (tool: {name: string; execute: (id: string, params: object) => Promise<unknown>}) =>
+          tools.set(tool.name, tool),
+      } as unknown as Parameters<typeof entry.register>[0]);
+      await expect(tools.get("fergus_status")!.execute("test", {})).rejects.toThrow(expected);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("accepts protected store SecretRefs", () => {

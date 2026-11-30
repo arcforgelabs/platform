@@ -38,7 +38,7 @@
       "pluginSdkVersion": "2026.9.4"
     }
   },
-  "description": "Unofficial Fergus trades job-management integration for OpenClaw, with bundled CLI and skill. Not affiliated with Fergus.",
+  "description": "Community Fergus trades job-management integration for OpenClaw, with bundled CLI and skill. Not affiliated with Fergus.",
   "license": "MIT",
   "author": {
     "name": "Arc Forge Labs"

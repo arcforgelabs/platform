@@ -1,6 +1,6 @@
 # Fergus by Arc Forge
 
-Unofficial Fergus integration for OpenClaw. Independently developed by Arc Forge Labs; not affiliated with or endorsed by Fergus.
+Community Fergus integration for OpenClaw. Independently developed by Arc Forge Labs; not affiliated with or endorsed by Fergus.
 
 ## Package
 
@@ -12,26 +12,24 @@ Unofficial Fergus integration for OpenClaw. Independently developed by Arc Forge
 
 ## Install
 
-Until a ClawHub release is confirmed, install a local copy of this directory:
+Install **Fergus by Arc Forge** from ClawHub in OpenClaw. The plugin can be
+installed before its credentials are ready.
 
-```sh
-export OPENCLAW_CONFIG_PATH=/path/to/openclaw.json5
-openclaw plugins install /absolute/path/to/package \
-  --force --accept-capabilities --acknowledge-install-policy-warning
-openclaw config set plugins.entries.arcforgelabs-fergus.config.apiToken \
-  --ref-source store --ref-provider default --ref-id FERGUS_API_TOKEN
-openclaw plugins enable arcforgelabs-fergus --accept-capabilities
-```
+1. Create a company Personal Access Token (PAT) in Fergus account settings.
+2. In OpenClaw, open **Settings → Secrets** and save the PAT in the protected
+   store. If it is already there, reuse the entry.
+3. On a Gateway that offers a stored-secret selector for this plugin, open
+   **Fergus by Arc Forge → Configuration** and link the stored PAT under
+   **Fergus Personal Access Token**. If the selector is not available, ask the
+   Gateway operator to link the saved entry. Do not paste the PAT into
+   plugin configuration, chat, or shell history.
+4. Run the read-only `fergus_status` check. Do not create live jobs, quotes, or
+   files as a smoke test.
 
-`openclaw plugins install` copies the package. It does **not** accept a SecretRef
-object or token. Collect `FERGUS_API_TOKEN` with the Gateway protected acceptor
-(`source: store`) before `config set`. `env`/`file`/`exec` remain valid. Omitting
-`store` is a release blocker. Never put the PAT in chat, git, or argv.
-
-Optional: `companyId` (guid from `GET /company`) and `maxRequestsPerMinute`
-(default 80, hard-capped at 100).
-
-Prove with `fergus_status`. Do not create live jobs, quotes, or files as a smoke test.
+The PAT is the only setting needed to connect. Leave **Company ID**,
+**Max requests per minute**, and **Timezone** at their defaults unless you need
+to change them. Hosts that support plugin Settings groups show these under
+**Advanced**.
 
 Attachment uploads accept `fileBase64`, `fileName`, and optional `mimeType`.
 The plugin deliberately does not accept host file paths; callers must supply

@@ -32,21 +32,33 @@ manifest.configContracts = {
     ],
   },
 };
+manifest.configGroups = [
+  {id: "connection", title: "Connection", order: 10, properties: ["apiToken"]},
+  {
+    id: "advanced",
+    title: "Advanced",
+    order: 20,
+    properties: ["companyId", "maxRequestsPerMinute", "timezone"],
+  },
+];
 manifest.uiHints = {
   apiToken: {
-    label: "Fergus API token",
+    label: "Fergus Personal Access Token",
     sensitive: true,
-    help: "Company Personal Access Token from Fergus account settings. Store it as a SecretRef; never paste it into chat, git, or shell history.",
+    help: "Company Personal Access Token from Fergus account settings. Save it in Settings → Secrets, then link the stored secret here. Never paste the token into chat.",
   },
   companyId: {
+    advanced: true,
     label: "Company ID",
     help: "Optional company guid from GET /company. When set, fergus_status verifies it matches the token's company.",
   },
   maxRequestsPerMinute: {
+    advanced: true,
     label: "Max requests per minute",
     help: "Local governor cap. Default 80, hard-capped at Fergus's 100 requests per minute per company.",
   },
   timezone: {
+    advanced: true,
     label: "Timezone",
     help: "IANA timezone for this company. Optional; no regional default. Use timestamps with explicit UTC offsets.",
   },

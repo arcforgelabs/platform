@@ -26,15 +26,17 @@ export function capRequestsPerMinute(value: unknown): number {
 
 export function resolveConfig(config: FergusPluginConfig): ResolvedFergusConfig {
   const raw = config?.apiToken;
+  if (raw == null || (typeof raw === "string" && !raw.trim())) {
+    throw new Error(
+      "Fergus is not connected. Save the company PAT in Settings → Secrets, then link it in the Fergus plugin configuration.",
+    );
+  }
   if (typeof raw !== "string") {
     throw new Error(
-      "Fergus apiToken is an unresolved SecretRef; store it as a SecretRef and let the host resolve it.",
+      "OpenClaw did not resolve the Fergus token reference. Check the linked secret in Settings → Secrets; do not re-enter the token in chat.",
     );
   }
   const token = raw.trim();
-  if (!token) {
-    throw new Error("Fergus plugin config is missing apiToken. Store the company PAT as a SecretRef.");
-  }
   const companyId = config.companyId?.trim() || undefined;
   if (companyId && !/^[A-Za-z0-9_-]+$/.test(companyId)) {
     throw new Error("Invalid Fergus companyId.");
