@@ -22,6 +22,8 @@ cat > "$work/check.yml" <<'PLAY'
         tasks_from: octopool
 PLAY
 check=(ansible-playbook -i localhost, -c local --check --diff "$work/check.yml"
+       -e '{"octopool_command_directories":[]}'
+       -e "octopool_command_link=$work/bin/octopool"
        -e "octopool_prefix=$prefix" -e "openclaw_gateway_home=$home" -e "openclaw_gateway_user=$(id -un)")
 "${check[@]}" | tee "$work/plan"
 release="$prefix/octopool/0.9.10"
@@ -34,6 +36,39 @@ grep -Fx '+<!-- END PLATFORM MANAGED OCTOPOOL ROUTING -->' "$work/plan" >/dev/nu
 grep -Fx ' Keep these operator instructions.' "$work/plan" >/dev/null
 cmp "$doc" "$work/original"
 test ! -e "$prefix"
+
+grep -A1 -F 'Predict the Octopool command link or refuse an unmanaged entry' "$work/plan" | grep -F 'changed: [localhost]' >/dev/null
+test ! -e "$work/bin"
+
+# Never replace an existing command or a dangling foreign link.
+mkdir "$work/bin"
+printf 'Unmanaged command\n' > "$work/bin/octopool"
+cp "$work/bin/octopool" "$work/unmanaged"
+for kind in file link; do
+  if "${check[@]}" > "$work/refusal" 2>&1; then echo "accepted unmanaged command $kind" >&2; exit 1; fi
+  grep -A4 -F 'Predict the Octopool command link or refuse an unmanaged entry' "$work/refusal" |
+    grep -F 'fatal: [localhost]: FAILED!' >/dev/null || { cat "$work/refusal"; exit 1; }
+  if [[ "$kind" == file ]]; then
+    cmp "$work/bin/octopool" "$work/unmanaged"
+    rm "$work/bin/octopool"
+    ln -s "$work/foreign-client" "$work/bin/octopool"
+  else
+    test "$(readlink "$work/bin/octopool")" = "$work/foreign-client"
+    unlink "$work/bin/octopool"
+  fi
+  test ! -e "$prefix"
+  cmp "$doc" "$work/original"
+done
+
+# Reject a redirected destination ancestor before touching a command entry.
+ln -s "$work/bin" "$work/redirect"
+if "${check[@]}" -e "{\"octopool_command_directories\":[\"$work/redirect\"]}" > "$work/refusal" 2>&1; then
+  echo 'accepted redirected command directory' >&2; exit 1
+fi
+grep -F "failed: [localhost] (item=$work/redirect)" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+test "$(readlink "$work/redirect")" = "$work/bin"
+test ! -e "$prefix"
+cmp "$doc" "$work/original"
 
 # An orphaned marker is not a fresh install: stop instead of replacing text.
 printf '<!-- END PLATFORM MANAGED OCTOPOOL ROUTING -->\n' >> "$doc"
