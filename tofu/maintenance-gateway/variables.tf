@@ -43,7 +43,7 @@ variable "widget_hostname" {
 }
 variable "team_name" {
   type    = string
-  default = "steep-queen-0096"
+  default = "arcforgelabs"
 }
 variable "staff_identity_provider_id" {
   type        = string

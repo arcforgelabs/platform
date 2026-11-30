@@ -151,7 +151,7 @@ run "login_not_built_yet_is_refused" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-google"
     build_service_token_id = "svc-token-build"
   }
@@ -184,7 +184,7 @@ run "arcforge_login_is_accepted" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-arcforge"
     build_service_token_id = "svc-token-build"
   }
@@ -215,7 +215,7 @@ run "arcforge_login_with_staff_addresses_is_refused" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-arcforge"
     build_service_token_id = "svc-token-build"
   }
@@ -239,7 +239,7 @@ run "client_name_as_id_is_refused" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-otp"
     build_service_token_id = "svc-token-build"
   }
@@ -359,7 +359,7 @@ run "another_accounts_client_id_as_box_id_is_refused" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-arcforge"
     build_service_token_id = "svc-token-build"
   }
@@ -401,7 +401,7 @@ run "an_unknown_build_type_is_refused" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-arcforge"
     build_service_token_id = "svc-token-build"
   }
@@ -418,7 +418,7 @@ run "connect_a_computer_with_warp" {
   }
   assert {
     condition = toset([for i in cloudflare_zero_trust_device_default_profile.warp[0].include : i.host]) == toset([
-      "*.arcforge.space", "accounts.arcforge.au", "steep-queen-0096.cloudflareaccess.com",
+      "*.arcforge.space", "accounts.arcforge.au", "arcforgelabs.cloudflareaccess.com",
     ])
     error_message = "Only the boxes, the sign-in host and the Access team domain go through WARP."
   }

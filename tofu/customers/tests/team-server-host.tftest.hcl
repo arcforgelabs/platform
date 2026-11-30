@@ -75,7 +75,7 @@ run "team_server_host_first_boot" {
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"
     zone_name              = "arcforge.space"
-    team_name              = "steep-queen-0096"
+    team_name              = "arcforgelabs"
     identity_provider_id   = "idp-arcforge"
     build_service_token_id = "svc-token-build"
     gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"

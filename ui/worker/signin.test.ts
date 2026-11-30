@@ -1,5 +1,5 @@
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from 'jose'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import worker, { handleApi, type Env } from './index'
 import {
   CHECK_MS,
@@ -478,13 +478,20 @@ describe('the API and the pages', () => {
       expect(res.status, path).toBe(200)
     }
     const { session } = await signedIn()
-    const ok = await worker.fetch(
-      new Request(`${ORIGIN}/claws`, {
-        headers: { ...html, cookie: `__Host-af-signin=${session}` },
-      }),
-      env
-    )
-    expect(ok.status).toBe(200)
+    // The page visit reads the real clock; hold it at the sign-in time so
+    // the session does not expire as the calendar moves on.
+    vi.useFakeTimers({ toFake: ['Date'], now: T0 })
+    try {
+      const ok = await worker.fetch(
+        new Request(`${ORIGIN}/claws`, {
+          headers: { ...html, cookie: `__Host-af-signin=${session}` },
+        }),
+        env
+      )
+      expect(ok.status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sends the sign-out trip on when the session already ended', async () => {

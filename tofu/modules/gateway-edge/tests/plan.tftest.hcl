@@ -18,7 +18,7 @@ variables {
   support_group_id     = "grp-support"
   account_id           = "acct0000000000000000000000000000"
   zone_id              = "zone0000000000000000000000000000"
-  team_name            = "steep-queen-0096"
+  team_name            = "arcforgelabs"
   identity_provider_id = "idp-otp"
 }
 
@@ -54,7 +54,7 @@ run "access_app_and_tunnel" {
       length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 3 &&
       cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].service == "http://localhost:18789" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.required == true &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.team_name == "steep-queen-0096" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.team_name == "arcforgelabs" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.aud_tag == tolist(["aud-tag-for-test"]) &&
       cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].hostname == "cacme0.arcforge.space" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].hostname == "cacme0-widgets.arcforge.space" &&

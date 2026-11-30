@@ -191,8 +191,13 @@ run "access_signs_in_through_keycloak" {
   command = plan
 
   assert {
-    condition     = keycloak_openid_client.cloudflare_access.valid_redirect_uris == toset(["https://steep-queen-0096.cloudflareaccess.com/cdn-cgi/access/callback"]) && keycloak_openid_client.cloudflare_access.access_type == "CONFIDENTIAL"
+    condition     = keycloak_openid_client.cloudflare_access.valid_redirect_uris == toset(["https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"]) && keycloak_openid_client.cloudflare_access.access_type == "CONFIDENTIAL"
     error_message = "The Access client returns only to our Zero Trust team's callback."
+  }
+
+  assert {
+    condition     = keycloak_openid_client.cloudflare_access_step_up.valid_redirect_uris == toset(["https://arcforgelabs.cloudflareaccess.com/cdn-cgi/access/callback"])
+    error_message = "The staff step-up client returns only to the same Zero Trust callback."
   }
 
   assert {

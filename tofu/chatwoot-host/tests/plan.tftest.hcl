@@ -139,7 +139,7 @@ run "staff_only_behind_access" {
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].path == null &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.required &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.aud_tag == tolist([cloudflare_zero_trust_access_application.chatwoot.aud]) &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.team_name == "steep-queen-0096" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.team_name == "arcforgelabs" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].service == "http://127.0.0.1:3000" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[2].service == "http_status:404"
     )

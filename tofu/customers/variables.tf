@@ -60,5 +60,5 @@ variable "zone_name" {
 variable "team_name" {
   type        = string
   description = "The Zero Trust team name."
-  default     = "steep-queen-0096"
+  default     = "arcforgelabs"
 }
