@@ -14,6 +14,12 @@ const { useI18n, ofTypeI18n } = i18nBuilder
       'identity-provider-login-label': 'Or sign in with',
       // Google, Microsoft or GitHub with no account: while self sign-up is
       // off, a provider only joins an account that exists.
+      cookieNotFoundMessage: 'We couldn’t resume this sign-in',
+      restartPlatformHelp: 'Start a new sign-in from Platform.',
+      restartOriginalAppHelp:
+        'Open the app you were trying to use and sign in again. If you meant to open Platform, use the button below.',
+      signInAgain: 'Sign in again',
+      openPlatform: 'Open Platform',
       errorTitle: 'We could not sign you in',
       federatedIdentityUnavailableMessage:
         'There is no Arc Forge account for {0}. Sign in with your email and password instead.',
