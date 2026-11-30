@@ -7,7 +7,7 @@ description: "Operate Fergus job management through the OpenClaw plugin: jobs, q
 
 Use this plugin to operate **one** Fergus company through the public REST API.
 
-Unofficial integration by Arc Forge Labs; not affiliated with or endorsed by Fergus.
+Community integration by Arc Forge Labs; not affiliated with or endorsed by Fergus.
 This plugin talks only to `https://api.fergus.com`. Do not wrap community MCP servers
 or call arbitrary URLs.
 
