@@ -2,7 +2,7 @@
   "id": "arcforgelabs-fergus",
   "name": "Fergus by Arc Forge",
   "description": "Community Fergus trades job-management tools: jobs, quotes, calendar, customers, stock, and more. Not affiliated with Fergus.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "configSchema": {
     "type": "object",
     "properties": {
