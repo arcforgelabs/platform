@@ -79,6 +79,18 @@ No credentials on argv. JSON stdout only.
 Only `skills/fergus/ACCOUNT.template.md` ships. A populated profile belongs
 outside the installed package. No client workflows are seeded.
 
+## Development
+
+Maintain this plugin in Platform beside HubSpot. Use the supported
+`openclaw/plugin-sdk/plugin-entry` API and keep the checked-in manifest in
+step with the registered tools and config schema. The tools read the current
+Gateway configuration, so a PAT added or rotated in Settings can take effect
+when the Gateway refreshes its resolved config.
+
+Run `npm ci`, `npm test`, and `npm run build`. Use the shared Platform
+ClawHub release workflow. Keep the package ID and tool names stable; prove live
+authentication with `fergus_status`, never a customer write.
+
 ## Scope
 
 Full official OpenAPI surface except `POST /disconnect` (omitted from tools).
