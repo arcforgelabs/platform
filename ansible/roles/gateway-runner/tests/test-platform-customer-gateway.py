@@ -39,6 +39,20 @@ OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
+    def test_groups_entry_holds_exclusive_target_and_shared_role_without_issuer_lock(self):
+        for mode in pcg.GROUP_MODES:
+            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n", box="c235hc")
+            self.addCleanup(shutil.rmtree, work)
+            self.addCleanup(shutil.rmtree, secrets)
+            rs.not_older = mock.Mock()
+            rs.resolve = mock.Mock(wraps=rs.resolve)
+            with self.patched(rs, work, secrets), mock.patch.object(pcg, "run_roboforge_groups", return_value=0) as run:
+                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+                self.assertEqual(run.call_args.args[2:4], (mode, SHA))
+            self.assertEqual(rs.locks, [("customer-c235hc", False), ("gateway-role", True)])
+            self.assertEqual(rs.not_older.call_count, int(mode.endswith("recover-drained")))
+            self.assertEqual(rs.resolve.call_args.kwargs, {"trains": False})
+
     def test_argv_takes_only_a_mode_a_client_id_and_a_commit(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
             for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["model-login", "c0test"], ["apply", "acme", SHA],
@@ -1812,6 +1826,8 @@ def load_tests(loader, tests, pattern):
     # Include the offline pilot proof in the existing gateway CI entry point.
     pilot_cases = load("support_pilot_cases", os.path.join(HERE, "support-pilot-cases.py"))
     tests.addTests(loader.loadTestsFromModule(pilot_cases))
+    groups = load("roboforge_groups_cases", os.path.join(HERE, "roboforge-groups-cases.py"))
+    tests.addTests(loader.loadTestsFromModule(groups))
     return tests
 
 

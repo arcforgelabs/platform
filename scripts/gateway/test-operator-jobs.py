@@ -31,6 +31,20 @@ SHA = "c" * 40
 
 
 class Selector(unittest.TestCase):
+    def test_group_recovery_requires_open_journal_and_records_detached_wire(self):
+        wire = "1585 roboforge-groups-recover-drained " + SHA
+        self.assertEqual(self.wire("job-start " + wire), (2, None))
+        self.assertEqual(self.wire("job-start in missing " + wire), (2, None))
+        self.assertEqual(self.wire("job-journal-open group-window https://github.com/arcforgelabs/platform/issues/1585")[0], 0)
+        with patch.object(forced, "detach") as detach:
+            code, started = self.wire("job-start-as arc in group-window " + wire)
+            self.assertEqual(code, 0)
+            self.assertEqual(started["journal"], "group-window")
+            self.assertEqual(started["command"], wire)
+            self.assertEqual(detach.call_args.args[2], (forced.GO_CLAIM, forced.go_hash(wire)))
+            # Fixture-only completion: no process was started.
+            (self.jobs / "arc-operator" / started["job"] / "exit").write_text("0")
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

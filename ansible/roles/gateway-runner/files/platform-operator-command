@@ -70,7 +70,7 @@ NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-tea
 UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.probe", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
-    "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
+    "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
     "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
@@ -276,7 +276,7 @@ def route(original):
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
         return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
-    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw)) ([0-9a-f]{40})", original)
+    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained)) ([0-9a-f]{40})", original)
     if roboforge:
         return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
@@ -664,6 +664,8 @@ def started_by(directory):
 
 def start_job(inner, account, caller=None, journal=None):
     rows = commands(inner)
+    if rows[0][1] == "roboforge-groups-recover-drained" and journal is None:
+        raise ValueError("group recovery requires a detached job in an open drained-window journal")
     if journal is not None and journal_state(account, journal) != "open":
         raise ValueError("no open journal by that name")
     # The receipt and private pickup must not be retained as detached job output.
@@ -838,6 +840,9 @@ def main():
             print("admit: YubiKey: " + ("the open window lists this job" if listed.returncode == 0 else
                   "no open window lists this job; it runs only in a sitting that lists it"), file=sys.stderr)
         return 0
+    if rows[0][1] == "roboforge-groups-recover-drained":
+        print("group recovery requires a detached journal job", file=sys.stderr)
+        return 2
     return run_rows(rows, claim=gate(original, rows))
 
 
