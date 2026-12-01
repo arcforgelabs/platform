@@ -7,6 +7,8 @@ cover redirect/token custody, not this new composition. Only installed-path and
 external GitHub/plan boundaries are substituted; no production test hook.
 """
 import contextlib
+import http.client
+import http.server
 import importlib.machinery
 import importlib.util
 import io
@@ -17,8 +19,10 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import threading
 import types
 import unittest
+import urllib.request
 from unittest.mock import patch
 from jinja2 import Template
 
@@ -36,6 +40,238 @@ def load(name, path):
 
 
 plan = load("reviewed_plan", FILES / "platform-reviewed-plan")
+
+
+class InventoryHTTP:
+    """Real loopback HTTP; only the transport destination is injected.
+
+    The production endpoint allowlist, opener, HTTP/JSON handling and inventory
+    algorithm still run. No production hook, credential or network is used.
+    """
+    def __init__(self):
+        self.requests = []
+        self.respond = lambda path: (200, {}, {"total_count": 0, "environments": []})
+        owner = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                owner.requests.append((self.command, self.path, dict(self.headers)))
+                status, headers, data = owner.respond(self.path)
+                body = data if isinstance(data, bytes) else json.dumps(data).encode()
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def transport(self):
+        port = self.server.server_port
+
+        class LoopbackHTTPS(urllib.request.HTTPSHandler):
+            def https_open(self, request):
+                return self.do_open(lambda host, **kwargs: http.client.HTTPConnection(
+                    "127.0.0.1", port, timeout=kwargs.get("timeout", 10)), request)
+
+        original = urllib.request.build_opener
+
+        def build(*handlers):
+            return original(*handlers, LoopbackHTTPS())
+
+        return patch.object(plan.urllib.request, "build_opener", side_effect=build)
+
+
+def default_environment():
+    return {"id": 17, "name": "leak-guard", "can_admins_bypass": True,
+            "protection_rules": [], "deployment_branch_policy": None}
+
+
+def protected_environment():
+    return {**default_environment(), "can_admins_bypass": False,
+            "protection_rules": [{"id": 1, "type": "branch_policy"}],
+            "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}}
+
+
+class InventoryHTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.http = InventoryHTTP()
+        self.addCleanup(self.http.close)
+        boundary = self.http.transport()
+        boundary.start()
+        self.addCleanup(boundary.stop)
+        self.env = default_environment()
+        self.policies = [{"id": 4, "name": "main", "type": "branch"}]
+        self.http.respond = self.response
+
+    def response(self, path):
+        if path.endswith("/environments?per_page=100&page=1"):
+            data = {"total_count": 1, "environments": [{"name": "leak-guard"}]}
+        elif "/deployment-branch-policies?" in path:
+            data = {"total_count": len(self.policies), "branch_policies": self.policies}
+        else:
+            data = self.env
+        return 200, {}, data
+
+    def check(self):
+        return plan.leak_guard_inventory(plan.inventory_fetcher("synthetic-actions-secret"))
+
+    def test_exact_default_reread_skips_unavailable_policy_endpoint(self):
+        self.assertEqual(self.check(), "empty-default")
+        self.assertEqual(len(self.http.requests), 3)
+        self.assertFalse(any("deployment-branch" in path for _, path, _ in self.http.requests))
+        for method, _, headers in self.http.requests:
+            self.assertEqual(method, "GET")
+            self.assertEqual(headers["Authorization"], "Bearer synthetic-actions-secret")
+            self.assertEqual(headers["Host"], "api.github.com")
+
+    def test_complete_paginated_absence_and_maximum_bound(self):
+        for count in (0, 101, 2000):
+            with self.subTest(count=count):
+                self.http.requests.clear()
+                def respond(path):
+                    page = int(path.rsplit("=", 1)[1])
+                    rows = [{"name": f"other-{n}"} for n in range((page-1)*100, min(page*100, count))]
+                    return 200, {}, {"total_count": count, "environments": rows}
+                self.http.respond = respond
+                self.assertEqual(self.check(), "absent")
+                self.assertEqual(len(self.http.requests), max(1, (count + 99)//100))
+
+    def test_main_only_protected_requires_exact_policies_and_rereads(self):
+        self.env = protected_environment()
+        self.assertEqual(self.check(), "main-only-protected")
+        self.assertEqual(sum("deployment-branch" in path for _, path, _ in self.http.requests), 2)
+        for rows in ([], [{"name": "main", "type": "tag"}],
+                     [{"name": "*", "type": "branch"}],
+                     self.policies + [{"name": "other", "type": "branch"}]):
+            self.policies = rows
+            with self.subTest(rows=rows), self.assertRaises(Exception):
+                self.check()
+
+    def test_non_default_missing_null_and_unknown_protection_refuse(self):
+        changes = [{"can_admins_bypass": False}, {"protection_rules": [{"type": "wait_timer"}]},
+                   {"wait_timer": 0}, {"prevent_self_review": False}, {"id": True},
+                   {"deployment_branch_policy": {}}, {"name": "LEAK-GUARD"}]
+        for change in changes:
+            self.env = {**default_environment(), **change}
+            with self.subTest(change=change), self.assertRaises(Exception):
+                self.check()
+        self.env = default_environment()
+        del self.env["deployment_branch_policy"]
+        with self.assertRaises(Exception):
+            self.check()
+        self.env = protected_environment()
+        self.env["protection_rules"][0]["unexpected"] = True
+        with self.assertRaises(Exception):
+            self.check()
+
+    def test_environment_and_policy_races_refuse(self):
+        for protected in (False, True):
+            self.env = protected_environment() if protected else default_environment()
+            reads = 0
+            def respond(path):
+                nonlocal reads
+                result = self.response(path)
+                if path.endswith("/leak-guard"):
+                    reads += 1
+                    if reads == 2:
+                        return 200, {}, {**self.env, "id": 18}
+                return result
+            self.http.respond = respond
+            with self.subTest(protected=protected), self.assertRaises(Exception):
+                self.check()
+        self.env = protected_environment()
+        reads = 0
+        def policies_change(path):
+            nonlocal reads
+            if "/deployment-branch-policies?" in path:
+                reads += 1
+                if reads == 2:
+                    return 200, {}, {"total_count": 0, "branch_policies": []}
+            return self.response(path)
+        self.http.respond = policies_change
+        with self.assertRaises(Exception):
+            self.check()
+
+    def test_incomplete_duplicate_count_change_and_bad_shapes_refuse(self):
+        bodies = [[], {}, {"total_count": True, "environments": []},
+                  {"total_count": -1, "environments": []},
+                  {"total_count": 2001, "environments": []},
+                  {"total_count": 1, "environments": []},
+                  {"total_count": 0, "environments": [{}]},
+                  {"total_count": 1, "environments": [None]},
+                  {"total_count": 1, "environments": [{"name": ""}]},
+                  {"total_count": 2, "environments": [{"name": "a"}, {"name": "A"}]}]
+        for body in bodies:
+            self.http.respond = lambda path: (200, {}, body)
+            with self.subTest(body=body), self.assertRaises(Exception):
+                self.check()
+        for second in (100, 102):
+            def respond(path):
+                if path.endswith("page=1"):
+                    return 200, {}, {"total_count": 101, "environments": [{"name": str(n)} for n in range(100)]}
+                return 200, {}, {"total_count": second, "environments": [{"name": "end"}]}
+            self.http.respond = respond
+            with self.assertRaises(Exception):
+                self.check()
+
+    def test_http_errors_redirects_and_bad_json_never_mean_absence(self):
+        cases = [(status, {}, b"synthetic-private-error") for status in (201, 204, 401, 403, 404, 429, 500)]
+        cases += [(status, {"Location": f"http://127.0.0.1:{self.http.server.server_port}/stolen"}, b"")
+                  for status in (301, 302, 303, 307, 308)]
+        cases += [(200, {}, body) for body in (b'{"total_count":', b'{"total_count":0,"total_count":0,"environments":[]}',
+                                               b'NaN', b'\xff', b'x' * (1024*1024 + 1))]
+        for response in cases:
+            self.http.requests.clear()
+            self.http.respond = lambda path: response
+            with self.subTest(status=response[0], body=response[2][:50]), self.assertRaises(Exception):
+                self.check()
+            self.assertEqual(len(self.http.requests), 1)
+
+    def test_protected_policy_endpoint_errors_never_mean_empty_rules(self):
+        self.env = protected_environment()
+        for status in (403, 404):
+            def respond(path):
+                if "/deployment-branch-policies?" in path:
+                    return status, {}, b"synthetic-policy-error"
+                return self.response(path)
+            self.http.respond = respond
+            with self.subTest(status=status), self.assertRaises(Exception):
+                self.check()
+
+    def test_cross_page_duplicate_names_refuse(self):
+        def respond(path):
+            rows = ([{"name": f"other-{n}"} for n in range(100)] if path.endswith("page=1")
+                    else [{"name": "OTHER-0"}])
+            return 200, {}, {"total_count": 101, "environments": rows}
+        self.http.respond = respond
+        with self.assertRaises(plan.InventoryRefused):
+            self.check()
+        # A protected object's policy endpoint 404 is never a null policy.
+        self.env = protected_environment()
+        self.http.respond = lambda path: ((404, {}, b"private") if "deployment-branch" in path else self.response(path))
+        with self.assertRaises(Exception):
+            self.check()
+
+    def test_fixed_endpoint_allowlist_and_proxy_disable(self):
+        get = plan.inventory_fetcher("synthetic-actions-secret")
+        for url in ("http://example.invalid", plan.BASE, plan.BASE + "?per_page=100&page=21",
+                    plan.ENV + "?other=1", plan.BASE.replace("api.github.com", "evil.invalid") + "?per_page=100&page=1"):
+            with self.assertRaises(plan.InventoryRefused):
+                get(url)
+        self.assertEqual(self.http.requests, [])
+        with patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1", "NO_PROXY": "", "no_proxy": ""}):
+            self.assertEqual(self.check(), "empty-default")
 
 
 def archive(top=None, member="tofu/console/main.tf", link=None):
@@ -71,6 +307,7 @@ class ReviewedPlanTests(unittest.TestCase):
         self.api = []
         self.fetches = []
         self.permissions = []
+        self.token_repos = []
         self.rs = None
         owner = self
 
@@ -82,9 +319,10 @@ class ReviewedPlanTests(unittest.TestCase):
                 def github(method, path, token):
                     owner.api.append(path)
                     return {"status": owner.status}
-                def installation_token(permissions):
+                def installation_token(permissions, repo=None):
                     owner.permissions.append(permissions)
-                    return "synthetic-source-token"
+                    owner.token_repos.append(repo)
+                    return "synthetic-actions-secret" if permissions == {"actions": "read"} else "synthetic-source-token"
                 def tarball(repo, token, sha):
                     owner.fetches.append((repo, sha))
                     return owner.source()
@@ -140,6 +378,69 @@ class ReviewedPlanTests(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(data))
         stream.seek(0)
         return stream
+
+    def test_github_inventory_composes_source_lock_custody_and_separate_plan_status(self):
+        self.source = self.retirement_source
+        http = InventoryHTTP()
+        self.addCleanup(http.close)
+        out, err = io.StringIO(), io.StringIO()
+        def respond(path):
+            self.assertEqual(self.permissions, [{"contents": "read"}, {"actions": "read"}])
+            self.assertEqual(self.token_repos, [None, "platform"])
+            with self.assertRaises(self.rs.Refused):
+                self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+            self.assertIn("page=1", path)
+            return 200, {}, {"total_count": 0, "environments": []}
+        http.respond = respond
+        def run(argv, cwd, env, stdin):
+            self.assertEqual(argv, [plan.TOFU, "plan", "tofu/github"])
+            self.assertEqual(set(env), {"PATH", "HOME", "LANG"})
+            self.assertEqual(stdin, subprocess.DEVNULL)
+            with self.assertRaises(self.rs.Refused):
+                self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+            for path in Path(cwd).rglob("*"):
+                if path.is_file():
+                    # Tokens never enter the fresh source tree or plan argv/env.
+                    self.assertNotIn(b"synthetic-actions-secret", path.read_bytes())
+                    self.assertNotIn(b"synthetic-source-token", path.read_bytes())
+            self.assertNotIn("secret", repr((argv, env)))
+            self.assertEqual(json.loads(out.getvalue())["result"], "passed")
+            return subprocess.CompletedProcess(argv, 7)
+        with http.transport(), patch.object(plan.subprocess, "run", side_effect=run), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(plan.main(["tofu/github", SHA]), 7)
+        receipts = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(receipts[0], {"operation": "leak-guard-app-inventory", "source": SHA,
+                         "shelf": plan.TOOLS, "repository": REPO, "result": "passed", "environment_state": "absent"})
+        self.assertEqual(receipts[1], {"operation": "reviewed-plan", "source": SHA, "stack": "tofu/github", "exit_code": 7})
+        self.assertNotIn("secret", out.getvalue() + err.getvalue())
+        self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
+        fd = self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+        os.close(fd)
+
+    def test_github_source_mismatch_stops_before_inventory_token_or_http(self):
+        for source in (lambda: self.retirement_source("platform-reviewed-plan"), lambda: archive()):
+            self.source = source
+            self.permissions.clear()
+            with patch.object(plan, "inventory_fetcher") as fetch, patch.object(plan.subprocess, "run") as run:
+                self.assertEqual(plan.main(["tofu/github", SHA]), 1)
+                fetch.assert_not_called()
+                run.assert_not_called()
+            self.assertEqual(self.permissions, [{"contents": "read"}])
+
+    def test_github_inventory_http_failure_is_sanitized_and_never_plans(self):
+        self.source = self.retirement_source
+        http = InventoryHTTP()
+        self.addCleanup(http.close)
+        for status in (403, 404, 500):
+            http.respond = lambda path: (status, {}, b"synthetic-private-response synthetic-actions-secret")
+            out, err = io.StringIO(), io.StringIO()
+            with http.transport(), patch.object(plan.subprocess, "run") as run, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(plan.main(["tofu/github", SHA]), 1)
+                run.assert_not_called()
+            self.assertEqual(out.getvalue(), "")
+            self.assertNotIn("synthetic", err.getvalue())
+        self.assertEqual(len(http.requests), 3)  # no hidden retry
+        self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
 
     def test_retirement_read_binds_main_installed_owners_and_sanitized_environment(self):
         self.source = self.retirement_source

@@ -374,6 +374,27 @@ read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 agent apply stops Arc's own certificate, a staff operator repairs it on the
 attended route. The other real OpenBao playbooks and every key step stay
 with a person. A journal and the code locks still apply.
+
+For `tofu-plan-github SHA`, installed `platform-reviewed-plan` first performs
+a fixed read-only App inventory of Platform’s `leak-guard` environment, then
+continues the existing sandbox plan. The embedded reader must exactly match
+the selected reviewed main source. Its separate, repository-restricted
+Actions-read token stays in installed code; the contents-read source token and
+`plan/github.env` are unchanged. No new selector, sudo grant or App permission
+is granted. Complete bounded inventory can report `absent`, `empty-default`
+(the exact null-policy workflow default, unchanged on reread) or
+`main-only-protected` (only the exact main branch policy, also reread). HTTP
+errors never establish absence. Only affirmative null skips the unavailable
+policy-list endpoint. The bounded receipt records repository, source, shelf
+and inventory result; a separate plan receipt records the subsequent exit
+code. Inventory success is not plan success or live protection activation.
+
+This is a diagnostic precursor only. Installing its reviewed tool shelf is
+a separate admitted live operation with its own journal. #1646’s environment
+cut and #1981 remain held pending actual gateway App evidence and their own
+review/admission; this source change does not release those holds, place a
+key, activate leak-guard, publish Fergus or install a plugin.
+
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 `tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host`, `tofu/vultr-identities` or `tofu/website` only. It applies the saved plan
