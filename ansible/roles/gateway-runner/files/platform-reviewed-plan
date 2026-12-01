@@ -76,6 +76,23 @@ STACKS = tuple("tofu/" + s for s in (
     "zone-security"))
 
 
+def retirement_failure(stderr):
+    """Return fixed labels only. Never expose subprocess text or values."""
+    labels = {
+        b"platform-tofu: no /etc/arcforge/secrets/platform/plan/retire.env; the stack has no plan keys on this host": "backend-read-file-missing",
+        b"platform-tofu: OpenBao gave no plan keys for retire; a switched stack never reads its old key file": "backend-read-custody-unavailable",
+        b"platform-tofu: retire state read key absent": "backend-read-key-missing",
+        b"platform-tofu: no /etc/arcforge/platform/tofu-state/retire.sops.yaml; see tofu/bootstrap/README.md, state keys": "state-passphrase-file-missing",
+        b"retirement state read: init failed": "backend-init-failed",
+        b"retirement state read: pull failed": "saved-state-pull-failed",
+        b"retirement state read: invalid saved state": "saved-state-format-invalid",
+    }
+    for line in stderr.splitlines():
+        if line in labels:
+            return labels[line]
+    return "unclassified-private-failure"
+
+
 def main(argv):
     if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
@@ -122,9 +139,12 @@ def main(argv):
             if inspect:
                 result = subprocess.run([TOFU, "retire-state"], cwd=dest, env=env,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, timeout=180)
-                if result.returncode != 0 or len(result.stdout) > 65536:
+                                        stderr=subprocess.PIPE, timeout=180)
+                if result.returncode != 0:
+                    print("platform-reviewed-plan: retirement-read-failure=" + retirement_failure(result.stderr), file=sys.stderr)
                     raise rs.Refused("saved retirement read failed")
+                if len(result.stdout) > 65536:
+                    raise rs.Refused("saved retirement receipt too large")
                 receipt = json.loads(result.stdout)
                 if not isinstance(receipt, dict) or set(receipt) != {"entries", "state_serial"}:
                     raise rs.Refused("invalid saved retirement receipt")

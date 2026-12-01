@@ -149,7 +149,7 @@ class ReviewedPlanTests(unittest.TestCase):
         def run(argv, **kwargs):
             self.assertEqual(argv, [str(FILES / "platform-tofu"), "retire-state"])
             self.assertEqual(set(kwargs["env"]), {"PATH", "HOME", "LANG"})
-            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.PIPE)
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             return subprocess.CompletedProcess(argv, 0, b' {"state_serial": 12, "entries": []} ')
         out = io.StringIO()
@@ -157,6 +157,16 @@ class ReviewedPlanTests(unittest.TestCase):
             self.assertEqual(plan.main(["retire-state", SHA]), 0)
         self.assertEqual(json.loads(out.getvalue()), {"source": SHA, "operation": "retire-state-inspect", "stack": "tofu/retire", "state": "read", "state_serial": 12, "entries": []})
         self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"])
+        secret = b"synthetic-private-error-must-not-escape"
+        for message, label in ((b"retirement state read: init failed", "backend-init-failed"),
+                               (secret, "unclassified-private-failure")):
+            out, err = io.StringIO(), io.StringIO()
+            failed = subprocess.CompletedProcess([], 1, secret, message + b"\n" + secret)
+            with patch.object(plan, "TOOLS", str(self.base)), patch.object(plan, "TOFU", str(FILES / "platform-tofu")), patch.object(plan.subprocess, "run", return_value=failed), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(plan.main(["retire-state", SHA]), 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("retirement-read-failure=" + label, err.getvalue())
+            self.assertNotIn(secret.decode(), err.getvalue())
 
     def test_retirement_reader_mismatch_and_non_main_refuse_before_state_read(self):
         tool = self.base / "libexec/platform-runner/platform-tofu-sandbox"
@@ -172,6 +182,22 @@ class ReviewedPlanTests(unittest.TestCase):
             self.assertEqual(plan.main(["retire-state", SHA]), 1)
             run.assert_not_called()
         self.assertFalse(any("matching-refs" in path for path in self.api))
+
+    def test_retirement_failure_labels_never_echo_subprocess_values(self):
+        secret = b"synthetic-secret-url-must-not-escape"
+        cases = [
+            (b"platform-tofu: no /etc/arcforge/secrets/platform/plan/retire.env; the stack has no plan keys on this host", "backend-read-file-missing"),
+            (b"platform-tofu: OpenBao gave no plan keys for retire; a switched stack never reads its old key file", "backend-read-custody-unavailable"),
+            (b"platform-tofu: retire state read key absent", "backend-read-key-missing"),
+            (b"platform-tofu: no /etc/arcforge/platform/tofu-state/retire.sops.yaml; see tofu/bootstrap/README.md, state keys", "state-passphrase-file-missing"),
+            (b"retirement state read: init failed", "backend-init-failed"),
+            (b"retirement state read: pull failed", "saved-state-pull-failed"),
+            (b"retirement state read: invalid saved state", "saved-state-format-invalid"),
+        ]
+        for message, expected in cases:
+            self.assertEqual(plan.retirement_failure(secret + b"\n" + message + b"\n" + secret), expected)
+            self.assertEqual(plan.retirement_failure(message + secret), "unclassified-private-failure")
+        self.assertEqual(plan.retirement_failure(secret), "unclassified-private-failure")
 
     def test_invalid_root_arguments_stop_before_source_or_plan(self):
         bad = [[], ["tofu/console"], ["tofu/other", SHA], ["tofu/../console", SHA],
