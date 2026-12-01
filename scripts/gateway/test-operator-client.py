@@ -208,8 +208,8 @@ class IntegrationTests(unittest.TestCase):
                           or "platform-team-gateway" in row])
         self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
         arc = sudo_rows("arc-operator")
-        # Less 5 own-box rows, plus the receipt, less Team and the Haven-only retirement key.
-        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 1)
+        # Less 5 own-box rows, plus the receipt, less Team and both Haven-only retirement keys.
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 2)
         # The last row denies the generic box rows for c235hc (last match wins in sudo).
         self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
         self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])
@@ -622,18 +622,24 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1, "UNKNOWN must not retry")
 
     def test_retirement_read_key_is_exact_haven_only_and_not_a_generic_sitting(self):
+        for mode in ("retire-read-key", "retire-read-key-resend"):
+            with self.subTest(mode=mode):
+                self.check_retirement_read_key(mode)
+
+    def check_retirement_read_key(self, mode):
         import tomllib
         sha = "b" * 40
-        wire = "199 retire-read-key " + sha
-        row = ("/usr/local/sbin/platform-stack-setup", "retire-read-key", "retire", sha)
+        wire = f"199 {mode} {sha}"
+        row = ("/usr/local/sbin/platform-stack-setup", mode, "retire", sha)
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
         self.assertEqual(forced.commands(wire), [row])
-        self.assertEqual(forced.lane_key([row]), "stack-setup.retire-read-key")
+        self.assertEqual(forced.lane_key([row]), "stack-setup." + mode)
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
-        self.assertEqual(lanes["stack-setup.retire-read-key"]["lane"], "one-sitting")
+        self.assertEqual(lanes["stack-setup." + mode]["lane"], "one-sitting")
+        self.assertIsNone(forced.gate(wire, [row]))
         self.assertFalse(forced.needs_go([row]))  # The mint batch owns its device approval.
 
         def sudo_admits(account, candidate):
@@ -682,6 +688,9 @@ class IntegrationTests(unittest.TestCase):
                "1196 stack-keys-retire " + sha, "1196 stack-state-key-retire " + sha,
                "199 stack-keys-retire " + sha, "sitting retire-read-key - | " + wire,
                "sitting stack-keys-retire - | " + wire]
+        bad = [invalid.replace("retire-read-key", mode) for invalid in bad if not invalid.startswith("sitting retire-read-key")]
+        bad.append(f"sitting {mode} - | {wire}")
+        bad += [f"199 {mode}-again {sha}", f"199 {mode} {sha} --reset", f"199 {mode} {sha} --revoke"]
         for invalid in bad:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 forced.commands(invalid)
@@ -693,7 +702,7 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             forced.commands("sitting - - | " + wire)
         for candidate in ((row[0], "keys", "retire", sha), (row[0], "state-key", "retire", sha),
-                          (row[0], "retire-read-key", "website", sha), (row[0], "retire-read-key", "retire", "main"),
+                          (row[0], mode, "website", sha), (row[0], mode, "retire", "main"),
                           (*row, "--any-ip"), (*row[:-1], sha + "\n")):
             for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
                 self.assertFalse(sudo_admits(account, candidate), (account, candidate))

@@ -730,6 +730,15 @@ The setup and mint tools must match the selected main source.
 An existing file, attempt marker or name collision stops the job.
 Never retry an unknown result or revoke an existing token to clear a collision.
 The mint tool can delete only its new token if its file write fails.
+After a stopped attempt, Samuel can request one new approval with `199 retire-read-key-resend SHA`.
+This separate command retains the original root-only reservation.
+It reserves one extra attempt before the device flow starts.
+The destination must remain absent.
+The mint owner checks all token names before creation and refuses a collision.
+Neither reservation is removed.
+A failed resend has no further retry route.
+The same source checks, locks, scope and device approval apply.
+Never use a resend to clear an uncertain result without first checking the original job.
 See the [retirement runbook](../tofu/retire/README.md#missing-backend-read-key).
 
 ## Legacy Stripe retirement (#1266)

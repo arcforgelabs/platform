@@ -809,3 +809,9 @@ lane = "one-sitting"
 why = "creates only a one-day read key for the retirement state bucket"
 owner = "Samuel"
 control = "Haven only; reviewed main and installed setup/mint equality; fixed read bucket and gateway IP, one-day expiry, absent file and durable attempt marker; one batch device approval; no existing-token revoke or apply key"
+
+[job."stack-setup.retire-read-key-resend"]
+lane = "one-sitting"
+why = "permits one requested approval resend after retirement key reconciliation"
+owner = "Samuel"
+control = "Haven only; same reviewed main, source equality, locks and fixed read scope; original root-only marker retained; exclusive persistent resend marker; absent destination; provider token-name collision refuses creation; no reset or existing-token revoke"
