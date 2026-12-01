@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -I
 """Apply one named stack at a full reviewed main SHA, only on the expected counts. Root only.
 
+    platform-reviewed-apply leak-guard-environment-plan <main SHA> (#1646; saves only)
+    platform-reviewed-apply leak-guard-environment-apply <main SHA> <plan id> (#1646; hardware gated)
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
@@ -961,6 +963,21 @@ def org_setting(call, field: str, value: str) -> int:
 
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE
+    # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
+    if argv and argv[0].startswith("leak-guard-environment-"):
+        planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"
+        applying = len(argv) == 3 and argv[0] == "leak-guard-environment-apply" and re.fullmatch(r"[0-9a-f]{64}", argv[2])
+        if not (planning or applying) or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+            raise SystemExit(__doc__)
+        if os.geteuid() != 0:
+            raise SystemExit("run as root")
+        try:
+            return subprocess.run([TOFU, *argv], stdin=subprocess.DEVNULL,
+                                  env={"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                                       "HOME": "/root", "LANG": "C.UTF-8"}).returncode
+        except OSError:
+            print("platform-reviewed-apply: environment outcome unknown; reconcile before retry", file=sys.stderr)
+            return 1
     org_jobs = {"warp-session": warp_session, "seat-expiry": seat_expiry}
     if len(argv) == 2 and argv[0] in org_jobs and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         if os.geteuid() != 0:

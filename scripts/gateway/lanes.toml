@@ -815,3 +815,27 @@ lane = "one-sitting"
 why = "permits one requested approval resend after retirement key reconciliation"
 owner = "Samuel"
 control = "Haven only; same reviewed main, source equality, locks and fixed read scope; original root-only marker retained; exclusive persistent resend marker; absent destination; provider token-name collision refuses creation; no reset or existing-token revoke"
+
+[job."reviewed-apply.leak-guard-environment-plan"]
+lane = "no-stop"
+why = "saves and reports only the exact Platform leak-guard environment/main-branch plan under root custody for independent review; never applies"
+owner = "Samuel"
+control = "Arc-only fixed stack and target, installed owner equals reviewed main, exact #1981 guard and actual-App read preflight, state/role locks; apply credentials are used only to save a private plan, never apply"
+
+[job."reviewed-apply.leak-guard-environment-apply"]
+lane = "yubikey"
+why = "applies exactly the independently reviewed saved environment plan named by its identity; no replan, grants, keys or other GitHub resources"
+
+[job."public-guard.prepare"]
+lane = "yubikey"
+why = "creates fixed deny-key custody once with CAS=0 and builds private digest evidence; no rotation or GitHub writes"
+
+[job."public-guard.verify"]
+lane = "yubikey"
+why = "reads fixed deny-key custody and verifies every committed digest against merged private terms; metadata only"
+
+[job."public-guard.list"]
+lane = "no-stop"
+why = "returns only the validated digest artifact; never reads a key"
+owner = "Samuel"
+control = "Arc only; fixed artifact path, reviewed main and installed helper equality, digest-only output and bounded private custody"

@@ -219,6 +219,54 @@ separate diagnostic precursor (#1983); #1646 records that evidence. The live
 cut remains held for independent review of its bounded saved plan and an
 admitted execution route. Do not widen grants to obtain either.
 
+### Certificate saved-plan route (#1646)
+
+Arc alone has two fixed operations for the environment prerequisite:
+
+    1646 leak-guard-environment-plan <reviewed-main-SHA>
+    1646 leak-guard-environment-apply <same-SHA> <plan-id>
+
+Install the reviewed merged tooling through the existing gateway role owner;
+merge alone installs nothing. A changed sudo rule requires role-check and a
+reviewed full role-run, not a tools-only installation. Use the named Deploy
+and current queue/admission rules. No new App grant is introduced.
+
+The first operation runs the bounded actual provider plan with the existing
+apply credentials, but never applies. It reuses --leak-guard-only's exact
+saved-plan guard and actual-App Actions-read preflight. Its receipt contains
+only the two validated resource addresses, actions and non-secret protection
+fields from that saved plan, plus source, shelf and a 64-hex plan_id.
+Independent review must approve that actual receipt and identity, not the
+broad tofu-plan-github counts or a synthetic plan.
+
+The binary plan and manifest stay in root:root 0700 directories with 0600
+files under /var/lib/platform-tofu-leak-guard/. The identity binds the plan
+bytes, selected main source, installed tool/shelf, state snapshot, state floor
+and one-hour expiry. Plan and apply each hold the existing GitHub state lock
+and shared role lock. Apply fetches the same reviewed source and initialises
+the pinned provider, but **never replans before applying**. Changed state,
+floor, source/tool binding, expiry, modes, owner or plan bytes refuse the cut.
+OpenTofu also enforces its saved-plan stale-state check at the effect boundary.
+
+After independent review, admit the exact apply wire, then include that full
+wire (including plan_id) in the ordinary YubiKey sitting. A sitting for the
+release-ruleset apply cannot approve this operation. The selector must claim
+its exact hardware-approved turn before invoking the owner. The owner repeats
+the live preflight and durably marks the plan applying before recording the
+state floor and invoking the saved plan. It then requires an empty targeted
+post-apply plan and exact live main-only readback before marking applied.
+
+A failed, interrupted or uncertain apply is consumed, never retried or silently
+replanned. Reconcile the existing job receipt and actual-App inventory under
+its Deploy before preparing any further cut. No operation resets a consumed
+plan. Retained evidence is bounded to 32 plan directories; capacity exhaustion
+refuses new planning rather than deleting recovery evidence. There is no
+agent-accessible raw-plan export or arbitrary-file reader.
+
+These operations own no deny key, environment secret, variable activation,
+App grants, plugin publication or plugin installation. The existing
+1118 tofu-apply-github release-ruleset contract is unchanged.
+
 ## Future plan, apply and readback
 
 Merge does not activate this stack. Every deployment is a separate explicit

@@ -13,6 +13,9 @@
 #                                             apply only the pinned ClawHub entry
 #   platform-tofu apply tofu/github <main commit> --leak-guard-only
 #                                             create only the protected environment
+#   platform-tofu leak-guard-environment-plan <main commit>
+#   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
+#                                             Arc-only fixed saved-plan route (#1646)
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
 #   platform-tofu output tofu/<stack>         root, from a script too, in a
 #                                             root-only tree only: init, then
@@ -89,10 +92,11 @@ CONFIG=/etc/arcforge/platform
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local: a run calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a run that is running.
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 TOOLS=/usr/local
-case "$(readlink -f "${BASH_SOURCE[0]}")" in
+case "$SELF" in
   /opt/platform-tools/releases/*/sbin/platform-tofu)
-    shelf="$(readlink -f "${BASH_SOURCE[0]}")"; shelf="${shelf%/sbin/platform-tofu}"
+    shelf="$SELF"; shelf="${shelf%/sbin/platform-tofu}"
     [[ "${shelf#/opt/platform-tools/releases/}" =~ ^[0-9a-f]{40}$ ]] && TOOLS="$shelf" ;;
 esac
 LIBEXEC="$TOOLS/libexec/platform-runner"
@@ -102,6 +106,7 @@ LOCK_DIR=/run/platform-tofu
 SOURCE_DIR=/var/lib/platform-tofu-source
 # The last commit applied to each state, one file each (main_source).
 APPLIED_DIR=/var/lib/platform-tofu-applied
+LEAK_GUARD_SAVED_DIR=/var/lib/platform-tofu-leak-guard
 applied=""
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
@@ -587,8 +592,13 @@ main_commit() { # <commit>
 # the providers (programs it runs) in the tree. Credentials and the saved
 # plan stay in $tmp. A folder is named by its state, so a tree that a killed
 # run left is removed here, by the next run that holds the same lock.
-main_source() { # <commit> <stack>
-  local key="${2#tofu/}" v floor=()
+main_source() { # <commit> <stack> [strict-main]; owner-selected, never a caller flag
+  local key="${2#tofu/}" v floor=() admission=()
+  case "${3:-}" in
+    "") ;;
+    strict-main) admission=(--strict-main) ;;
+    *) die "invalid internal source admission mode" ;;
+  esac
   key="${key//\//-}${workspace:+@$workspace}"
   # Nothing of the caller's may add arguments, a var file, modules or
   # providers from outside the commit. sudo already drops these names; this
@@ -625,7 +635,7 @@ main_source() { # <commit> <stack>
   rm -rf -- "$SOURCE_DIR/$key."*
   src="$(mktemp -d "$SOURCE_DIR/$key.XXXXXX")"
   env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
-    "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" "${floor[@]}" </dev/null ||
+    "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" "${floor[@]}" "${admission[@]}" </dev/null ||
     die "no source for $1; no credential was read and nothing ran"
   if [ -L "$src/tree/$2" ] || [ ! -d "$src/tree/$2" ]; then
     die "main at $1 has no $2; no credential was read and nothing ran"
@@ -777,6 +787,187 @@ leak_guard_preflight() {
     return 1
   }
   GITHUB_TOKEN="$inventory_token" python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
+}
+
+# Private saved plans for #1646. Only fixed plan/apply modes below call this.
+# The immutable manifest binds the binary plan, source, shelf, state and floor.
+# The separate durable status is claimed BEFORE any effect; unknown is never retried.
+leak_guard_saved_record() { # create|verify|claim|done dir sha shelf floor state mode id
+  python3 -I - "$@" "$SELF" <<'LEAK_GUARD_RECORD'
+import hashlib, json, os, re, stat, sys, time
+from pathlib import Path
+
+def refuse():
+    raise ValueError("saved plan refused")
+
+def private(path, directory=False):
+    st = path.lstat()
+    if (st.st_uid != 0 or st.st_gid != 0 or stat.S_IMODE(st.st_mode) != (0o700 if directory else 0o600)
+            or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode))
+            or (not directory and st.st_nlink != 1)):
+        refuse()
+
+def digest(path, limit):
+    private(path)
+    if path.stat().st_size > limit:
+        refuse()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+def write_new(path, data):
+    with path.open("xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+try:
+    op, folder, sha, shelf, floor, state, mode, ident, tool = sys.argv[1:]
+    if (op not in ("create", "verify", "claim", "done") or not re.fullmatch(r"[0-9a-f]{40}", sha)
+            or (floor and not re.fullmatch(r"[0-9a-f]{40}", floor)) or mode not in ("fresh", "resume")):
+        refuse()
+    folder = Path(folder)
+    private(folder, True)
+    private(folder.parent, True)
+    now = int(time.time())
+    tool_hash = hashlib.sha256(Path(tool).read_bytes()).hexdigest()
+    if op == "create":
+        body = dict(source=sha, shelf=shelf, floor=floor, mode=mode,
+                    plan_sha256=digest(folder / "tfplan", 32 * 1024 * 1024),
+                    state_sha256=hashlib.sha256(Path(state).read_bytes()).hexdigest(),
+                    tool_sha256=tool_hash, created=now, expires=now + 3600,
+                    nonce=os.urandom(32).hex())
+        ident = hashlib.sha256(canonical(body)).hexdigest()
+        with (folder / "tfplan").open("rb") as f:
+            os.fsync(f.fileno())
+        write_new(folder / "manifest.json", canonical(body))
+        write_new(folder / "status", b"ready\n")
+        sync_dir(folder)
+        print(ident)
+    else:
+        if not re.fullmatch(r"[0-9a-f]{64}", ident):
+            refuse()
+        private(folder / "manifest.json")
+        if (folder / "manifest.json").stat().st_size > 4096:
+            refuse()
+        raw = (folder / "manifest.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != ident:
+            refuse()
+        body = json.loads(raw)
+        if (set(body) != {"source", "shelf", "floor", "mode", "plan_sha256", "state_sha256", "tool_sha256", "created", "expires", "nonce"}
+                or body["source"] != sha or body["shelf"] != shelf or body["floor"] != floor
+                or body["tool_sha256"] != tool_hash or body["mode"] != mode
+                or type(body["created"]) is not int or type(body["expires"]) is not int
+                or body["expires"] != body["created"] + 3600 or not body["created"] <= now < body["expires"]
+                or body["plan_sha256"] != digest(folder / "tfplan", 32 * 1024 * 1024)
+                or body["state_sha256"] != hashlib.sha256(Path(state).read_bytes()).hexdigest()):
+            refuse()
+        private(folder / "status")
+        status = (folder / "status").read_bytes()
+        if status != (b"applying\n" if op == "done" else b"ready\n"):
+            refuse()
+        if op in ("claim", "done"):
+            write_new(folder / "status.new", b"applied\n" if op == "done" else b"applying\n")
+            os.replace(folder / "status.new", folder / "status")
+            sync_dir(folder)
+except Exception:
+    sys.exit("platform-tofu: saved leak-guard plan refused; reconcile before retry")
+LEAK_GUARD_RECORD
+}
+
+leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/options
+  local action="$1" sha="${2:-}" ident="${3:-}" saved floor preflight new_id
+  [ -z "$workspace" ] || usage
+  case "$action" in
+    plan) [ $# -eq 2 ] || usage ;;
+    apply) [ $# -eq 3 ] && [[ "$ident" =~ ^[0-9a-f]{64}$ ]] || usage ;;
+    *) usage ;;
+  esac
+  main_commit "$sha"
+  lock github
+  # Reuse source owner, current main ancestry and state floor checks in BOTH modes.
+  # Apply fetches the same source, but never makes another pre-apply plan.
+  main_source "$sha" tofu/github strict-main
+  cmp -s "$SELF" "$src/tree/ansible/roles/gateway-runner/files/platform-tofu" ||
+    die "installed environment owner differs from selected main"
+  floor=""
+  if [ -e "$applied" ] || [ -L "$applied" ]; then
+    [ ! -L "$applied" ] && [ -f "$applied" ] || die "invalid GitHub state floor"
+    trusted "$applied"
+    floor="$(cat "$applied")"
+    [[ "$floor" =~ ^[0-9a-f]{40}$ ]] || die "invalid GitHub state floor"
+  fi
+  mkdir -p -m 0700 "$LEAK_GUARD_SAVED_DIR"
+  root_dir "$LEAK_GUARD_SAVED_DIR"
+  trusted "$LEAK_GUARD_SAVED_DIR"
+  load_env apply github
+  cd tofu/github
+  tofu init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 || die "environment init failed"
+  tofu state pull >"$tmp/state.json" 2>"$tmp/state.log" || die "environment state read failed"
+  if [ "$action" = plan ]; then
+    # Bounded retained evidence; never silently delete uncertain plans to make room.
+    [ "$(find "$LEAK_GUARD_SAVED_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -lt 32 ] ||
+      die "saved environment plan capacity reached; reconcile retained plans"
+    tofu plan -input=false -no-color -target=github_repository_environment_deployment_policy.leak_guard_main \
+      -out="$tmp/tfplan" >"$tmp/plan.log" 2>&1 || die "bounded environment plan failed"
+    tofu show -json "$tmp/tfplan" >"$tmp/plan.json" 2>"$tmp/show.log" || die "saved environment plan read failed"
+    preflight="$(check_leak_guard_plan <"$tmp/plan.json")" || die "bounded environment plan refused"
+    leak_guard_preflight "$preflight" || die "environment live preflight failed"
+    tofu state pull >"$tmp/state-after.json" 2>"$tmp/state.log" || die "environment state reread failed"
+    cmp -s "$tmp/state.json" "$tmp/state-after.json" || die "state changed during environment plan"
+    saved="$(mktemp -d "$LEAK_GUARD_SAVED_DIR/.pending.XXXXXX")"
+    cp "$tmp/tfplan" "$saved/tfplan"
+    chmod 0600 "$saved/tfplan"
+    new_id="$(leak_guard_saved_record create "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" "$preflight" -)" || die "cannot retain environment plan"
+    [ ! -e "$LEAK_GUARD_SAVED_DIR/$new_id" ] || die "saved environment plan identity collision"
+    mv -T "$saved" "$LEAK_GUARD_SAVED_DIR/$new_id"
+    # Only validated, non-secret desired fields from the ACTUAL saved provider plan.
+    python3 -I - "$tmp/plan.json" "$sha" "$TOOLS" "$new_id" "$preflight" "$LEAK_GUARD_SAVED_DIR" <<'LEAK_GUARD_RECEIPT'
+import json, os, sys
+plan, source, shelf, ident, mode, saved_root = sys.argv[1:]
+fd = os.open(saved_root, os.O_RDONLY | os.O_DIRECTORY)
+os.fsync(fd)
+os.close(fd)
+rows = []
+for row in json.load(open(plan))["resource_changes"]:
+    if row["address"] not in ("github_repository_environment.leak_guard", "github_repository_environment_deployment_policy.leak_guard_main"):
+        continue
+    fields = {k: v for k, v in row["change"]["after"].items() if k not in ("id", "repository_id", "policy_id")}
+    rows.append(dict(address=row["address"], actions=row["change"]["actions"], after=fields))
+print(json.dumps(dict(operation="leak-guard-environment-plan", source=source, shelf=shelf,
+                     plan_id=ident, mode=mode, lifetime_seconds=3600, resources=rows), sort_keys=True))
+LEAK_GUARD_RECEIPT
+  else
+    saved="$LEAK_GUARD_SAVED_DIR/$ident"
+    root_dir "$saved"
+    [ -f "$saved/tfplan" ] && [ ! -L "$saved/tfplan" ] || die "invalid saved environment plan file"
+    trusted "$saved/tfplan"
+    # Read the saved binary, not the live configuration, and reuse the exact #1981 guard.
+    tofu show -json "$saved/tfplan" >"$tmp/plan.json" 2>"$tmp/show.log" || die "saved environment plan read failed"
+    preflight="$(check_leak_guard_plan <"$tmp/plan.json")" || die "saved environment plan refused"
+    leak_guard_saved_record verify "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" "$preflight" "$ident"
+    leak_guard_preflight "$preflight" || die "environment live preflight failed; nothing applied"
+    # Claim before recording the floor or invoking the provider. Killed/failed/partial
+    # outcomes keep applying, so another sitting cannot replay this saved plan.
+    leak_guard_saved_record claim "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" "$preflight" "$ident"
+    applied_commit "$sha"
+    tofu apply -input=false -no-color "$saved/tfplan" >"$tmp/apply.log" 2>&1 ||
+      die "environment apply failed or partial; saved plan consumed, reconcile before retry"
+    tofu plan -input=false -no-color -detailed-exitcode \
+      -target=github_repository_environment_deployment_policy.leak_guard_main >"$tmp/postplan.log" 2>&1 ||
+      die "environment post-apply plan not empty or failed; saved plan consumed, reconcile"
+    leak_guard_preflight verify || die "environment live verification failed; saved plan consumed, reconcile"
+    leak_guard_saved_record done "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" "$preflight" "$ident"
+    printf '{"operation":"leak-guard-environment-apply","source":"%s","plan_id":"%s","result":"verified"}\n' "$sha" "$ident"
+  fi
 }
 
 apply() {
@@ -1030,6 +1221,8 @@ case "$mode" in
   plan) plan "$@" ;;
   retire-state) retire_state "$@" ;;
   apply) apply "$@" ;;
+  leak-guard-environment-plan) leak_guard_environment plan "$@" ;;
+  leak-guard-environment-apply) leak_guard_environment apply "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;
   roboforge-binding-input) roboforge_binding_input "$@" ;;

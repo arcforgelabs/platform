@@ -188,6 +188,8 @@ def request(command, config, data=None):
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
+    plan = plan or re.fullmatch(r"1646 leak-guard-environment-plan [0-9a-f]{40}", command_checked)
+    plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained)) [0-9a-f]{40}", command_checked)
@@ -223,6 +225,7 @@ def request(command, config, data=None):
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the journal's exact counts, Haven only.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
@@ -268,6 +271,8 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if ("leak-guard-environment-" in command_checked or "public-guard-" in command_checked) and identity != "prod-arc-haven":
+        raise Refused("leak-guard environment route is Haven only")
     if re.fullmatch(r"199 retire-read-key(?:-resend)? [0-9a-f]{40}", command_checked) and identity != "prod-arc-haven":
         raise Refused("retirement read-key setup is Haven only")
     if identity not in identities:

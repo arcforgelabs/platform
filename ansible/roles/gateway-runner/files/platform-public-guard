@@ -1,0 +1,247 @@
+#!/usr/bin/python3 -I
+"""Bounded deny-key custody and digest preparation; root only.
+
+    platform-public-guard prepare|list|verify|secret|activate <full-main-SHA>
+
+prepare creates custody once (CAS=0), builds a digest-only artifact from
+private merged customer terms and prints metadata. list returns only that
+artifact. verify binds the committed list to custody and the current terms.
+secret and activate fail closed: the existing App has neither Environments
+nor Variables permission. No repository-secret fallback or new grant.
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import sys
+import tempfile
+
+
+if __name__ == "__main__" and os.path.realpath(__file__) != os.path.abspath(__file__):
+    os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
+
+
+def tools_root(path):
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and re.fullmatch(r"[0-9a-f]{40}", parts[4]))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+REPO = "arcforgelabs/platform"
+CUSTODY = "secret/data/platform/public-guard/deny-key"
+WORK = Path("/var/lib/platform-public-guard")
+SHA = re.compile(r"[0-9a-f]{40}")
+RELATIVE = "ansible/roles/gateway-runner/files/platform-public-guard"
+MAX_FILE = 4 * 1024 * 1024
+MODES = ("prepare", "list", "verify", "secret", "activate")
+
+
+class Refused(Exception):
+    pass
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def plain(path, maximum=MAX_FILE):
+    """Private input is read only here; callers never report paths or contents."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
+        raise Refused("input is not a bounded plain file")
+    return path.read_bytes()
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused("artifact directory custody is unsafe")
+
+
+def custody(request, initialize=False):
+    """Never rotate, overwrite, undelete or restore. CAS=0 rejects tombstones."""
+    stored = request("GET", CUSTODY, missing=True)
+    if stored is None:
+        if not initialize:
+            raise Refused("deny-key custody is absent; prepare first")
+        request("POST", CUSTODY, {"options": {"cas": 0},
+                                 "data": {"key": secrets.token_hex(32)}})
+        stored = request("GET", CUSTODY)
+    outer = stored.get("data") if isinstance(stored, dict) else None
+    data = outer.get("data") if isinstance(outer, dict) else None
+    metadata = outer.get("metadata") if isinstance(outer, dict) else None
+    if (not isinstance(data, dict) or set(data) != {"key"}
+            or not isinstance(data["key"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["key"])
+            or not isinstance(metadata, dict) or type(metadata.get("version")) is not int
+            or metadata["version"] != 1 or metadata.get("destroyed") is not False
+            or metadata.get("deletion_time") != ""):
+        raise Refused("deny-key custody is malformed, replaced or deleted; reconcile without rotation")
+    return bytes.fromhex(data["key"])
+
+
+def build(dest, key, rs):
+    """Reuse the reviewed denylist owner, in-process; no key in env/argv/disk."""
+    folder = dest / "customers"
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refused("merged private customer terms are unavailable")
+    entries = list(folder.iterdir())
+    if len(entries) > 2000:
+        raise Refused("private term inventory exceeds bound")
+    # Validate every matching file before the existing owner opens it. No links.
+    terms_path = folder / "deny-terms.txt"
+    total = len(plain(terms_path))
+    for path in entries:
+        if path.name.endswith(".yaml"):
+            total += len(plain(path))
+            if total > 16 * 1024 * 1024:
+                raise Refused("private term input exceeds bound")
+    owner = dest / "scripts/public-guard/denylist.py"
+    plain(owner)
+    guard = rs.load("platform_public_denylist", str(owner))
+    terms = guard.read_terms(terms_path) + guard.customer_terms(folder)
+    if not any(guard.fold(term) for term in terms):
+        raise Refused("private term inventory is empty")
+    result = guard.build(key, terms).encode()
+    if len(result) > MAX_FILE:
+        raise Refused("digest artifact exceeds bound")
+    return result
+
+
+def valid_artifact(data):
+    """Only the owner's digest format may leave custody, never arbitrary files."""
+    try:
+        lines = data.decode("ascii").splitlines()
+    except UnicodeError:
+        raise Refused("artifact is not digest-only") from None
+    headers = ["# Keyed-hash deny list (scripts/public-guard/denylist.py). No names here:",
+               "# each line is HMAC-SHA256 of one folded term. Rebuild with `denylist.py build`."]
+    if (data != ("\n".join(lines) + "\n").encode()
+            or len(lines) < 4 or lines[:2] != headers
+            or not re.fullmatch(r"key-check [0-9a-f]{32}", lines[2])
+            or any(not re.fullmatch(r"[0-9a-f]{32}", line) for line in lines[3:])
+            or lines[3:] != sorted(set(lines[3:]))):
+        raise Refused("artifact is not digest-only")
+    return data
+
+
+def artifact_path(sha):
+    if not SHA.fullmatch(sha):
+        raise Refused("full main SHA required")
+    return WORK / (sha + ".txt")
+
+
+def save_artifact(sha, data):
+    valid_artifact(data)
+    private_directory(WORK)
+    target = artifact_path(sha)
+    if os.path.lexists(target):
+        if plain(target) != data:
+            raise Refused("artifact already exists with other digests; reconcile")
+        return
+    # Publish a complete fsynced digest artifact without replacing any target.
+    # A killed process can leave only an unreferenced digest-only temporary.
+    with tempfile.NamedTemporaryFile(dir=WORK, prefix=".digest-", delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+            os.link(temporary, target)
+        finally:
+            temporary.unlink()
+
+
+def metadata(mode, sha, data):
+    return {"operation": mode, "source": sha, "repository": REPO,
+            "shelf": TOOLS, "artifact_sha256": hashlib.sha256(data).hexdigest(),
+            "artifact_bytes": len(data), "result": "passed"}
+
+
+def run(mode, sha, rs):
+    if mode not in MODES or not SHA.fullmatch(sha):
+        raise Refused("usage: platform-public-guard prepare|list|verify|secret|activate <full-main-SHA>")
+    # These endpoints require permissions absent from the approved App.
+    # Do not request them, substitute repo secrets, read keys or attempt writes.
+    if mode == "secret":
+        raise Refused("blocked: environment secret PUT requires Environments:write; existing App lacks it; nothing written")
+    if mode == "activate":
+        raise Refused("blocked: LEAK_GUARD repository variable requires Variables:write and verified environment-secret custody; existing App lacks it; nothing written")
+    fds = []
+    try:
+        fds.append(rs.host_lock("public-guard"))
+        fds.append(rs.host_lock(rs.ROLE_LOCK, shared=True))
+        with open(rs.CONFIG) as config:
+            config = json.load(config)
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        repositories = token_tool.repos(config)
+        if repositories["code"] != REPO or repositories["data"] != REPO:
+            raise Refused("fixed Platform private merged source required")
+        token = token_tool.installation_token({"contents": "read"}, repo="platform")
+        rs.resolve(token_tool.github, REPO, token, sha, trains=False)
+        repository = token_tool.github("GET", f"/repos/{REPO}", token)
+        if (repository.get("private") is not True or repository.get("default_branch") != "main"
+                or repository.get("full_name") != REPO):
+            raise Refused("private Platform main source required; do not fetch public customer inputs")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        with tempfile.TemporaryDirectory(prefix="public-guard-", dir=rs.LOCK_DIR) as temporary:
+            dest = Path(temporary)
+            with plan_source.tarball(REPO, token, sha) as stream:
+                rs.unpack(stream, str(dest), (f"arcforgelabs-platform-{sha}", f"arcforgelabs-platform-{sha[:7]}"))
+            if plain(dest / RELATIVE) != plain(Path(os.path.realpath(__file__))):
+                raise Refused("installed helper differs from selected main source")
+            if mode == "list":
+                private_directory(WORK)
+                data = valid_artifact(plain(artifact_path(sha)))
+                sys.stdout.buffer.write(data)
+                return
+            # Installed cert-session owner; never a credential supplied by caller.
+            gateway = rs.load("platform_customer_gateway", f"{TOOLS}/sbin/platform-customer-gateway")
+            with gateway.openbao() as request:
+                key = custody(request, initialize=mode == "prepare")
+                data = valid_artifact(build(dest, key, rs))
+                if mode == "verify" and plain(dest / "scripts/public-guard/deny-hashes.txt") != data:
+                    raise Refused("committed deny list does not match custody and merged private terms")
+            # Only expose output after the cert owner successfully revokes its token.
+            if mode == "prepare":
+                save_artifact(sha, data)
+            print(json.dumps(metadata(mode, sha, data), sort_keys=True))
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in MODES or not SHA.fullmatch(argv[1]):
+        print("platform-public-guard: full main SHA and fixed operation required", file=sys.stderr)
+        return 1
+    if os.geteuid() != 0:
+        print("platform-public-guard: root only", file=sys.stderr)
+        return 1
+    os.umask(0o077)
+    try:
+        run(*argv, load("platform_role_self", ROLE_SELF))
+        return 0
+    except Exception:
+        # Provider exceptions and private parse failures may carry data. Only
+        # this owner's constant refusal labels are safe for the job receipt.
+        error = sys.exc_info()[1]
+        label = str(error) if isinstance(error, Refused) else "custody/source operation failed; reconcile before retry"
+        print("platform-public-guard: " + label, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

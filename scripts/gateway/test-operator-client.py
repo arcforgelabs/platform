@@ -36,6 +36,35 @@ def sudo_rows(account):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_public_guard_routes_are_fixed_arc_only_and_key_gated(self):
+        sha = "a" * 40
+        for mode in ("prepare", "list", "verify"):
+            wire = f"1646 public-guard-{mode} {sha}"
+            rows = forced.commands(wire)
+            self.assertEqual(rows, [("/usr/local/sbin/platform-public-guard", mode, sha)])
+            self.assertEqual(forced.lane_key(rows), "public-guard." + mode)
+            self.assertEqual(forced.needs_go(rows), mode != "list")
+            for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+                self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
+                rules = "\n".join(sudo_rows(account))
+                self.assertEqual("platform-public-guard ^(prepare|list|verify)" in rules, account == "arc-operator")
+            for form in (wire, "admit " + wire, "job-start-as arc in guard-window " + wire):
+                with self.assertRaisesRegex(KeyError, "gateway_host"):
+                    client.request(form, {"machine_identity": "prod-arc-haven"})
+                for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                    with self.assertRaises(client.Refused):
+                        client.request(form, {"machine_identity": identity})
+            if mode != "list":
+                nested = forced.commands("sitting - - | " + wire)
+                self.assertFalse(forced.admitted(nested, "roboforge-operator"))
+                self.assertFalse(forced.admitted(nested, "aegis-operator"))
+            for invalid in (wire.replace(sha, "main"), wire + " /tmp/x", wire.replace(sha, sha[:7]),
+                            f"1646 public-guard-secret {sha}", f"1646 public-guard-activate {sha}"):
+                with self.assertRaises(ValueError):
+                    forced.commands(invalid)
+                with self.assertRaises(client.Refused):
+                    client.request(invalid, {})
+
     def test_group_wires_are_arc_only_and_recovery_requires_named_go(self):
         sha = "a" * 40
         for mode in ("groups-inspect", "groups-recover-drained"):
@@ -209,7 +238,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
         arc = sudo_rows("arc-operator")
         # Less 5 own-box rows, plus the receipt, less Team and both Haven-only retirement keys.
-        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 2)
+        # #1646: two Arc-only rows hold environment plan/apply and fixed custody modes.
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 2 - 2)
         # The last row denies the generic box rows for c235hc (last match wins in sudo).
         self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
         self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])

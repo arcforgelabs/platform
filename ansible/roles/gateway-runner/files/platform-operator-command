@@ -82,6 +82,7 @@ UNGATED = frozenset((
     "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "reviewed-plan.retire-state", "role-self.check", "role-self.run", "role-self.tools", "stack-setup.keys",
     "stack-setup.state-key", "stack-setup.retire-read-key", "stack-setup.retire-read-key-resend", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
+    "reviewed-apply.leak-guard-environment-plan", "public-guard.list",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
     "workstation.check",
 ))
@@ -110,6 +111,8 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.retire-state" if args[0] == "retire-state" else "reviewed-plan.plan"
     if name == "reviewed-apply":
+        if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply"):
+            return "reviewed-apply." + args[0]
         if args[0] == "roboforge-repair-output":
             return "reviewed-apply.roboforge-repair-output"
         if args[0] == "hooks":
@@ -164,6 +167,13 @@ def sitting_rows(original):
 
 
 def route(original):
+    custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify) ([0-9a-f]{40})", original)
+    if custody:
+        return [("/usr/local/sbin/platform-public-guard", custody[1], custody[2])]
+    environment = re.fullmatch(r"1646 leak-guard-environment-(plan|apply) ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)
+    if environment and ((environment[1] == "apply") == bool(environment[3])):
+        return [("/usr/local/sbin/platform-reviewed-apply", "leak-guard-environment-" + environment[1], environment[2],
+                 *((environment[3],) if environment[3] else ()))]
     repair = re.fullmatch(r"1585 roboforge-repair-output-c235hc ([0-9a-f]{40})", original)
     if repair:
         return [("/usr/local/sbin/platform-reviewed-apply", "roboforge-repair-output", repair[1])]
@@ -393,8 +403,12 @@ def route(original):
 
 
 def own_box(rows):
-    """True when a row, or a wire that a sitting lists, is a job on RoboForge's own box c235hc."""
+    """True when a row or sitting wire is reserved to Arc: RoboForge's box or the fixed environment cut."""
     for row in rows:
+        if row[0] == "/usr/local/sbin/platform-public-guard":
+            return True
+        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and row[1].startswith("leak-guard-environment-"):
+            return True  # #1646 environment wires, including a nested sitting, are Arc only.
         if row[0] == "/usr/local/sbin/platform-team-gateway":
             return True
         if any("c235hc" in part or part.startswith("roboforge-") for part in row[1:]):
@@ -409,6 +423,10 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == "/usr/local/sbin/platform-public-guard":
+        return account == "arc-operator"
+    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("leak-guard-environment-"):
+        return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-stack-setup" and rows[0][1] in ("retire-read-key", "retire-read-key-resend"):
         return account == "arc-operator"
     if rows[0][0] == BACKUP_RUNNER:
