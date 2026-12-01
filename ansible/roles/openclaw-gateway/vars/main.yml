@@ -1,6 +1,8 @@
 ---
 # Reviewed install layout and release pins, shared by prediction and installation.
 octopool_prefix: /opt/arcforge
+octopool_command_directories: [/, /usr, /usr/local, /usr/local/bin]
+octopool_command_link: /usr/local/bin/octopool
 octopool_root: "{{ octopool_prefix }}/octopool"
 octopool_release: "{{ octopool_root }}/0.9.10"
 octopool_archive_sha256: 52c9e58d025bd36184d087ef437126165ecf934483f0f31d5249c29b90d1dc9f

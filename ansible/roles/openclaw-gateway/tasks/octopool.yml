@@ -46,6 +46,32 @@
     (octopool_link.stat.islnk and octopool_link.stat.lnk_target == octopool_release + '/octopool'
      and octopool_link.stat.executable and octopool_link.stat.uid == 0 and octopool_link.stat.gid == 0)
 
+- name: Require root-controlled directories for the Octopool command
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ octopool_command_directories }}"
+  register: octopool_command_dir_stat
+  failed_when: >-
+    not (octopool_command_dir_stat.stat.isdir | default(false) and
+         octopool_command_dir_stat.stat.uid == 0 and
+         not octopool_command_dir_stat.stat.wgrp and not octopool_command_dir_stat.stat.woth)
+
+- name: Predict the Octopool command link or refuse an unmanaged entry
+  ansible.builtin.stat:
+    path: "{{ octopool_command_link }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: octopool_command
+  changed_when: ansible_check_mode and not octopool_command.stat.exists
+  failed_when: >-
+    octopool_command.stat.exists and not
+    (octopool_command.stat.islnk and octopool_command.stat.lnk_target == octopool_root + '/octopool'
+     and octopool_command.stat.uid == 0 and octopool_command.stat.gid == 0)
+
 # blockinfile assumes its markers are paired and ordered. Never let an
 # ambiguous section, or a redirected path, turn into edits to unrelated text.
 - name: Check release path access and agent instruction markers as the gateway user
@@ -132,6 +158,16 @@
         src: "{{ octopool_release }}/octopool"
         state: link
         follow: false
+        owner: root
+        group: root
+
+    - name: Expose the verified Octopool client on the existing command path
+      ansible.builtin.file:
+        path: "{{ octopool_command_link }}"
+        src: "{{ octopool_root }}/octopool"
+        state: link
+        follow: false
+        force: false
         owner: root
         group: root
 
