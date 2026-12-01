@@ -71,6 +71,16 @@ The root-only attempt marker remains after success or failure.
 An uncertain result requires reconciliation of the original job, not another mint.
 No automatic cleanup or retry route exists.
 
+Samuel can request one new approval after the original job is reconciled.
+Use the separate Haven-only command `199 retire-read-key-resend SHA` in a new journal.
+It requires the exact original root-only marker and an absent destination.
+It keeps that marker and reserves one extra attempt before device approval.
+The unchanged mint owner lists existing tokens before creation and refuses a matching name.
+The fixed key name, scope, lifetime and address do not change.
+No marker reset, file overwrite or existing-token revoke is permitted.
+The resend marker remains after any result.
+A second resend is refused.
+
 Collect the job receipt before the saved-state read.
 Use the existing private device pickup for its one approval step.
 Do not put approval links or raw pickup output in the journal.

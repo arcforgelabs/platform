@@ -8,6 +8,7 @@ exactly the scopes of the table, only for a missing file, and never adds to a
 file. Only the process boundary (subprocess) is replaced.
 """
 import contextlib
+from datetime import datetime, timezone
 import importlib.machinery
 import importlib.util
 import io
@@ -24,6 +25,7 @@ FILES = Path(__file__).resolve().parents[1] / "files"
 loader = importlib.machinery.SourceFileLoader("stack_setup", str(FILES / "platform-stack-setup"))
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(m)
+RESERVATION = b"retire-read-key reserved; reconcile before any new attempt\n"
 SHA = "b" * 40
 STACK = "clawrouter-access"
 CIPHER = b'passphrase: ENC[AES256_GCM,synthetic]\nsops:\n    mac: ENC[AES256_GCM,synthetic]\n'
@@ -46,8 +48,16 @@ class Inputs(unittest.TestCase):
                     m.main(argv)
             with patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
                 m.main(["keys", STACK, SHA])
-            with patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
-                m.main(["retire-read-key", "retire", SHA])
+            self.assertEqual(set(m.RETIRE_MODES), {"retire-read-key", "retire-read-key-resend"})
+            for mode in m.RETIRE_MODES:
+                for argv in ([mode], [mode, "retire"], [mode, STACK, SHA], [mode, "tofu/retire", SHA],
+                             [mode, "../retire", SHA], [mode, "retire", "main"], [mode, "retire", SHA[:-1]],
+                             [mode, "retire", "B" * 40], [mode, "retire", SHA + "\n"],
+                             [mode, "retire", SHA, "--ttl=90d"]):
+                    with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                        m.main(argv)
+                with self.subTest(mode=mode), patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
+                    m.main([mode, "retire", SHA])
             load.assert_not_called()
 
     def test_locks_and_main_ancestry_precede_the_fixed_dispatch(self):
@@ -80,70 +90,78 @@ class Inputs(unittest.TestCase):
 
     def test_retirement_main_checks_locks_repository_and_both_source_owners_before_mint(self):
         # Real main -> run -> retirement owner; only installed-owner/source I/O is synthetic.
-        for case in ("equal", "repository", "self", "mint"):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
-                root = Path(work)
-                (root / "plan").mkdir(mode=0o700)
-                config = root / "config.json"
-                config.write_text(json.dumps({"repo": "other/platform" if case == "repository" else "arcforgelabs/platform"}))
-                installed_mint = root / "mint-token"
-                installed_mint.write_bytes(b"synthetic installed mint owner")
-                seen = []
-                rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
-                rs.host_lock = lambda name, shared=False: seen.append((name, shared))
-                locks = [("stack-setup", False), ("retire", False), ("gateway-role", True)]
+        for mode in m.RETIRE_MODES:
+            for case in ("equal", "repository", "self", "mint", "main"):
+                with self.subTest(mode=mode, case=case), tempfile.TemporaryDirectory() as work:
+                    root = Path(work)
+                    if mode == "retire-read-key-resend":
+                        (root / "job").mkdir(mode=0o700)
+                        m.exclusive(root / "job/retire-read-key.attempt", RESERVATION)
+                    (root / "plan").mkdir(mode=0o700)
+                    config = root / "config.json"
+                    config.write_text(json.dumps({"repo": "other/platform" if case == "repository" else "arcforgelabs/platform"}))
+                    installed_mint = root / "mint-token"
+                    installed_mint.write_bytes(b"synthetic installed mint owner")
+                    seen = []
+                    rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
+                    rs.host_lock = lambda name, shared=False: seen.append((name, shared))
+                    locks = [("stack-setup", False), ("retire", False), ("gateway-role", True)]
 
-                def token(permissions):
+                    def token(permissions):
+                        self.assertEqual(seen, locks)
+                        self.assertEqual(permissions, {"contents": "read"})
+                        return "synthetic-token"
+
+                    def resolve(github, repo, credential, ref, *, trains):
+                        self.assertEqual(seen, locks)
+                        self.assertEqual((repo, credential, ref, trains), ("arcforgelabs/platform", "synthetic-token", SHA, False))
+                        if case == "main":
+                            raise m.Refused("not on main")
+                        return SHA
+
+                    def unpack(stream, dest, tops):
+                        self.assertEqual(tops, ("arcforgelabs-platform-" + SHA, "arcforgelabs-platform-" + SHA[:7]))
+                        for path, data in (("ansible/roles/gateway-runner/files/platform-stack-setup",
+                                            b"different" if case == "self" else Path(m.__file__).read_bytes()),
+                                           ("scripts/cloudflare/mint-token", b"different" if case == "mint" else installed_mint.read_bytes())):
+                            selected = Path(dest) / path
+                            selected.parent.mkdir(parents=True, exist_ok=True)
+                            selected.write_bytes(data)
+
+                    tt = types.SimpleNamespace(installation_token=token, github=object())
+                    ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
+                    rs.load = lambda name, path: tt if name == "platform_github_token" else ps
+                    rs.resolve, rs.unpack = resolve, unpack
+                    fake_loader = types.SimpleNamespace(name="retire_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
+                    fake_spec = importlib.util.spec_from_loader("retire_owner", loader=None)
+                    temporary_directory = tempfile.TemporaryDirectory
+
+                    def popen(*args, **kwargs):
+                        self.assertEqual(seen, locks)
+                        self.assertTrue((root / ("job/retire-read-key.resend-attempt" if mode.endswith("-resend") else "job/retire-read-key.attempt")).is_file())
+                        raise OSError("synthetic process boundary")
+
+                    real_uid = os.geteuid()
+                    def euid():
+                        return real_uid if len(seen) == len(locks) else 0
+                    with patch.object(m.os, "geteuid", side_effect=euid), \
+                         patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader), \
+                         patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
+                         patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
+                         patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
+                         patch.object(m, "MINT", str(installed_mint)), patch.object(m, "RS", None), \
+                         patch.object(m.subprocess, "Popen", side_effect=popen) as child, contextlib.redirect_stderr(io.StringIO()):
+                        # Only the root-only entry gate is synthetic; custody uses the real fixture UID.
+                        if case == "equal":
+                            with self.assertRaisesRegex(OSError, "synthetic process boundary"):
+                                m.main([mode, "retire", SHA])
+                        else:
+                            with self.assertRaisesRegex(m.Refused, {"repository": "repository", "self": "key owner", "mint": "mint owner", "main": "not on main"}[case]):
+                                m.main([mode, "retire", SHA])
+                        self.assertEqual(child.call_count, int(case == "equal"))
                     self.assertEqual(seen, locks)
-                    self.assertEqual(permissions, {"contents": "read"})
-                    return "synthetic-token"
-
-                def resolve(github, repo, credential, ref, *, trains):
-                    self.assertEqual(seen, locks)
-                    self.assertEqual((repo, credential, ref, trains), ("arcforgelabs/platform", "synthetic-token", SHA, False))
-                    return SHA
-
-                def unpack(stream, dest, tops):
-                    self.assertEqual(tops, ("arcforgelabs-platform-" + SHA, "arcforgelabs-platform-" + SHA[:7]))
-                    for path, data in (("ansible/roles/gateway-runner/files/platform-stack-setup",
-                                        b"different" if case == "self" else Path(m.__file__).read_bytes()),
-                                       ("scripts/cloudflare/mint-token", b"different" if case == "mint" else installed_mint.read_bytes())):
-                        selected = Path(dest) / path
-                        selected.parent.mkdir(parents=True, exist_ok=True)
-                        selected.write_bytes(data)
-
-                tt = types.SimpleNamespace(installation_token=token, github=object())
-                ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
-                rs.load = lambda name, path: tt if name == "platform_github_token" else ps
-                rs.resolve, rs.unpack = resolve, unpack
-                fake_loader = types.SimpleNamespace(name="retire_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
-                fake_spec = importlib.util.spec_from_loader("retire_owner", loader=None)
-                temporary_directory = tempfile.TemporaryDirectory
-
-                def popen(*args, **kwargs):
-                    self.assertEqual(seen, locks)
-                    self.assertTrue((root / "job/retire-read-key.attempt").is_file())
-                    raise OSError("synthetic process boundary")
-
-                real_uid = os.geteuid()
-                def euid():
-                    return real_uid if len(seen) == len(locks) else 0
-                with patch.object(m.os, "geteuid", side_effect=euid), \
-                     patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader), \
-                     patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
-                     patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
-                     patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
-                     patch.object(m, "MINT", str(installed_mint)), patch.object(m, "RS", None), \
-                     patch.object(m.subprocess, "Popen", side_effect=popen) as child, contextlib.redirect_stderr(io.StringIO()):
-                    # Only the root-only entry gate is synthetic; custody uses the real fixture UID.
-                    if case == "equal":
-                        with self.assertRaisesRegex(OSError, "synthetic process boundary"):
-                            m.main(["retire-read-key", "retire", SHA])
-                    else:
-                        with self.assertRaisesRegex(m.Refused, {"repository": "repository", "self": "key owner", "mint": "mint owner"}[case]):
-                            m.main(["retire-read-key", "retire", SHA])
-                    self.assertEqual(child.call_count, int(case == "equal"))
-                self.assertEqual(seen, locks)
+                    marker = root / ("job/retire-read-key.resend-attempt" if mode.endswith("-resend") else "job/retire-read-key.attempt")
+                    self.assertEqual(marker.exists(), case == "equal")
 
     def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
         self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner", "website"]))
@@ -260,92 +278,233 @@ class Effects(unittest.TestCase):
         return Child
 
     def test_retirement_mints_one_fixed_read_key_and_keeps_its_durable_attempt(self):
-        target, marker = self.root / "plan/retire.env", self.root / "job/retire-read-key.attempt"
-        Child = self.batch()
-        synced, fsync = [], os.fsync
-        def sync(fd):
-            synced.append(os.fstat(fd).st_ino)
-            fsync(fd)
-        def start(*args, **kwargs):
-            self.assertTrue(marker.is_file())
-            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
-            self.assertIn(marker.stat().st_ino, synced)
-            self.assertIn(marker.parent.stat().st_ino, synced)
-            return Child(*args, **kwargs)
-        with patch.object(m.os, "fsync", side_effect=sync), patch.object(m.subprocess, "Popen", side_effect=start), \
-             patch.object(m.subprocess, "run") as no_apply, contextlib.redirect_stdout(io.StringIO()) as out, \
-             contextlib.redirect_stderr(io.StringIO()) as err:
-            m.run("retire-read-key", "retire", str(self.root / "source"))
-            no_apply.assert_not_called()
-        want = [["mint", "platform-retire-state-read-v1", "--perm", "Workers R2 Storage Bucket Item Read",
-                 "--bucket", "arcforge-platform-tfstate-retire", "--ttl", "1d", "--allow-ip", "194.195.127.214/32",
-                 "--env-file", str(target), "--fields", "s3"]]
-        self.assertEqual(len(self.children), 1)
-        self.assertEqual(self.children[0].steps, want)
-        self.assertEqual(self.children[0].ran, want)
-        self.assertEqual(m.names_of(target), {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
-        self.assertEqual(len(target.read_text().splitlines()), 2)
-        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
-        self.assertTrue(marker.is_file())
-        self.assertEqual(list((self.root / "apply").iterdir()), [])
-        self.assertNotIn("synthetic-", out.getvalue() + err.getvalue())
-        with patch.object(m.subprocess, "Popen") as never, self.assertRaises(m.Refused):
-            m.retire_read_key()
-        never.assert_not_called()
+        for resend in (False, True):
+            with self.subTest(resend=resend):
+                # Each variant owns an isolated target and journal.
+                self.root = Path(self.tmp.name) / ("resend" if resend else "original")
+                self.root.mkdir(mode=0o700)
+                for directory in ("plan", "apply", "source"):
+                    (self.root / directory).mkdir(mode=0o700)
+                self.enterContext(patch.object(m, "SECRETS", self.root))
+                self.enterContext(patch.object(m, "JOB", self.root / "job"))
+                original = self.root / "job/retire-read-key.attempt"
+                if resend:
+                    m.custody()
+                    m.exclusive(original, RESERVATION)
+                original_info = original.stat() if resend else None
+                target = self.root / "plan/retire.env"
+                marker = self.root / ("job/retire-read-key.resend-attempt" if resend else "job/retire-read-key.attempt")
+                Child = self.batch()
+                synced, fsync = [], os.fsync
+                def sync(fd):
+                    synced.append(os.fstat(fd).st_ino)
+                    fsync(fd)
+                def start(*args, **kwargs):
+                    self.assertTrue(marker.is_file())
+                    self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                    self.assertIn(marker.stat().st_ino, synced)
+                    self.assertIn(marker.parent.stat().st_ino, synced)
+                    return Child(*args, **kwargs)
+                with patch.object(m.os, "fsync", side_effect=sync), patch.object(m.subprocess, "Popen", side_effect=start), \
+                     patch.object(m.subprocess, "run") as no_apply, contextlib.redirect_stdout(io.StringIO()) as out, \
+                     contextlib.redirect_stderr(io.StringIO()) as err:
+                    m.run("retire-read-key-resend" if resend else "retire-read-key", "retire", str(self.root / "source"))
+                    no_apply.assert_not_called()
+                want = [["mint", "platform-retire-state-read-v1", "--perm", "Workers R2 Storage Bucket Item Read",
+                         "--bucket", "arcforge-platform-tfstate-retire", "--ttl", "1d", "--allow-ip", "194.195.127.214/32",
+                         "--env-file", str(target), "--fields", "s3"]]
+                self.assertEqual(len(self.children), 1)
+                self.assertEqual(self.children[0].steps, want)
+                self.assertEqual(self.children[0].ran, want)
+                self.assertEqual(m.names_of(target), {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
+                self.assertEqual(len(target.read_text().splitlines()), 2)
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(marker.is_file())
+                self.assertEqual(marker.read_bytes(), RESERVATION)
+                if resend:
+                    self.assertEqual(original.read_bytes(), RESERVATION)
+                    self.assertEqual((original.stat().st_ino, original.stat().st_mtime_ns, original.stat().st_mode),
+                                     (original_info.st_ino, original_info.st_mtime_ns, original_info.st_mode))
+                self.assertEqual(list((self.root / "apply").iterdir()), [])
+                self.assertNotIn("synthetic-", out.getvalue() + err.getvalue())
+                with patch.object(m.subprocess, "Popen") as never, self.assertRaises(m.Refused):
+                    m.retire_read_key(resend=resend)
+                never.assert_not_called()
 
     def test_retirement_existing_destinations_refuse_before_reserving_or_starting(self):
-        for kind in ("file", "empty", "symlink", "dangling"):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as work:
-                root = Path(work); (root / "plan").mkdir(mode=0o700)
-                target = root / "plan/retire.env"
-                if kind in ("file", "empty"):
-                    target.write_bytes(b"" if kind == "empty" else b"AWS_ACCESS_KEY_ID=synthetic\n")
-                else:
-                    referent = root / "referent"
-                    if kind == "symlink":
-                        referent.write_bytes(b"synthetic")
-                    target.symlink_to(referent)
-                with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
-                     patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "file already exists"):
-                    m.retire_read_key()
-                never.assert_not_called()
-                self.assertFalse((root / "job").exists())
-                self.assertTrue(os.path.lexists(target))
+        for resend in (False, True):
+            with self.subTest(resend=resend):
+                for kind in ("file", "empty", "symlink", "dangling"):
+                    with self.subTest(kind=kind), tempfile.TemporaryDirectory() as work:
+                        root = Path(work); (root / "plan").mkdir(mode=0o700)
+                        if resend:
+                            (root / "job").mkdir(mode=0o700)
+                            m.exclusive(root / "job/retire-read-key.attempt", RESERVATION)
+                        target = root / "plan/retire.env"
+                        if kind in ("file", "empty"):
+                            target.write_bytes(b"" if kind == "empty" else b"AWS_ACCESS_KEY_ID=synthetic\n")
+                        else:
+                            referent = root / "referent"
+                            if kind == "symlink":
+                                referent.write_bytes(b"synthetic")
+                            target.symlink_to(referent)
+                        with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
+                             patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "file already exists"):
+                            m.retire_read_key(resend=resend)
+                        never.assert_not_called()
+                        self.assertEqual((root / "job").exists(), resend)
+                        self.assertFalse((root / "job/retire-read-key.resend-attempt").exists())
+                        self.assertTrue(os.path.lexists(target))
 
     def test_retirement_attempt_survives_failed_or_uncertain_batch_and_blocks_retry(self):
-        cases = [("approval", code) for code in (1, 2, 3)] + [("step", code) for code in (1, 2, 3)] + [
-            ("malformed", None), ("unknown", None), ("ack-loss", 0)]
-        for fault, code in cases:
-            with self.subTest(fault=fault, code=code), tempfile.TemporaryDirectory() as work:
+        for resend in (False, True):
+            with self.subTest(resend=resend):
+                cases = [("approval", code) for code in (1, 2, 3)] + [("step", code) for code in (1, 2, 3)] + [
+                    ("malformed", None), ("unknown", None), ("ack-loss", 0)]
+                for fault, code in cases:
+                    with self.subTest(fault=fault, code=code), tempfile.TemporaryDirectory() as work:
+                        root = Path(work); (root / "plan").mkdir(mode=0o700)
+                        if resend:
+                            (root / "job").mkdir(mode=0o700)
+                            m.exclusive(root / "job/retire-read-key.attempt", RESERVATION)
+                        Child = self.batch(approve=fault != "approval", stop_at=1 if fault == "step" else None, code=code)
+                        class Fault(Child):
+                            def readline(child):
+                                # Mint has written its file, but its success receipt can be lost or invalid.
+                                if child.ran:
+                                    if fault == "malformed":
+                                        return b"not JSON\n"
+                                    if fault == "unknown":
+                                        return b'{"batch_step":1,"of":1,"done":"unknown"}\n'
+                                    if fault == "ack-loss":
+                                        return b""
+                                return super().readline()
+                        with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
+                             patch.object(m.subprocess, "Popen", Fault), contextlib.redirect_stderr(io.StringIO()), \
+                             self.assertRaises(m.Stopped) as stopped:
+                            m.retire_read_key(resend=resend)
+                        self.assertIn(f"exit {code}", str(stopped.exception))
+                        marker = root / ("job/retire-read-key.resend-attempt" if resend else "job/retire-read-key.attempt")
+                        self.assertTrue(marker.is_file())
+                        self.assertEqual(marker.read_bytes(), RESERVATION)
+                        self.assertEqual((root / "job/retire-read-key.attempt").read_bytes(), RESERVATION)
+                        self.assertTrue(self.children[0].closed)
+                        # Remove only the synthetic output, if any: the marker alone must forbid a retry.
+                        target = root / "plan/retire.env"
+                        if target.exists():
+                            target.unlink()
+                        with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
+                             patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "attempt exists"):
+                            m.retire_read_key(resend=resend)
+                        never.assert_not_called()
+
+    def test_resend_requires_exact_private_original_and_never_resets_either_marker(self):
+        for kind in ("missing", "empty", "changed", "no-newline", "public", "foreign", "directory", "symlink", "dangling"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as work:
                 root = Path(work); (root / "plan").mkdir(mode=0o700)
-                Child = self.batch(approve=fault != "approval", stop_at=1 if fault == "step" else None, code=code)
-                class Fault(Child):
-                    def readline(child):
-                        # Mint has written its file, but its success receipt can be lost or invalid.
-                        if child.ran:
-                            if fault == "malformed":
-                                return b"not JSON\n"
-                            if fault == "unknown":
-                                return b'{"batch_step":1,"of":1,"done":"unknown"}\n'
-                            if fault == "ack-loss":
-                                return b""
-                        return super().readline()
-                with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
-                     patch.object(m.subprocess, "Popen", Fault), contextlib.redirect_stderr(io.StringIO()), \
-                     self.assertRaises(m.Stopped) as stopped:
-                    m.retire_read_key()
-                self.assertIn(f"exit {code}", str(stopped.exception))
-                marker = root / "job/retire-read-key.attempt"
-                self.assertTrue(marker.is_file())
-                self.assertTrue(self.children[0].closed)
-                # Remove only the synthetic output, if any: the marker alone must forbid a retry.
-                target = root / "plan/retire.env"
-                if target.exists():
-                    target.unlink()
-                with patch.object(m, "SECRETS", root), patch.object(m, "JOB", root / "job"), \
-                     patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "attempt exists"):
-                    m.retire_read_key()
+                job = root / "job"; job.mkdir(mode=0o700)
+                original = job / "retire-read-key.attempt"
+                if kind in ("symlink", "dangling"):
+                    referent = root / "referent"
+                    if kind == "symlink":
+                        m.exclusive(referent, RESERVATION)
+                    original.symlink_to(referent)
+                elif kind == "directory":
+                    original.mkdir(mode=0o700)
+                elif kind != "missing":
+                    data = {"empty": b"", "changed": b"other", "no-newline": RESERVATION.rstrip()}.get(kind, RESERVATION)
+                    m.exclusive(original, data)
+                    if kind == "public":
+                        original.chmod(0o640)
+                before = original.lstat() if os.path.lexists(original) else None
+                with patch.object(m, "SECRETS", root), patch.object(m, "JOB", job), \
+                     patch.object(m.subprocess, "Popen") as never:
+                    # A different effective owner models a foreign root-custody file without chown.
+                    owner = patch.object(m.os, "geteuid", return_value=os.geteuid() + 1) if kind == "foreign" else contextlib.nullcontext()
+                    with owner, self.assertRaises((m.Refused, OSError)):
+                        m.run("retire-read-key-resend", "retire", str(self.root / "source"))
                 never.assert_not_called()
+                self.assertFalse((job / "retire-read-key.resend-attempt").exists())
+                self.assertFalse((root / "plan/retire.env").exists())
+                self.assertEqual(original.lstat() if os.path.lexists(original) else None, before)
+                # The original route never treats any existing marker as permission to reset it.
+                if before is not None:
+                    with patch.object(m, "SECRETS", root), patch.object(m, "JOB", job), \
+                         patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "attempt exists"):
+                        m.retire_read_key()
+                    never.assert_not_called()
+
+    def test_resend_fixed_batch_is_accepted_by_selected_mint_and_collision_never_writes(self):
+        # Real selected mint parser/check_mint/cmd_mint, not a reimplementation of its API.
+        # Provider replies are the external fixture; this is not live provider acceptance.
+        loader = importlib.machinery.SourceFileLoader("selected_mint", str(FILES.parents[3] / "scripts/cloudflare/mint-token"))
+        mint = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mint)
+        m.custody()
+        original = m.JOB / "retire-read-key.attempt"
+        m.exclusive(original, RESERVATION)
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        target = self.root / "plan/retire.env"
+        class Provider:
+            base, account = "https://provider.invalid/tokens", "synthetic-account"
+            def request(provider, method, url, body=None):
+                self.assertEqual((method, url, body), ("GET", provider.base + "/permission_groups", None))
+                return {"result": [{"id": "read-group", "name": "Workers R2 Storage Bucket Item Read",
+                                    "scopes": ["com.cloudflare.edge.r2.bucket"]}]}
+            def tokens(provider):
+                return [{"id": "existing-id", "name": "platform-retire-state-read-v1"}]
+        Child = self.batch(stop_at=1, code=1)
+        class SelectedMint(Child):
+            def write(child, data):
+                if child.steps is None:
+                    super().write(data)
+                    child.listed = mint.load_batch(data.decode(), now)
+                    self.assertEqual(len(child.listed), 1)
+                    args, checked = child.listed[0]
+                    self.assertEqual((args.name, checked["expires_on"], checked["fields"]),
+                                     ("platform-retire-state-read-v1", "2026-12-02T00:00:00Z", ["s3"]))
+                    return
+                self.assertEqual(data, b"next\n")
+                args, checked = child.listed[0]
+                try:
+                    mint.cmd_mint(Provider(), args, checked)
+                except SystemExit as refused:
+                    self.assertEqual(refused.code, 1)
+                    child.out.append("")  # Real batch exits before a step receipt on refusal.
+                else:
+                    self.fail("existing fixed token name must refuse")
+        with patch.object(m.subprocess, "Popen", SelectedMint), \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(m.Stopped):
+            m.retire_read_key(resend=True)
+        self.assertFalse(target.exists())
+        self.assertEqual(original.read_bytes(), RESERVATION)
+        self.assertEqual((m.JOB / "retire-read-key.resend-attempt").read_bytes(), RESERVATION)
+        self.assertTrue(self.children[0].closed)
+        with patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "attempt exists"):
+            m.retire_read_key(resend=True)
+        never.assert_not_called()
+
+    def test_resend_reservation_is_exclusive_even_when_another_writer_wins(self):
+        m.custody()
+        original = m.JOB / "retire-read-key.attempt"
+        marker = m.JOB / "retire-read-key.resend-attempt"
+        m.exclusive(original, RESERVATION)
+        exclusive = m.exclusive
+
+        def competing_writer(path, data):
+            self.assertEqual(path, marker)
+            exclusive(path, b"another reservation")
+            exclusive(path, data)  # O_EXCL must refuse, never truncate the winner.
+
+        with patch.object(m, "exclusive", side_effect=competing_writer), \
+             patch.object(m.subprocess, "Popen") as never, self.assertRaises(FileExistsError):
+            m.retire_read_key(resend=True)
+        never.assert_not_called()
+        self.assertEqual(marker.read_bytes(), b"another reservation")
+        self.assertEqual(original.read_bytes(), RESERVATION)
+        with patch.object(m.subprocess, "Popen") as never, self.assertRaisesRegex(m.Refused, "attempt exists"):
+            m.retire_read_key(resend=True)
+        never.assert_not_called()
 
     def test_keys_mints_the_fixed_scopes_only_for_a_missing_file_under_one_approval(self):
         bucket = "arcforge-platform-tfstate-" + STACK
