@@ -80,7 +80,7 @@ UNGATED = frozenset((
     "openbao.unseal-playbook", "openbao.unseal-playbook-check", "order-setup.backup-key",
     "order-setup.stripe-state-key", "order-setup.stripe-state-keys", "place-key.place", "reviewed-apply.apply",
     "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "reviewed-plan.retire-state", "role-self.check", "role-self.run", "role-self.tools", "stack-setup.keys",
-    "stack-setup.state-key", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
+    "stack-setup.state-key", "stack-setup.retire-read-key", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
     "workstation.check",
@@ -189,6 +189,9 @@ def route(original):
             "tofu/customers@box-c235hc", support[2], "0", "1")
         return [("/usr/local/sbin/platform-reviewed-apply", *args)]
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
+    retire_key = re.fullmatch(r"199 retire-read-key ([0-9a-f]{40})", original)
+    if retire_key:
+        return [("/usr/local/sbin/platform-stack-setup", "retire-read-key", "retire", retire_key[1])]
     saved_retire = re.fullmatch(r"199 retire-state-inspect ([0-9a-f]{40})", original)
     if saved_retire:
         return [("/usr/local/sbin/platform-reviewed-plan", "retire-state", saved_retire[1])]
@@ -406,6 +409,8 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][:2] == ("/usr/local/sbin/platform-stack-setup", "retire-read-key"):
+        return account == "arc-operator"
     if rows[0][0] == BACKUP_RUNNER:
         return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
     if account == "roboforge-operator":

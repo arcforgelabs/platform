@@ -2,6 +2,7 @@
 """First set-up of one named OpenTofu stack: its state key and its two key files. Root only.
 
     platform-stack-setup state-key|keys <stack> <full main SHA>
+    platform-stack-setup retire-read-key retire <full main SHA>
 
 A stack is a name of STACKS below, never a path. Its scopes, token names and
 files are fixed there; the caller gives the name and the reviewed SHA only.
@@ -25,6 +26,11 @@ Output names files and tokens only. Only state-key prints ciphertext. A key
 is never printed and never in argv. The state bucket, the plan and the apply
 are other jobs. A journal remains an operational prerequisite.
 
+retire-read-key is separate from the stack table. It creates only a one-day
+R2 bucket read key for the saved retirement check. It refuses any existing
+file or attempt marker. No generic retirement setup or existing-token revoke
+is admitted. The mint owner can delete its new token if its file write fails.
+
 Uses the root-owned main resolver, source unpacker and gateway locks. No
 caller file, path, scope, credential, shell or option is admitted, and "main"
 is not a commit.
@@ -41,6 +47,11 @@ import sys
 import tempfile
 
 
+# Bind source checks to the immutable installed shelf.
+if __name__ == "__main__" and os.path.realpath(__file__) != os.path.abspath(__file__):
+    os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
+
+
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
@@ -55,7 +66,7 @@ TOOLS = tools_root(__file__)
 
 PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
-MODES = ("state-key", "keys")
+MODES = ("state-key", "keys", "retire-read-key")
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRETS = Path("/etc/arcforge/secrets/platform")
 JOB = SECRETS / "stack-setup-job"
@@ -347,6 +358,30 @@ def keys(stack):
     print(f"platform-stack-setup: tofu/{stack} keys minted for " + (", ".join(done) or "no file (both are there)"), flush=True)
 
 
+def retire_read_key():
+    """One short-lived R2 read key. No overwrite, revoke or apply key."""
+    target = SECRETS / "plan/retire.env"
+    if os.path.lexists(target):
+        raise Refused("retirement read file already exists; reconcile it before another run")
+    custody()
+    marker = JOB / "retire-read-key.attempt"
+    if os.path.lexists(marker):
+        raise Refused("a retirement read-key attempt exists; reconcile it, never retry")
+    exclusive(marker, b"retire-read-key reserved; reconcile before any new attempt\n")
+    steps = [["mint", "platform-retire-state-read-v1",
+              "--perm", "Workers R2 Storage Bucket Item Read",
+              "--bucket", "arcforge-platform-tfstate-retire", "--ttl", "1d",
+              "--allow-ip", GATEWAY_IP, "--env-file", str(target), "--fields", "s3"]]
+    batch = Batch(steps)
+    try:
+        batch.step(steps[0])
+    finally:
+        batch.close()
+    if names_of(target) != {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}:
+        raise Refused("retirement read file has unexpected names; reconcile it")
+    print("platform-stack-setup: retirement backend read key placed; expiry 1 day", flush=True)
+
+
 def add_upload(upload, targets):
     """Add the upload key's two lines to each key file, then remove its own file.
 
@@ -365,7 +400,9 @@ def add_upload(upload, targets):
 
 
 def run(mode, stack, dest):
-    if mode == "state-key":
+    if mode == "retire-read-key":
+        retire_read_key()
+    elif mode == "state-key":
         sys.stdout.buffer.write(state_key(stack, dest))
         sys.stdout.buffer.flush()
     else:
@@ -374,7 +411,8 @@ def run(mode, stack, dest):
 
 def main(argv):
     global RS
-    if len(argv) != 3 or argv[0] not in MODES or argv[1] not in STACKS or not SHA.fullmatch(argv[2]):
+    if (len(argv) != 3 or argv[0] not in MODES or not SHA.fullmatch(argv[2])
+            or (argv[1] != "retire" if argv[0] == "retire-read-key" else argv[1] not in STACKS)):
         raise SystemExit(__doc__)
     mode, stack, commit = argv
     if os.geteuid() != 0:
@@ -386,18 +424,28 @@ def main(argv):
     # changes the tools while keys move. Each lock is held until this
     # process ends.
     RS.host_lock("stack-setup")
+    if mode == "retire-read-key":
+        RS.host_lock("retire")
     RS.host_lock(RS.ROLE_LOCK, shared=True)
     with open(RS.CONFIG) as stream:
         repo = json.load(stream)["repo"]
+    if mode == "retire-read-key" and repo != "arcforgelabs/platform":
+        raise Refused("unexpected retirement key source repository")
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     ps = RS.load("platform_plan_source", RS.LIBEXEC + "/platform-plan-source")
     token = tt.installation_token({"contents": "read"})
-    sha = RS.resolve(tt.github, repo, token, commit)
+    sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode == "retire-read-key" else RS.resolve(tt.github, repo, token, commit)
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
         with ps.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
         print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
+        if mode == "retire-read-key":
+            selected = Path(dest) / "ansible/roles/gateway-runner/files/platform-stack-setup"
+            if selected.read_bytes() != Path(__file__).resolve().read_bytes():
+                raise Refused("installed retirement key owner differs from selected source")
+            if Path(MINT).read_bytes() != (Path(dest) / "scripts/cloudflare/mint-token").read_bytes():
+                raise Refused("installed mint owner differs from selected source")
         run(mode, stack, dest)
     return 0
 

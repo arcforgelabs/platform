@@ -52,6 +52,29 @@ Raw state, provider attributes, outputs and errors stay inside the sandbox.
 An empty list proves absence from that saved-state read only.
 It does not prove current provider inventory or authorize source removal.
 
+### Missing backend read key
+
+Haven alone can run `199 retire-read-key SHA` after separate owner authority.
+Start it with `job-start in JOURNAL 199 retire-read-key SHA`.
+The selected source must be on main and match the installed setup and mint tools.
+The fixed job creates one new key after device approval.
+It grants item read access to `arcforge-platform-tfstate-retire` only.
+The key works only from the gateway address and expires after one day.
+The destination is `plan/retire.env` with the two S3 names only.
+The job creates no apply key, provider key or state passphrase.
+It does not restore an old credential or change saved state.
+
+Any existing destination, attempt marker or token-name collision stops the job.
+It does not replace, extend or revoke an existing token.
+The reused mint tool deletes only its new token if the destination write fails.
+The root-only attempt marker remains after success or failure.
+An uncertain result requires reconciliation of the original job, not another mint.
+No automatic cleanup or retry route exists.
+
+Collect the job receipt before the saved-state read.
+Use the existing private device pickup for its one approval step.
+Do not put approval links or raw pickup output in the journal.
+
 ## Fixed Worker job (Arc)
 
 Arc's certificate operator runs steps 1 to 4 below as one fixed job, with

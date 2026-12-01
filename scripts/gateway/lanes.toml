@@ -803,3 +803,9 @@ control = "can only stop the timer; turning it on is in the YubiKey lane"
 [job."batch.timer-on"]
 lane = "yubikey"
 why = "starts unattended batch runs every 6 hours; Samuel's order names it"
+
+[job."stack-setup.retire-read-key"]
+lane = "one-sitting"
+why = "creates only a one-day read key for the retirement state bucket"
+owner = "Samuel"
+control = "Haven only; reviewed main and installed setup/mint equality; fixed read bucket and gateway IP, one-day expiry, absent file and durable attempt marker; one batch device approval; no existing-token revoke or apply key"

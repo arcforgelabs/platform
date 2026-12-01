@@ -194,6 +194,7 @@ def request(command, config, data=None):
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
+    setup = setup or re.fullmatch(r"199 retire-read-key [0-9a-f]{40}", command_checked)
     # role-run, tools-run and role-check take a main commit or a release tag (docs/releasing.md).
     tools = re.fullmatch(r"(tools-run|role-check|role-run) (?:[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?)", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
@@ -267,6 +268,8 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if re.fullmatch(r"199 retire-read-key [0-9a-f]{40}", command_checked) and identity != "prod-arc-haven":
+        raise Refused("retirement read-key setup is Haven only")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
     if receipt and identity != "prod-gw-c235hc-01":
