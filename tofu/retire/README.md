@@ -5,37 +5,39 @@ Deletes by code, for hand builds with no known job (rule 2:
 destroyed. The state and the journal then show what was deleted, when,
 and from which commit.
 
-Samuel chose "Delete both now" on 26 Oct 2026 14:33:
+## Completed server retirement
 
-| Item | Vendor | How it is shredded |
-|---|---|---|
-| prod-golden | Linode | `tofu destroy`. Linode wipes the disks when an instance is deleted |
-| prod-forge-postgres | Linode | `tofu destroy` of its target only, after Samuel's order on its own journal (#215 step 3.4). Linode wipes the disks |
-| login-test, operator-agent | Linode | No known purpose (first seen in the estate plan, 27 Oct 2026). Samuel chose "Delete both" on 27 Oct 2026 05:15. `tofu destroy -target='linode_instance.unknown["<id>"]'` for each, after its journal |
-| prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after journal #292 and Samuel's order |
-| prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
-| prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
-| hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its journal. Cloudflare deletes the Durable Object data with the Worker |
-| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026). `destroy-target` on the domain, then the Worker, after its journal and Samuel's order |
+The five Linodes were deleted on 27 October 2026.
+[The completed check](https://github.com/arcforgelabs/platform/issues/199#issuecomment-7328059888)
+matched their deletion records to saved state serial 22 on 2 December 2026.
+The three inspected Linode families returned an empty list.
+This result does not establish current provider inventory or absence from other state families.
 
-Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
-Cloudflare edge for accounts system", #191), and any Linode image or snapshot
-of it (step 1 lists them; each needs its own line here).
+- prod-golden, ID 108467671: [Deploy 291](https://github.com/arcforgelabs/platform/issues/291#issuecomment-6436078021).
+- login-test, ID 109029453: [Deploy 325](https://github.com/arcforgelabs/platform/issues/325#issuecomment-6436107836).
+- operator-agent, ID 107721836: [Deploy 326](https://github.com/arcforgelabs/platform/issues/326#issuecomment-6436128612).
+- prod-forge-postgres, ID 105170134: [Deploy 327](https://github.com/arcforgelabs/platform/issues/327#issuecomment-6436150379).
+- Old prod-forge-gateway, ID 95292482: [Deploy 292](https://github.com/arcforgelabs/platform/issues/292#issuecomment-6438829459).
 
-## Steps (each live step has a journal)
+Their variables, imports, resources, outputs and Linode provider are removed from this stack.
+The three matching box exceptions are removed too.
+This source cleanup changes no credential, saved state or live infrastructure.
+Haven data and recovery files remain unchanged.
+Issue #199 remains open for its wider obligations.
 
-From a root shell on prod-forge-gateway, in a checkout of main (`apply` and
-`destroy-target` fetch `<main commit>` themselves):
+The prod-forge-work code was removed after deletion (#511, Deploy #513).
+The prod-monitoring code was removed after deletion (#155, Deploy #654).
+Golden DNS, Access, images and snapshots remain outside this cleanup.
+Their existing owners and holds do not change.
 
-| # | Step |
-|---|---|
-| 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots |
-| 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_retire_token` (a short-lived child: `sudo -n linode-mint-token mint platform-retire-apply-<date> --scope linodes:read_write --scope volumes:read_write --expiry 1d --env-file /etc/arcforge/secrets/platform/apply/retire.env --name TF_VAR_linode_retire_token`; the old `TF_VAR_linode_token` line holds a dead token and is ignored), `TF_VAR_golden_linode_id`, `TF_VAR_postgres_linode_id`, `TF_VAR_login_test_linode_id`, `TF_VAR_operator_agent_linode_id`, `TF_VAR_old_gateway_linode_id`. Nothing here is printed |
-| 3 | `platform-tofu apply tofu/retire <main commit>`. The plan must show one import per id set and no add, update or destroy |
-| 4 | `sudo platform-tofu destroy-target tofu/retire 'linode_instance.golden["<id>"]' <main commit>` (an operator may run it; it stops unless the plan is exactly that one delete). prod-golden is gone. prod-forge-postgres the same way, with `linode_instance.postgres["<id>"]`, after its own go |
+## Remaining Worker targets
 
-The `ignore_changes` settings make sure an import never turns into an
-update or a replacement of the item being deleted.
+- hooks.arcforge.au: Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records.
+- connect.arcforge.au: Worker `arcforge-xero-connect`, its custom domain and Durable Object records.
+
+The Worker imports and guards remain unchanged.
+Each live operation needs its own journal and authority.
+The former B2 protections below still apply.
 
 ## Saved Linode entries
 
