@@ -58,7 +58,7 @@ run "test_builder_has_no_way_in_and_no_secret" {
   }
 
   assert {
-    condition     = vultr_firewall_group.image[0].description == "box-images team-cloud-2026.11.10-a: no inbound rule (tofu/box-images)"
+    condition     = vultr_firewall_group.image[0].description == "box-images team-cloud-2026.11.13-a: no inbound rule (tofu/box-images)"
     error_message = "The builder's firewall group has no inbound rule."
   }
 
@@ -104,7 +104,7 @@ run "builder_still_on_stops_the_snapshot" {
 
   variables {
     stage = "test"
-    image = "team-cloud-2026.11.10-b"
+    image = "team-cloud-2026.11.13-b"
   }
 
   override_data {
@@ -113,6 +113,17 @@ run "builder_still_on_stops_the_snapshot" {
   }
 
   expect_failures = [data.vultr_instance.builder_done[0]]
+}
+
+run "image_version_mismatch_is_reported" {
+  command = plan
+
+  variables {
+    stage = "test"
+    image = "team-cloud-2026.11.10-a"
+  }
+
+  expect_failures = [check.image_names_the_pin]
 }
 
 run "large_builder_is_refused" {
