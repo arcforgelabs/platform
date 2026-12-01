@@ -5,9 +5,9 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
@@ -24,20 +24,45 @@ def _deny_matcher():
     except module.NotReady as exc:
         raise ValueError(f'Deny list not ready, refusing to stage: {exc}') from None
 
+def _leak_guard():
+    # Trusted repository tooling only: no plugin/npm code runs with the key.
+    spec = importlib.util.spec_from_file_location(
+        'fergus_release_leak_guard',
+        ROOT.parents[1] / 'scripts' / 'leak-guard' / 'leak-guard.py')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve their owning module.
+    spec.loader.exec_module(module)
+    return module
+
 def validate(root, deny=None):
     deny = deny or _deny_matcher()
     for path in root.rglob('*'):
         rel = path.relative_to(root)
         if path.is_symlink():
-            raise ValueError(f'Symlink forbidden: {rel}')
+            raise ValueError('Symlink forbidden; path withheld')
         if any(p in {'sub-accounts', 'private-profiles', '.git', 'node_modules'} for p in rel.parts):
-            raise ValueError(f'Private/development path forbidden: {rel}')
+            raise ValueError('Private/development path forbidden; path withheld')
         if path.is_file():
             if path.name.lower() in {'account.md', '.env', 'config.local.json'}:
-                raise ValueError(f'Account/config payload forbidden: {rel}')
-            text = path.read_text()
-            if deny.hit(text) or re.search(r'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,}', text):
-                raise ValueError(f'Client/credential marker in {rel}; content withheld')
+                raise ValueError('Account/config payload forbidden; path withheld')
+    guard = _leak_guard()
+    class PayloadScanner(guard.Scanner):
+        def blob(self, where, data, depth=0):
+            # The shared scanner calls this boundary for decompressed members too.
+            if len(data) <= guard.MAX_FILE_BYTES and deny.hit(
+                    data.decode('utf-8', errors='replace')):
+                raise ValueError('Denied name in payload')
+            return super().blob(where, data, depth)
+
+    scanner = PayloadScanner(guard.load_rules(), guard.Names(deny))
+    try:
+        scanner.path(root, 'payload')
+    except Exception:
+        # Refusals/read errors can contain an unsafe path or archive member.
+        raise ValueError('Payload leak check could not complete; details withheld') from None
+    if scanner.findings:
+        # Never report findings: even their locations can contain private names.
+        raise ValueError('Unsafe or unchecked payload; paths and content withheld')
 
 def stage(output):
     if output.exists():
