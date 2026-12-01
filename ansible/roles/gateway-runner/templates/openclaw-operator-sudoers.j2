@@ -17,6 +17,7 @@ roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platf
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the journal's exact counts, no delete (#1118); never platform-tofu itself.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^retire-state [0-9a-f]{40}$
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host|grafana) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.

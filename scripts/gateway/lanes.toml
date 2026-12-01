@@ -51,6 +51,12 @@ why = "runs the whole gateway role in check mode with its diff; changes nothing"
 owner = "Samuel"
 control = "as role-self.run, in check mode: no shelf, no installed commit; read its diff before a role run"
 
+[job."reviewed-plan.retire-state"]
+lane = "no-stop"
+why = "reads saved retirement entries only; no provider refresh or state write"
+owner = "Samuel"
+control = "fixed tofu/retire backend, reviewed main and installed-reader equality; sandbox receives only read-only backend keys; output contains numeric Linode IDs only"
+
 [job."role-self.tools"]
 lane = "no-stop"
 why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"

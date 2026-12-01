@@ -95,7 +95,7 @@ class ReviewedPlanTests(unittest.TestCase):
         for p in (patch.object(plan.importlib.machinery, "SourceFileLoader", side_effect=lambda name, path: InstalledRole(name, str(FILES / "platform-role-self"))),
                   # Root admission is synthetic; lock/path IO still runs as the
                   # fixture user, in a real private directory, never /run.
-                  patch.object(plan, "os", types.SimpleNamespace(geteuid=lambda: 0, close=os.close))):
+                  patch.object(plan, "os", types.SimpleNamespace(geteuid=lambda: 0, close=os.close, path=os.path))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -126,6 +126,52 @@ class ReviewedPlanTests(unittest.TestCase):
         self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"] * 4)
         self.assertEqual(self.fetches, [(REPO, SHA)] * 4)
         self.assertEqual(self.permissions, [{"contents": "read"}] * 4)
+
+    def retirement_source(self, changed=None):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w:gz") as tar:
+            top = tarfile.TarInfo(REPO.replace("/", "-") + "-" + SHA)
+            top.type = tarfile.DIRTYPE
+            tar.addfile(top)
+            for name in ("platform-reviewed-plan", "platform-tofu", "platform-tofu-sandbox"):
+                data = (FILES / name).read_bytes() + (b"# changed" if name == changed else b"")
+                info = tarfile.TarInfo(REPO.replace("/", "-") + "-" + SHA + "/ansible/roles/gateway-runner/files/" + name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        stream.seek(0)
+        return stream
+
+    def test_retirement_read_binds_main_installed_owners_and_sanitized_environment(self):
+        self.source = self.retirement_source
+        tool = self.base / "libexec/platform-runner/platform-tofu-sandbox"
+        tool.parent.mkdir(parents=True)
+        tool.write_bytes((FILES / tool.name).read_bytes())
+        def run(argv, **kwargs):
+            self.assertEqual(argv, [str(FILES / "platform-tofu"), "retire-state"])
+            self.assertEqual(set(kwargs["env"]), {"PATH", "HOME", "LANG"})
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            return subprocess.CompletedProcess(argv, 0, b' {"state_serial": 12, "entries": []} ')
+        out = io.StringIO()
+        with patch.object(plan, "TOOLS", str(self.base)), patch.object(plan, "TOFU", str(FILES / "platform-tofu")), patch.object(plan.subprocess, "run", side_effect=run), contextlib.redirect_stdout(out):
+            self.assertEqual(plan.main(["retire-state", SHA]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"source": SHA, "operation": "retire-state-inspect", "stack": "tofu/retire", "state": "read", "state_serial": 12, "entries": []})
+        self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"])
+
+    def test_retirement_reader_mismatch_and_non_main_refuse_before_state_read(self):
+        tool = self.base / "libexec/platform-runner/platform-tofu-sandbox"
+        tool.parent.mkdir(parents=True)
+        tool.write_bytes((FILES / tool.name).read_bytes())
+        for changed in ("platform-reviewed-plan", "platform-tofu", "platform-tofu-sandbox"):
+            self.source = lambda: self.retirement_source(changed)
+            with patch.object(plan, "TOOLS", str(self.base)), patch.object(plan, "TOFU", str(FILES / "platform-tofu")), patch.object(plan.subprocess, "run") as run:
+                self.assertEqual(plan.main(["retire-state", SHA]), 1)
+                run.assert_not_called()
+        self.status = "diverged"
+        with patch.object(plan.subprocess, "run") as run:
+            self.assertEqual(plan.main(["retire-state", SHA]), 1)
+            run.assert_not_called()
+        self.assertFalse(any("matching-refs" in path for path in self.api))
 
     def test_invalid_root_arguments_stop_before_source_or_plan(self):
         bad = [[], ["tofu/console"], ["tofu/other", SHA], ["tofu/../console", SHA],
