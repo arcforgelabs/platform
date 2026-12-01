@@ -23,6 +23,17 @@ An exception needs a rule, a stack, a reason, a fix, an end date and a record.
 A row whose end date has passed fails the gate, and so does a row that no
 problem needs any more. Remove the row in the pull request that ends it.
 
+## Retirement review — 1 December 2026
+
+The three retirement exceptions now end on 31 December 2026.
+Source inspection found matching import blocks and `ignore_changes = all` for each Linode resource.
+This setting does not prevent creation when an instance is absent.
+The stack README requires state reconciliation and an exact plan before any live operation.
+The extension preserves that hold. It does not prove that the servers meet the box rules.
+Samuel requested repair of this CI blocker on 1 December 2026.
+No provider call, state reset, server retirement or live change forms part of this extension.
+Do not extend these rows automatically. Review the remaining resources before the new end date.
+
 ## Exceptions
 
 | Rule | Where | Why it is an exception | Fix | Ends | Record |
@@ -30,8 +41,8 @@ problem needs any more. Remove the row in the pull request that ends it.
 | `BOX-OS-1` | `tofu/ci-runner` | Sysbox 0.7.1, the runtime that gives each CI job its own root container, supports Ubuntu up to 24.04 (its distro list, read 15 Nov 2026). | Move ci-runner-1 to 26.04 when Sysbox lists it: change `os_id` and `local.build`, then rebuild. | 2027-05-15 | #1316 |
 | `BOX-OS-1` | `tofu/modules/team-server` | Vultr refuses Ubuntu 26.04 (id 2760) on the team server plan `vbm-6c-32gb-amd`: "This OS currently cannot be used with the selected plan" (order 2a294471, 17 Nov 2026). The box runs 24.04; the role accepts 24.04 for `build: team-server` only. | When Vultr offers 26.04 on the plan: `os_id` back to 2760 for new boxes, and a reviewed release upgrade for built ones. | 2027-05-17 | #1459 |
 | `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |
-| `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
-| `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |
-| `BOX-SSH-1` | `tofu/retire` | The same: no first boot runs from this code. | The same. | 2026-11-30 | #199 |
+| `BOX-FW-1` | `tofu/retire` | Existing servers have no declared firewall. The stack imports them for retirement, not provisioning. | Reconcile legacy state under its own Deploy before any apply or destroy. Remove this row when no server remains. | 2026-12-31 | #199 |
+| `BOX-OS-1` | `tofu/retire` | Existing server images are not declared. The same retirement boundary applies. | The same. | 2026-12-31 | #199 |
+| `BOX-SSH-1` | `tofu/retire` | The stack has no first-boot template. The same retirement boundary applies. | The same. | 2026-12-31 | #199 |
 | `BOX-OS-1` | `tofu/box-images` | The probe starts from this stack's own snapshot of the builder, which is Ubuntu 26.04 (`os_id` 2760), so the probe has `snapshot_id`, not `os_id`. | Teach `box-policy.py` to follow a Vultr snapshot made in the same stack from a 26.04 instance. | 2027-05-24 | #1776 |
 | `BOX-OS-1` | `tofu/staff-keycloak-host` | The restore drill machine boots a disk made from a snapshot of the live 26.04 host, so its image is not in code. | Teach `box-policy.py` to follow a disk made from this stack's own instance snapshot. | 2027-05-01 | #599 |
