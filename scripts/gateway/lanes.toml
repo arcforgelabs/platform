@@ -199,6 +199,18 @@ why = "stop the Agent and withdraw host-local custody on the exact reviewed Team
 owner = "Samuel"
 control = "fixed host and strict pin; no other customer service or provider change"
 
+[job."customer-gateway.roboforge-groups-inspect"]
+lane = "no-stop"
+why = "inspect only the fixed c235hc user manager, Gateway process groups and token DAC metadata"
+owner = "Samuel"
+control = "Arc/Haven only, exact main SHA and enrollment, strict build transport; no service stop or token bytes"
+
+[job."customer-gateway.roboforge-groups-recover-drained"]
+lane = "yubikey"
+why = "refresh only a stale c235hc UID1002 user manager in an explicitly drained interruption window"
+owner = "Samuel"
+control = "Arc/Haven detached journal job; exact wire in YubiKey sitting attests drain; fixed root system service survives UID1002 restart; preserve custody and enablement; host-only proof"
+
 [job."github-org.actions-pin"]
 lane = "yubikey"
 why = "add the one pinned ClawHub workflow to the arcforgelabs org Actions allowlist (#1644)"

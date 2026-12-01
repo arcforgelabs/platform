@@ -8,6 +8,7 @@
     platform-customer-gateway device-approve|device-reject <box id> main|<commit> <request id>
     platform-customer-gateway device-remove <box id> main|<commit> <device id>
     platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
+    platform-customer-gateway roboforge-groups-inspect|roboforge-groups-recover-drained c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
@@ -133,6 +134,15 @@ import tempfile
 import urllib.parse
 
 
+# Python can load this program before a role run moves the public shelf link.
+# Re-exec its resolved path before reading bytes or selecting sibling tools.
+# Release directories are immutable under the existing shelf owner.
+if __name__ == "__main__":
+    _source_path = os.path.realpath(__file__)
+    if os.path.abspath(__file__) != _source_path:
+        os.execv(sys.executable, [sys.executable, "-I", _source_path, *sys.argv[1:]])
+
+
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
@@ -142,6 +152,9 @@ def tools_root(path: str) -> str:
              and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
     return "/".join(parts[:5]) if shelf else "/usr/local"
 
+
+with open(__file__, "rb") as _installed:
+    INSTALLED_SOURCE = _installed.read()
 
 TOOLS = tools_root(__file__)
 
@@ -262,6 +275,186 @@ if __name__ == "__main__":
     sys.exit(main())
 '''
 
+# Fixed payload runs in a root system transient service, never UID1002's manager.
+ROBOFORGE_GROUPS = r'''import fcntl
+import grp
+import json
+import os
+import pwd
+import signal
+import socket
+import stat
+import subprocess
+
+HOST = "prod-gw-c235hc-01"
+UID = 1002
+GID = 986
+UNIT = "openclaw-gateway.service"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
+
+
+def command(args, timeout=10, **kwargs):
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=ENV, timeout=timeout, **kwargs)
+    if result.returncode or len(result.stdout) > 4096:
+        raise ValueError("command")
+    return result.stdout.decode("ascii").strip()
+
+
+def system(*args):
+    return command(["/usr/bin/systemctl", *args])
+
+
+def user(*args):
+    return command(["/usr/sbin/runuser", "-u", "openclaw", "--", "/usr/bin/env", "-i",
+                    "PATH=/usr/bin:/bin", "XDG_RUNTIME_DIR=/run/user/1002",
+                    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1002/bus",
+                    "/usr/bin/systemctl", "--user", *args], timeout=35)
+
+
+def properties(text, keys):
+    rows = dict(line.split("=", 1) for line in text.splitlines())
+    if set(rows) != set(keys):
+        raise ValueError("properties")
+    return rows
+
+
+def process(pid):
+    if pid <= 1:
+        raise ValueError("pid")
+    with open("/proc/" + str(pid) + "/status") as stream:
+        rows = dict(line.split(":", 1) for line in stream if ":" in line)
+    if [int(i) for i in rows["Uid"].split()] != [UID] * 4:
+        raise ValueError("uid")
+    return GID in [int(i) for i in rows["Groups"].split()]
+
+
+def manager_idle():
+    # A timed-out systemctl client does not cancel its systemd job. Do not race
+    # a queued manager stop with a user-service start or call that recovered.
+    if system("list-jobs", "user@1002.service", "--no-legend", "--no-pager", "--plain"):
+        raise ValueError("manager transaction pending")
+
+
+def snapshot():
+    manager_idle()
+    manager = properties(system("show", "user@1002.service", "--property=ActiveState,MainPID"),
+                         ("ActiveState", "MainPID"))
+    gateway = properties(user("show", UNIT, "--property=LoadState,ActiveState,SubState,MainPID,UnitFileState"),
+                         ("LoadState", "ActiveState", "SubState", "MainPID", "UnitFileState"))
+    if (manager["ActiveState"] != "active" or gateway["LoadState"] != "loaded"
+            or gateway["ActiveState"] != "active" or gateway["SubState"] != "running"
+            or gateway["UnitFileState"] not in ("enabled", "disabled")):
+        raise ValueError("service")
+    mp, gp = int(manager["MainPID"]), int(gateway["MainPID"])
+    return {"manager_pid": mp, "manager_has_group": process(mp),
+            "gateway_pid": gp, "gateway_has_group": process(gp),
+            "enablement": gateway["UnitFileState"]}
+
+
+def custody():
+    account, group = pwd.getpwnam("openclaw"), grp.getgrnam("openbao-token")
+    agent = pwd.getpwnam("openbao-agent")
+    if (account.pw_uid != UID or group.gr_gid != GID
+            or account.pw_gid != grp.getgrnam("openclaw").gr_gid
+            or agent.pw_gid != GID or UID == agent.pw_uid
+            or pwd.getpwnam("arcforge").pw_uid == UID
+            or GID not in os.getgrouplist("openclaw", account.pw_gid)):
+        raise ValueError("mapping")
+    for path, mode, directory in (("/run/openbao-agent", 0o750, True),
+                                   ("/run/openbao-agent/token", 0o640, False)):
+        st = os.lstat(path)
+        if (st.st_uid != agent.pw_uid or st.st_gid != GID or stat.S_IMODE(st.st_mode) != mode
+                or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode))):
+            raise ValueError("custody")
+    # Fresh DAC context only. No token bytes; NOT Gateway-exec acceptance.
+    if command(["/usr/bin/python3", "-I", "-c",
+                "import os; print(int(os.access('/run/openbao-agent/token', os.R_OK, effective_ids=True)))"],
+               user=UID, group=account.pw_gid,
+               extra_groups=os.getgrouplist("openclaw", account.pw_gid)) != "1":
+        raise ValueError("access")
+    if system("is-active", "openbao-agent.service") != "active":
+        raise ValueError("agent")
+
+
+def interrupted(signum, frame):
+    raise ValueError("interrupted")
+
+
+def main(mode, server_id):
+    result = {"state": "refused", "before": None, "after": None,
+              "service_recovery": "not-needed", "gateway_exec_acceptance": "not-tested"}
+    touched = False
+    fd = None
+    try:
+        if (mode not in ("inspect", "recover-drained") or os.geteuid() != 0
+                or socket.gethostname() != HOST
+                or command(["/usr/bin/hostnamectl", "--static"]) != HOST
+                or command(["/usr/bin/cloud-init", "query", "instance_id"]) != server_id):
+            raise ValueError("identity")
+        with open("/proc/self/cgroup") as stream:
+            if "/system.slice/roboforge-groups.service" not in stream.read():
+                raise ValueError("supervision")
+        # The fixed system service and lock exclude a second remote operation.
+        fd = os.open("/run/lock/roboforge-groups.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        st = os.fstat(fd)
+        if st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o600 or not stat.S_ISREG(st.st_mode):
+            raise ValueError("lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        custody()
+        before = result["before"] = snapshot()
+        if mode == "inspect":
+            result["state"] = "inspected"
+        elif before["manager_has_group"]:
+            if not before["gateway_has_group"]:
+                raise ValueError("unexpected gateway groups")
+            result["state"] = "already-current"
+        else:
+            if before["gateway_has_group"]:
+                raise ValueError("unexpected gateway groups")
+            manager_idle()
+            manager = properties(system("show", "user@1002.service", "--property=ActiveState,MainPID"),
+                                 ("ActiveState", "MainPID"))
+            if (manager["ActiveState"] != "active" or int(manager["MainPID"]) != before["manager_pid"]
+                    or process(int(manager["MainPID"]))):
+                raise ValueError("manager changed before restart")
+            signal.signal(signal.SIGTERM, interrupted)
+            touched = True  # Timeout may mean restart took effect: recover service, never retry restart.
+            command(["/usr/bin/systemctl", "restart", "user@1002.service"], timeout=55)
+            manager_idle()
+            manager = properties(system("show", "user@1002.service", "--property=ActiveState,MainPID"),
+                                 ("ActiveState", "MainPID"))
+            pid = int(manager["MainPID"])
+            if manager["ActiveState"] != "active" or pid == before["manager_pid"] or not process(pid):
+                raise ValueError("manager refresh")
+            # A disabled unit need not start automatically on manager restart.
+            user("start", UNIT)
+            custody()
+            after = result["after"] = snapshot()
+            if (after["manager_pid"] == before["manager_pid"] or not after["manager_has_group"]
+                    or after["gateway_pid"] == before["gateway_pid"] or not after["gateway_has_group"]
+                    or after["enablement"] != before["enablement"]):
+                raise ValueError("postcondition")
+            result["state"] = "recovered-host-only"
+    except (OSError, KeyError, ValueError, UnicodeError, subprocess.SubprocessError):
+        if touched:
+            result["state"] = "partial-uncertain"
+    finally:
+        if touched and result["state"] != "recovered-host-only":
+            # Best effort: only the existing supervised service, never a raw launch.
+            try:
+                manager_idle()
+                user("start", UNIT)
+                result["after"] = snapshot()
+                result["service_recovery"] = "active"
+            except (OSError, KeyError, ValueError, UnicodeError, subprocess.SubprocessError):
+                result["service_recovery"] = "uncertain"
+        if fd is not None:
+            os.close(fd)
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["state"] in ("inspected", "already-current", "recovered-host-only") else 1
+'''
+
 BUBBLEWRAP_ONLY = """\
 import os
 import subprocess
@@ -332,13 +525,16 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
+GROUP_MODES = ("roboforge-groups-inspect", "roboforge-groups-recover-drained")
+
+
 ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-withdraw")
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if len(argv) == 3 and argv[:2] == ["health", "c0test"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
         return argv[0], argv[1], argv[2], ""
-    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES)
+    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES, *GROUP_MODES)
             and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
     with_id = ("restore", "device-approve", "device-reject", "device-remove")
@@ -497,6 +693,86 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     if result.returncode:
         raise ValueError("c235hc pinned host comparison failed")
     return server_id
+
+
+def run_roboforge_groups(dest: str, env: dict, mode: str, sha: str, lock_fds: tuple[int, ...]) -> int:
+    # Bind all controller transport/validation bytes too, not merely the worker literal.
+    reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+    with open(reviewed, "rb") as stream:
+        if stream.read() != INSTALLED_SOURCE:
+            raise ValueError("installed recovery owner differs from reviewed main")
+    binding = roboforge_binding(dest, env)
+    with open(os.path.join(dest, "hosts/prod-gw-c235hc-01/operator-enrollment.json")) as stream:
+        approved = json.load(stream)
+    if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
+            or approved["server_id"] != binding["server_id"]
+            or not valid_roboforge_host_key(approved["gateway_host_key"])
+            or roboforge_provider_id(dest, env) != binding["server_id"]):
+        raise ValueError("c235hc enrollment/state/provider identity mismatch")
+    transport = pinned_c235hc_env(dest, env)
+    operation = mode.removeprefix("roboforge-groups-")
+    payload = ROBOFORGE_GROUPS + "\nraise SystemExit(main(" + repr(operation) + ", " + repr(binding["server_id"]) + "))\n"
+    # Independent build SSH session, root SYSTEM service. --pipe keeps stdin custody;
+    # python reads its complete fixed program before it can restart the user manager.
+    # No downloaded code, persistent remote executable, token or caller path.
+    remote = ("sudo -n /usr/bin/systemd-run --system --unit=roboforge-groups --pipe --wait --quiet --collect "
+              "--property=User=root --property=Slice=system.slice --property=RuntimeMaxSec=180 --property=TimeoutStopSec=60 "
+              "--property=LimitCORE=0 /usr/bin/python3 -I -")
+    import shlex
+    ssh = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
+           "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+           "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space", remote]
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(ssh, input=payload.encode(), env=transport, stdout=output,
+                                    stderr=subprocess.DEVNULL, timeout=270, pass_fds=lock_fds)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("group operation transport uncertain; retain job ID and inspect, never retry blindly") from None
+        output.seek(0)
+        raw = output.read(4097)
+    try:
+        state = json.loads(raw) if len(raw) <= 4096 else None
+        valid_group_receipt(state)
+    except (ValueError, TypeError, UnicodeError):
+        raise ValueError("group operation unavailable/uncertain; reconcile detached job before any retry") from None
+    if (operation == "inspect" and state["state"] not in ("inspected", "refused")
+            or operation != "inspect" and state["state"] == "inspected"):
+        raise ValueError("group operation response does not match the fixed operation")
+    good = state["state"] in ("inspected", "already-current", "recovered-host-only")
+    if result.returncode and good:
+        state["state"] = "partial-uncertain"
+    print(json.dumps({"box": "c235hc", "source": sha, "operation": mode, **state}, sort_keys=True))
+    return 0 if result.returncode == 0 and good else 1
+
+
+def valid_group_receipt(state):
+    if (not isinstance(state, dict)
+            or set(state) != {"state", "before", "after", "service_recovery", "gateway_exec_acceptance"}
+            or state["state"] not in ("refused", "partial-uncertain", "inspected", "already-current", "recovered-host-only")
+            or state["service_recovery"] not in ("not-needed", "active", "uncertain")
+            or state["gateway_exec_acceptance"] != "not-tested"):
+        raise ValueError("receipt")
+    for name in ("before", "after"):
+        value = state[name]
+        if value is None:
+            continue
+        if (not isinstance(value, dict) or set(value) != {
+                "manager_pid", "manager_has_group", "gateway_pid", "gateway_has_group", "enablement"}
+                or value["enablement"] not in ("enabled", "disabled")
+                or any(type(value[k]) is not int or not 1 < value[k] < 2**31 for k in ("manager_pid", "gateway_pid"))
+                or any(type(value[k]) is not bool for k in ("manager_has_group", "gateway_has_group"))):
+            raise ValueError("snapshot")
+    before, after, status = state["before"], state["after"], state["state"]
+    if status in ("inspected", "already-current", "recovered-host-only") and before is None:
+        raise ValueError("missing precondition proof")
+    if status == "already-current" and not (before["manager_has_group"] and before["gateway_has_group"]):
+        raise ValueError("current proof")
+    if status == "recovered-host-only" and (
+            after is None or before["manager_has_group"] or before["gateway_has_group"]
+            or not after["manager_has_group"] or not after["gateway_has_group"]
+            or before["manager_pid"] == after["manager_pid"] or before["gateway_pid"] == after["gateway_pid"]
+            or before["enablement"] != after["enablement"]):
+        raise ValueError("recovery proof")
 
 
 def run_octopool(dest: str, env: dict, mode: str, lock_fds: tuple[int, int]) -> int:
@@ -1264,8 +1540,9 @@ MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-n
              "device-list": "preflight,device-jobs", "device-approve": "preflight,device-jobs",
              "device-reject": "preflight,device-jobs", "device-remove": "preflight,device-jobs"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
-# Every other mode writes and takes it alone.
-READ_MODES = ("roboforge-provider-compare", "check", "health", "roboforge-binding")
+# Every other mode writes and takes it alone. Group inspect also excludes a
+# concurrent recovery, whose remote fixed system unit is exclusive.
+READ_MODES = ("roboforge-groups-inspect", "roboforge-provider-compare", "check", "health", "roboforge-binding")
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
@@ -1290,12 +1567,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if mode == "restore" and not POINT.fullmatch(point) or mode not in with_point and point:
         raise SystemExit("invalid Gateway deployment request")
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
+    groups_job = mode in GROUP_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job))):
+            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -1304,7 +1582,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     try:
         # A role run alone; one writing run per box, read-only runs together.
         target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
-        target_fd = rs.host_lock(target, shared=mode in READ_MODES)  # target first: a waiter holds no role lock
+        target_fd = rs.host_lock(target, shared=mode in READ_MODES and not groups_job)  # target first: a waiter holds no role lock
         roboforge_write = roboforge_job and mode not in READ_MODES
         lock_fds = (rs.host_lock("openbao"),) if roboforge_write else ()
         if roboforge_write and mode == "roboforge-withdraw":
@@ -1316,14 +1594,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
-        if (health_job or roboforge_job) and repo != "arcforgelabs/platform":
+        if (health_job or roboforge_job or groups_job) and repo != "arcforgelabs/platform":
             raise ValueError("health and enrollment source must be arcforgelabs/platform")
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         named_source = sha != "main"
-        sha = rs.resolve(token_tool.github, repo, token, sha)
-        if roboforge_write:
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job
+               else rs.resolve(token_tool.github, repo, token, sha))
+        if roboforge_write or groups_job and mode != "roboforge-groups-inspect":
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         # Per-target locks must also have per-target source directories.
@@ -1387,6 +1666,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     if stream.read(12) != b"stage-only\n":
                         raise ValueError("invalid support host staging selection")
                 return stage_support_host(dest, env)
+        if groups_job:
+            if account != "c235hc" or login != "arcforge":
+                raise ValueError("c235hc manifest does not match the reviewed owner")
+            return run_roboforge_groups(dest, env, mode, sha, (target_fd, role_fd))
         if roboforge_job:
             if account != "c235hc" or login != "arcforge":
                 raise ValueError("c235hc manifest does not match the reviewed owner")

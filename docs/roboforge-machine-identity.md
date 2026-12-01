@@ -86,8 +86,10 @@ its journal. Dependencies below are not permission to bypass a refusal.
    tools-run alone is insufficient. Keep Aegis disabled. Verify complete effective
    sshd/sudo restrictions, fingerprints, public CA and ordinary operator access.
 6. Use the installed client and root-owned config on c235hc. A new OpenClaw-user
-   process must inherit the authorized supplementary token group; do not restart
-   the Gateway to change an existing process's credentials.
+   process must inherit the authorized supplementary token group. If its user
+   manager is stale, a Gateway-only restart inherits the same stale groups.
+   Use only the fixed, separately reviewed drained-window recovery below; it
+   interrupts all UID1002 services, including browser scopes.
 7. From the actual team server request admit customer-check cw42km SHA, then
    one job-start-as roboforge customer-check cw42km SHA (read-only; c0test is
    out of scope from 27 Nov 2026 and goes away). Retain/read the job
@@ -100,6 +102,100 @@ its journal. Dependencies below are not permission to bypass a refusal.
 All wires take a full reviewed main SHA and have no caller-supplied target,
 inventory or arbitrary command. They are Arc-only: RoboForge never runs a job
 on its own box.
+
+### Fixed stale user-manager group recovery (c235hc only)
+
+Source preparation is not live authority or proof. Review and required CI precede
+the ordinary gateway role installation at the selected full main SHA. This adds
+no generic lifecycle API and does not install anything on c235hc persistently.
+The client, forced selector and sudo deny both RoboForge and Aegis. Arc uses
+Haven's existing independent machine identity, never RoboForge's failing token.
+
+- `1585 roboforge-groups-inspect SHA` is no-stop. It never stops or starts a
+  user service. It checks the active manager/Gateway PIDs and group membership,
+  UID1002 database mappings, openbao-token GID986, Agent activity, and existing
+  token/directory owner/mode plus fresh openclaw DAC access. A failure is refused,
+  not an assertion that a missing or inactive service is healthy.
+- `1585 roboforge-groups-recover-drained SHA` is YubiKey-gated and runs only as
+  a detached job in an open journal. The **exact wire's drained suffix is an
+  operator attestation**, not automatic workload discovery. Before approving the
+  sitting, explicitly agree the interruption window, drain/finish all RoboForge
+  runs, browser use and other UID1002 services, and keep new work held. This
+  worker cannot discover agent queues or prove a drain; do not treat a touch as
+  permission to interrupt an undrained host.
+
+Both require the full reviewed main SHA, c235hc manifest, its #1585 own-state
+binding, matching live provider UUID and reviewed operator-enrollment.json.
+The installed owner bytes captured at import must equal that SHA's complete
+owner file; a shelf switch cannot substitute newer payload bytes. Transport is
+the existing root-custodied customers-deploy/build Access route with the already
+enrolled c235hc SSH host pin, strict verification, no passwords, agent,
+forwarding or multiplexed session. The enrollment's gateway_host_key is the
+operator destination pin, **not** a c235hc host-key discovery mechanism. The
+remote worker independently checks static hostname and cloud-init instance ID.
+No machine token/certificate bytes are read, issued, copied or rotated;
+transport credentials stay with their existing root owner and no permission is widened.
+
+The exclusive customer-c235hc lock and shared gateway-role lock cover the
+controller/SSH lifetime (inherited descriptors). A fixed root system transient
+unit, roboforge-groups.service in system.slice, owns the remote Python payload
+and a root-only exclusive /run/lock/roboforge-groups.lock. It is outside the
+UID1002 manager and survives that manager's restart. Only the fixed installed
+program and reviewed UUID travel on stdin: no mutable remote executable,
+operator-supplied path or shell command. systemd-run --pipe --wait binds stdin
+to the fixed program; Python reads it completely before execution. The service
+has RuntimeMaxSec=180, TimeoutStopSec=60 and LimitCORE=0; SSH waits at most 270s.
+The fixed unit/remote lock prevent overlapping recovery after a disconnected
+controller releases its own lock. They do not replace reconciliation after a
+lost receipt or prevent unrelated host administrators from acting.
+
+Recovery refuses an inactive/unloaded/masked/unexpected service or incorrect
+mapping/custody. It restarts only a manager missing GID986, once; verifies a new
+manager PID with the group; explicitly systemctl --user start's the **existing**
+openclaw-gateway.service even when disabled; and verifies new Gateway PID/group,
+active state, original enablement and custody. A manager and Gateway already
+current cause no restart. A current manager with stale Gateway, or the reverse,
+is unexpected and refused. It never enables/disables a unit, changes permissions,
+restarts the Agent, edits config or starts OpenClaw outside systemd. It does not
+restore other user services/browser scopes; their interruption must be accepted
+and their owners resume them after the window.
+
+After an attempted restart fails/times out, it does **not** retry that restart.
+It first refuses a still-pending systemd manager transaction (a timed-out
+systemctl client does not cancel that job). When the manager is idle it makes
+one best-effort start of the existing supervised Gateway and reports
+partial-uncertain with service_recovery active/uncertain. A timeout, signal,
+hard kill or disconnected transport can leave no final receipt. Never infer
+rollback or safety from a nonzero exit. Keep the job ID, read it through the
+existing journal route, and inspect before any newly approved operation; no
+blind retry or wider repair. SIGTERM permits best-effort recovery but a hard
+kill/host failure cannot guarantee it.
+
+Proposed wire sequence (SHA is the same selected full reviewed main commit;
+JOURNAL is the actual Deploy journal already opened through job-journal-open):
+
+```text
+job-start-as arc in JOURNAL 1585 roboforge-groups-inspect SHA
+admit 1585 roboforge-groups-recover-drained SHA
+sitting - - | 1585 roboforge-groups-recover-drained SHA
+job-start-as arc in JOURNAL 1585 roboforge-groups-recover-drained SHA
+job-read JOB_ID 0
+```
+
+Record drain/window agreement before the sitting. Retain each returned job ID.
+Read subsequent offsets until done. Source publication does not authorize a live
+installation, sitting or recovery window.
+
+**Acceptance has two separate boundaries.** recovered-host-only proves host
+systemd/PID/group/custody checks, and every receipt says
+gateway_exec_acceptance=not-tested. runuser/systemctl and a fresh DAC subprocess
+cannot prove the actual Gateway's exec path. After host recovery, separately
+verify RPC health and a newly Gateway-launched exec's UID/groups and os.access
+without token bytes. Then use the installed RoboForge client for
+`admit customer-check cw42km SHA` only. Record the sanitized account and
+allow/refuse result. Do not start a workload or clear stored retirement state.
+Admission proves route access, not workload acceptance. Local synthetic tests
+prove neither live systemd behavior nor RPC/signing/admission.
 
 - `1585 roboforge-binding SHA` reads only `tofu/customers@box-c235hc` and
   reads the named gateways output using plan credentials, and returns only the
