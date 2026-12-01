@@ -187,6 +187,38 @@ for future settings writes. The gateway-only route remains the normal owner.
 No broad gateway apply occurred. Seven unrelated label additions in the earlier
 plan remained outside that repair and were not applied.
 
+## Bounded leak-guard prerequisite — source only
+
+The optional
+`platform-tofu apply tofu/github <main commit> --leak-guard-only` targets only
+the environment and its dependent main-branch rule. The saved plan must create
+both, or create only the main rule beside an already exact
+protected environment. Updates, imports, replacements, unrelated changes,
+unknown policy settings and other rules are refused.
+
+Fresh adoption accepts only an absent environment (complete paginated inventory)
+or the exact empty workflow-created default. An affirmative null branch policy
+means GitHub has no policy list to read; the helper instead reads and validates
+the exact environment again, refusing a changed object. No HTTP 403 or 404 is
+interpreted as absence. Resume and verification still require the complete
+paginated policy list. Preflight repeats after confirmation under the stack
+lock; failed post-apply readback requires reconciliation before retry.
+
+The provider keeps its existing administration/issues write token from
+`apply/github.env`. Each preflight/readback separately mints the fixed
+`platform:actions=read` subset through the installed `platform-github-token`
+helper: the environment inventory needs Actions read, which a provider subset
+does not inherit from the App. This read token is passed only in the preflight
+subprocess environment, never in argv, credential files or the provider
+environment. Mint refusal or malformed output stops that check with a sanitized
+error. No App grant, credential-file or sudo policy change is needed.
+
+This source patch does not install the command, activate protection, place the
+deny key or authorize release. The actual gateway App read passed through the
+separate diagnostic precursor (#1983); #1646 records that evidence. The live
+cut remains held for independent review of its bounded saved plan and an
+admitted execution route. Do not widen grants to obtain either.
+
 ## Future plan, apply and readback
 
 Merge does not activate this stack. Every deployment is a separate explicit

@@ -929,6 +929,12 @@ jobs:
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
+    - name: Leak-guard saved-plan and HTTP preflight boundaries
+      if: matrix.part == 'base'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-cut.py
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-preflight.py
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-http.py
     - name: Org Actions pin writes only the ClawHub entry (#1644)
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
