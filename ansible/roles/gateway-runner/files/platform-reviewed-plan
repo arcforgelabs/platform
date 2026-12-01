@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 
 # Bind execution and source checks to the immutable shelf.
@@ -93,6 +94,139 @@ def retirement_failure(stderr):
     return "unclassified-private-failure"
 
 
+class InventoryRefused(ValueError):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+BASE = "https://api.github.com/repos/arcforgelabs/platform/environments"
+ENV = BASE + "/leak-guard"
+POLICIES = ENV + "/deployment-branch-policies"
+MAX_RESPONSE = 1024 * 1024
+
+
+def unique_keys(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise InventoryRefused("duplicate JSON key")
+    return data
+
+
+def reject_constant(_):
+    raise InventoryRefused("non-JSON constant")
+
+
+def inventory_fetcher(token):
+    if not isinstance(token, str) or not token:
+        raise InventoryRefused("missing App credential")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+    def get(url):
+        # No caller URLs, provider pagination links, proxies or redirects.
+        if url != ENV and not any(
+            re.fullmatch(re.escape(base) + r"\?per_page=100&page=([1-9]|1[0-9]|20)", url)
+            for base in (BASE, POLICIES)
+        ):
+            raise InventoryRefused("unexpected inventory endpoint")
+        request = urllib.request.Request(url, method="GET", headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "arcforge-platform-runner",
+        })
+        with opener.open(request, timeout=10) as response:
+            if response.status != 200:
+                raise InventoryRefused("unexpected HTTP status")
+            data = response.read(MAX_RESPONSE + 1)
+            if len(data) > MAX_RESPONSE:
+                raise InventoryRefused("inventory response exceeds limit")
+            return json.loads(data, object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    return get
+
+
+def inventory(get, url, key, identify):
+    seen = set()
+    expected_total = None
+    for page in range(1, 21):
+        data = get(f"{url}?per_page=100&page={page}")
+        total, rows = data["total_count"], data[key]
+        if (type(total) is not int or not 0 <= total <= 2000
+                or (expected_total is not None and total != expected_total)):
+            raise InventoryRefused("inconsistent inventory count")
+        if not isinstance(rows, list) or len(rows) != min(100, total - len(seen)):
+            raise InventoryRefused("incomplete inventory")
+        expected_total = total
+        for row in rows:
+            identity = identify(row)
+            if identity in seen:
+                raise InventoryRefused("duplicate inventory entry")
+            seen.add(identity)
+        if len(seen) == total:
+            return seen
+    raise InventoryRefused("inventory exceeds page limit")
+
+
+def environment_name(row):
+    name = row["name"]
+    if not isinstance(name, str) or not name or len(name) > 255:
+        raise InventoryRefused("invalid environment name")
+    return name.casefold()
+
+
+def policy_identity(row):
+    name, kind = row["name"], row["type"]
+    if not isinstance(name, str) or not name or kind not in ("branch", "tag"):
+        raise InventoryRefused("invalid deployment rule")
+    return kind, name
+
+
+def environment_state(env):
+    if (env["name"] != "leak-guard" or type(env["id"]) is not int or env["id"] <= 0
+            or env.get("wait_timer") is not None
+            or env.get("prevent_self_review") is not None):
+        raise InventoryRefused("unexpected environment settings")
+    policy = env["deployment_branch_policy"]  # missing is not affirmative null
+    if (policy is None and env["can_admins_bypass"] is True
+            and env["protection_rules"] == []):
+        return "empty-default"
+    protection = env["protection_rules"]
+    if (env["can_admins_bypass"] is not False
+            or not isinstance(policy, dict)
+            or set(policy) != {"protected_branches", "custom_branch_policies"}
+            or policy["protected_branches"] is not False
+            or policy["custom_branch_policies"] is not True
+            or not isinstance(protection, list) or len(protection) > 1
+            or any(rule["type"] != "branch_policy" or set(rule) - {"id", "node_id", "type"}
+                   for rule in protection)):
+        raise InventoryRefused("unexpected environment protection")
+    return "main-only-protected"
+
+
+def leak_guard_inventory(get):
+    names = inventory(get, BASE, "environments", environment_name)
+    if "leak-guard" not in names:
+        return "absent"
+    env = get(ENV)
+    state = environment_state(env)
+    if state == "main-only-protected":
+        rules = inventory(get, POLICIES, "branch_policies", policy_identity)
+        if rules != {("branch", "main")}:
+            raise InventoryRefused("unexpected deployment policies")
+    # Skip policies only for affirmative null; re-read the entire unchanged
+    # object (including identity). No HTTP error means absence.
+    current = get(ENV)
+    if environment_state(current) != state or current != env:
+        raise InventoryRefused("environment changed during inventory")
+    if state == "main-only-protected":
+        if inventory(get, POLICIES, "branch_policies", policy_identity) != rules:
+            raise InventoryRefused("deployment policies changed during inventory")
+    return state
+
+
 def main(argv):
     if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
@@ -100,6 +234,7 @@ def main(argv):
         raise SystemExit("run as root")
     selected, sha = argv
     inspect = selected == "retire-state"
+    github_inventory = selected == "tofu/github"
     stack = "tofu/retire" if inspect else selected
     loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -126,6 +261,20 @@ def main(argv):
             with plan_source.tarball(repo, token, sha) as stream:
                 base = repo.replace("/", "-")
                 rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            if github_inventory:
+                # Embedded installed code performs this read, never checkout
+                # code. Bind exact bytes before minting the separate read token.
+                with open(os.path.realpath(__file__), "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-reviewed-plan"), "rb") as reviewed:
+                    if current.read() != reviewed.read():
+                        raise rs.Refused("installed inventory reader differs from selected source")
+                inventory_token = token_tool.installation_token({"actions": "read"}, repo="platform")
+                try:
+                    state = leak_guard_inventory(inventory_fetcher(inventory_token))
+                finally:
+                    del inventory_token
+                print(json.dumps({"operation": "leak-guard-app-inventory", "source": sha,
+                                  "shelf": TOOLS, "repository": REPO, "result": "passed",
+                                  "environment_state": state}, sort_keys=True), flush=True)
             if inspect:
                 # Do not label an old installed reader as newly reviewed source.
                 for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
@@ -151,8 +300,12 @@ def main(argv):
                 print(json.dumps({"operation": "retire-state-inspect", "source": sha,
                                   "stack": stack, "state": "read", **receipt}, sort_keys=True))
                 return 0
-            return subprocess.run([TOFU, "plan", stack], cwd=dest, env=env,
-                                  stdin=subprocess.DEVNULL).returncode
+            result = subprocess.run([TOFU, "plan", stack], cwd=dest, env=env,
+                                    stdin=subprocess.DEVNULL).returncode
+            if github_inventory:
+                print(json.dumps({"operation": "reviewed-plan", "source": sha,
+                                  "stack": stack, "exit_code": result}, sort_keys=True), flush=True)
+            return result
     except Exception as error:
         # Source/transport errors can contain URLs or credential-bearing
         # responses. Never echo them through the operator capture. No retry.

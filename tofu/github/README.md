@@ -127,6 +127,35 @@ activation would reduce protection. Product checks remain repository-owned.
 
 ## Credentials and state
 
+### Read-only App inventory precursor
+
+The existing admitted `tofu-plan-github SHA` route now unconditionally runs
+an installed, fixed Platform `leak-guard` environment inventory before the
+usual read-only sandbox plan. The embedded reader’s exact bytes must match
+selected reviewed main before any inventory action. A separate installation
+token requests only Actions read for repository `platform`; the source token
+still requests only contents read, and plan/apply credentials are unchanged.
+
+It requires complete bounded pagination before reporting absence. An existing
+environment must be the exact empty workflow default, with affirmative null
+branch policy and unchanged object reread, or already protected with only the
+exact `main` branch policy and unchanged environment/policy rereads. Null is
+the only reason to skip the unavailable policy-list endpoint. HTTP 403/404,
+redirects, malformed/incomplete responses, duplicate names, count changes and
+concurrent object changes fail closed. No environment or policy is modified.
+
+The non-secret inventory receipt identifies source, installed shelf, fixed
+repository and validated state (`absent`, `empty-default` or
+`main-only-protected`). It is emitted before planning; a separate receipt
+records the plan exit code. A successful inventory does not imply a successful
+plan, key placement, protection activation or release readiness.
+
+This is a separate diagnostic precursor, not #1981’s bounded environment cut.
+#1646 and #1981 remain held pending actual gateway App inventory evidence and
+their own review/admission. Merging does not install the reader; installation
+needs its own admitted tools-owner cut and journal. No plugin publication or
+installation, key generation/placement, hold change or wider grant is included.
+
 Files on prod-forge-gateway under `/etc/arcforge/secrets/platform/` are
 `root:root 0600`. Names only:
 
