@@ -379,6 +379,24 @@ class ReviewedPlanTests(unittest.TestCase):
         stream.seek(0)
         return stream
 
+    def test_profile_plan_binds_installed_bytes_before_the_read_only_owner(self):
+        builtin_open = open
+        def installed(path, *args, **kwargs):
+            mapping = {plan.TOFU: FILES / "platform-tofu",
+                       plan.TOOLS + "/libexec/platform-runner/platform-tofu-sandbox": FILES / "platform-tofu-sandbox"}
+            return builtin_open(mapping.get(str(path), path), *args, **kwargs)
+        for changed in (None, "platform-reviewed-plan", "platform-tofu", "platform-tofu-sandbox"):
+            self.source = lambda: self.retirement_source(changed)
+            def boundary(argv, cwd, env, stdin):
+                self.assertEqual(argv, [plan.TOFU, "warp-profile-plan"])
+                self.assertEqual(set(env), {"PATH", "HOME", "LANG"})
+                with self.assertRaises(self.rs.Refused):
+                    self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+                return subprocess.CompletedProcess(argv, 0)
+            with patch.object(plan, "open", side_effect=installed, create=True), patch.object(plan.subprocess, "run", side_effect=boundary) as run:
+                self.assertEqual(plan.main(["warp-profile", SHA]), 0 if changed is None else 1)
+                self.assertEqual(run.call_count, 1 if changed is None else 0)
+
     def test_github_inventory_composes_source_lock_custody_and_separate_plan_status(self):
         self.source = self.retirement_source
         http = InventoryHTTP()

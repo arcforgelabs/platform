@@ -565,7 +565,7 @@ why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the
 
 [job."reviewed-apply.apply-customers"]
 lane = "yubikey"
-why = "changes Cloudflare Access rows of the tofu/customers shared state only (the support group, the build token, and the sign-in apps and staff group of the test box); any other resource type, the own state of a box, a delete or a replace stops the run (#1439); Samuel's order names each apply on its journal"
+why = "changes only permitted shared customers rows (#1439); the fixed warp-profile mode applies only the retired Include hostname repair and leaves the disclosed c0test rename unapplied; no own state, delete or replace; Samuel's order names each apply on its journal"
 
 [job."reviewed-apply.roboforge-repair-output"]
 lane = "yubikey"

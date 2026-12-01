@@ -187,6 +187,7 @@ def request(command, config, data=None):
     job = re.fullmatch(r"(wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
+    plan = plan or re.fullmatch(r"1118 warp-profile-plan [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
     plan = plan or re.fullmatch(r"1646 leak-guard-environment-plan [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify) [0-9a-f]{40}", command_checked)
@@ -226,6 +227,7 @@ def request(command, config, data=None):
     # #1118: the bounded apply at the journal's exact counts, Haven only.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
+    apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
@@ -277,6 +279,8 @@ def request(command, config, data=None):
         raise Refused("retirement read-key setup is Haven only")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
+    if re.search(r"1118 warp-profile-(?:plan|apply) ", command_checked) and identity != "prod-arc-haven":
+        raise Refused("shared WARP profile route is Arc only")
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
     # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.

@@ -113,6 +113,8 @@ def lane_key(rows):
     if name == "reviewed-apply":
         if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply"):
             return "reviewed-apply." + args[0]
+        if args[0] == "warp-profile":
+            return "reviewed-apply.apply-customers"
         if args[0] == "roboforge-repair-output":
             return "reviewed-apply.roboforge-repair-output"
         if args[0] == "hooks":
@@ -174,6 +176,10 @@ def route(original):
     if environment and ((environment[1] == "apply") == bool(environment[3])):
         return [("/usr/local/sbin/platform-reviewed-apply", "leak-guard-environment-" + environment[1], environment[2],
                  *((environment[3],) if environment[3] else ()))]
+    profile = re.fullmatch(r"1118 warp-profile-(plan|apply) ([0-9a-f]{40})", original)
+    if profile:
+        owner = "platform-reviewed-plan" if profile[1] == "plan" else "platform-reviewed-apply"
+        return [("/usr/local/sbin/" + owner, "warp-profile", profile[2])]
     repair = re.fullmatch(r"1585 roboforge-repair-output-c235hc ([0-9a-f]{40})", original)
     if repair:
         return [("/usr/local/sbin/platform-reviewed-apply", "roboforge-repair-output", repair[1])]
@@ -427,6 +433,14 @@ def admitted(rows, account):
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("leak-guard-environment-"):
         return account == "arc-operator"
+    if any(row[0] in ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply")
+           and row[1] == "warp-profile" for row in rows):
+        return account == "arc-operator"
+    if rows[0][0] == "/usr/local/sbin/platform-key-window" and len(rows[0]) > 3:
+        for encoded in rows[0][3:]:
+            wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+            if wire.startswith("1118 warp-profile-apply ") and account != "arc-operator":
+                return False
     if rows[0][0] == "/usr/local/sbin/platform-stack-setup" and rows[0][1] in ("retire-read-key", "retire-read-key-resend"):
         return account == "arc-operator"
     if rows[0][0] == BACKUP_RUNNER:
