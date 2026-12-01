@@ -626,6 +626,23 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
+        wire = "199 retire-state-inspect " + sha
+        for identity in ("prod-arc-haven", "prod-gw-c235hc-01"):
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+                client.request(wire, dict(cfg, machine_identity=identity))
+        with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+            client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+        read.assert_not_called()
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-plan", "retire-state", sha)])
+        self.assertEqual(forced.lane_key(rows), "reviewed-plan.retire-state")
+        self.assertFalse(forced.needs_go(rows))
+        for bad in (wire + " -refresh", wire + " tofu/customers", "199 retire-state-inspect main", wire + "\n"):
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(bad, cfg)
+            read.assert_not_called()
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
         for stack in ("console", "keycloak", "customers", "estate"):
             wire = "tofu-plan-" + stack + " " + sha
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):

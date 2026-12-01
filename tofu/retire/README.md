@@ -37,7 +37,22 @@ From a root shell on prod-forge-gateway, in a checkout of main (`apply` and
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.
 
-## Fixed retire job (Arc)
+## Saved Linode entries
+
+The fixed operator command is `199 retire-state-inspect SHA`.
+Use a full reviewed main commit and the normal operator journal.
+This command reads saved state through the existing plan sandbox.
+It loads only the retirement backend read keys and state passphrase.
+It runs `init` and `state pull`, not a plan or provider refresh.
+It changes no saved state and reads no apply key.
+The installed reader must match the selected source.
+Its receipt lists only the three Linode families, numeric IDs, safe indices and flags.
+An unsupported index gets a flag, not its raw value.
+Raw state, provider attributes, outputs and errors stay inside the sandbox.
+An empty list proves absence from that saved-state read only.
+It does not prove current provider inventory or authorize source removal.
+
+## Fixed Worker job (Arc)
 
 Arc's certificate operator runs steps 1 to 4 below as one fixed job, with
 no hand step but the three approvals: `1047 retire-worker-hooks <main SHA>`

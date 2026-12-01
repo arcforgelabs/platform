@@ -3,6 +3,8 @@
 #
 #   platform-tofu plan  tofu/<stack>          root or an operator, from any
 #                                             checkout
+#   platform-tofu retire-state              root-only saved retirement read;
+#                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
 #                                             root or an operator, interactive:
 #                                             plan, ask, apply, from that commit
@@ -150,7 +152,7 @@ state_passphrase() { # <stack name> <out file>
 }
 
 # The stack's credentials, as an env file with allowlisted names only.
-credentials() { # <plan|apply> <stack name> <out file>
+credentials() { # <plan|apply> <stack name> <out file> [backend-only]
   local file="$SECRETS/$1/$2.env" key value token rc=0 own=false
   if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
     file="$SECRETS/gateway-widgets-job/bootstrap.env" own=true
@@ -174,6 +176,7 @@ credentials() { # <plan|apply> <stack name> <out file>
   : >"$3"
   while IFS='=' read -r key value; do
     case "$key" in '' | '#'*) continue ;; esac
+    if [ "${4:-}" = backend-only ] && [[ ! "$key" =~ ^AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$ ]]; then continue; fi
     if [ "$key" = GITHUB_APP_PERMISSIONS ]; then
       if [ "$1" = plan ] && [[ "$value" == *=write* ]]; then
         die "$file asks for a write permission; plan keys are read-only"
@@ -273,6 +276,19 @@ plan() {
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   sandbox plan "$stack" "$name" "$src"
+}
+
+# Saved state only: no provider keys, plan, refresh or caller-supplied stack.
+retire_state() {
+  [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+  root_tree
+  role_shared
+  lock retire
+  state_passphrase retire "$tmp/state-passphrase"
+  credentials plan retire "$tmp/provider.env" backend-only
+  grep -q '^AWS_ACCESS_KEY_ID=.' "$tmp/provider.env" || die "retire state read key absent"
+  grep -q '^AWS_SECRET_ACCESS_KEY=.' "$tmp/provider.env" || die "retire state read key absent"
+  sandbox retire-state tofu/retire retire "$(pwd -P)"
 }
 
 # The order runner (platform-order-runner, platform#1078) runs root mode
@@ -898,6 +914,7 @@ fi
 # <<< box-state-arg
 case "$mode" in
   plan) plan "$@" ;;
+  retire-state) retire_state "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;

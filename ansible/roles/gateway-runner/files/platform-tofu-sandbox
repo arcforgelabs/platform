@@ -20,11 +20,15 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs) ;; *)
+case "$mode" in plan|outputs|retire-state) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+if [ "$mode" = retire-state ] && { [ "$stack" != tofu/retire ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
+  echo 'retirement state read: invalid arguments' >&2
+  exit 2
+fi
 unset TF_WORKSPACE
 top="$(mktemp -d /tmp/plan.XXXXXX)"
 work="$top/src"
@@ -61,6 +65,63 @@ if [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
+if [ "$mode" = retire-state ]; then
+  # No plan, refresh or provider call. Keep raw state and errors private.
+  if ! tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1; then
+    echo 'retirement state read: init failed' >&2; exit 1
+  fi
+  if ! tofu state pull >"$top/state.json" 2>"$top/pull.log"; then
+    echo 'retirement state read: pull failed' >&2; exit 1
+  fi
+  python3 -I - "$top/state.json" <<'RETIRE_STATE'
+import json
+from pathlib import Path
+import re
+import sys
+
+try:
+    path = Path(sys.argv[1])
+    if path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError()
+    data = json.loads(path.read_bytes())
+    if data.get("version") != 4 or type(data.get("serial")) is not int or data["serial"] < 0:
+        raise ValueError()
+    resources = data["resources"]
+    if not isinstance(resources, list):
+        raise ValueError()
+    entries = []
+    for resource in resources:
+        if not isinstance(resource, dict):
+            raise ValueError()
+        if resource.get("mode") != "managed" or resource.get("type") != "linode_instance" or resource.get("name") not in ("golden", "postgres", "unknown"):
+            continue
+        instances = resource["instances"]
+        if not isinstance(instances, list):
+            raise ValueError()
+        for instance in instances:
+            index = instance.get("index_key")
+            identity = instance.get("attributes", {}).get("id")
+            # Only numeric public IDs may leave the sandbox.
+            if type(identity) not in (int, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", str(identity)):
+                raise ValueError()
+            entry = {"resource": "linode_instance." + resource["name"], "id": str(identity),
+                     "module_present": bool(resource.get("module")), "deposed": bool(instance.get("deposed"))}
+            if index is None:
+                entry["index"] = None
+            elif type(index) in (int, str) and re.fullmatch(r"[0-9]{1,20}", str(index)):
+                entry["index"] = index
+            else:
+                entry["unsupported_index"] = True
+            entries.append(entry)
+            if len(entries) > 500:
+                raise ValueError()
+    print(json.dumps({"state_serial": data["serial"], "entries": entries}, sort_keys=True))
+except Exception:
+    print("retirement state read: invalid saved state", file=sys.stderr)
+    sys.exit(1)
+RETIRE_STATE
+  exit
+fi
 if [ "$mode" = outputs ]; then
   # Only the outputs go to stdout.
   tofu init -input=false -lockfile=readonly -no-color >&2

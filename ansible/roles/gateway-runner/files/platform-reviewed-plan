@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
-"""Plan only one named tofu/<stack> (STACKS) at a full reviewed main SHA. Root only.
+"""Plan a named stack or read saved retirement state at reviewed main. Root only.
 
 Reuses the installed source owner and platform-tofu plan sandbox. No caller
 checkout, mode, options or environment reaches OpenTofu. No apply credentials.
+The fixed retire-state mode reads saved entries, not a plan or refresh.
 """
 import importlib.machinery
 import importlib.util
@@ -12,6 +13,11 @@ import re
 import subprocess
 import sys
 import tempfile
+
+
+# Bind execution and source checks to the immutable shelf.
+if __name__ == "__main__" and os.path.realpath(__file__) != os.path.abspath(__file__):
+    os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
 
 
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
@@ -71,11 +77,13 @@ STACKS = tuple("tofu/" + s for s in (
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in STACKS or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    stack, sha = argv
+    selected, sha = argv
+    inspect = selected == "retire-state"
+    stack = "tofu/retire" if inspect else selected
     loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
@@ -91,15 +99,38 @@ def main(argv):
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        rs.resolve(token_tool.github, repo, token, sha)
+        if inspect:
+            rs.resolve(token_tool.github, repo, token, sha, trains=False)
+        else:
+            rs.resolve(token_tool.github, repo, token, sha)
         # A fresh private root-owned tree: no caller cwd, mutable cache or
         # concurrent checkout reuse. Only installed owners execute as root.
         with tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR) as dest:
             with plan_source.tarball(repo, token, sha) as stream:
                 base = repo.replace("/", "-")
                 rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            if inspect:
+                # Do not label an old installed reader as newly reviewed source.
+                for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
+                                        ("platform-tofu", TOFU),
+                                        ("platform-tofu-sandbox", f"{TOOLS}/libexec/platform-runner/platform-tofu-sandbox")):
+                    with open(installed, "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files", name), "rb") as reviewed:
+                        if current.read() != reviewed.read():
+                            raise rs.Refused("installed reader differs from selected source")
             print(f"platform-reviewed-plan: {stack} main source {sha}", file=sys.stderr)
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            if inspect:
+                result = subprocess.run([TOFU, "retire-state"], cwd=dest, env=env,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, timeout=180)
+                if result.returncode != 0 or len(result.stdout) > 65536:
+                    raise rs.Refused("saved retirement read failed")
+                receipt = json.loads(result.stdout)
+                if not isinstance(receipt, dict) or set(receipt) != {"entries", "state_serial"}:
+                    raise rs.Refused("invalid saved retirement receipt")
+                print(json.dumps({"operation": "retire-state-inspect", "source": sha,
+                                  "stack": stack, "state": "read", **receipt}, sort_keys=True))
+                return 0
             return subprocess.run([TOFU, "plan", stack], cwd=dest, env=env,
                                   stdin=subprocess.DEVNULL).returncode
     except Exception as error:
