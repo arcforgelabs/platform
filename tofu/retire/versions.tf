@@ -6,10 +6,6 @@ terraform {
       source  = "cloudflare/cloudflare"
       version = "5.27.0"
     }
-    linode = {
-      source  = "linode/linode"
-      version = "4.7.0"
-    }
   }
 
   # State in its own R2 bucket (tofu/bootstrap/README.md, Add a stack).
@@ -50,23 +46,6 @@ terraform {
       enforced = true
     }
   }
-}
-
-# LINODE_TOKEN is not on platform-tofu's allowlist, so the token comes as
-# TF_VAR_linode_retire_token from apply/retire.env: a short-lived child of
-# the Linode parent (linode-mint-token, Linodes write). A new name, because
-# the old TF_VAR_linode_token line holds a dead token and an operator cannot
-# remove a line whose token is gone; tofu ignores that line now.
-provider "linode" {
-  token = var.linode_retire_token
-}
-
-# Empty when a run deletes no Linode (the prod-forge-work delete, #511): the
-# provider is then never called.
-variable "linode_retire_token" {
-  type      = string
-  sensitive = true
-  default   = ""
 }
 
 # CLOUDFLARE_API_TOKEN from apply/retire.env (platform-tofu allowlist): a
