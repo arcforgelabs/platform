@@ -285,6 +285,16 @@ plan() {
   sandbox plan "$stack" "$name" "$src"
 }
 
+# One installed target, with read-only plan keys. No caller stack or target.
+warp_profile_plan() {
+  [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+  root_tree
+  role_shared
+  state_passphrase customers "$tmp/state-passphrase"
+  credentials plan customers "$tmp/provider.env"
+  sandbox warp-profile-plan tofu/customers customers "$(pwd -P)"
+}
+
 # Saved state only: no provider keys, plan, refresh or caller-supplied stack.
 retire_state() {
   [ $# -eq 0 ] && [ -z "$workspace" ] || usage
@@ -360,6 +370,9 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0
   [[ "$*" =~ ^plan\ -input=false\ -no-color\ -out=${plan}$ ]] && return 0
+  if [ "${PLATFORM_TOFU_PROFILE:-}" = warp-include ] && [ "$stack" = tofu/customers ] && [ -z "${workspace:-}" ]; then
+    [[ "$*" = 'plan -input=false -no-color -out=reviewed.tfplan -target=cloudflare_zero_trust_device_default_profile.warp[0]' ]] && return 0
+  fi
   [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
   [[ "$*" =~ ^apply\ -input=false\ -no-color\ ${plan}$ ]] && return 0
   return 1
@@ -548,7 +561,7 @@ lock() { # one OpenTofu run per state on this host: a stack, or one box's own st
   # The fixed support wrapper holds this exact state's lock across init,
   # plan validation, apply and the second plan. Verify its inherited FD,
   # never a caller-provided path or a different state's lock.
-  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ -n "$workspace" ]; then
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && { [ -n "$workspace" ] || { [ "${PLATFORM_TOFU_PROFILE:-}" = warp-include ] && [ "$key" = customers ]; }; }; then
     local fd="${PLATFORM_TOFU_STATE_LOCK:-}"
     [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
     [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"
@@ -1219,6 +1232,7 @@ fi
 # <<< box-state-arg
 case "$mode" in
   plan) plan "$@" ;;
+  warp-profile-plan) warp_profile_plan "$@" ;;
   retire-state) retire_state "$@" ;;
   apply) apply "$@" ;;
   leak-guard-environment-plan) leak_guard_environment plan "$@" ;;

@@ -228,14 +228,15 @@ def leak_guard_inventory(get):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state", "warp-profile") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     selected, sha = argv
     inspect = selected == "retire-state"
+    profile = selected == "warp-profile"
     github_inventory = selected == "tofu/github"
-    stack = "tofu/retire" if inspect else selected
+    stack = "tofu/retire" if inspect else "tofu/customers" if profile else selected
     loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
@@ -275,7 +276,7 @@ def main(argv):
                 print(json.dumps({"operation": "leak-guard-app-inventory", "source": sha,
                                   "shelf": TOOLS, "repository": REPO, "result": "passed",
                                   "environment_state": state}, sort_keys=True), flush=True)
-            if inspect:
+            if inspect or profile:
                 # Do not label an old installed reader as newly reviewed source.
                 for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
                                         ("platform-tofu", TOFU),
@@ -300,7 +301,8 @@ def main(argv):
                 print(json.dumps({"operation": "retire-state-inspect", "source": sha,
                                   "stack": stack, "state": "read", **receipt}, sort_keys=True))
                 return 0
-            result = subprocess.run([TOFU, "plan", stack], cwd=dest, env=env,
+            command = [TOFU, "warp-profile-plan"] if profile else [TOFU, "plan", stack]
+            result = subprocess.run(command, cwd=dest, env=env,
                                     stdin=subprocess.DEVNULL).returncode
             if github_inventory:
                 print(json.dumps({"operation": "reviewed-plan", "source": sha,

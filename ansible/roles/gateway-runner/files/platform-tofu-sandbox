@@ -20,11 +20,15 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+if [ "$mode" = warp-profile-plan ] && { [ "$stack" != tofu/customers ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
+  echo 'profile plan: invalid arguments' >&2
+  exit 2
+fi
 if [ "$mode" = retire-state ] && { [ "$stack" != tofu/retire ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
   echo 'retirement state read: invalid arguments' >&2
   exit 2
@@ -141,4 +145,11 @@ fi
 # holds no provider key.
 refresh=()
 [ "${PLAN_REFRESH:-}" = false ] && refresh=(-refresh=false)
+if [ "$mode" = warp-profile-plan ]; then
+  [ "${PLAN_REFRESH:-}" != false ] || { echo 'profile plan needs live refresh' >&2; exit 1; }
+  echo 'Full shared plan: c0test remains outside the profile-only apply.'
+  tofu plan -input=false -lock=false -no-color
+  echo 'Selected profile plan: one fixed resource, no caller target.'
+  exec tofu plan -input=false -lock=false -no-color '-target=cloudflare_zero_trust_device_default_profile.warp[0]'
+fi
 tofu plan -input=false -lock=false -no-color "${refresh[@]}"

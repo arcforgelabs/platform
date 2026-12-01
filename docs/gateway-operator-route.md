@@ -8,6 +8,45 @@ Samuel's 5 Nov direction supersedes the paired-workstation/Bitwarden proposal at
 OpenBao-signed SSH certificates, fixed sudo/commands and reviewed main. No shared samuel account,
 workstation hop, static private SSH key distribution or GitHub Environment approval substitute.
 
+## Shared WARP hostname repair
+
+The fixed profile mode uses the existing #1118 shared-customers lane.
+It does not change c0test, a box state, or Windows.
+
+```text
+1118 warp-profile-plan <full reviewed main SHA>
+1118 warp-profile-apply <full reviewed main SHA>
+```
+
+The plan uses only read-only keys in the existing sandbox.
+It shows the full shared plan and the selected profile plan.
+Only installed code selects `cloudflare_zero_trust_device_default_profile.warp[0]`.
+The caller cannot select a stack, workspace, target, count or option.
+
+Record both plans in the Deploy journal.
+Require independent review of the selected plan before the apply.
+The apply requires the exact-wire YubiKey approval in `reviewed-apply.apply-customers`.
+Admission is Arc-only.
+Install reviewed source through the normal role route before this cut.
+Both owners compare installed bytes with selected source before provider credentials.
+
+The apply holds the shared state lock across all phases.
+It validates the full plan, then saves and validates the selected plan.
+The selected plan may only replace the retired Access hostname with `arcforgelabs.cloudflareaccess.com`.
+All other Include entries and writable profile settings must stay unchanged.
+Only the provider-computed `policy_id` may be unknown.
+Imports, moves, outputs, creates, deletes, replacements and other changes stop the apply.
+
+The full plan may retain the recorded c0test tunnel rename from #1966.
+The owner reports that change as deferred and never applies its saved full plan.
+Any other residual change stops the cut.
+After the apply, fresh plans must show the new Include hostname and the same deferred residual.
+The receipt distinguishes a computed-only `policy_id` difference from a clean plan.
+It never reports the full stack as clean while c0test remains deferred.
+
+The reconnect session owns Windows verification and normal WARP sign-in.
+No pairing reset, CLI install, Access relaxation or network fallback change belongs to this cut.
+
 ## Implemented certificate-login slice
 
 [configure-staff.sh](../scripts/openbao/configure-staff.sh) invokes

@@ -164,6 +164,11 @@ Zero Trust Read (plan) and Write (apply): `docs/secrets/cloudflare-rotation.toml
 
 ### Exception: Samuel's workstation as a node of the team box
 
+For the retired Access hostname repair, use the
+[fixed profile cut](../../docs/gateway-operator-route.md#shared-warp-hostname-repair).
+It preserves the c0test staging hold and reports its deferred tunnel rename.
+It does not change customer source or hide that difference from the full plan.
+
 Samuel, 27 Nov 2026: X Forge (his workstation) connects to RoboForge on the
 internal team box c235hc as an OpenClaw node, through this WARP route, with
 no approval for each command. He is the only user of that box for now, and
