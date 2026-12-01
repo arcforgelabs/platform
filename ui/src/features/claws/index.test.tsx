@@ -2,6 +2,7 @@ import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
+import '@/styles/index.css'
 
 const claws: Claw[] = [
   {
@@ -15,6 +16,7 @@ const claws: Claw[] = [
 describe('Agents page', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    localStorage.removeItem('agents-view')
   })
 
   it('pairs a Local Gateway from the Create agent menu, not a panel per account', async () => {
@@ -57,12 +59,29 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('opens each agent at its own address in a new tab', async () => {
-    const s = await renderRoute('/agents', { claws })
-    await expect.element(s.getByText('Acme assistant')).toBeVisible()
-    const open = s.getByRole('link', { name: 'Open Acme assistant' })
-    await expect.element(open).toHaveAttribute('href', claws[0].url)
-    await expect.element(open).toHaveAttribute('target', '_blank')
+  it('reveals each Open link when hovering its agent name in Cards and List', async () => {
+    const agents: Claw[] = [
+      ...claws,
+      { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
+    ]
+    const s = await renderRoute('/agents', { claws: agents })
+
+    for (const view of ['Cards', 'List']) {
+      await s.getByRole('tab', { name: view }).click()
+      for (const agent of agents) {
+        const open = s.getByRole('link', { name: `Open ${agent.label}` })
+        const label = open.getByText('Open', { exact: true })
+        const opacity = () => getComputedStyle(label.element()).opacity
+        const heading = s.getByRole('heading', { name: agent.label })
+
+        await s.getByRole('searchbox').hover()
+        await expect.poll(opacity).toBe('0')
+        await heading.hover()
+        await expect.poll(opacity).toBe('1')
+        await expect.element(open).toHaveAttribute('href', agent.url)
+        await expect.element(open).toHaveAttribute('target', '_blank')
+      }
+    }
   })
 
   it('opens only from the Open button, and an Owner renames the agent in place', async () => {
