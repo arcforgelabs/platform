@@ -13,6 +13,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--only-file <plan|apply>/<stack>.env ...] [--due-days 30] [--ttl 90d] [--dry-run | --preflight]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
     sudo mint-token backup-key <box id> --allow-ip <host address>/32 [--allow-ip <host address>/128] [--dry-run]
+    mint-token backup-key-rebind --expected-old-provider-id 110786270 --old-allow-ip <old host>/32 [--old-allow-ip <old host>/128] (--preflight | --new-provider-id <verified id> --allow-ip <new host>/32 [--allow-ip <new host>/128])
     sudo mint-token minter-check --allow-ip <gateway egress>/32 [--bucket <name>-gw-backups]
     <steps> | sudo mint-token --job-approval batch
     sudo mint-token --job-approval window <entry>[,<entry> ...]
@@ -180,6 +181,20 @@ r2_access_key_id and r2_secret_access_key. The caller names the box and its
 addresses, nothing else. It is the same token as the master-based mint that
 the order runner asked for before (platform-order-runner mint_ask).
 
+backup-key-rebind is only for the reviewed root c0test rebuild owner. Its
+--preflight is a same-body Cloudflare PUT and readback BEFORE deleting the old
+VPS: it proves the standing minter can update this existing writer, without
+changing its addresses or secret. Metadata timestamps may change. Its apply
+requires that receipt, old provider ID 110786270, and the new provider ID and
+public addresses from the rebuild owner's verified post-plan. Only request_ip.in
+changes. The env file, bucket, archives and OpenBao passphrase are untouched.
+No token ID, bucket, path, parent credential or unrestricted-IP override is
+accepted. An unresolved PUT leaves a durable pending receipt beside the env
+file and exits 4; keep it and reconcile, never delete/retry as cleanup. A
+preflight failure MUST stop the rebuild before VPS deletion. This helper does
+not itself verify Linode identities: that remains the root rebuild owner's
+responsibility. It grants no standalone operator command or admission.
+
 minter-check is the spike of #812: it proves the minter's limits at
 Cloudflare with probe tokens that it deletes at once (each also expires in 1
 hour). (1) The minter makes a backup key token on a -gw-backups bucket. (2)
@@ -198,6 +213,7 @@ import contextlib
 import fcntl
 import hashlib
 import ipaddress
+import io
 import json
 import os
 import pathlib
@@ -254,6 +270,7 @@ MASTER_PATH = "kv-admin/data/cloudflare/master"
 # The standing backup minter (#812 Route A): the gateway reads it with its
 # machine certificate and no approval (policies/platform-gateway.hcl, secret/*).
 MINTER_PATH = "secret/data/platform/cloudflare/backup-minter"
+C0TEST_OLD_PROVIDER_ID = "110786270"  # exact one-time replacement
 BACKUP_PERM = "Workers R2 Storage Bucket Item Write"
 BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
 BOX_ID_RE = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_ID
@@ -605,6 +622,200 @@ def backup_key_args(a: argparse.Namespace) -> argparse.Namespace:
         ttl=None, allow_ip=host_addresses(a.allow_ip, 2), any_ip=False, env_file=BACKUP_ENV.format(box=a.box),
         openbao_path=None, append=False, fields="s3", s3_names="r2_access_key_id,r2_secret_access_key", set=[],
         dry_run=a.dry_run, preflight=False)
+
+
+def backup_rebind_job() -> None:
+    # No new operator entry point: only the reviewed root rebuild owner calls.
+    # Provider IDs and addresses MUST come from its checked provider plans.
+    if os.geteuid() != 0 or os.environ.get("SUDO_USER") or os.environ.get("SUDO_UID"):
+        die("backup-key-rebind is for the reviewed root c0test rebuild job only")
+
+
+def rebind_addresses(texts: list[str]) -> list[str]:
+    addresses = host_addresses(texts, 2)
+    if any(ipaddress.ip_network(ip).network_address.is_multicast for ip in addresses):
+        die("c0test rebind requires public unicast addresses")
+    versions = [ipaddress.ip_network(ip).version for ip in addresses]
+    if len(set(versions)) != len(versions) or 4 not in versions:
+        die("c0test rebind needs one public IPv4 and at most one public IPv6")
+    return sorted(addresses)
+
+
+def private_rebind_read(path: str) -> bytes:
+    # Validate the actual fd, not a racy lstat/open pair.
+    folder = os.lstat(os.path.dirname(path))
+    if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid()
+            or stat.S_IMODE(folder.st_mode) & 0o077):
+        die("c0test backup folder must be private and owned by the job owner")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+            die("c0test backup input must be an owner-only regular 0600 file")
+        data = source.read(65537)
+        if len(data) > 65536:
+            die("c0test backup input is too large")
+        return data
+
+
+def backup_rebind_inputs(a: argparse.Namespace) -> dict:
+    backup_rebind_job()
+    if a.expected_old_provider_id != C0TEST_OLD_PROVIDER_ID:
+        die("c0test rebind has the wrong old provider identity")
+    old_ips = rebind_addresses(a.old_allow_ip)
+    if a.preflight:
+        if a.new_provider_id or a.allow_ip:
+            die("rebind preflight accepts only the verified old host identity and addresses")
+        new_ips = old_ips
+    else:
+        if (not a.new_provider_id or not re.fullmatch(r"[1-9][0-9]{0,11}", a.new_provider_id)
+                or a.new_provider_id == C0TEST_OLD_PROVIDER_ID):
+            die("c0test rebind needs a different verified new provider identity")
+        new_ips = rebind_addresses(a.allow_ip)
+    path = BACKUP_ENV.format(box="c0test")
+    raw = private_rebind_read(path)
+    try:
+        rows = [line.split("=", 1) for line in raw.decode("ascii").splitlines()]
+        values = dict(rows)
+    except (ValueError, UnicodeError):
+        die("c0test backup env has an invalid shape")
+    if (len(rows) != 2 or set(values) != {"r2_access_key_id", "r2_secret_access_key"}
+            or not re.fullmatch(r"[0-9a-f]{32}", values["r2_access_key_id"])
+            or not re.fullmatch(r"[0-9a-f]{64}", values["r2_secret_access_key"])):
+        die("c0test backup env must hold exactly the existing R2 writer pair")
+    return {"path": path, "raw": raw, "id": values["r2_access_key_id"],
+            "old_ips": old_ips, "new_ips": new_ips}
+
+
+def rebind_body(token: dict, token_id: str, groups: list[dict], account: str) -> dict:
+    """Validate the exact writer, then preserve all mutable API fields.
+
+    Official contract: PUT /user/tokens/{token_id}, API Tokens Write; required
+    name/policies, optional condition/expires_on/not_before/status. NOT /value
+    (roll secret). Sources verified 2026-12-01:
+    https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/update/
+    https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/
+    The standing minter uses Create additional tokens (User API Tokens Edit),
+    not the account parent. Visibility of this ID is checked, never assumed.
+    """
+    if (not isinstance(token, dict) or token.get("id") != token_id
+            or token.get("name") != "c0test-gw-backups" or token.get("status") != "active"):
+        die("standing minter cannot identify the active c0test backup writer")
+    offered = [g["id"] for g in groups if g.get("name") == BACKUP_PERM
+               and R2_BUCKET_SCOPE in g.get("scopes", [])]
+    if len(offered) != 1:
+        die("standing minter does not offer exactly one backup item-write permission")
+    resource = {f"{R2_BUCKET_SCOPE}.{account}_default_c0test-gw-backups": "*"}
+    policies = token.get("policies")
+    if not isinstance(policies, list) or len(policies) != 1:
+        die("c0test backup writer has unexpected policies")
+    policy = policies[0]
+    if (not isinstance(policy, dict) or policy.get("effect") != "allow"
+            or policy.get("resources") != resource
+            or not isinstance(policy.get("permission_groups"), list)
+            or any(not isinstance(g, dict) for g in policy["permission_groups"])
+            or [g.get("id") for g in policy["permission_groups"]] != offered
+            or set(policy) - {"id", "effect", "resources", "permission_groups"}):
+        die("c0test backup writer is not the exact single-bucket item writer")
+    condition = token.get("condition")
+    if (not isinstance(condition, dict) or set(condition) != {"request_ip"}
+            or not isinstance(condition["request_ip"], dict)
+            or not {"in"} <= set(condition["request_ip"]) <= {"in", "not_in"}
+            or condition["request_ip"].get("not_in", []) != []):
+        die("c0test writer must have only an explicit host allowlist")
+    rebind_addresses(condition["request_ip"]["in"])
+    return {k: token[k] for k in ("name", "policies", "condition", "expires_on", "not_before", "status")
+            if k in token}
+
+
+def cmd_backup_rebind(api: Api, a: argparse.Namespace, checked: dict) -> int:
+    """One no-op permission proof BEFORE deletion, then one address-only PUT.
+
+    No POST/DELETE/value roll, env rewrite, archive operation or OpenBao write.
+    A durable pending receipt refuses automatic retry after uncertainty, even
+    across restarts. Keep it for reconciliation; never delete it as cleanup.
+    Preflight is explicitly a same-body PUT, NOT a read-only/dry-run check: GET
+    alone cannot prove update permission. Its metadata timestamp may change.
+    """
+    if api.base != "user/tokens" or api.account != ACCOUNT_ID:
+        die("c0test rebind admits only the standing user's fixed account")
+    path, token_id = checked["path"], checked["id"]
+    receipt_path = path + ".rebind.json"
+    # Lock unchanged env inode; rebuild owner also holds its customer host lock.
+    with open(path, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if private_rebind_read(path) != checked["raw"]:
+            die("c0test backup env changed during preflight")
+        receipt = None
+        if os.path.lexists(receipt_path):
+            try:
+                receipt = json.loads(private_rebind_read(receipt_path))
+                if not isinstance(receipt, dict):
+                    raise ValueError("not a receipt")
+            except (ValueError, UnicodeError):
+                die("c0test rebind receipt is invalid; preserve and reconcile it")
+        if receipt is not None and (not isinstance(receipt, dict) or receipt.get("status") != "confirmed"):
+            die("c0test rebind has an unresolved PUT; preserve receipt and reconcile, do not retry")
+        groups = api.request("GET", f"{api.base}/permission_groups")["result"]
+        token = api.request("GET", f"{api.base}/{token_id}").get("result")
+        body = rebind_body(token, token_id, groups, api.account)
+        actual_ips = rebind_addresses(body["condition"]["request_ip"]["in"])
+        binding = {"token_id": token_id, "old_provider_id": C0TEST_OLD_PROVIDER_ID,
+                   "old_ips": checked["old_ips"]}
+        env_digest = hashlib.sha256(checked["raw"]).hexdigest()
+        if a.preflight and receipt and receipt.get("phase") == "rebind":
+            die("c0test rebind is already complete; a new preflight cannot reset it")
+        if not a.preflight:
+            if (not receipt or any(receipt.get(k) != v for k, v in binding.items())
+                    or receipt.get("env_digest") != env_digest
+                    or receipt.get("phase") not in ("preflight", "rebind")):
+                die("c0test needs a confirmed same-token update preflight before VPS deletion")
+            if receipt["phase"] == "rebind":
+                if (receipt.get("new_provider_id") == a.new_provider_id
+                        and receipt.get("body") == body and actual_ips == checked["new_ips"]):
+                    print(json.dumps({"backup_key_rebind": "already-confirmed", **binding,
+                                      "new_provider_id": a.new_provider_id, "allow_ip": actual_ips}))
+                    return 0
+                die("c0test rebind already completed for another identity or configuration")
+            if receipt.get("body") != body:
+                die("c0test backup writer changed since the pre-deletion preflight")
+        if actual_ips != checked["old_ips"]:
+            die("c0test backup writer addresses differ from the verified old host")
+        desired = json.loads(json.dumps(body))
+        if not a.preflight:
+            desired["condition"]["request_ip"]["in"] = checked["new_ips"]
+        record = {**binding, "phase": "preflight" if a.preflight else "rebind", "status": "pending",
+                  "new_provider_id": a.new_provider_id, "body": desired, "env_digest": env_digest}
+        def save():
+            write_env(receipt_path, json.dumps(record, sort_keys=True) + "\n", os.geteuid() == 0, replace=True)
+        save()  # fsync before dispatch: crash/timeout never licenses another PUT
+        with open(receipt_path, "rb") as saved:
+            os.fsync(saved.fileno())
+        directory = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        try:
+            # ONE curl request, no retry flags. Suppress potentially reflected
+            # provider error text, including values from unexpected responses.
+            with contextlib.redirect_stderr(io.StringIO()):
+                api.request("PUT", f"{api.base}/{token_id}", desired)
+                after = api.request("GET", f"{api.base}/{token_id}").get("result")
+                observed = rebind_body(after, token_id, groups, api.account)
+            if observed != desired or private_rebind_read(path) != checked["raw"]:
+                raise ValueError("readback mismatch")
+        except (SystemExit, OSError, ValueError, KeyError, TypeError):
+            print("mint-token: c0test backup PUT/readback unresolved; preserve receipt; no automatic retry or revoke",
+                  file=sys.stderr)
+            return KEPT_IN_DOUBT
+        record["status"] = "confirmed"
+        save()
+        print(json.dumps({"backup_key_rebind": record["phase"] + "-confirmed", **binding,
+                          "new_provider_id": a.new_provider_id, "allow_ip": checked["new_ips"],
+                          "receipt": receipt_path}))
+        return 0
 
 
 def minter_probes(bucket: str) -> list[tuple]:
@@ -1993,6 +2204,12 @@ def parser() -> argparse.ArgumentParser:
     bk.add_argument("box")
     bk.add_argument("--allow-ip", action="append", default=[])
     bk.add_argument("--dry-run", action="store_true")
+    rb = sub.add_parser("backup-key-rebind", help="reviewed root c0test rebuild only; preflight does a same-body PUT")
+    rb.add_argument("--expected-old-provider-id", required=True)
+    rb.add_argument("--old-allow-ip", action="append", default=[])
+    rb.add_argument("--new-provider-id")
+    rb.add_argument("--allow-ip", action="append", default=[])
+    rb.add_argument("--preflight", action="store_true")
     mc = sub.add_parser("minter-check", help="#812: prove the standing backup minter's limits with probe tokens")
     mc.add_argument("--allow-ip", action="append", default=[], help="the gateway's egress, as /32")
     mc.add_argument("--bucket", default="minter-probe-gw-backups", help="a -gw-backups bucket for check 1")
@@ -2024,6 +2241,18 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         if a.dry_run:
             die("--dry-run and --preflight do not go together")
         rotate_preflight(a, curl, now, stdin)
+        return
+    if a.cmd == "backup-key-rebind":
+        if a.job_approval or a.master != "openbao":
+            die("backup-key-rebind uses only the standing minter; no master or approval override")
+        inputs = backup_rebind_inputs(a)
+        api = Api(minter_from_openbao(), curl=curl, owner="user")
+        try:
+            code = cmd_backup_rebind(api, a, inputs)
+            if code:
+                sys.exit(code)
+        finally:
+            api.close()
         return
     if a.cmd in ("backup-key", "minter-check"):
         if a.job_approval or a.master != "openbao":

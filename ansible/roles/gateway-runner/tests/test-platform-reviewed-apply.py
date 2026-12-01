@@ -1443,5 +1443,311 @@ class SeatExpiry(unittest.TestCase):
         self.assertTrue(oc.needs_go(wire))
 
 
+class C0testRebuild(unittest.TestCase):
+    def fixture(self, *, after=False):
+        body = {
+            "id": "220000001" if after else ra.C0TEST_OLD_ID,
+            "label": "prod-gw-c0test-01", "region": "ap-southeast",
+            "type": "g6-standard-2", "image": "linode/ubuntu26.04",
+            "backups_enabled": True, "firewall_id": 123,
+            "authorized_keys": ["ssh-ed25519 synthetic"],
+            "tags": ["customer", "env:prod", "client:c0test"],
+            "ipv4": ["45.76.10.8" if after else "45.76.10.7"],
+            "ipv6": "2001:19f0:5801::8/128" if after else "2001:19f0:5801::7/128",
+        }
+        return {"resource_changes": [{"address": ra.C0TEST_HOST, "change": {
+            "actions": ["no-op"] if after else ["delete", "create"],
+            "before": copy.deepcopy(body), "after": copy.deepcopy(body),
+        }}]}
+
+    def test_exact_old_host_and_new_identity(self):
+        self.assertEqual(ra.c0test_rebuild_check(self.fixture(), replacement=True), ra.C0TEST_OLD_ID)
+        self.assertEqual(ra.c0test_rebuild_check(self.fixture(after=True), replacement=False), "220000001")
+
+    def test_replay_cannot_delete_the_new_host(self):
+        bad = self.fixture()
+        bad["resource_changes"][0]["change"]["before"]["id"] = "220000001"
+        with self.assertRaises(ra.Refused):
+            ra.c0test_rebuild_check(bad, replacement=True)
+        bad = self.fixture(after=True)
+        bad["resource_changes"][0]["change"]["before"]["id"] = ra.C0TEST_OLD_ID
+        with self.assertRaises(ra.Refused):
+            ra.c0test_rebuild_check(bad, replacement=False)
+
+    def test_other_resources_and_destructive_modes_refuse(self):
+        for address in ("cloudflare_zero_trust_device_default_profile.warp[0]",
+                        'module.gateway["c0test"].module.edge.cloudflare_r2_bucket.backups',
+                        'module.gateway["cw42km"].module.host.linode_instance.gateway'):
+            for actions in (["create"], ["update"], ["delete"], ["delete", "create"], ["forget"]):
+                bad = self.fixture()
+                bad["resource_changes"].append(row(address, actions))
+                with self.subTest(address=address, actions=actions), self.assertRaises(ra.Refused):
+                    ra.c0test_rebuild_check(bad, replacement=True)
+        for actions in (["create", "delete"], ["create"], ["delete"], ["no-op"]):
+            bad = self.fixture()
+            bad["resource_changes"][0]["change"]["actions"] = actions
+            with self.subTest(actions=actions), self.assertRaises(ra.Refused):
+                ra.c0test_rebuild_check(bad, replacement=True)
+
+    def test_source_destination_and_security_settings_are_fixed(self):
+        for key, value in (("type", "g6-standard-4"), ("region", "us-east"),
+                           ("image", "linode/debian12"), ("label", "another-box"),
+                           ("backups_enabled", False), ("firewall_id", 999),
+                           ("authorized_keys", ["another-key"]), ("tags", ["another-owner"])):
+            bad = self.fixture()
+            bad["resource_changes"][0]["change"]["after"][key] = value
+            with self.subTest(key=key), self.assertRaises(ra.Refused):
+                ra.c0test_rebuild_check(bad, replacement=True)
+
+    def test_failed_checks_imports_moves_and_duplicates_refuse(self):
+        for key, value in (("previous_address", "old.address"), ("deposed", "a")):
+            bad = self.fixture()
+            bad["resource_changes"][0][key] = value
+            with self.subTest(key=key), self.assertRaises(ra.Refused):
+                ra.c0test_rebuild_check(bad, replacement=True)
+        bad = self.fixture()
+        bad["resource_changes"][0]["change"]["importing"] = {"id": "other"}
+        with self.assertRaises(ra.Refused):
+            ra.c0test_rebuild_check(bad, replacement=True)
+        bad = self.fixture()
+        bad["resource_changes"] *= 2
+        with self.assertRaises(ra.Refused):
+            ra.c0test_rebuild_check(bad, replacement=True)
+        for status in ("fail", "error"):
+            bad = self.fixture()
+            bad["checks"] = [{"status": status}]
+            with self.assertRaises(ra.Refused):
+                ra.c0test_rebuild_check(bad, replacement=True)
+
+    def test_preview_has_no_apply_floor_receipt_or_host_enrollment(self):
+        self.exercise(preview=True)
+
+    def test_saved_plan_is_applied_once_then_first_boot_is_verified(self):
+        self.exercise(preview=False)
+
+    def exercise(self, *, preview):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            selected = dest / "ansible/roles/gateway-runner/files"
+            selected.mkdir(parents=True)
+            tools = dest / "tools"
+            (tools / "sbin").mkdir(parents=True)
+            for name in ("platform-reviewed-apply", "platform-tofu", "platform-customer-gateway"):
+                data = (FILES / name).read_bytes()
+                (selected / name).write_bytes(data)
+                (tools / "sbin" / name).write_bytes(data)
+            mint = FILES.parents[3] / "scripts/cloudflare/mint-token"
+            (dest / "scripts/cloudflare").mkdir(parents=True)
+            (dest / "scripts/cloudflare/mint-token").write_bytes(mint.read_bytes())
+            (tools / "sbin/mint-token").write_bytes(mint.read_bytes())
+            gateway = {"c0test": {"account": "c0test", "host": "prod-gw-c0test-01",
+                                  "ssh_hostname": ra.C0TEST_SSH, "linode_id": ra.C0TEST_OLD_ID,
+                                  "public_ips": ["45.76.10.7", "2001:19f0:5801::7"]}}
+            calls, effects, plans = [], [], [self.fixture(), self.fixture(), self.fixture(after=True)]
+            def boundary(dest, stack, *args, **options):
+                self.assertEqual(stack, "tofu/customers")
+                calls.append(args)
+                result = json.dumps(plans.pop(0)) if args[0] == "show" else json.dumps(gateway) if args[0] == "output" else ""
+                return subprocess.CompletedProcess([], 0, stdout=result)
+            customer = types.SimpleNamespace(
+                backup_keys=lambda box: effects.append("backup-key-read"),
+                customer_backup=lambda box, initialize: effects.append("recovery-read"))
+            source = types.SimpleNamespace(load=lambda name, path: customer,
+                                           record=lambda *args: effects.append("floor"))
+            with (
+                patch.object(ra, "TOOLS", str(tools)),
+                patch.object(ra, "TOFU", str(tools / "sbin/platform-tofu")),
+                patch.object(ra, "RS", source),
+                patch.object(ra, "SOURCE_SHA", SHA, create=True),
+                patch.object(ra, "C0TEST_RECEIPT", str(dest / "receipt.json")),
+                patch.object(ra, "c0test_pin", return_value=["old-public-pin"]),
+                patch.object(ra, "tofu", side_effect=boundary),
+                patch.object(ra, "c0test_receipt", side_effect=lambda *a, **kw: effects.append("receipt")),
+                patch.object(ra, "c0test_first_boot", side_effect=lambda *a: effects.append("first-boot")),
+                patch.object(ra, "c0test_backup_rebind", side_effect=lambda *a, **kw: effects.append("rebind")),
+                patch.object(ra, "c0test_outputs", side_effect=lambda *a, **kw: effects.append("outputs")),
+            ):
+                self.assertEqual(ra.c0test_rebuild(str(dest), preview=preview), 0)
+            selected_plans = [call for call in calls if call[0] == "plan"]
+            self.assertIn("-replace=" + ra.C0TEST_HOST, selected_plans[0])
+            self.assertIn("-target=" + ra.C0TEST_HOST, selected_plans[0])
+            if preview:
+                self.assertEqual(effects, ["backup-key-read", "recovery-read", "outputs"])
+                self.assertFalse(any(call[0] == "apply" for call in calls))
+            else:
+                self.assertEqual(sum(call[0] == "apply" for call in calls), 1)
+                self.assertIn(("apply", "-input=false", "-no-color", "reviewed.tfplan"), calls)
+                self.assertNotIn("-replace=" + ra.C0TEST_HOST, selected_plans[-1])
+                self.assertEqual(effects[-1], "first-boot")
+                self.assertEqual(effects.count("rebind"), 2)
+                self.assertLess(effects.index("rebind"), effects.index("floor"))
+
+    def output_fixture(self, *, changed=True):
+        old = {"c0test": {"account": "c0test", "host": "prod-gw-c0test-01",
+                           "ssh_hostname": ra.C0TEST_SSH, "linode_id": ra.C0TEST_OLD_ID,
+                           "public_ips": ["45.76.10.7", "2001:19f0:5801::7"], "tunnel_id": "keep"},
+               "other": {"unchanged": True}}
+        new = copy.deepcopy(old)
+        if changed:
+            new["c0test"].update(linode_id="220000001", public_ips=["45.76.10.8", "2001:19f0:5801::8"])
+        host = self.fixture(after=changed)["resource_changes"][0]["change"]["before"]
+        plan = {"resource_changes": [], "resource_drift": [],
+                "prior_state": {"values": {"root_module": {"child_modules": [{"resources": [
+                    {"address": ra.C0TEST_HOST, "mode": "managed", "values": host},
+                    {"address": 'module.gateway["c0test"].module.edge.tunnel', "mode": "managed",
+                     "values": {"id": "keep"}},
+                ]}]}}}, "output_changes": {
+                    "gateways": {"actions": ["update"] if changed else ["no-op"],
+                                 "before": old, "after": new, "after_unknown": False,
+                                 "before_sensitive": False, "after_sensitive": False},
+                    "host_secrets": {"actions": ["no-op"], "before": "synthetic", "after": "synthetic",
+                                     "before_sensitive": True, "after_sensitive": True}}}
+        return plan, old, new
+
+    def test_refresh_only_repairs_stale_output_with_untargeted_edge_dependencies(self):
+        plan, old, new = self.output_fixture()
+        self.assertTrue(ra.c0test_output_check(plan, old, new))
+        steady, _, _ = self.output_fixture(changed=False)
+        steady["prior_state"] = copy.deepcopy(plan["prior_state"])
+        steady["output_changes"]["gateways"].update(before=new, after=new)
+        calls, shown = [], [plan, steady]
+        def boundary(dest, stack, *args, **kw):
+            calls.append(args)
+            result = json.dumps(shown.pop(0)) if args[0] == "show" else json.dumps(new) if args[0] == "output" else ""
+            return subprocess.CompletedProcess([], 0, stdout=result)
+        with patch.object(ra, "tofu", side_effect=boundary):
+            ra.c0test_outputs("unused", old, new, apply=True)
+        self.assertEqual(sum(call[0] == "apply" for call in calls), 1)
+        self.assertEqual(sum(call[0] == "plan" for call in calls), 2)
+        for call in calls:
+            if call[0] == "plan":
+                self.assertIn("-refresh-only", call)
+                self.assertFalse(any(arg.startswith("-target") for arg in call))
+
+    def test_output_refresh_rejects_resource_drift_and_unrelated_changes(self):
+        plan, old, new = self.output_fixture()
+        bads = []
+        for field, value in (("resource_drift", [{"address": "edge", "change": {"actions": ["update"]}}]),
+                             ("resource_changes", [row("unrelated", ["update"])]),
+                             ("checks", [{"status": "unknown"}]), ("errored", True)):
+            bad = copy.deepcopy(plan)
+            bad[field] = value
+            bads.append(bad)
+        for field, value in (("tunnel_id", "other"), ("public_ips", ["45.76.10.7"]), ("linode_id", ra.C0TEST_OLD_ID)):
+            bad = copy.deepcopy(plan)
+            bad["output_changes"]["gateways"]["after"]["c0test"][field] = value
+            bads.append(bad)
+        bad = copy.deepcopy(plan)
+        bad["output_changes"]["host_secrets"]["after_sensitive"] = False
+        bads.append(bad)
+        bad = copy.deepcopy(plan)
+        bad["prior_state"]["values"]["root_module"]["child_modules"][0]["resources"][0]["values"]["id"] = ra.C0TEST_OLD_ID
+        bads.append(bad)
+        for index, bad in enumerate(bads):
+            with self.subTest(index=index), self.assertRaises(ra.Refused):
+                ra.c0test_output_check(bad, old, new)
+
+    def test_first_boot_success_failure_and_timeout_never_reset_twice(self):
+        for mode in ("success", "identity", "cloud-init", "timeout"):
+            calls, phases, pins = [], [], ["old-pin"]
+            expected = {"hostname": "prod-gw-c0test-01", "provider_id": "220000001", "cloud_init": "done",
+                        "metadata_guard": "active", "tunnel": "active", "ssh": "checked"}
+            def run(args, **kw):
+                calls.append((args, kw))
+                if args[:2] == [ra.TOFU, "c0test-health-inputs"]:
+                    result = {"account": "c0test", "ssh_hostname": ra.C0TEST_SSH}
+                elif args[0] == "/usr/bin/ssh-keygen":
+                    pins.clear()
+                    return subprocess.CompletedProcess(args, 0, stdout=b"")
+                elif args[-1] == "true":
+                    if mode == "timeout":
+                        raise subprocess.TimeoutExpired(args, 25)
+                    pins.append("new-pin")
+                    return subprocess.CompletedProcess(args, 0, stdout=b"")
+                else:
+                    self.assertIn("StrictHostKeyChecking=yes", args)
+                    self.assertIn("cloud-init", kw["input"].decode())
+                    result = dict(expected, provider_id="wrong") if mode == "identity" else expected
+                    return subprocess.CompletedProcess(args, 1 if mode == "cloud-init" else 0,
+                                                       stdout=json.dumps(result).encode())
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(result).encode())
+            source = types.SimpleNamespace(PATH="/usr/bin:/bin")
+            customer = types.SimpleNamespace(ssh_env=lambda route, env: env)
+            with self.subTest(mode=mode), patch.object(ra, "RS", source), \
+                    patch.object(ra, "STATE_LOCK", 9, create=True), \
+                    patch.object(ra, "c0test_pin", side_effect=lambda: list(pins)), \
+                    patch.object(ra, "c0test_receipt", side_effect=lambda receipt: phases.append(receipt["phase"])), \
+                    patch.object(ra.subprocess, "run", side_effect=run), \
+                    patch.object(ra.time, "monotonic", side_effect=[0, 301]):
+                if mode == "success":
+                    ra.c0test_first_boot("unused", "220000001", ["old-pin"], {}, customer)
+                    self.assertEqual(phases[-1], "first-boot-verified")
+                else:
+                    with self.assertRaises(ra.Refused):
+                        ra.c0test_first_boot("unused", "220000001", ["old-pin"], {}, customer)
+            self.assertEqual(sum(args[0] == "/usr/bin/ssh-keygen" for args, kw in calls), 1)
+            for args, kw in calls:
+                if args[0] == "/usr/bin/ssh":
+                    self.assertIn("ControlMaster=no", args)
+                    self.assertIn("ControlPath=none", args)
+
+    def test_shared_lock_fd_is_verified_without_reacquiring_it(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text[text.index("\nlock() {") + 1:text.index("# After init, never before")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "customers.lock"
+            with path.open("w") as held:
+                __import__("fcntl").flock(held, __import__("fcntl").LOCK_EX)
+                script = ('die() { exit 7; }; root_dir() { :; }; role_shared() { :; }; '
+                          'no_apply_running() { :; }; ' + fn + 'lock customers')
+                env = dict(os.environ, LOCK_DIR=directory, workspace="",
+                           PLATFORM_TOFU_JOB="reviewed-apply", PLATFORM_TOFU_STATE_LOCK=str(held.fileno()))
+                good = subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),), timeout=5)
+                self.assertEqual(good.returncode, 0)
+                env["LOCK_DIR"] = directory + "/wrong"
+                bad = subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),), timeout=5)
+                self.assertEqual(bad.returncode, 7)
+
+    def test_raw_gate_admits_only_the_fixed_target_and_default_state(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text.split("# >>> reviewed-apply-args\n")[1].split("# <<< reviewed-apply-args")[0]
+        target = "-target=" + ra.C0TEST_HOST
+        replace = "-replace=" + ra.C0TEST_HOST
+        args = ["plan", "-input=false", "-no-color", replace, target, "-out=reviewed.tfplan"]
+        for stack, workspace, tail, wanted in (
+            ("tofu/customers", "", args, 0),
+            ("tofu/customers", "", [x for x in args if x != replace], 0),
+            ("tofu/customers", "box-c0test", args, 1),
+            ("tofu/grafana", "", args, 1),
+            ("tofu/customers", "", args + ["-refresh=false"], 1),
+            ("tofu/customers", "", [x.replace("c0test", "cw42km") for x in args], 1),
+        ):
+            result = subprocess.run(["bash", "-c", fn + 'reviewed_apply_args "$@"', "test", stack, *tail],
+                                    env=dict(os.environ, workspace=workspace), timeout=5)
+            with self.subTest(stack=stack, workspace=workspace, tail=tail):
+                self.assertEqual(result.returncode, wanted)
+
+    def test_pin_change_never_removes_any_key(self):
+        source = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        with patch.object(ra, "RS", source), patch.object(ra, "c0test_pin", return_value=["different-pin"]):
+            with patch.object(ra.subprocess, "run") as run, self.assertRaisesRegex(ra.Refused, "pin changed"):
+                ra.c0test_first_boot("unused", "220000001", ["old-pin"], {}, None)
+            run.assert_not_called()
+
+    def test_wire_is_arc_only_and_apply_requires_exact_go(self):
+        oc = load("rebuild_operator", FILES / "platform-operator-command")
+        for mode in ("c0test-rebuild-plan", "c0test-rebuild"):
+            rows = oc.route(f"{mode} {SHA}")
+            self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", mode, SHA)])
+            self.assertEqual(oc.lane_key(rows), "reviewed-apply." + mode)
+            self.assertEqual(oc.needs_go(rows), mode == "c0test-rebuild")
+            self.assertTrue(oc.admitted(rows, "arc-operator"))
+            for account in ("aegis-operator", "roboforge-operator"):
+                self.assertFalse(oc.admitted(rows, account))
+        for text in ("c0test-rebuild main", f"c0test-rebuild {SHA} extra", f"cw42km-rebuild {SHA}"):
+            with self.assertRaises(ValueError):
+                oc.route(text)
+
+
 if __name__ == "__main__":
     unittest.main()

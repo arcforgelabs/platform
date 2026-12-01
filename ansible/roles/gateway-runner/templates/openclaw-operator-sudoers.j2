@@ -29,6 +29,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^leak-
 # One shared profile. No stack, workspace, target or count from the caller.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^warp-profile [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp-profile [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^c0test-rebuild(-plan)? [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^roboforge-repair-output [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^support-plan tofu/customers@box-c235hc [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^tofu/customers@box-c235hc [0-9a-f]{40} 0 1$
 {% endif %}

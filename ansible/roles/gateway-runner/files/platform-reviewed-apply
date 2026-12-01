@@ -79,6 +79,7 @@ Values are never printed. Errors print only their type.
 import importlib.machinery
 import importlib.util
 import json
+import ipaddress
 import urllib.error
 import urllib.request
 import os
@@ -87,6 +88,12 @@ import subprocess
 import stat
 import sys
 import tempfile
+import time
+
+
+# Resolve the executing owner before selecting helpers or waiting for locks.
+if __name__ == "__main__" and os.path.realpath(__file__) != os.path.abspath(__file__):
+    os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
 
 
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
@@ -495,6 +502,329 @@ def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
     if PROFILE not in seen:
         raise Refused("profile plan does not read the fixed profile")
     return count, deferred
+# One authorized replacement, not a general host-delete capability.
+C0TEST_HOST = 'module.gateway["c0test"].module.host.linode_instance.gateway'
+C0TEST_OLD_ID = "110786270"
+C0TEST_SSH = "c0test-ssh.arcforge.space"
+C0TEST_RECEIPT = "/var/lib/platform-c0test-rebuild/110786270.json"
+C0TEST_KNOWN_HOSTS = "/root/.ssh/known_hosts"
+
+
+def c0test_backup_addresses(plan: dict) -> list[str]:
+    rows = [row for row in plan["resource_changes"] if row["address"] == C0TEST_HOST]
+    body = rows[0]["change"]["before"] if len(rows) == 1 else {}
+    v4, v6 = body.get("ipv4"), body.get("ipv6")
+    if not isinstance(v4, list) or len(v4) != 1 or not isinstance(v6, str):
+        raise Refused("c0test provider does not name its public addresses")
+    try:
+        addresses = [ipaddress.ip_address(v4[0]), ipaddress.ip_interface(v6).ip]
+    except ValueError:
+        raise Refused("c0test provider addresses are invalid") from None
+    if [ip.version for ip in addresses] != [4, 6] or any(not ip.is_global or ip.is_multicast for ip in addresses):
+        raise Refused("c0test provider addresses are not public host addresses")
+    return [f"{ip}/{ip.max_prefixlen}" for ip in addresses]
+
+
+def c0test_backup_rebind(old_ips: list[str], *, new_id="", new_ips=None) -> None:
+    args = [f"{TOOLS}/sbin/mint-token", "backup-key-rebind",
+            "--expected-old-provider-id", C0TEST_OLD_ID]
+    for address in old_ips:
+        args += ["--old-allow-ip", address]
+    if not new_id:
+        args += ["--preflight"]
+    else:
+        args += ["--new-provider-id", new_id]
+        for address in new_ips:
+            args += ["--allow-ip", address]
+    done = subprocess.run(args, env={"PATH": RS.PATH, "LANG": "C.UTF-8"},
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    if done.returncode:
+        raise Refused(f"c0test backup address operation exited {done.returncode}; preserve its receipt")
+    print("platform-reviewed-apply: c0test backup writer " + ("address update verified" if new_id else "update permission verified"), file=sys.stderr)
+
+
+def c0test_pin() -> list[str]:
+    # Public keys only; secret tunnel inputs never enter this receipt.
+    reply = subprocess.run(["/usr/bin/ssh-keygen", "-F", C0TEST_SSH, "-f", C0TEST_KNOWN_HOSTS],
+                           stdin=subprocess.DEVNULL, capture_output=True)
+    if reply.returncode not in (0, 1):
+        raise Refused("cannot read the c0test host pin")
+    return sorted(line for line in reply.stdout.decode().splitlines() if line and not line.startswith("#"))
+
+
+def c0test_gateway_output(value: dict, provider_id: str, ips: list[str]) -> None:
+    box = value.get("c0test") if isinstance(value, dict) else None
+    if (not isinstance(box, dict) or box.get("account") != "c0test"
+            or box.get("host") != "prod-gw-c0test-01" or box.get("ssh_hostname") != C0TEST_SSH
+            or str(box.get("linode_id")) != provider_id
+            or box.get("public_ips") != [ip.split("/")[0] for ip in ips]):
+        raise Refused("c0test gateways output does not match its provider identity")
+
+
+def c0test_output_check(plan: dict, before: dict, expected: dict) -> bool:
+    """A refresh-only apply may update only the exact c0test ID/IP output."""
+    if any(check.get("status") != "pass" for check in plan.get("checks") or []):
+        raise Refused("c0test output refresh has an unproved check")
+    if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
+        raise Refused("c0test output refresh has resource drift or an incomplete plan")
+    for row in plan.get("resource_changes") or []:
+        change = row["change"]
+        if (change.get("actions") not in (["no-op"], ["read"])
+                or row.get("previous_address") or row.get("deposed") or change.get("importing") is not None):
+            raise Refused("c0test output refresh changes a resource")
+    outputs = plan.get("output_changes") or {}
+    for name, change in outputs.items():
+        if change.get("after_unknown") not in (None, False, {}):
+            raise Refused("c0test output refresh has an unknown output")
+        if name != "gateways" and (change.get("actions") != ["no-op"]
+                or change.get("before") != change.get("after")
+                or change.get("before_sensitive") != change.get("after_sensitive")):
+            raise Refused("c0test output refresh changes another output")
+    gateway = outputs.get("gateways") or {}
+    if (gateway.get("actions") not in (["no-op"], ["update"])
+            or gateway.get("before_sensitive") is not False or gateway.get("after_sensitive") is not False
+            or gateway.get("before") != before or gateway.get("after") != expected):
+        raise Refused("c0test output refresh is not the exact reviewed ID/IP update")
+    def hosts(module):
+        found = [row["values"] for row in module.get("resources") or []
+                 if row.get("address") == C0TEST_HOST and row.get("mode") == "managed"]
+        for child in module.get("child_modules") or []:
+            found.extend(hosts(child))
+        return found
+    instances = hosts(plan.get("prior_state", {}).get("values", {}).get("root_module", {}))
+    wanted = expected["c0test"]
+    if (len(instances) != 1 or str(instances[0].get("id")) != str(wanted["linode_id"])
+            or instances[0].get("label") != "prod-gw-c0test-01"
+            or c0test_backup_addresses({"resource_changes": [{"address": C0TEST_HOST,
+                "change": {"before": instances[0]}}]}) != [
+                    str(ipaddress.ip_interface(ip + ("/128" if ":" in ip else "/32")))
+                    for ip in wanted["public_ips"]]):
+        raise Refused("c0test output refresh does not match the refreshed provider resource")
+    return gateway["actions"] == ["update"]
+
+
+def c0test_outputs(dest: str, before: dict, expected: dict, *, apply: bool) -> None:
+    stack = "tofu/customers"
+    tofu(dest, stack, "plan", "-refresh-only", "-input=false", "-no-color", f"-out={PLAN}",
+         out=subprocess.DEVNULL, quiet=True)
+    plan = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
+    changed = c0test_output_check(plan, before, expected)
+    if changed:
+        if not apply:
+            raise Refused("c0test saved output needs a separate repair before replacement")
+        # Refresh-only saved plans cannot call provider resource write methods.
+        tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
+        c0test_outputs(dest, expected, expected, apply=False)
+        return
+    persisted = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
+    if persisted != expected:
+        raise Refused("c0test persisted gateways output does not match the checked plan")
+
+
+def c0test_receipt(body: dict, *, first=False) -> None:
+    folder = os.path.dirname(C0TEST_RECEIPT)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise Refused("c0test recovery folder is not root-only")
+    if first:
+        fd = os.open(C0TEST_RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(body, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    else:
+        with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+            json.dump(body, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, C0TEST_RECEIPT)
+
+
+def c0test_first_boot(dest: str, new_id: str, old_pin: list[str], receipt: dict, customer) -> None:
+    """Enroll one replacement through its existing tunnel, then verify first boot."""
+    if c0test_pin() != old_pin:
+        raise Refused("c0test host pin changed during replacement; preserve it")
+    env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8",
+           "PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(STATE_LOCK)}
+    route = subprocess.run([TOFU, "c0test-health-inputs"], cwd=dest, env=env,
+                           pass_fds=(STATE_LOCK,), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    if route.returncode or len(route.stdout) > 4096:
+        raise Refused("c0test tunnel inputs are unavailable")
+    route = json.loads(route.stdout)
+    if route.get("account") != "c0test" or route.get("ssh_hostname") != C0TEST_SSH:
+        raise Refused("c0test tunnel inputs name another box")
+    env = customer.ssh_env(route, {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+    removed = subprocess.run(["/usr/bin/ssh-keygen", "-R", C0TEST_SSH, "-f", C0TEST_KNOWN_HOSTS],
+                             stdin=subprocess.DEVNULL, capture_output=True)
+    if removed.returncode:
+        raise Refused("could not retire the old c0test host pin")
+    receipt["phase"] = "old-pin-retired"
+    c0test_receipt(receipt)
+    # Existing customer policy: accept one new pin through the box tunnel.
+    # Provider identity does not cryptographically bind that first SSH key.
+    # Once a key is present, every later connection uses strict checking.
+    argv = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-i", "/root/.ssh/customers-deploy",
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+            "-o", "UserKnownHostsFile=" + C0TEST_KNOWN_HOSTS, "-o", "GlobalKnownHostsFile=/dev/null",
+            "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+            "-o", "ConnectTimeout=10", "-o", "ProxyCommand=cloudflared access ssh --hostname %h"]
+    until = time.monotonic() + 300
+    while True:
+        strict = "yes" if c0test_pin() else "accept-new"
+        try:
+            result = subprocess.run([*argv, "-o", "StrictHostKeyChecking=" + strict,
+                                     "arcforge@" + C0TEST_SSH, "true"], env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
+            if result.returncode == 0:
+                break
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() >= until:
+            raise Refused("c0test first contact timed out; no pin reset is permitted")
+        time.sleep(5)
+    receipt["phase"] = "new-pin-enrolled"
+    receipt["new_pin"] = c0test_pin()
+    c0test_receipt(receipt)
+    script = """import json,subprocess,sys
+subprocess.run(["cloud-init","status","--wait"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+host=subprocess.check_output(["hostnamectl","--static"],text=True).strip()
+instance=json.loads(subprocess.check_output(["cloud-init","query","ds.meta_data.id"],text=True).strip())
+assert host=="prod-gw-c0test-01" and str(instance)==sys.argv[1]
+for unit in ("arcforge-metadata-guard.service","cloudflared.service","ssh.socket"):
+ subprocess.run(["systemctl","is-active","--quiet",unit],check=True)
+config=subprocess.check_output(["sshd","-T"],text=True).splitlines()
+assert all(line in config for line in ("port 2222","permitrootlogin no","passwordauthentication no","kbdinteractiveauthentication no"))
+print(json.dumps({"hostname":host,"provider_id":str(instance),"cloud_init":"done","metadata_guard":"active","tunnel":"active","ssh":"checked"}))
+"""
+    checked = subprocess.run([*argv, "-o", "StrictHostKeyChecking=yes", "arcforge@" + C0TEST_SSH,
+                              "sudo", "-n", "python3", "-I", "-", new_id], input=script.encode(),
+                             env=env, capture_output=True, timeout=650)
+    if checked.returncode or len(checked.stdout) > 2048:
+        raise Refused("c0test cloud-init or first-boot identity check failed")
+    expected = {"hostname": "prod-gw-c0test-01", "provider_id": new_id, "cloud_init": "done",
+                "metadata_guard": "active", "tunnel": "active", "ssh": "checked"}
+    if json.loads(checked.stdout) != expected:
+        raise Refused("c0test first-boot receipt does not match its new instance")
+    receipt["phase"] = "first-boot-verified"
+    c0test_receipt(receipt)
+    print(json.dumps(expected, sort_keys=True))
+
+
+def c0test_rebuild_check(plan: dict, *, replacement: bool) -> str:
+    """Accept only the named old host replacement, or its empty post-plan."""
+    if any(check.get("status") in ("fail", "error") for check in plan.get("checks") or []):
+        raise Refused("c0test rebuild has a failed check")
+    host = None
+    seen = set()
+    for row in plan.get("resource_changes", []):
+        address, change = row["address"], row["change"]
+        if address in seen or row.get("previous_address") or change.get("importing") is not None or row.get("deposed"):
+            raise Refused("c0test rebuild has a duplicate, move, import or deposed resource")
+        seen.add(address)
+        if address == C0TEST_HOST:
+            host = change
+            expected = ["delete", "create"] if replacement else ["no-op"]
+            if change["actions"] != expected:
+                raise Refused("c0test rebuild requires the exact old-host replacement")
+        elif change["actions"] not in (["no-op"], ["read"]):
+            raise Refused("c0test rebuild would change another resource")
+    if host is None:
+        raise Refused("c0test host is absent from the saved plan")
+    before, after = host.get("before") or {}, host.get("after") or {}
+    old = str(before.get("id", ""))
+    if replacement and old != C0TEST_OLD_ID or not replacement and (not old.isdecimal() or old == C0TEST_OLD_ID):
+        raise Refused("c0test provider identity does not match this one-time rebuild")
+    # Keep the same supplier, region, size and inbound firewall. No new spend.
+    for key, wanted in {"label": "prod-gw-c0test-01", "region": "ap-southeast",
+                        "type": "g6-standard-2", "image": "linode/ubuntu26.04",
+                        "backups_enabled": True}.items():
+        if before.get(key) != wanted or after.get(key) != wanted:
+            raise Refused("c0test rebuild changes a fixed host setting")
+    if not before.get("firewall_id") or before["firewall_id"] != after.get("firewall_id"):
+        raise Refused("c0test rebuild changes its firewall")
+    if before.get("authorized_keys") != after.get("authorized_keys") or not after.get("authorized_keys"):
+        raise Refused("c0test rebuild changes its deploy identity")
+    if before.get("tags") != after.get("tags"):
+        raise Refused("c0test rebuild changes its ownership tags")
+    return old
+
+
+def c0test_rebuild(dest: str, *, preview: bool) -> int:
+    """Replace one VPS through a checked saved plan; leave backups and shared settings alone."""
+    customer_path = f"{TOOLS}/sbin/platform-customer-gateway"
+    files = "ansible/roles/gateway-runner/files/"
+    for running, relative in ((os.path.realpath(__file__), files + "platform-reviewed-apply"),
+                              (os.path.realpath(TOFU), files + "platform-tofu"),
+                              (os.path.realpath(customer_path), files + "platform-customer-gateway"),
+                              (os.path.realpath(f"{TOOLS}/sbin/mint-token"), "scripts/cloudflare/mint-token")):
+        with open(running, "rb") as actual, open(os.path.join(dest, relative), "rb") as selected:
+            if actual.read() != selected.read():
+                raise Refused("installed rebuild owner differs from reviewed source")
+    if os.path.lexists(C0TEST_RECEIPT):
+        raise Refused("c0test rebuild was already attempted; reconcile its private receipt")
+    old_pin = c0test_pin()
+    if not old_pin:
+        raise Refused("the existing c0test host pin is missing")
+    customer = RS.load("c0test_customer", customer_path)
+    # Confirm off-host recovery custody before destroying local state.
+    customer.backup_keys("c0test")
+    customer.customer_backup("c0test", initialize=False)
+    stack = "tofu/customers"
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL)
+    saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
+    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}",
+            f"-target={C0TEST_HOST}", f"-out={PLAN}")
+    tofu(dest, stack, *args, out=subprocess.DEVNULL)
+    shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE).stdout)
+    c0test_rebuild_check(shown, replacement=True)
+    old_ips = c0test_backup_addresses(shown)
+    c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
+    # Include all edge dependencies and root outputs in a state-only preflight.
+    c0test_outputs(dest, saved, saved, apply=False)
+    # That preflight overwrote PLAN. Recreate and revalidate the replacement.
+    tofu(dest, stack, *args, out=subprocess.DEVNULL)
+    shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE).stdout)
+    c0test_rebuild_check(shown, replacement=True)
+    if c0test_backup_addresses(shown) != old_ips:
+        raise Refused("c0test host addresses changed during the rebuild preflight")
+    print(f"platform-reviewed-apply: c0test: delete VPS {C0TEST_OLD_ID}, then create one at the same size; backups unchanged", file=sys.stderr)
+    if preview:
+        print("platform-reviewed-apply: preview only; nothing was applied", file=sys.stderr)
+        return 0
+    # An identical-body PUT proves writer-update authority before VPS deletion.
+    # It changes no access condition or secret. A refusal stops this path.
+    c0test_backup_rebind(old_ips)
+    receipt = {"source": SOURCE_SHA, "old_id": C0TEST_OLD_ID, "old_pin": old_pin, "phase": "prepared"}
+    c0test_receipt(receipt, first=True)
+    RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers"))
+    try:
+        tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
+        tofu(dest, stack, "plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}",
+             f"-out={PLAN}", out=subprocess.DEVNULL)
+        after = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE).stdout)
+        new_id = c0test_rebuild_check(after, replacement=False)
+        if outputs_change(after):
+            raise Refused("c0test post-plan changes outputs")
+        new_ips = c0test_backup_addresses(after)
+        expected = json.loads(json.dumps(saved))
+        expected["c0test"]["linode_id"] = new_id
+        expected["c0test"]["public_ips"] = [ip.split("/")[0] for ip in new_ips]
+        current = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
+        if current not in (saved, expected):
+            raise Refused("c0test targeted apply changed an unapproved gateway output")
+        c0test_outputs(dest, current, expected, apply=True)
+        c0test_gateway_output(expected, new_id, new_ips)
+        receipt.update(new_id=new_id, phase="provider-replaced")
+        c0test_receipt(receipt)
+        c0test_backup_rebind(old_ips, new_id=new_id, new_ips=new_ips)
+        receipt["phase"] = "backup-address-verified"
+        c0test_receipt(receipt)
+        c0test_first_boot(dest, new_id, old_pin, receipt, customer)
+    except Refused as failed:
+        raise Applied(f"{failed}; preserve this job and reconcile before another request") from None
+    print(f"platform-reviewed-apply: c0test: new VPS {new_id}; selected post-plan is empty; backup address and first boot passed; role remains pending", file=sys.stderr)
+    return 0
 
 
 def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
@@ -651,7 +981,7 @@ def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess
     inherited = ()
     if WARP_PROFILE_MODE:
         env["PLATFORM_TOFU_PROFILE"] = "warp-include"
-    if own_state(stack) or WARP_PROFILE_MODE:
+    if own_state(stack) or WARP_PROFILE_MODE or REBUILD_MODE:
         env["PLATFORM_TOFU_STATE_LOCK"] = str(STATE_LOCK)
         inherited = (STATE_LOCK,)
     options = {"pass_fds": inherited} if inherited else {}
@@ -1091,7 +1421,7 @@ def org_setting(call, field: str, value: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE
     # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
     if argv and argv[0].startswith("leak-guard-environment-"):
         planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"
@@ -1134,6 +1464,9 @@ def main(argv: list[str]) -> int:
             print(f"platform-reviewed-apply: stopped ({type(error).__name__}); nothing was written", file=sys.stderr)
             return 1
     profile = len(argv) == 2 and argv[0] == "warp-profile" and bool(re.fullmatch(r"[0-9a-f]{40}", argv[1]))
+    rebuild = (len(argv) == 2 and argv[0] in ("c0test-rebuild-plan", "c0test-rebuild")
+               and re.fullmatch(r"[0-9a-f]{40}", argv[1]))
+    rebuild_preview = bool(rebuild and argv[0] == "c0test-rebuild-plan")
     repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
@@ -1144,6 +1477,9 @@ def main(argv: list[str]) -> int:
     if profile:
         stack, sha, want = "tofu/customers", argv[1], (0, 1)
         WARP_PROFILE_MODE = True
+    elif rebuild:
+        stack, sha, want = "tofu/customers", argv[1], None
+        REBUILD_MODE = True
     elif repair:
         stack, sha, want = SUPPORT_STACK, argv[1], None
     elif hooks:
@@ -1175,8 +1511,11 @@ def main(argv: list[str]) -> int:
     loader.exec_module(RS)
     lock = None
     state_lock = None
+    target_lock = None
     try:
-        if own_state(stack) or profile:
+        if rebuild:
+            target_lock = RS.host_lock("customer-c0test", lock_dir=RS.LOCK_DIR)
+        if own_state(stack) or rebuild or profile:
             state_lock = RS.host_lock(stack.removeprefix("tofu/"), lock_dir=RS.LOCK_DIR)
             STATE_LOCK = state_lock
         lock = RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR)
@@ -1187,7 +1526,7 @@ def main(argv: list[str]) -> int:
         plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         RS.resolve(token_tool.github, REPO, token, sha)
-        if own_state(stack) or profile:
+        if own_state(stack) or profile or rebuild:
             os.makedirs(APPLIED_DIR, mode=0o700, exist_ok=True)
             st = os.lstat(APPLIED_DIR)
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
@@ -1208,6 +1547,8 @@ def main(argv: list[str]) -> int:
                         if current.read() != reviewed.read():
                             raise Refused("installed profile owner differs from selected source")
                 return run_profile(dest)
+            if rebuild:
+                return c0test_rebuild(dest, preview=rebuild_preview)
             if repair:
                 return repair_roboforge_output(dest)
             return count(stack, dest) if counting else run(stack, want, dest)
@@ -1231,12 +1572,15 @@ def main(argv: list[str]) -> int:
             os.close(lock)
         if state_lock is not None:
             os.close(state_lock)
+        if target_lock is not None:
+            os.close(target_lock)
 
 
 RS = None
 HOOKS_MODE = False
 WARP_MODE = False
 WARP_PROFILE_MODE = False
+REBUILD_MODE = False
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

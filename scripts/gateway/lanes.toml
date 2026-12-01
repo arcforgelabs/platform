@@ -101,6 +101,18 @@ why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply 
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
+[job."reviewed-apply.c0test-rebuild-plan"]
+lane = "one-sitting"
+why = "plans the fixed c0test VPS replacement with the apply keys; no provider write or host enrollment"
+owner = "Samuel"
+control = "Arc only; reviewed source, state floor and exact old provider ID; no pin or floor update"
+
+[job."reviewed-apply.c0test-rebuild"]
+lane = "yubikey"
+why = "replaces only c0test VPS 110786270 after Samuel requested a clean start on 2 December 2026"
+owner = "Samuel"
+control = "Arc only; exact saved plan, continuous locks and source checks; preserves backups, tunnel and shared WARP settings"
+
 [job."order-setup.bootstrap-apply-revoke"]
 lane = "yubikey"
 why = "tofu/bootstrap README step 6, which no run did: deletes the platform-bootstrap-apply token and removes apply/bootstrap.env; its dead token stopped the keycloak-host key rotation at its checks (#1212)"
