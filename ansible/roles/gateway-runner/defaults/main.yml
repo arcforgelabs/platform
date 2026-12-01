@@ -306,6 +306,9 @@ platform_mint_scripts:
   # from their owners.
   - src: ansible/roles/gateway-runner/files/platform-customer-gateway
     dest: platform-customer-gateway
+  # Fixed deny-key custody and digest list; no secret placement or activation.
+  - src: ansible/roles/gateway-runner/files/platform-public-guard
+    dest: platform-public-guard
   - src: ansible/roles/gateway-runner/files/platform-maintenance-gateway
     dest: platform-maintenance-gateway
   # Fixed internal team lifecycle; reuses the shared deployment owner.

@@ -22,6 +22,10 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^retire
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host|grafana) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.
 {% if platform_cert_operator.account == 'arc-operator' %}
+# #1646: fixed custody modes; prepare and verify retain hardware approval.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-public-guard ^(prepare|list|verify) [0-9a-f]{40}$
+# #1646: only these fixed saved-plan modes, never generic platform-tofu.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-plan [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^roboforge-repair-output [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^support-plan tofu/customers@box-c235hc [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^tofu/customers@box-c235hc [0-9a-f]{40} 0 1$
 {% endif %}

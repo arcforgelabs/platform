@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Actual shell lifecycle/filesystem/admission; offline provider and ownership fixtures.
+
+Root uid/gid metadata alone is replaced for unprivileged fixtures. Actual modes,
+links, guard, hashing, persistence and consumed-plan transitions run unchanged.
+"""
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[4]
+SCRIPT = ROOT / "ansible/roles/gateway-runner/files/platform-tofu"
+SOURCE = SCRIPT.read_text()
+SHA = "a" * 40
+ID = "b" * 64
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+forced = load("env_forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
+client = load("env_client", ROOT / "scripts/gateway/operator-client.py")
+reviewed = load("env_reviewed", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-apply")
+guard_test = load("env_fixture", SCRIPT.parent.parent / "tests/test-leak-guard-cut.py")
+
+class Route(unittest.TestCase):
+    def test_exact_parser_identity_sudo_and_hardware_gate(self):
+        import jinja2
+        templates = jinja2.Environment(loader=jinja2.FileSystemLoader(str(SCRIPT.parent.parent / "templates")))
+        for mode in ("plan", "apply"):
+            wire = f"1646 leak-guard-environment-{mode} {SHA}" + (f" {ID}" if mode == "apply" else "")
+            rows = forced.commands(wire)
+            self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", f"leak-guard-environment-{mode}", SHA,
+                                    *((ID,) if mode == "apply" else ()))])
+            self.assertEqual(forced.needs_go(rows), mode == "apply")
+            self.assertEqual(forced.gate(wire, rows), (forced.GO_CLAIM, forced.go_hash(wire)) if mode == "apply" else None)
+            for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("roboforge-operator", False)):
+                self.assertEqual(forced.admitted(rows, account), allowed)
+                rendered = templates.get_template("openclaw-operator-sudoers.j2").render(
+                    ansible_managed="fixture", platform_cert_operator={"account": account})
+                self.assertEqual("^leak-guard-environment-" in rendered, allowed)
+                if allowed:
+                    pattern = re.search(r"/usr/local/sbin/platform-reviewed-apply (\^leak-guard-environment-" + mode + r"[^,\n]+)", rendered)[1]
+                    self.assertRegex(" ".join(rows[0][1:]), pattern)
+                    self.assertIsNone(re.fullmatch(pattern, " ".join(rows[0][1:]) + " --other"))
+            for form in (wire, "admit " + wire, "job-start-as arc in env-cut " + wire):
+                with self.assertRaisesRegex(KeyError, "gateway_host"):
+                    client.request(form, {"machine_identity": "prod-arc-haven"})
+                for identity in ("prod-arc-maint-01", "prod-gw-c235hc-01"):
+                    with self.assertRaises(client.Refused):
+                        client.request(form, {"machine_identity": identity})
+        wire = f"1646 leak-guard-environment-apply {SHA} {ID}"
+        sitting = forced.commands("sitting - - | " + wire)
+        for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+            self.assertEqual(forced.admitted(sitting, account), account == "arc-operator")
+        for invalid in (wire.replace(SHA, "main"), wire.replace(SHA, SHA[:7]), wire.replace(ID, ID[:40]),
+                        wire + " extra", wire.replace("apply", "plan"), wire.rsplit(" ", 1)[0],
+                        wire.replace(ID, "../" + ID), wire.replace("1646 ", "1118 ")):
+            with self.subTest(wire=invalid):
+                with self.assertRaises(ValueError): forced.commands(invalid)
+                with self.assertRaises(client.Refused): client.request(invalid, {})
+
+    def test_dispatcher_forwards_only_fixed_modes_with_clean_environment(self):
+        for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID]):
+            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(reviewed.main(args), 0)
+                self.assertEqual(run.call_args.args[0], [reviewed.TOFU, *args])
+                self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "HOME", "LANG"})
+                self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        for args in (["leak-guard-environment-plan", SHA, ID], ["leak-guard-environment-apply", SHA],
+                     ["leak-guard-environment-apply", SHA, ID, "--other"], ["leak-guard-environment-plan", "main"]):
+            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run") as run:
+                with self.assertRaises(SystemExit): reviewed.main(args)
+                run.assert_not_called()
+        with patch.object(reviewed.os, "geteuid", return_value=1000), patch.object(reviewed.subprocess, "run") as run:
+            with self.assertRaises(SystemExit): reviewed.main(["leak-guard-environment-plan", SHA])
+            run.assert_not_called()
+
+    def test_gate_failure_prevents_owner_execution(self):
+        wire = f"1646 leak-guard-environment-apply {SHA} {ID}"
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator")), \
+                patch.object(forced.sys, "argv", ["selector"]), \
+                patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 5)) as run, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(forced.main(), 5)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.base.chmod(0o700)
+        self.plan = guard_test.plan()
+        self.plan["resource_changes"].append(dict(address="github_issue_label.private", change=dict(
+            actions=["no-op"], before={"private": "never-print-fixture"}, after={"private": "never-print-fixture"})))
+        (self.base / "provider-plan.json").write_text(json.dumps(self.plan))
+        (self.base / "state").write_text('{"serial":1,"lineage":"fixture"}')
+        (self.base / "saved").mkdir(mode=0o700)
+        (self.base / "work").mkdir()
+        (self.base / "record-driver.py").write_text("""import os,sys,types
+from pathlib import Path
+from unittest.mock import patch
+original = Path.lstat
+def owned(path, *args, **kwargs):
+    st = original(path, *args, **kwargs)
+    bad = os.environ.get('BAD_OWNER') == str(path)
+    return types.SimpleNamespace(st_uid=1 if bad else 0,st_gid=0,st_mode=st.st_mode,
+                                 st_nlink=st.st_nlink,st_size=st.st_size)
+with patch.object(Path, 'lstat', owned):
+    exec(compile(sys.stdin.read(), '<actual-record>', 'exec'))
+""")
+        (self.base / "provider.py").write_text("""import os,sys,hashlib,json
+from pathlib import Path
+base=Path(sys.argv[1]); args=sys.argv[2:]
+with (base/'events').open('a') as f:f.write('tofu:'+ ' '.join(args)+'\\n')
+if args[0]=='state': print((base/'state').read_text())
+elif args[0]=='show': print(Path(args[-1]).read_text())
+elif args[0]=='plan':
+    out=next((x[5:] for x in args if x.startswith('-out=')),None)
+    if out:
+        assert '-target=github_repository_environment_deployment_policy.leak_guard_main' in args
+        Path(out).write_bytes((base/'provider-plan.json').read_bytes())
+        if os.environ.get('CHANGE_DURING_PLAN'): (base/'state').write_text('changed')
+        if os.environ.get('PROVIDER_ERROR'): print('never-print-provider-error',file=sys.stderr)
+    else: sys.exit(int(os.environ.get('POSTPLAN_EXIT','0')))
+elif args[0]=='apply':
+    saved=Path(args[-1]); assert (saved.parent/'status').read_text()=='applying\\n'
+    assert (base/'floor').read_text().strip()=='a'*40
+    (base/'applied-bytes').write_text(hashlib.sha256(saved.read_bytes()).hexdigest())
+    with (base/'events').open('a') as f:f.write('effect\\n')
+    sys.exit(int(os.environ.get('APPLY_EXIT','0')))
+elif args[0]!='init': raise AssertionError(args)
+""")
+        functions = "check_leak_guard_plan() {" + SOURCE.split("check_leak_guard_plan() {", 1)[1].split("\napply() {", 1)[0]
+        functions = functions.replace('python3 -I - "$@" "$SELF"', 'python3 -I "$BASE/record-driver.py" "$@" "$SELF"')
+        (self.base / "functions").write_text(functions)
+        (self.base / "harness").write_text(r'''set -euo pipefail
+umask 077
+BASE="$1"; action="$2"; ident="$3"; SELF="$4"
+TOOLS=/opt/platform-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+LEAK_GUARD_SAVED_DIR="$BASE/saved"; tmp="$(mktemp -d "$BASE/work/job.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+workspace=""; applied="$BASE/floor"
+source "$BASE/functions"
+die() { echo "$*" >&2; exit 1; }
+usage() { exit 2; }
+main_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] || exit 2; }
+lock() { echo lock >>"$BASE/events"; exec 9>"$BASE/stack.lock"; flock -x 9; exec 8>"$BASE/role.lock"; flock -s 8; }
+main_source() {
+  echo source >>"$BASE/events"
+  src="$tmp/source"; mkdir -p "$src/tree/tofu/github" "$src/tree/ansible/roles/gateway-runner/files"
+  cp "$SELF" "$src/tree/ansible/roles/gateway-runner/files/platform-tofu"
+  [ -z "$(printenv FAIL_SOURCE || true)" ] || echo mismatch >>"$src/tree/ansible/roles/gateway-runner/files/platform-tofu"
+  cd "$src/tree"
+}
+root_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+trusted() { :; }
+load_env() { echo credentials >>"$BASE/events"; }
+leak_guard_preflight() { echo "preflight:$1" >>"$BASE/events"; [ "$(printenv FAIL_PREFLIGHT || true)" != "$1" ]; }
+applied_commit() { echo floor >>"$BASE/events"; printf '%s\n' "$1" >"$applied"; }
+tofu() { python3 -I "$BASE/provider.py" "$BASE" "$@"; }
+if [ "$action" = plan ]; then leak_guard_environment plan aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+else leak_guard_environment apply aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$ident"; fi
+''')
+
+    def run_route(self, action, ident="", **env):
+        return subprocess.run(["bash", str(self.base / "harness"), str(self.base), action, ident, str(SCRIPT)],
+                              env={"PATH": "/usr/bin:/bin", **env}, text=True, capture_output=True)
+
+    def prepare(self):
+        result = self.run_route("plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertNotIn("never-print-fixture", result.stdout + result.stderr)
+        self.assertEqual(len(receipt["resources"]), 2)
+        self.assertEqual(receipt["source"], SHA)
+        ident = receipt["plan_id"]
+        self.assertRegex(ident, "^[0-9a-f]{64}$")
+        return ident, self.base / "saved" / ident
+
+    def test_review_then_exact_saved_bytes_apply_once_no_preapply_replan(self):
+        ident, saved = self.prepare()
+        expected = hashlib.sha256((saved / "tfplan").read_bytes()).hexdigest()
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual(events[:3], ["lock", "source", "credentials"])
+        self.assertNotIn("effect", events)
+        (self.base / "events").write_text("")
+        result = self.run_route("apply", ident)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "verified")
+        self.assertEqual((self.base / "applied-bytes").read_text(), expected)
+        self.assertEqual((saved / "status").read_text(), "applied\n")
+        events = (self.base / "events").read_text().splitlines()
+        effect = events.index("effect")
+        self.assertFalse(any(line.startswith("tofu:plan") for line in events[:effect]))
+        self.assertTrue(any(line.startswith("tofu:plan") for line in events[effect + 1:]))
+        self.assertLess(events.index("preflight:fresh"), effect)
+        self.assertLess(events.index("floor"), effect)
+        self.assertIn("preflight:verify", events)
+        self.assertNotEqual(self.run_route("apply", ident).returncode, 0)
+        self.assertEqual((self.base / "events").read_text().splitlines().count("effect"), 1)
+
+    def test_concurrent_apply_of_one_identity_has_one_effect(self):
+        ident, saved = self.prepare()
+        argv = ["bash", str(self.base / "harness"), str(self.base), "apply", ident, str(SCRIPT)]
+        children = [subprocess.Popen(argv, env={"PATH": "/usr/bin:/bin"}, text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        for child in children:
+            child.communicate(timeout=20)
+        self.assertEqual(sorted(child.returncode for child in children), [0, 1])
+        self.assertEqual((saved / "status").read_text(), "applied\n")
+        self.assertEqual((self.base / "events").read_text().splitlines().count("effect"), 1)
+
+    def test_resume_and_apply_preflight_refusal_leave_plan_unconsumed(self):
+        self.plan = guard_test.plan(resume=True)
+        (self.base / "provider-plan.json").write_text(json.dumps(self.plan))
+        ident, saved = self.prepare()
+        result = self.run_route("apply", ident, FAIL_PREFLIGHT="resume")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((saved / "status").read_text(), "ready\n")
+        self.assertFalse((self.base / "floor").exists())
+        self.assertNotIn("effect", (self.base / "events").read_text().splitlines())
+        self.assertEqual(self.run_route("apply", ident).returncode, 0)
+
+    def test_failure_after_claim_is_consumed_and_never_replayed(self):
+        ident, saved = self.prepare()
+        result = self.run_route("apply", ident, APPLY_EXIT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((saved / "status").read_text(), "applying\n")
+        self.assertNotEqual(self.run_route("apply", ident).returncode, 0)
+        self.assertEqual((self.base / "events").read_text().splitlines().count("effect"), 1)
+
+    def test_postapply_drift_or_readback_failure_never_reports_verified(self):
+        for env in (dict(POSTPLAN_EXIT="2"), dict(FAIL_PREFLIGHT="verify")):
+            with self.subTest(env=env):
+                ident, saved = self.prepare()
+                result = self.run_route("apply", ident, **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('"result":"verified"', result.stdout)
+                self.assertEqual((saved / "status").read_text(), "applying\n")
+                (self.base / "floor").unlink()
+
+    def test_changed_state_floor_bytes_manifest_modes_links_owner_identity_expiry_shelf(self):
+        for case in ("state", "floor", "bytes", "manifest", "mode", "symlink", "hardlink", "owner", "id", "expired", "shelf", "tool", "parent-mode", "directory-mode"):
+            with self.subTest(case=case):
+                ident, saved = self.prepare(); extra = {}; target = saved / "tfplan"
+                if case == "state": (self.base / "state").write_text("changed")
+                elif case == "floor": (self.base / "floor").write_text("c" * 40)
+                elif case == "bytes": target.write_bytes(target.read_bytes() + b" ")
+                elif case in ("manifest", "expired", "shelf", "tool"):
+                    p = saved / "manifest.json"; data = json.loads(p.read_text())
+                    if case == "expired": data.update(created=0, expires=3600)
+                    if case == "shelf": data["shelf"] = "/other-shelf"
+                    if case == "tool": data["tool_sha256"] = "0" * 64
+                    if case == "manifest": data["source"] = "c" * 40
+                    raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode(); p.write_bytes(raw)
+                    if case != "manifest":
+                        ident = hashlib.sha256(raw).hexdigest(); new_saved = saved.with_name(ident)
+                        saved.rename(new_saved); saved = new_saved
+                elif case == "mode": target.chmod(0o644)
+                elif case == "symlink":
+                    actual = saved / "other"; target.rename(actual); target.symlink_to(actual)
+                elif case == "hardlink": os.link(target, saved / "other")
+                elif case == "owner": extra["BAD_OWNER"] = str(target)
+                elif case == "parent-mode": (self.base / "saved").chmod(0o755)
+                elif case == "directory-mode": saved.chmod(0o755)
+                elif case == "id": ident = "d" * 64
+                result = self.run_route("apply", ident, **extra)
+                self.assertNotEqual(result.returncode, 0, case)
+                self.assertNotIn("effect", (self.base / "events").read_text().splitlines())
+                (self.base / "state").write_text('{"serial":1,"lineage":"fixture"}')
+                if (self.base / "floor").exists(): (self.base / "floor").unlink()
+                (self.base / "saved").chmod(0o700)
+
+    def test_source_preflight_and_plan_surprises_refuse_before_retention_or_effect(self):
+        for env in (dict(FAIL_SOURCE="yes"), dict(FAIL_PREFLIGHT="fresh"), dict(CHANGE_DURING_PLAN="yes")):
+            with self.subTest(env=env):
+                result = self.run_route("plan", **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(list((self.base / "saved").iterdir()), [])
+                self.assertNotIn("effect", (self.base / "events").read_text().splitlines())
+                (self.base / "state").write_text('{"serial":1,"lineage":"fixture"}')
+        self.plan["resource_changes"][0]["change"]["actions"] = ["update"]
+        (self.base / "provider-plan.json").write_text(json.dumps(self.plan))
+        result = self.run_route("plan", PROVIDER_ERROR="yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("never-print-provider-error", result.stdout + result.stderr)
+        self.assertEqual(list((self.base / "saved").iterdir()), [])
+
+
+class StrictMainSource(unittest.TestCase):
+    """Actual source helper and resolver: main ancestry cannot fall back to release."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.helper = load("env_actual_source", SCRIPT.with_name("platform-tofu-source"))
+        self.rs = load("env_actual_role", SCRIPT.with_name("platform-role-self"))
+        self.config = self.base / "runner.json"
+        self.config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+        self.rs.CONFIG = str(self.config)
+        self.api = []
+        self.tarballs = []
+        self.permissions = []
+        self.status = "diverged"
+        self.floor_status = "ahead"
+        self.floor = "f" * 40
+        self.train = "release/2026.12.1"
+        self.pick = "c" * 40
+        self.merge_base = "d" * 40
+        self.patch_body = [{"filename": "fixture.tf", "status": "modified", "patch": "+fixture"}]
+        repo = "/repos/arcforgelabs/platform"
+
+        def github(method, path, token):
+            self.api.append(path)
+            if path == f"{repo}/compare/{SHA}...main?per_page=1":
+                return {"status": self.status}
+            if path == f"{repo}/git/matching-refs/heads/release/":
+                return [{"ref": "refs/heads/" + self.train}]
+            if path == f"{repo}/compare/{SHA}...{self.train}?per_page=1":
+                return {"status": "identical"}
+            if path == f"{repo}/compare/main...{self.train}?per_page=100":
+                return {"commits": [{"sha": SHA, "commit": {"message": f"fixture\n\n(cherry picked from commit {self.pick})"}}],
+                        "ahead_by": 1, "merge_base_commit": {"sha": self.merge_base}}
+            if path == f"{repo}/compare/{self.pick}...main?per_page=1":
+                return {"status": "ahead"}
+            if path == f"{repo}/compare/{self.merge_base}...{self.pick}?per_page=1":
+                return {"status": "ahead"}
+            if path in (f"{repo}/commits/{SHA}", f"{repo}/commits/{self.pick}"):
+                return {"files": self.patch_body}
+            if "/check-runs?" in path:
+                return {"check_runs": [{"name": "platform/ci-gate", "head_sha": SHA, "status": "completed",
+                                        "conclusion": "success", "app": {"slug": "github-actions"}}]}
+            if path == f"{repo}/compare/{self.floor}...{SHA}?per_page=1":
+                return {"status": self.floor_status}
+            raise AssertionError(path)
+
+        def token(permissions):
+            self.permissions.append(permissions)
+            return "synthetic-source-token"
+
+        def tarball(repo, token, sha):
+            import tarfile
+            self.tarballs.append(sha)
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+                top = f"arcforgelabs-platform-{sha}"
+                for name in (top, top + "/tofu", top + "/tofu/github"):
+                    info = tarfile.TarInfo(name)
+                    info.type = tarfile.DIRTYPE
+                    archive.addfile(info)
+            stream.seek(0)
+            return stream
+
+        tools = types.SimpleNamespace(github=github, installation_token=token)
+        self.rs.load = lambda name, path: tools if name == "platform_github_token" else types.SimpleNamespace(tarball=tarball)
+        for p in (patch.object(self.helper, "load_role_self", return_value=self.rs),
+                  patch.object(self.helper.os, "geteuid", return_value=0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def invoke(self, strict=True, floor=None):
+        dest = self.base / ("source-" + str(len(self.api)))
+        args = [SHA, str(dest), *([floor] if floor else []), *(["--strict-main"] if strict else [])]
+        with contextlib.redirect_stderr(io.StringIO()):
+            result = self.helper.main(args)
+        return result, dest
+
+    def test_release_only_commit_is_rejected_but_default_release_caller_unchanged(self):
+        # Real resolver admits a reviewed release pick that has diverged from main.
+        result, dest = self.invoke(strict=False)
+        self.assertEqual(result, 0)
+        self.assertTrue((dest / "tofu/github").is_dir())
+        self.assertIn({"checks": "read"}, self.permissions)
+        self.assertEqual(self.tarballs, [SHA])
+        self.api.clear(); self.tarballs.clear(); self.permissions.clear()
+        dest.rename(dest.with_name("legacy-release"))
+        for status in ("diverged", "behind", None):
+            with self.subTest(status=status):
+                self.status = status
+                result, dest = self.invoke()
+                self.assertEqual(result, 1)
+                self.assertFalse(dest.exists())
+        self.assertEqual(self.tarballs, [])
+        self.assertTrue(all("...main?" in path for path in self.api))
+        self.assertEqual(self.permissions, [{"contents": "read"}] * 3)
+
+    def test_strict_main_accepts_current_and_ancestor_commits_preserves_floor(self):
+        for status in ("identical", "ahead"):
+            self.status = status
+            result, dest = self.invoke(floor=self.floor)
+            self.assertEqual(result, 0)
+            self.assertTrue((dest / "tofu/github").is_dir())
+        self.floor_status = "behind"
+        count = len(self.tarballs)
+        result, dest = self.invoke(floor=self.floor)
+        self.assertEqual(result, 1)
+        self.assertFalse(dest.exists())
+        self.assertEqual(len(self.tarballs), count)
+
+    def test_malformed_internal_options_refuse_before_any_api(self):
+        for args in (["--strict-main"], [SHA, str(self.base / "dest"), "--strict-main", "--strict-main"],
+                     [SHA, str(self.base / "dest"), "--release"], [SHA, str(self.base / "dest"), "--strict-main", self.floor]):
+            with self.assertRaises(SystemExit): self.helper.main(args)
+        self.assertEqual(self.api, [])
+
+    def test_both_environment_modes_use_actual_main_source_before_stack_credentials(self):
+        # Execute the route and actual main_source shell function. Only host
+        # paths/root checks and the external process boundary are replaced;
+        # the invoked Python source helper and role resolver remain actual.
+        main_source = "main_source() {" + SOURCE.split("main_source() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        environment = "leak_guard_environment() {" + SOURCE.split("leak_guard_environment() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        bridge = self.base / "bridge.py"
+        bridge.write_text("""import importlib.machinery,importlib.util,io,json,os,sys,types
+from pathlib import Path
+from unittest.mock import patch
+root=Path(sys.argv[1])
+def load(name,path):
+    loader=importlib.machinery.SourceFileLoader(name,str(path)); spec=importlib.util.spec_from_loader(name,loader)
+    module=importlib.util.module_from_spec(spec); loader.exec_module(module); return module
+files=root/'ansible/roles/gateway-runner/files'
+helper=load('actual_helper',files/'platform-tofu-source'); rs=load('actual_role',files/'platform-role-self')
+rs.CONFIG=sys.argv[2]+'/runner.json'; argv=sys.argv[3:]
+# argv is sha dest [floor] --strict-main, forwarded unchanged by actual shell.
+with open(Path(rs.CONFIG).parent/'calls','a') as stream:stream.write(json.dumps(argv)+'\\n')
+def github(method,path,token):
+    with open(Path(rs.CONFIG).parent/'api','a') as stream:stream.write(path+'\\n')
+    if '...main?' in path:return {'status':'diverged'}
+    raise AssertionError('strict route attempted release fallback')
+tool=types.SimpleNamespace(github=github,installation_token=lambda permissions:'synthetic-token')
+rs.load=lambda name,path:tool if name=='platform_github_token' else types.SimpleNamespace()
+with patch.object(helper,'load_role_self',return_value=rs),patch.object(helper.os,'geteuid',return_value=0):
+    sys.exit(helper.main(argv))
+""")
+        harness = self.base / "harness"
+        harness.write_text('''set -euo pipefail
+base="$1"; action="$2"; workspace=""; mode="leak-guard-environment-$action"
+SOURCE_DIR="$base/source"; APPLIED_DIR="$base/applied"; LIBEXEC=/fixture
+PATH=/usr/bin:/bin; export PATH
+usage() { exit 2; }
+die() { echo "$*" >&2; exit 1; }
+main_commit() { :; }
+lock() { :; }
+trusted() { :; }
+root_dir() { :; }
+load_env() { echo credentials >>"$base/credentials"; }
+env() {
+  shift
+  while [[ "$1" == *=* ]]; do shift; done
+  [ "$1" = /fixture/platform-tofu-source ]; shift
+  /usr/bin/python3 -B -I "$base/bridge.py" "REPO_FIXTURE" "$base" "$@"
+}
+'''.replace("REPO_FIXTURE", str(ROOT)) + main_source + environment +
+            '\nif [ "$action" = plan ]; then leak_guard_environment plan ' + SHA +
+            '; else leak_guard_environment apply ' + SHA + ' ' + ID + '; fi\n')
+        for action in ("plan", "apply"):
+            result = subprocess.run(["bash", str(harness), str(self.base), action], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("no source", result.stderr)
+            self.assertFalse((self.base / "credentials").exists())
+        calls = [json.loads(line) for line in (self.base / "calls").read_text().splitlines()]
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(args[0] == SHA and args[-1] == "--strict-main" for args in calls))
+        self.assertEqual((self.base / "api").read_text().splitlines(),
+                         [f"/repos/arcforgelabs/platform/compare/{SHA}...main?per_page=1"] * 2)
+
+if __name__ == "__main__":
+    unittest.main()

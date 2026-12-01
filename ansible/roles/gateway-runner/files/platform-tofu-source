@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """One commit on main, from GitHub, into a new root-only folder. Root only.
 
-    platform-tofu-source <40-character commit on main> <new absolute folder> [<floor commit>]
+    platform-tofu-source <40-character commit on main> <new absolute folder> [<floor commit>] [--strict-main]
 
 Only platform-tofu calls this, for apply and destroy-target, before it reads
 any credential of the stack. There is no sudo rule for it. It uses the role
@@ -12,7 +12,8 @@ stack's lock and the role lock.
 
 With a floor commit (the last commit applied to that state), the commit must
 be the floor or ahead of it: an older commit would put older settings back
-(#1312).
+(#1312). The internal --strict-main option additionally excludes release-only
+commits; its default is unchanged for existing apply/release callers.
 
 The folder must not exist yet, and its parent must not be on a noexec mount.
 It is made 0700. The caller's checkout, options
@@ -53,8 +54,8 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
-def fetch(rs, sha: str, dest: str, floor: str | None = None) -> None:
-    """The tree of `sha` in the new folder `dest`. Refuses a commit on neither main nor a release branch."""
+def fetch(rs, sha: str, dest: str, floor: str | None = None, *, strict_main: bool = False) -> None:
+    """The tree of `sha` in the new folder `dest`. Main only when strict_main; otherwise preserves reviewed release admission."""
     # OpenTofu starts the providers from this tree. On a noexec mount every
     # apply would fail after the plan; refuse here, before the token.
     if os.statvfs(os.path.dirname(dest)).f_flag & os.ST_NOEXEC:
@@ -66,7 +67,7 @@ def fetch(rs, sha: str, dest: str, floor: str | None = None) -> None:
     plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
     token = token_tool.installation_token({"contents": "read"})
     # main is the same as the commit or ahead of it; an old commit on main is allowed.
-    rs.resolve(token_tool.github, REPO, token, sha)
+    rs.resolve(token_tool.github, REPO, token, sha, trains=not strict_main)
     if floor is not None and floor != sha:
         # The floor is the same as the commit, or the commit is ahead of it.
         status = token_tool.github("GET", f"/repos/{REPO}/compare/{floor}...{sha}?per_page=1", token).get("status")
@@ -81,6 +82,10 @@ def fetch(rs, sha: str, dest: str, floor: str | None = None) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # Internal owner option only; never inferred from the caller environment.
+    strict_main = bool(argv and argv[-1] == "--strict-main")
+    if strict_main:
+        argv = argv[:-1]
     if (len(argv) not in (2, 3) or not SHA.fullmatch(argv[0]) or not os.path.isabs(argv[1])
             or (len(argv) == 3 and not SHA.fullmatch(argv[2]))):
         raise SystemExit(__doc__.split("\n\n")[1])
@@ -89,7 +94,7 @@ def main(argv: list[str]) -> int:
     sha, dest, floor = argv[0], argv[1], (argv[2] if len(argv) == 3 else None)
     rs = load_role_self()
     try:
-        fetch(rs, sha, dest, floor)
+        fetch(rs, sha, dest, floor, strict_main=strict_main)
     except rs.Refused as reason:
         print(f"platform-tofu-source: refused: {reason}", file=sys.stderr)
         return 1
