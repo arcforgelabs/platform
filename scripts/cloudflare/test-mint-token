@@ -1864,5 +1864,15 @@ class BackupMinterTest(MintTokenTest):
         self.assertEqual(mt.MINTER_PATH, "secret/data/platform/cloudflare/backup-minter")
 
 
+def load_tests(loader, tests, pattern):
+    # Keep the focused companion in the existing CI mint-token entry point.
+    source = importlib.machinery.SourceFileLoader(
+        "backup_rebind_tests", os.path.join(HERE, "test-backup-key-rebind.py"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(source.name, source))
+    source.exec_module(module)
+    tests.addTests(loader.loadTestsFromModule(module))
+    return tests
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

@@ -237,8 +237,8 @@ class IntegrationTests(unittest.TestCase):
                           or "platform-team-gateway" in row])
         self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
         arc = sudo_rows("arc-operator")
-        # Arc-only retirement, profile and environment routes stay absent from RoboForge.
-        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 2 - 2 - 2)
+        # Exclude the Arc-only retirement, profile, environment and c0test routes.
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 2 - 2 - 2 - 1)
         # The last row denies the generic box rows for c235hc (last match wins in sudo).
         self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
         self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])

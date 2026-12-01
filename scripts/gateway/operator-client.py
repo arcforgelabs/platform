@@ -229,6 +229,8 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
+    rebuild = re.fullmatch(r"c0test-rebuild(?:-plan)? [0-9a-f]{40}", command_checked)
+    apply = apply or rebuild
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
     apply = apply or re.fullmatch(r"1722 hooks-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
@@ -281,6 +283,8 @@ def request(command, config, data=None):
         raise Refused("unrecognized installed machine identity")
     if re.search(r"1118 warp-profile-(?:plan|apply) ", command_checked) and identity != "prod-arc-haven":
         raise Refused("shared WARP profile route is Arc only")
+    if rebuild and identity != "prod-arc-haven":
+        raise Refused("c0test rebuild is Arc/Haven only")
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
     # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.

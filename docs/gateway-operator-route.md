@@ -223,6 +223,57 @@ c0test SHA` once, retain its ID, and read it with `job-read ID 0` (continue from
 uncertain job by its existing ID before any new attempt. This does not run the
 customer role or authorize a c0test apply or restart.
 
+### Clean c0test rebuild
+
+Samuel selected replacement of the whole c0test VPS on 2 December 2026.
+The replacement deletes local data, not the offsite backup bucket.
+The fresh role uses the current reviewed OpenClaw release pin.
+The initial selected release is 2026.11.13, verified against GitHub and npm.
+
+The Arc-only commands are:
+
+- `c0test-rebuild-plan SHA` checks the saved replacement plan with the apply keys.
+  Its lane is one-sitting, not the ordinary read-only plan sandbox.
+  It does not apply, change a floor, remove a host pin or enroll a host.
+- `c0test-rebuild SHA` requires the exact YubiKey wire.
+  It replaces only Linode instance `110786270` at the existing resource address.
+  The provider must delete the old VPS before it creates the replacement.
+
+Both commands hold the box lock, the shared state lock and the shared role lock.
+The running owner and OpenTofu wrapper must match the selected source bytes.
+Source floors, recovery custody and the old host pin are checked before deletion.
+Every other resource change stops the saved plan before apply.
+The existing tunnel, firewall, backups and shared WARP settings stay unchanged.
+
+A full refresh-only plan checks all outputs before deletion.
+After replacement, a saved refresh-only plan updates only the c0test ID and public addresses in `gateways`.
+It refuses resource drift or any other output change.
+A second refresh-only plan and a direct saved-output read prove convergence.
+These plans do not apply the unrelated WARP or SSH configuration changes.
+
+The root-only receipt records the old ID, source, public host pins and each phase.
+An existing receipt or a different provider ID stops another rebuild request.
+A failed or uncertain request keeps its job ID for reconciliation.
+
+The first SSH contact uses the existing customer policy: trust on first use
+through the unchanged tunnel, then strict host-key checks.
+This is not independent cryptographic proof of the provider instance identity.
+The owner disables SSH multiplexing and waits for successful cloud-init completion.
+It checks the new instance ID, hostname, metadata guard, tunnel and SSH settings.
+A later failure never resets the host pin again.
+
+Before VPS deletion, the owner proves permission to update the existing backup writer.
+It sends the same token body and verifies readback without changing the access rule or secret.
+After replacement, it changes only the writer address rule to the new public host addresses.
+The existing credential file, token secret, expiry, bucket policy and archive objects stay unchanged.
+A refusal or uncertain token update stops the rebuild.
+
+After the rebuild releases its locks, use the separately admitted customer jobs.
+Run the customer check and apply at the same reviewed source.
+Do not run the customer owner while the rebuild holds the box lock.
+A fresh backup prefix preserves old archives without restoring their contents.
+The final acceptance requires the selected OpenClaw version, Knowledge and browser access.
+
 ### ClawRouter snapshot and admin token (#1287)
 
 `1287 clawrouter-snapshot` and `1287 clawrouter-rotate-admin-token` let

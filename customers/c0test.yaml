@@ -14,8 +14,9 @@ agent_name: Golden Test
 model_default: plan
 # Deploy #996: the old box's backups under openclaw/ use a passphrase that
 # was lost with it. openclaw-2 used a passphrase the box made itself; #1050
-# moves it to OpenBao custody, so start clean again. Old objects stay untouched.
-backup_prefix: openclaw-3
+# moves it to OpenBao custody. The December rebuild starts in openclaw-4.
+# All earlier objects stay untouched. No old Gateway state is restored.
+backup_prefix: openclaw-4
 support_access:
   until: 2026-11-10
   granted_by: "Samuel Rodda"
