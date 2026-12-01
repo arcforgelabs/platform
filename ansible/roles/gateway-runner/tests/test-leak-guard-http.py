@@ -34,13 +34,18 @@ class HTTPPreflight(unittest.TestCase):
             POLICY_PATH: [(404, dict(message="Not Found"))],
         }
         self.requests = []
+        self.inventory_token = "local-test-only"
+        self.authorizations = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.requests.append(self.path)
-                if self.headers.get("Authorization") != "Bearer local-test-only":
-                    status, body = 401, dict(message="invalid fixture credential")
+                authorization = self.headers.get("Authorization")
+                owner.authorizations.append(authorization)
+                # Administration/issues write alone cannot enumerate environments.
+                if authorization != f"Bearer {owner.inventory_token}":
+                    status, body = 403, dict(message="Actions read required")
                 elif self.path not in owner.routes:
                     status, body = 500, dict(message="unexpected fixture request")
                 else:
@@ -162,11 +167,13 @@ class HTTPPreflight(unittest.TestCase):
                     with self.assertRaises(self.guard.Refused):
                         self.guard.check(self.get, mode)
 
-    def run_apply(self, *, answer="yes\n", resume=False, flag="--leak-guard-only", stack="tofu/github"):
+    def run_apply(self, *, answer="yes\n", resume=False, flag="--leak-guard-only", stack="tofu/github",
+                  mint_output="local_inventory_token\n", mint_status=0, fail_mint_at=1):
         tests = Path(__file__).resolve().parent
         data = run_path(str(tests / "test-leak-guard-cut.py"))["plan"](resume)
         wrapper = (tests.parent / "files/platform-tofu").read_text()
         functions = wrapper[wrapper.index("check_clawhub_plan() {"):].split("# One resource, by address", 1)[0]
+        self.inventory_token = "local_inventory_token"
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source_dir = root / "tree/tofu/github"
@@ -179,9 +186,38 @@ class HTTPPreflight(unittest.TestCase):
             (source_dir / "leak_guard_preflight.py").write_text(source)
             (root / "tofu/github").mkdir(parents=True)
             (root / "plan.json").write_text(json.dumps(data))
+            # A fake installed helper is the only mint seam. The actual Bash
+            # preflight/apply functions and real Python CLI/HTTP run unchanged.
+            mint = root / "platform-github-token"
+            mint.write_text('''#!/usr/bin/python3 -I
+import json
+import os
+from pathlib import Path
+import sys
+root = Path(__file__).resolve().parent
+log = root / "mints.jsonl"
+count = len(log.read_text().splitlines()) + 1 if log.exists() else 1
+with log.open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+assert sys.argv[1:] == ["platform:actions=read"]
+assert os.environ["GITHUB_TOKEN"] == "local_provider_token"
+if count == int((root / "fail_mint_at").read_text()):
+    # Neither stream may leak on refusal, even with partial stdout.
+    sys.stderr.write("sensitive mint diagnostic local_inventory_token")
+    sys.stdout.buffer.write((root / "mint_output").read_bytes())
+    sys.exit(int((root / "mint_status").read_text()))
+print("local_inventory_token")
+''')
+            mint.chmod(0o700)
+            (root / "mint_output").write_text(mint_output)
+            (root / "mint_status").write_text(str(mint_status))
+            (root / "fail_mint_at").write_text(str(fail_mint_at))
+            provider_env = "GITHUB_TOKEN=local_provider_token\n"
+            (root / "provider.env").write_text(provider_env)
             script = '''set -euo pipefail
 tmp=$PWD
 src=$PWD
+LIBEXEC=$PWD
 workspace=''
 die() { echo "$*" >&2; exit 1; }
 usage() { exit 2; }
@@ -190,22 +226,43 @@ main_commit() { [[ "$1" =~ ^[a-f0-9]{40}$ ]]; }
 root_only() { :; }
 lock() { :; }
 main_source() { :; }
-load_env() { :; }
+load_env() {
+  while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
+}
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
 tofu() {
-  if [ "$1" = show ]; then cat "$tmp/plan.json"; else echo "tofu $*"; fi
+  # Every provider-facing call must keep the original write token.
+  [[ "$GITHUB_TOKEN" = local_provider_token ]] || { echo "wrong provider token" >&2; return 90; }
+  if [ "$1" = show ]; then
+    [[ "$*" = "show -json $tmp/tfplan" ]] || return 91
+    cat "$tmp/plan.json"
+  else
+    if [ "$1" = apply ]; then
+      [[ "$*" = "apply -input=false $tmp/tfplan" ]] || return 92
+    fi
+    echo "tofu $*"
+  fi
 }
 '''
-            return subprocess.run(["bash", "-c", script + functions + '\napply "$@"',
+            result = subprocess.run(["bash", "-c", script + functions + '\napply "$@"',
                                    "test", stack, "a" * 40, flag], cwd=root,
-                                  env={"PATH": "/usr/bin:/bin", "GITHUB_TOKEN": "local-test-only"},
+                                  env={"PATH": "/usr/bin:/bin"},
                                   input=answer, text=True, capture_output=True, check=False)
+            self.assertEqual((root / "provider.env").read_text(), provider_env)
+            log = root / "mints.jsonl"
+            self.mints = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            self.assertEqual(self.mints, [["platform:actions=read"]] * len(self.mints))
+            for token in ("local_provider_token", "local_inventory_token"):
+                self.assertNotIn(token, result.stdout + result.stderr)
+            self.assertNotIn("sensitive mint diagnostic", result.stdout + result.stderr)
+            return result
 
     def test_apply_wrapper_runs_real_http_preflight_and_readback(self):
         for resume in (False, True):
             with self.subTest(resume=resume):
                 self.requests.clear()
+                self.authorizations.clear()
                 if resume:
                     self.routes[ENV_PATH] = [(200, self.protected())]
                     self.routes[POLICY_PATH] = [
@@ -219,11 +276,43 @@ tofu() {
                         total_count=1, branch_policies=[dict(type="branch", name="main")]))]
                 result = self.run_apply(resume=resume)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(self.mints), 3)
+                self.assertTrue(self.authorizations)
+                self.assertEqual(set(self.authorizations), {"Bearer local_inventory_token"})
                 mode = "resume" if resume else "fresh"
                 self.assertEqual(result.stdout.count("leak-guard: verified " + mode), 2)
                 self.assertIn("leak-guard: verified verify", result.stdout)
                 self.assertIn("tofu apply -input=false", result.stdout)
                 self.assertEqual(self.requests.count(POLICY_PATH), 3 if resume else 1)
+
+    def test_provider_token_is_rejected_by_inventory(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.guard.fetcher("local_provider_token")(self.guard.BASE + "?per_page=100&page=1")
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_mint_refusal_and_malformed_output_stop_before_floor_or_apply(self):
+        for fail_mint_at in (1, 2):
+            for output, status in (("local_inventory_token\n", 1), ("", 0),
+                                   ("local_inventory_token\nsecond_line\n", 0),
+                                   ("token with spaces\n", 0), ("{invalid}\n", 0), ("token\r\n", 0)):
+                with self.subTest(at=fail_mint_at, output=output, status=status):
+                    self.requests.clear()
+                    result = self.run_apply(mint_output=output, mint_status=status, fail_mint_at=fail_mint_at)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("nothing applied", result.stderr)
+                    self.assertIn("inventory token mint", result.stderr)
+                    self.assertNotIn("floor", result.stdout)
+                    self.assertNotIn("tofu apply", result.stdout)
+                    self.assertEqual(len(self.mints), fail_mint_at)
+                    self.assertEqual(len(self.requests), 0 if fail_mint_at == 1 else 3)
+
+    def test_post_apply_mint_refusal_requires_reconciliation(self):
+        result = self.run_apply(mint_status=1, fail_mint_at=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.mints), 3)
+        self.assertIn("floor", result.stdout)
+        self.assertIn("tofu apply", result.stdout)
+        self.assertIn("reconcile before retry", result.stderr)
 
     def test_apply_wrapper_refuses_failed_live_checks_before_write(self):
         for successful_reads in (0, 2):

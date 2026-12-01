@@ -747,7 +747,20 @@ print("fresh" if env in creates else "resume")
 }
 
 leak_guard_preflight() {
-  python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
+  # Inventory needs Actions read, which the provider's administration/issues
+  # token deliberately lacks. Mint only this fixed repo/permission subset;
+  # keep it local and override GITHUB_TOKEN for the read subprocess only.
+  local inventory_token
+  inventory_token="$("$LIBEXEC/platform-github-token" platform:actions=read 2>/dev/null)" || {
+    echo "platform-tofu: leak-guard inventory token mint failed" >&2
+    return 1
+  }
+  # Refuse empty, multiline or otherwise malformed output without printing it.
+  [[ "$inventory_token" =~ ^[A-Za-z0-9_]+$ ]] || {
+    echo "platform-tofu: leak-guard inventory token mint returned invalid output" >&2
+    return 1
+  }
+  GITHUB_TOKEN="$inventory_token" python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
 }
 
 apply() {
