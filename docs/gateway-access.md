@@ -718,6 +718,20 @@ This extends no provider-secret read, public route or private infrastructure gra
 Use the source-owned profile-adoption operation for the captured profile JSON.
 Never copy an apply credential into a plan file.
 
+## Retirement backend read key (#199)
+
+The Haven-only command is `199 retire-read-key SHA`.
+This separate job requires owner authority and one device approval.
+It creates a one-day, gateway-bound read key for the retirement state bucket only.
+It writes only the two S3 fields to the absent `plan/retire.env` file.
+It creates no apply or provider key and changes no state.
+Use `job-start in JOURNAL 199 retire-read-key SHA` and retain the job ID.
+The setup and mint tools must match the selected main source.
+An existing file, attempt marker or name collision stops the job.
+Never retry an unknown result or revoke an existing token to clear a collision.
+The mint tool can delete only its new token if its file write fails.
+See the [retirement runbook](../tofu/retire/README.md#missing-backend-read-key).
+
 ## Legacy Stripe retirement (#1266)
 
 Haven-only `1266 stripe-cleanup-check|apply SHA` retires only the source-defined

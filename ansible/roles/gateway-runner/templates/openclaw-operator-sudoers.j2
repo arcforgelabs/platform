@@ -39,6 +39,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--status$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--close [1-9][0-9]{0,6}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
+{% if platform_cert_operator.account == 'arc-operator' %}
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^retire-read-key retire [0-9a-f]{40}$
+{% endif %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, the attended admin token rotation,
 # the test box c0test's router policy and key (#1515), and the router probe with c0test's own key (#1817).

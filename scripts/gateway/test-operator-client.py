@@ -208,7 +208,8 @@ class IntegrationTests(unittest.TestCase):
                           or "platform-team-gateway" in row])
         self.assertTrue(all(row.startswith("roboforge-operator ALL=") for row in robo))
         arc = sudo_rows("arc-operator")
-        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1)  # less 5 own-box rows, plus the receipt, less the Team gateway
+        # Less 5 own-box rows, plus the receipt, less Team and the Haven-only retirement key.
+        self.assertEqual(len(allow), len(arc) - 5 + 1 - 1 - 1)
         # The last row denies the generic box rows for c235hc (last match wins in sudo).
         self.assertTrue(robo[-1].startswith("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc"))
         self.assertFalse([row for row in sudo_rows("arc-operator") + sudo_rows("aegis-operator") if " !/" in row])
@@ -619,6 +620,83 @@ class IntegrationTests(unittest.TestCase):
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "846 team-apply " + sha}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="aegis-operator")), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", side_effect=OSError) as run:
             self.assertEqual(forced.main(), 124)
             self.assertEqual(run.call_count, 1, "UNKNOWN must not retry")
+
+    def test_retirement_read_key_is_exact_haven_only_and_not_a_generic_sitting(self):
+        import tomllib
+        sha = "b" * 40
+        wire = "199 retire-read-key " + sha
+        row = ("/usr/local/sbin/platform-stack-setup", "retire-read-key", "retire", sha)
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        self.assertEqual(forced.commands(wire), [row])
+        self.assertEqual(forced.lane_key([row]), "stack-setup.retire-read-key")
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(lanes["stack-setup.retire-read-key"]["lane"], "one-sitting")
+        self.assertFalse(forced.needs_go([row]))  # The mint batch owns its device approval.
+
+        def sudo_admits(account, candidate):
+            grants = [rule.strip().partition(" ")[::2] for line in sudo_rows(account) if "NOPASSWD:" in line
+                      for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+            return any(owner == candidate[0] and re.fullmatch(args, " ".join(candidate[1:])) for owner, args in grants)
+
+        for identity in ("prod-arc-haven", "prod-gw-c235hc-01", "prod-arc-maint-01", "unknown"):
+            allowed = identity == "prod-arc-haven"
+            for form in (wire, "admit " + wire, "job-start " + wire, "job-start-as arc in retirement-read " + wire):
+                with self.subTest(identity=identity, form=form), \
+                     patch.object(client, "trusted_file", side_effect=CredentialBoundary) as read, \
+                     self.assertRaises(CredentialBoundary if allowed else client.Refused):
+                    client.request(form, dict(cfg, machine_identity=identity))
+                self.assertEqual(read.called, allowed)
+        for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+            allowed = account == "arc-operator"
+            self.assertEqual(forced.admitted([row], account), allowed)
+            self.assertEqual(bool(sudo_admits(account, row)), allowed)
+            for prefix in ("", "admit "):
+                with self.subTest(account=account, prefix=prefix), \
+                     patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": prefix + wire, "USER": "arc-operator"}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(run.call_count, int(allowed))
+                    if allowed:
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", *(["-l"] if prefix else []), *row])
+            with tempfile.TemporaryDirectory() as work, patch.object(forced, "job_root", return_value=Path(work)) as custody, \
+                 patch.object(forced, "certificate_identity", return_value=None), patch.object(forced, "detach") as detach:
+                if allowed:
+                    answer = forced.job_route("job-start " + wire, account)
+                    self.assertEqual(answer["command"], wire)
+                    self.assertEqual(detach.call_args.args[1:], ([row], None))
+                else:
+                    with self.assertRaises(ValueError):
+                        forced.job_route("job-start " + wire, account)
+                    custody.assert_not_called()
+                    detach.assert_not_called()
+
+        bad = ["199 retire-read-key", "retire-read-key " + sha, "198 retire-read-key " + sha,
+               "199 retire-read-key main", "199 retire-read-key " + sha[:-1], "199 retire-read-key " + "B" * 40,
+               wire + "\n", " " + wire, wire + " --ttl 90d", wire + " /tmp/key", wire + " retire", wire + ";id",
+               "1196 stack-keys-retire " + sha, "1196 stack-state-key-retire " + sha,
+               "199 stack-keys-retire " + sha, "sitting retire-read-key - | " + wire,
+               "sitting stack-keys-retire - | " + wire]
+        for invalid in bad:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                forced.commands(invalid)
+            for prefix in ("", "admit ", "job-start "):
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(prefix + invalid, dict(cfg, machine_identity="prod-arc-haven"))
+                read.assert_not_called()
+        # A one-sitting lane is not admission to the generic named-go sitting wire.
+        with self.assertRaises(ValueError):
+            forced.commands("sitting - - | " + wire)
+        for candidate in ((row[0], "keys", "retire", sha), (row[0], "state-key", "retire", sha),
+                          (row[0], "retire-read-key", "website", sha), (row[0], "retire-read-key", "retire", "main"),
+                          (*row, "--any-ip"), (*row[:-1], sha + "\n")):
+            for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+                self.assertFalse(sudo_admits(account, candidate), (account, candidate))
 
     def test_bounded_plans_are_haven_only_before_credentials_and_sudo(self):
         sha = "a" * 40
