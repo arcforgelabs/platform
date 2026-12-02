@@ -27,4 +27,32 @@ const range = (from: number, to: number, skip: number[] = []) =>
 export const migrations: Migration[] = [
   // D1 has no 0019.
   { version: 1, d1: range(1, 25, [19]), sql: base },
+  {
+    version: 2,
+    d1: ['0026'],
+    sql: `
+CREATE TABLE staff_box_build_requests (
+  id TEXT PRIMARY KEY NOT NULL,
+  account TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL
+);
+CREATE INDEX staff_box_build_requests_recent ON staff_box_build_requests (requested_at, id);
+CREATE TABLE staff_box_build_results (
+  request_id TEXT PRIMARY KEY NOT NULL REFERENCES staff_box_build_requests(id),
+  box_id TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('building', 'needs_attention', 'ready'))
+);
+ALTER TABLE staff_box_build_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_results FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_results USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE (status) ON staff_box_build_results TO console_system;
+ALTER TABLE staff_box_build_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
+`,
+  },
 ]
