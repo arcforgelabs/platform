@@ -68,3 +68,19 @@ test('model choice survives stale navigation and reopen until reload', async ({
     page.getByRole('radio', { name: /^Included plan/ })
   ).toBeChecked()
 })
+
+test.describe('Agents without hover', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('shows the Open label without interaction', async ({ page }) => {
+    await page.goto('/agents')
+    expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true)
+    const label = page
+      .getByRole('link', { name: 'Open Acme assistant' })
+      .getByText('Open', { exact: true })
+    await expect(label).toHaveCSS('opacity', '1')
+    await expect.poll(() => label.evaluate((el) =>
+      el.clientWidth > 0 && el.clientWidth >= el.scrollWidth
+    )).toBe(true)
+  })
+})

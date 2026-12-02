@@ -1048,14 +1048,14 @@ leak_guard_environment_observe() { # output-json-path [read-only]
   local rc=0 shown=false backend_lock=true
   # Read-only R2 credentials cannot create a backend lock. Host locks remain held.
   [ "${2:-}" != read-only ] || backend_lock=false
-  tofu plan -input=false -no-color -lock="$backend_lock" -detailed-exitcode \
+  tofu plan -json -input=false -no-color -lock="$backend_lock" -detailed-exitcode \
     -target=github_repository_environment_deployment_policy.leak_guard_main \
-    -out="$tmp/postplan" >"$tmp/postplan.log" 2>&1 || rc=$?
+    -out="$tmp/postplan" >"$tmp/postplan.log" 2>"$tmp/postplan.stderr" || rc=$?
   if [ "$rc" = 0 ] || [ "$rc" = 2 ]; then
     if tofu show -json "$tmp/postplan" >"$tmp/postplan.json" 2>"$tmp/postshow.log"; then shown=true; fi
   fi
-  python3 -I - "$rc" "$shown" "$tmp/postplan.json" >"$1" <<'LEAK_GUARD_OBSERVE'
-import json, sys
+  python3 -I - "$rc" "$shown" "$tmp/postplan.json" "$tmp/postplan.log" >"$1" <<'LEAK_GUARD_OBSERVE'
+import json, re, sys
 
 def refuse():
     raise ValueError()
@@ -1086,8 +1086,64 @@ def matches(actual, expected):
         return len(actual) == len(expected) and all(matches(a, b) for a, b in zip(actual, expected))
     return actual == expected
 
-rc, shown, path = sys.argv[1:]
+def diagnostics(path):
+    # Heuristic categories, not raw diagnostic data or established causes.
+    fallback = [dict(code="unclassified", severity="unknown", count=0, http_statuses=[])]
+    try:
+        with open(path, "rb") as stream:
+            raw = stream.read(1048577)
+        if not raw or len(raw) > 1048576 or not raw.endswith(b"\n"):
+            refuse()
+        lines = raw.splitlines()
+        if len(lines) > 1024 or any(not line or len(line) > 65536 for line in lines):
+            refuse()
+        groups = {}
+        fixed = {
+            "No value for required variable": "missing-variable",
+            "Unsupported argument": "invalid-config",
+            "Unsupported block type": "invalid-config",
+            "Missing required argument": "invalid-config",
+            "Invalid expression": "invalid-config",
+            "Error acquiring the state lock": "state-lock",
+            "Provider produced inconsistent final plan": "provider-inconsistent",
+            "Provider produced invalid plan": "provider-inconsistent",
+        }
+        status = r"(401|403|404|429|5[0-9]{2})"
+        for line in lines:
+            event = json.loads(line, object_pairs_hook=unique, parse_constant=lambda _: refuse())
+            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+                refuse()
+            if event["type"] != "diagnostic":
+                continue
+            diag = event["diagnostic"]
+            severity, summary, detail = diag["severity"], diag["summary"], diag["detail"]
+            if (severity not in ("error", "warning") or type(summary) is not str
+                    or type(detail) is not str or event.get("@level") != ("warn" if severity == "warning" else "error")):
+                refuse()
+            code, statuses = fixed.get(summary, "unclassified"), set()
+            # Recognize only the GitHub client's HTTP error grammar for reads.
+            http = re.fullmatch(r"(?:GET|HEAD) https://api\.github\.com/[^\s]+: " + status + r"(?: [^\r\n]*)?", summary)
+            if http:
+                statuses.add(int(http[1]))
+                code = "provider-auth" if http[1] in ("401", "403") else "provider-read"
+            # An arbitrary 403 alone does not identify backend authentication.
+            backend = re.search(r"operation error S3: [^\r\n]*https response error StatusCode: " + status + r"(?:,|\s|$)", detail)
+            if summary == "Error loading state" and backend:
+                statuses.add(int(backend[1]))
+                if backend[1] in ("401", "403"):
+                    code = "backend-auth"
+            key = (code, severity)
+            count, previous = groups.get(key, (0, set()))
+            groups[key] = (count + 1, previous | statuses)
+        return [dict(code=code, severity=severity, count=count, http_statuses=sorted(statuses))
+                for (code, severity), (count, statuses) in sorted(groups.items())] or fallback
+    except Exception:
+        return fallback
+
+rc, shown, path, log = sys.argv[1:]
 result = dict(exit_code=int(rc), classification="plan-error", resources=[])
+if rc not in ("0", "2"):
+    result["diagnostics"] = diagnostics(log)
 try:
     if rc not in ("0", "2") or shown != "true":
         refuse()
