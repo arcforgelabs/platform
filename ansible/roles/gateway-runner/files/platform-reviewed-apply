@@ -566,7 +566,25 @@ def c0test_output_check(plan: dict, before: dict, expected: dict) -> bool:
     if any(check.get("status") != "pass" for check in plan.get("checks") or []):
         raise Refused("c0test output refresh has an unproved check")
     if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
-        raise Refused("c0test output refresh has resource drift or an incomplete plan")
+        # Report addresses and field names, never provider values or diagnostics.
+        reasons = [name for name in ("errored", "deferred_changes") if plan.get(name)]
+        drift = plan.get("resource_drift") or []
+        if not isinstance(drift, list):
+            reasons.append("resource_drift (malformed)")
+            drift = []
+        for row in drift[:16]:
+            row = row if isinstance(row, dict) else {}
+            address = row.get("address")
+            if not isinstance(address, str) or not re.fullmatch(r'[A-Za-z0-9_.\[\]"-]{1,512}', address):
+                address = "unnamed"
+            change = row.get("change")
+            change = change if isinstance(change, dict) else {}
+            before, after = change.get("before"), change.get("after")
+            fields = sorted(key for key in set(before) | set(after)
+                            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key)
+                            and before.get(key) != after.get(key))[:32] if isinstance(before, dict) and isinstance(after, dict) else []
+            reasons.append(f"resource_drift ({address}; fields: {', '.join(fields) or 'unknown'})")
+        raise Refused("c0test output refresh has resource drift or an incomplete plan: " + "; ".join(reasons))
     for row in plan.get("resource_changes") or []:
         change = row["change"]
         if (change.get("actions") not in (["no-op"], ["read"])

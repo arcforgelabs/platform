@@ -1647,6 +1647,29 @@ class C0testRebuild(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(ra.Refused):
                 ra.c0test_output_check(bad, old, new)
 
+    def test_output_refresh_names_drift_without_provider_values(self):
+        plan, old, new = self.output_fixture()
+        plan.update(errored=True, deferred_changes=[{"detail": "private-deferred"}],
+                    resource_drift=[{"address": "cloudflare_dns_record.other", "change": {
+                        "before": {"content": "private-before"}, "after": {"content": "private-after"}}},
+                        {"address": "private\naddress", "change": {"before": {"bad\nkey": 1}, "after": {"bad\nkey": 2}}}])
+        with self.assertRaises(ra.Refused) as error:
+            ra.c0test_output_check(plan, old, new)
+        self.assertIn("errored; deferred_changes; resource_drift (cloudflare_dns_record.other; fields: content)", str(error.exception))
+        self.assertIn("resource_drift (unnamed; fields: unknown)", str(error.exception))
+        self.assertNotIn("private", str(error.exception))
+        self.assertNotIn("bad", str(error.exception))
+
+    def test_output_refresh_handles_malformed_drift_diagnostics(self):
+        for drift in ({"address": "private"}, True, [{"change": ["private"]}]):
+            with self.subTest(drift=drift):
+                plan, old, new = self.output_fixture()
+                plan["resource_drift"] = drift
+                with self.assertRaises(ra.Refused) as error:
+                    ra.c0test_output_check(plan, old, new)
+                self.assertIn("resource_drift", str(error.exception))
+                self.assertNotIn("private", str(error.exception))
+
     def test_first_boot_success_failure_and_timeout_never_reset_twice(self):
         for mode in ("success", "identity", "cloud-init", "timeout"):
             calls, phases, pins = [], [], ["old-pin"]
