@@ -195,6 +195,34 @@ agent. `rule_description` can hold user names, addresses and customer account
 ids. A push goes through the phone vendor's push service. The full text stays
 in Grafana, the IRM app and the email.
 
+### Triage gateway SSH and admin-access changes
+
+In signed-in IRM, open the alert group and read **triage** in its annotations.
+For `prod-forge-gateway` rules `100300` and `100314`, **Open Wazuh evidence**
+opens Grafana Explore filtered to the rule and host. It starts with the last
+hour; for an older page, use the alert's firing time to select the five minutes
+before it fired and check each event in the group.
+
+- **100300 — operator SSH sign-in:** Compare the accepted `sshd` connection to
+  the originating order and the gateway job receipt. A matching account,
+  address or time does not prove authorization.
+- **100314 — admin-access file change:** Compare the observed path, change
+  type and available hashes with the file changes expected from the reviewed
+  source or plan and the gateway receipt. Leave the match unverified if the
+  evidence does not identify the exact change.
+
+The [gateway journal guide](../../docs/gateway-operator-route.md) lists
+`job-journal-read` and `job-read` for an authorized operator. Use the journal's
+order link and the receipt's reviewed commit to locate the request and
+reviewed changes. The current alert does not authenticate that association and
+does not attach an individual job receipt. Treat each event separately.
+
+This context changes no severity, routing, grouping or escalation. It is not
+included in the phone push, SMS or call template. After deployment, check a
+test payload for both rules in signed-in IRM on a phone: verify the annotation
+and evidence link, including a group with distinct descriptions. Check that
+the lock screen shows no added event details.
+
 ## Permissions
 
 IRM resources need IRM roles on the existing Grafana service account `tofu-grafana-apply`
