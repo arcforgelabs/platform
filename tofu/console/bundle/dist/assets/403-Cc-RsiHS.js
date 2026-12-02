@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-BipFm1V6.js";var t=e;export{t as component};
