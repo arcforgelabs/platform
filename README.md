@@ -28,7 +28,7 @@ Building (4 Nov 2026): 22 of 28 steps of the master build order are done. Live f
 - **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
 - **Status board:** Platform Build, a private page for Samuel, generated from these issues by `scripts/status-board.py`.
 - **Design:** the GitOps Plan and Keys and Trust pages, whose views include the security end design, and the Arc Forge Hub, which lists every page. They are private pages for Samuel; the decisions in them land here as issues. The vendor landscape and the system map live in [docs/architecture/maps](docs/architecture/maps/README.md).
-- **Documentation and runbooks:** [operations](docs/operations/README.md), including [OpenClaw maintenance and recovery](docs/operations/openclaw-maintenance.md).
+- **Documentation and runbooks:** [operations](docs/operations/README.md), including [OpenClaw maintenance and recovery](docs/operations/openclaw-maintenance.md) and [Access team rename](docs/runbooks/access-team-rename.md).
 - **Issues and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md) and `.github/pull_request_template.md`.
 - **Report a weakness:** [SECURITY.md](SECURITY.md).
 - **Suppliers:** a new tool, even a free one, needs an approved `Supplier change:` issue in arcforgelabs/business first.

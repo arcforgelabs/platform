@@ -3,7 +3,7 @@
 **Status:** accepted by Ark (25 Oct 2026) with required changes **R1–R4** below. Docs only in this pull request.  
 Gateway apply remains the **default**, provided **R1** is in.  
 **Do not** live plan or apply from a cloud agent. Live runs only from **prod-forge-gateway** on Samuel's go.  
-**Never** rename the Access team domain (`arcforgelabs`, renamed from `steep-queen-0096` on 30 Nov 2026) without a PR that moves every `team_name` first. **No** secrets in git, PRs, or logs.
+**Never** rename the Access team domain (`arcforgelabs`, renamed from `steep-queen-0096` on 30 Nov 2026) without a PR that moves every `team_name` first; follow [the rename runbook](runbooks/access-team-rename.md). **No** secrets in git, PRs, or logs.
 
 > **Update, 25 October 2026.** Samuel chose to merge #100 with its gateway write client for now, and to bring in the YubiKey guard below later (#135, after R1 in #138). #100 merged as `6cfb5c4`; `tofu/tailscale` applies on merge from prod-forge-gateway, and the gate test passed (#143, Deploy #144). The old infrastructure stack and its `tf.sh` client are retired. Read the "in-flight" list below as history.
 
