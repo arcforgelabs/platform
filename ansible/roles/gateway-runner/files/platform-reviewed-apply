@@ -962,7 +962,7 @@ def c0test_reset_host_config(plan: dict) -> dict:
     return rows[0]["expressions"]
 
 
-def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
+def c0test_reset_host_difference(host: dict, skip: set, *, configured=None) -> Refused:
     """Diagnostic labels only, not an attribute exemption or normalization.
 
     Never derive output labels from the plan, including nested/sensitive keys.
@@ -1021,6 +1021,57 @@ def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
         return {"present": present, "true_leaf_count": count, "malformed": malformed,
                 "all_false": count == 0 and not malformed}
 
+    def disk_summary():
+        # Fixed Linode 4.7 schema paths only. These facts do not admit a mask
+        # change or prove its native serialization. Refuse oversized evidence.
+        before = host.get("before")
+        disks = before.get("disk") if type(before) is dict else None
+        sensitivity = host.get("before_sensitive")
+        masks = sensitivity.get("disk") if type(sensitivity) is dict else None
+        bounded = type(disks) is list and len(disks) <= 64
+        coherent = (bounded and type(masks) is list and len(masks) == len(disks))
+        root_count = stack_count = unexpected_count = 0
+        expected = coherent
+        malformed = not coherent
+        if coherent:
+            for disk, marker in zip(disks, masks):
+                if (type(disk) is not dict or type(marker) is not dict
+                        or len(marker) > 64):
+                    malformed = True
+                    expected = False
+                    continue
+                root = marker.get("root_pass") is True
+                stack = marker.get("stackscript_data") is True
+                root_count += int(root)
+                stack_count += int(stack)
+                other = {k: v for k, v in marker.items()
+                         if k not in ("root_pass", "stackscript_data") or v is not True}
+                facts = mask_summary({"disk": other}, "disk")
+                unexpected_count = min(4096, unexpected_count + facts["true_leaf_count"])
+                malformed = malformed or facts["malformed"]
+                expected = (expected and "root_pass" in disk and "stackscript_data" in disk
+                            and root and stack and facts["all_false"])
+        after = host.get("after")
+        after_mask = host.get("after_sensitive")
+        unknown = host.get("after_unknown")
+        return {"before_disk_is_list": type(disks) is list,
+                "before_disk_count": len(disks) if bounded else None,
+                "bounded_limit_exceeded": type(disks) is list and len(disks) > 64,
+                "mask_cardinality_coherent": coherent,
+                "root_pass_true_count": root_count,
+                "stackscript_data_true_count": stack_count,
+                "unexpected_true_count": unexpected_count,
+                "expected_true_paths_only": expected and not malformed,
+                "malformed": malformed,
+                "after_disk_whole_unknown": type(unknown) is dict and unknown.get("disk") is True,
+                "after_disk_absent_or_null": type(after) is dict and after.get("disk") is None,
+                "after_sensitive_is_empty_list": (type(after_mask) is dict
+                    and type(after_mask.get("disk")) is list and not after_mask["disk"]),
+                "configuration_observed": type(configured) is dict,
+                "disk_configuration_absent": type(configured) is dict and "disk" not in configured,
+                "private_ip_configuration_absent": (type(configured) is dict
+                    and "private_ip" not in configured)}
+
     def metadata_summary(values):
         metadata = values.get("metadata") if type(values) is dict else None
         single = type(metadata) is list and len(metadata) == 1 and type(metadata[0]) is dict
@@ -1047,6 +1098,7 @@ def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
             "before_private_ip_is_false": type(before) is dict and before.get("private_ip") is False,
             "before_private_ip_is_true": type(before) is dict and before.get("private_ip") is True,
             "after_private_ip_is_null": type(after) is dict and "private_ip" in after and after["private_ip"] is None}
+        detail["disk_schema_paths"] = disk_summary()
         before_metadata, after_metadata = metadata_summary(before), metadata_summary(after)
         detail["metadata"] = {"before": before_metadata, "after": after_metadata,
                               "full_user_data_equal": (before_metadata["user_data_is_string"]
@@ -1105,7 +1157,7 @@ def c0test_reset_host_check(plan: dict, *, replacement: bool, proof=None) -> str
         if ({k: v for k, v in before.items() if k not in skip}
                 != {k: v for k, v in after.items() if k not in skip}
                 or host.get("before_sensitive") != host.get("after_sensitive")):
-            raise c0test_reset_host_difference(host, skip)
+            raise c0test_reset_host_difference(host, skip, configured=c0test_reset_host_config(plan))
     elif (host.get("before") != host.get("after") or host.get("after_unknown") not in (None, False, {})
             or host.get("before_sensitive") != host.get("after_sensitive")):
         raise Refused("c0test reset post-plan is not a known unchanged host")
