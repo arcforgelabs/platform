@@ -1,0 +1,51 @@
+---
+# The installed runner may be older than this reviewed source.
+- name: Refuse ordinary c235hc runs from scoped source
+  when: customer is not defined or customer == 'c235hc'
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../hosts/prod-gw-c235hc-01/{{ item }}"
+    follow: false
+  loop: [support-host-stage, octopool-only]
+  register: scoped_selection
+  failed_when: scoped_selection.stat.exists
+
+- name: Load every customer file
+  ansible.builtin.set_fact:
+    customer_files: >-
+      {{ query('ansible.builtin.file', *query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml'))
+         | map('from_yaml') | list }}
+
+# One entry for each box (customers/README.md, version 2). A version 1
+# file is one box with its client ID. A box takes the file's fields,
+# then its own; id is the box ID and account the client ID.
+- name: One entry for each box
+  ansible.builtin.set_fact:
+    customer_boxes: >-
+      {%- set out = [] -%}
+      {%- for f in customer_files -%}
+      {%- for b, box in (f.boxes | default({f.id: {}})).items() -%}
+      {%- set _ = out.append((f | dict2items | rejectattr('key', 'in', ['boxes', 'removed']) | items2dict)
+            | combine(box | default({}, true), {'id': b, 'account': f.id})) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+# -e customer=<box id> limits the run to one box. For an arcforge box,
+# platform-customer-gateway also passes -e '{"box_users": {"users": [...],
+# "administrators": [...]}}', read from the box's Keycloak groups. Without
+# it the role refuses an arcforge box: no list, no write.
+- name: Add one host for each box
+  ansible.builtin.add_host:
+    name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
+    groups: [customer_gateways]
+    ansible_host: "{{ item.id }}-ssh.arcforge.space"
+    ansible_ssh_common_args: "-o ProxyCommand='cloudflared access ssh --hostname %h'"
+    ansible_user: arcforge
+    ansible_ssh_private_key_file: /root/.ssh/customers-deploy
+    ansible_become: true
+    openclaw_gateway_customer: "{{ item }}"
+    openclaw_gateway_other_box_ids: "{{ customer_boxes | map(attribute='id') | reject('equalto', item.id) | list }}"
+    openclaw_gateway_box_users: "{{ box_users if (box_users is defined and customer is defined and item.id == customer) else {} }}"
+  loop: "{{ customer_boxes if customer is not defined else customer_boxes | selectattr('id', 'equalto', customer) | list }}"
+  loop_control:
+    label: "{{ item.id }}"

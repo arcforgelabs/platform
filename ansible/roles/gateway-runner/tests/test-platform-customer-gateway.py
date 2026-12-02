@@ -1459,7 +1459,8 @@ tofu() {
         lists = users if users is not None else {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
                 mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
-                mock.patch.object(pcg, "keycloak_support_expiry", return_value=""):
+                mock.patch.object(pcg, "keycloak_support_expiry", return_value="",
+                                  side_effect=AssertionError("users read support grants") if mode == "users" else None):
             code = pcg.main([mode, "b4x9tz", SHA])
         return code, seen, kc, rs
 
@@ -1473,6 +1474,54 @@ tofu() {
         self.assertEqual(seen["cmd"][-4:], ["--tags", "support", "--skip-tags", "base"])
         self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
         self.assertIn(("customer-b4x9tz", False), rs.locks)
+
+    def test_users_never_collects_unrelated_customer_secrets_or_support_config(self):
+        with contextlib.ExitStack() as stack:
+            for name in ('backup_keys', 'customer_backup', 'router_key', 'twilio_box',
+                         'tunnel_token', 'ssh_ca_key', 'support_expiry'):
+                stack.enter_context(mock.patch.object(pcg, name, side_effect=AssertionError(name)))
+            code, seen, _, _ = self.run_v2('users')
+        self.assertEqual(code, 0)
+        self.assertEqual(seen['cmd'][1], 'playbooks/customer-gateway-users.yml')
+        extra = json.loads(seen['cmd'][3])
+        self.assertNotIn('openclaw_gateway_ssh_ca', extra)
+
+    def test_team_users_entry_uses_console_identity_without_backup_or_tunnel_keys(self):
+        rs, work, secrets = self.fake(backup=None)
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        unpack = rs.unpack
+        def team_unpack(stream, dest, tops):
+            unpack(stream, dest, tops)
+            folder = Path(dest, 'hosts', pcg.TEAM_HOST)
+            folder.mkdir(parents=True)
+            (folder / 'gateway.yml').write_text('openclaw_gateway_profile: team')
+        rs.unpack = team_unpack
+        config = {'hostname': 'team.arcforge.space', 'widget_hostname': 'widgets.arcforge.space',
+                  'staff': {'emails': []}, 'support_email': 'admin@arcforge.au',
+                  'box': {'account': pcg.STAFF_ACCOUNT, 'id': pcg.TEAM_BOX}}
+        commands = []
+        def run(cmd, **kwargs):
+            commands.append(cmd)
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps({
+                    'gateway_config': {'value': config}}).encode())
+            self.assertEqual(cmd[1], 'playbooks/team-gateway-users.yml')
+            self.assertEqual(len(cmd), 4)
+            extra = json.loads(cmd[3])
+            self.assertEqual(extra['openclaw_gateway_internal']['staff']['emails'],
+                             ['admin@arcforge.au', 'member@arcforge.au'])
+            self.assertEqual(json.loads(Path(extra['openclaw_gateway_controller_secrets']).read_text()), {})
+            return types.SimpleNamespace(returncode=0)
+        with self.team_entry(rs, work, secrets, mode='users') as entry, \
+                mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+            self.assertEqual(entry.main(['users', SHA]), 0)
+        self.assertEqual(len(commands), 2)
+        self.assertIn(('team-' + pcg.TEAM_HOST, False), rs.locks)
+        with mock.patch.object(pcg, 'load_role_self') as owner:
+            with self.assertRaises(SystemExit):
+                pcg.run_gateway('users', pcg.MAINTENANCE_HOST, SHA, maintenance=True)
+            owner.assert_not_called()
 
     def test_arcforge_box_gets_its_keycloak_list_in_a_private_file(self):
         for mode in ("apply", "users", "check"):
@@ -1488,7 +1537,8 @@ tofu() {
             # A check reads only, so it shares the box lock; a write takes it alone.
             self.assertIn(("customer-b4x9tz", mode == "check"), rs.locks)
             if mode == "users":
-                self.assertEqual(seen["cmd"][6:], ["--tags", "preflight,config,checks"])
+                self.assertEqual(seen["cmd"][1], "playbooks/customer-gateway-users.yml")
+                self.assertEqual(seen["cmd"][6:], [])
             if mode == "apply":
                 self.assertEqual(len(seen["cmd"]), 6, "apply runs the whole playbook")
         self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
@@ -1799,8 +1849,11 @@ tofu() {
                 execute(loader, module)
                 if loader.path == owner_path:
                     stack.enter_context(self.patched(rs, work, secrets, owner=module))
+                    if mode == 'users':
+                        stack.enter_context(mock.patch.object(module, 'keycloak_box_users', return_value={
+                            'users': ['member@arcforge.au'], 'administrators': ['admin@arcforge.au']}))
                     stack.enter_context(mock.patch.object(module, 'internal_backup', return_value=INTERNAL_SECRETS,
-                        side_effect=AssertionError('model-login read backup custody') if mode == 'model-login' else None))
+                        side_effect=AssertionError('model-login read backup custody') if mode in ('model-login', 'users') else None))
             stack.enter_context(mock.patch.object(entry, 'OWNER', owner_path))
             stack.enter_context(mock.patch.object(importlib.machinery.SourceFileLoader, 'exec_module', configure))
             stack.enter_context(mock.patch.object(entry.os, 'geteuid', return_value=0))
