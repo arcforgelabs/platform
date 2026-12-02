@@ -171,8 +171,12 @@ elif args[0]=='plan':
                     change=row['change']; change.update(actions=['no-op'],before=change['after'],after_unknown={})
                 data=json.dumps(data).encode()
             Path(out).write_bytes(data)
-            print('never-print-postplan-secret')
-            print('never-print-postplan-diagnostic',file=sys.stderr)
+            if (base/'diagnostics.jsonl').exists():
+                assert '-json' in args
+                sys.stdout.buffer.write((base/'diagnostics.jsonl').read_bytes())
+            else:
+                print('never-print-postplan-secret')
+                print('never-print-postplan-diagnostic',file=sys.stderr)
             sys.exit(int(os.environ.get('POSTPLAN_EXIT','0')))
         Path(out).write_bytes((base/'provider-plan.json').read_bytes())
         if os.environ.get('CHANGE_DURING_PLAN'): (base/'state').write_text('changed')
@@ -516,6 +520,98 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
             change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
         return data
 
+    def diagnostic(self, summary, detail="never-print-private-detail", severity="error"):
+        # OpenTofu machine UI envelope, with deliberately unsafe optional fields.
+        return {"@level": "warn" if severity == "warning" else "error", "@message": "never-print-message",
+                "@module": "tofu.ui", "@timestamp": "2026-12-02T11:31:36Z",
+                "type": "diagnostic", "diagnostic": {
+                    "severity": severity, "summary": summary, "detail": detail,
+                    "address": "never-print-private-resource",
+                    "range": {"filename": "never-print-source-path",
+                              "start": {"line": 1, "column": 1, "byte": 0},
+                              "end": {"line": 1, "column": 2, "byte": 1}},
+                    "snippet": {"code": "never-print-source-value",
+                                "values": [{"value": "never-print-secret"}]}}}
+
+    def assert_error_observation(self, ident, raw, expected):
+        (self.base / "diagnostics.jsonl").write_bytes(raw)
+        result = self.run_route("reconcile", ident, POSTPLAN_EXIT="1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["observation"], dict(
+            exit_code=1, classification="plan-error", resources=[], diagnostics=expected))
+        self.assertTrue(receipt["live_verified"])
+        self.assertEqual(receipt["result"], "needs-reconciliation")
+        self.assertNotIn("never-print", result.stdout + result.stderr)
+
+    def test_reconcile_machine_diagnostics_are_constant_bounded_categories_only(self):
+        ident, saved = self.consume()
+        snapshot = {p.name: p.read_bytes() for p in saved.iterdir()}
+        floor = (self.base / "floor").read_bytes()
+        cases = [(summary, code, []) for summary, code in (
+            ("No value for required variable", "missing-variable"),
+            ("Unsupported argument", "invalid-config"),
+            ("Unsupported block type", "invalid-config"),
+            ("Missing required argument", "invalid-config"),
+            ("Invalid expression", "invalid-config"),
+            ("Error acquiring the state lock", "state-lock"),
+            ("Provider produced inconsistent final plan", "provider-inconsistent"),
+            ("Provider produced invalid plan", "provider-inconsistent"),
+            ("never-print-unknown 403 authentication error", "unclassified"))]
+        cases += [(f"GET https://api.github.com/repos/never-print-private: {status} never-print-response []",
+                   "provider-auth" if status in (401, 403) else "provider-read", [status])
+                  for status in (401, 403, 404, 429, 500, 503, 599)]
+        for summary, code, statuses in cases:
+            with self.subTest(code=code, statuses=statuses):
+                raw = (json.dumps(self.diagnostic(summary)) + "\n").encode()
+                self.assert_error_observation(ident, raw, [dict(
+                    code=code, severity="error", count=1, http_statuses=statuses)])
+        self.assertEqual(snapshot, {p.name: p.read_bytes() for p in saved.iterdir()})
+        self.assertEqual((self.base / "floor").read_bytes(), floor)
+        self.assertEqual((self.base / "events").read_text().splitlines().count("effect"), 1)
+
+    def test_reconcile_diagnostic_aggregation_and_no_ambiguous_auth_claim(self):
+        ident, _ = self.consume()
+        rows = [self.diagnostic("Error loading state",
+                    f"Unable to access never-print-object: operation error S3: GetObject, https response error StatusCode: {status}, RequestID: never-print-id")
+                for status in (401, 403, 503)]
+        rows += [self.diagnostic(summary, severity="warning") for summary in (
+            "GET https://example.test/never-print-private: 403 forbidden",
+            "GET https://api.github.com/never-print-private: 200 success",
+            "GET https://api.github.com/never-print-private: 4030 invalid",
+            "No value for required variable never-print-guess")]
+        rows += [self.diagnostic("Error loading state", "never-print-other 403")]
+        rows.insert(0, {"type": "version", "@level": "info", "@message": "never-print-version"})
+        rows.append({"type": "planned_change", "change": {"resource": "never-print-private"}})
+        raw = "\n".join(json.dumps(row) for row in rows) + "\n"
+        self.assert_error_observation(ident, raw.encode(), [
+            dict(code="backend-auth", severity="error", count=2, http_statuses=[401, 403]),
+            dict(code="unclassified", severity="error", count=2, http_statuses=[503]),
+            dict(code="unclassified", severity="warning", count=4, http_statuses=[])])
+
+    def test_reconcile_invalid_diagnostic_stream_discards_partial_categories(self):
+        ident, _ = self.consume()
+        valid = json.dumps(self.diagnostic("No value for required variable")).encode() + b"\n"
+        malformed = self.diagnostic("never-print-summary")
+        malformed["diagnostic"]["severity"] = "never-print-severity"
+        cases = [b"", b"never-print-not-json\n", valid[:-1], valid + b"{\n",
+                 valid + b"never-print-stderr\n", b"[]\n", b"null\n",
+                 b'{"type":"diagnostic","type":"version"}\n',
+                 valid.replace(b'"detail":', b'"detail":"never-print-duplicate","detail":'),
+                 valid.replace(b'"detail":', b'"detail":NaN,"unsafe":', 1),
+                 valid.replace(b'"summary":', b'"summary":null,"unsafe":', 1),
+                 valid.replace(b'"@level": "error"', b'"@level": "warning"'),
+                 json.dumps(malformed).encode() + b"\n",
+                 valid.replace(b'"severity": "error"', b'"severity": null'),
+                 b'{"type":"diagnostic","diagnostic":null}\n',
+                 valid + bytes([255]) + b"\n", b" " * 65537 + b"\n", valid * 1025,
+                 b" " * 1048577 + b"\n",
+                 b'{"type":"version","x":' + b"[" * 2000 + b"0" + b"]" * 2000 + b"}\n"]
+        fallback = [dict(code="unclassified", severity="unknown", count=0, http_statuses=[])]
+        for index, raw in enumerate(cases):
+            with self.subTest(case=index):
+                self.assert_error_observation(ident, raw, fallback)
+
     def test_reconcile_exit_zero_one_two_and_independent_live_verification(self):
         ident, saved = self.consume()
         snapshot = {p.name: p.read_bytes() for p in saved.iterdir()}
@@ -535,6 +631,8 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
             self.assertEqual(receipt["operation"], "leak-guard-environment-reconcile")
             self.assertEqual(receipt["observation"]["exit_code"], rc)
             self.assertEqual(receipt["observation"]["classification"], classification)
+            if rc in (0, 2):
+                self.assertNotIn("diagnostics", receipt["observation"])
             self.assertEqual(receipt["live_verified"], live)
             if rc == 2:
                 self.assertEqual(receipt["observation"]["resources"][0]["changed_fields"], ["can_admins_bypass"])
