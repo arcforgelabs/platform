@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Offline reset boundary proof. No sudo, provider, credentials or live writes."""
 import copy
+import ast
 import hashlib
+import inspect
 import importlib.machinery
 import importlib.util
 import json
@@ -128,6 +130,129 @@ class Reset(unittest.TestCase):
             if field == "metadata": bad["resource_changes"][0]["change"]["after"][field] = value
             else: bad["resource_changes"][0]["change"]["after_unknown"] = {"metadata": True}
             with self.assertRaises(ra.Refused): ra.c0test_reset_host_check(bad, replacement=True)
+
+    def test_host_configuration_refusal_has_only_fixed_changed_field_facts(self):
+        secret = "DO-NOT-PRINT-HOST-SECRET-CANARY"
+        plan = self.host(); host = plan["resource_changes"][0]["change"]
+        host["after"]["metadata"] = [{secret: secret}]
+        host["after"]["root_pass"] = secret
+        del host["after"]["authorized_users"]
+        host["after"][secret] = {secret: secret}
+        host["before"][secret + "-removed"] = None
+        host["after_sensitive"] = {"root_pass": False, "stackscript_data": True,
+                                   "metadata": [{secret: True}], secret: True}
+        with self.assertRaises(ra.Refused) as failure:
+            ra.c0test_reset_host_check(plan, replacement=True)
+        message = str(failure.exception)
+        self.assertNotIn(secret, message)
+        detail = json.loads(message.split(": ", 1)[1])
+        self.assertEqual(detail, {
+            "fields": {
+                "metadata": {"before_present": True, "after_present": True,
+                             "before_type": "list", "after_type": "list"},
+                "root_pass": {"before_present": True, "after_present": True,
+                              "before_type": "null", "after_type": "str"},
+                "authorized_users": {"before_present": True, "after_present": False,
+                                     "before_type": "list", "after_type": "null"}},
+            "unknown_changed_count": 2, "sensitivity_changed": True,
+            "sensitivity_fields": {
+                "root_pass": {"before_present": True, "after_present": True,
+                              "before_type": "bool", "after_type": "bool"},
+                "metadata": {"before_present": False, "after_present": True,
+                             "before_type": "null", "after_type": "list"}},
+            "sensitivity_unknown_changed_count": 1,
+            "before_sensitive_type": "dict", "after_sensitive_type": "dict"})
+        # Early deploy-identity refusal remains earlier than this diagnostic.
+        plan = self.host(); plan["resource_changes"][0]["change"]["after"]["authorized_keys"] = [secret]
+        with self.assertRaisesRegex(ra.Refused, "changes its deploy identity$"):
+            ra.c0test_reset_host_check(plan, replacement=True)
+        # The fixed diagnostic label still handles that field without keys/values.
+        detail = json.loads(str(ra.c0test_reset_host_difference(plan["resource_changes"][0]["change"], set())).split(": ", 1)[1])
+        self.assertEqual(set(detail["fields"]), {"authorized_keys"})
+        self.assertNotIn(secret, json.dumps(detail))
+        host = {"before": {}, "after": {secret + str(i): secret for i in range(1000)}}
+        message = str(ra.c0test_reset_host_difference(host, set()))
+        self.assertNotIn(secret, message)
+        self.assertLess(len(message), 400)
+        detail = json.loads(message.split(": ", 1)[1])
+        self.assertEqual(detail["fields"], {})
+        self.assertEqual(detail["unknown_changed_count"], 1000)
+
+    def test_host_refusal_fixed_shapes_malformed_markers_and_diagnostic_failure(self):
+        secret = "DO-NOT-PRINT-MALFORMED-CANARY"
+        for value, kind in ((None, "null"), (secret, "str"), (True, "bool"), (1, "int"),
+                            ([secret], "list"), ({secret: secret}, "dict"), (1.25, "other"),
+                            (type(secret, (), {})(), "other")):
+            host = {"before": {}, "after": {"root_pass": value},
+                    "before_sensitive": None, "after_sensitive": value}
+            message = str(ra.c0test_reset_host_difference(host, set()))
+            self.assertNotIn(secret, message)
+            detail = json.loads(message.split(": ", 1)[1])
+            self.assertEqual(detail["fields"]["root_pass"], {
+                "before_present": False, "after_present": True,
+                "before_type": "null", "after_type": kind})
+            self.assertEqual(detail["after_sensitive_type"], kind)
+        for host in (None, [], secret, {"before": secret, "after": [secret]},
+                     {"before_sensitive": [secret], "after_sensitive": {secret: secret}}):
+            failure = ra.c0test_reset_host_difference(host, set())
+            self.assertIsInstance(failure, ra.Refused)
+            self.assertNotIn(secret, str(failure))
+            self.assertIsInstance(json.loads(str(failure).split(": ", 1)[1]), dict)
+        plan = self.host(); plan["resource_changes"][0]["change"]["after"]["root_pass"] = secret
+        with patch.object(ra.json, "dumps", side_effect=ValueError(secret)):
+            with self.assertRaisesRegex(ra.Refused, r'changes host configuration: {"diagnostic_available":false}$'):
+                ra.c0test_reset_host_check(plan, replacement=True)
+
+    def test_host_diagnostic_preserves_original_predicate_and_guard_outcomes(self):
+        source = inspect.getsource(ra.c0test_reset_host_check)
+        tree = ast.parse(source)
+        guard = next(node for node in ast.walk(tree) if isinstance(node, ast.If)
+                     and len(node.body) == 1 and isinstance(node.body[0], ast.Raise)
+                     and isinstance(node.body[0].exc, ast.Call)
+                     and isinstance(node.body[0].exc.func, ast.Name)
+                     and node.body[0].exc.func.id == "c0test_reset_host_difference")
+        original_predicate = ast.parse('''
+({k: v for k, v in before.items() if k not in skip}
+ != {k: v for k, v in after.items() if k not in skip}
+ or host.get("before_sensitive") != host.get("after_sensitive"))
+''', mode="eval").body
+        self.assertEqual(ast.dump(guard.test), ast.dump(original_predicate))
+        # Execute the same entry point with only the old refusal restored.
+        old_source = source.replace('raise c0test_reset_host_difference(host, skip)',
+                                    'raise Refused("c0test reset changes host configuration")')
+        namespace = dict(vars(ra)); exec(compile(old_source, "original_host_guard", "exec"), namespace)
+        old_check = namespace["c0test_reset_host_check"]
+        secret = "DO-NOT-PRINT-METAMORPHIC-CANARY"
+        values = (None, secret, True, 1, [], [secret], {}, {secret: secret})
+        def outcome(check, plan, replacement=True):
+            try:
+                return ("accepted", check(plan, replacement=replacement))
+            except Exception as failure:
+                self.assertNotIn(secret, str(failure))
+                return ("refused", type(failure))
+        for field in ("metadata", "root_pass", secret):
+            for before in values:
+                for after in values:
+                    for sensitive in (False, True):
+                        plan = self.host(); host = plan["resource_changes"][0]["change"]
+                        if sensitive:
+                            host["before_sensitive"], host["after_sensitive"] = before, after
+                        else:
+                            host["before"][field], host["after"][field] = before, after
+                        with self.subTest(field=field, sensitive=sensitive):
+                            self.assertEqual(outcome(ra.c0test_reset_host_check, plan), outcome(old_check, plan))
+        # Missing vs null, computed/default unknown exemptions and malformed plans.
+        plans = [None, {}, {"resource_changes": secret}, self.host(), self.host(True)]
+        for field in ("root_pass", secret):
+            plan = self.host(); host = plan["resource_changes"][0]["change"]
+            host["before"].pop(field, None); host["after"][field] = None; plans.append(plan)
+        for field in ("id", "ipv4", "booted", "metadata"):
+            plan = self.host(); host = plan["resource_changes"][0]["change"]
+            host["after"][field] = None; host["after_unknown"] = {field: True}; plans.append(plan)
+        for plan in plans:
+            for replacement in (False, True):
+                self.assertEqual(outcome(ra.c0test_reset_host_check, plan, replacement),
+                                 outcome(old_check, plan, replacement))
 
     def test_target_refresh_connection_only_and_old_global_guard_unchanged(self):
         plan, old, new, saved = self.output()
@@ -420,7 +545,7 @@ class Reset(unittest.TestCase):
                     with self.assertRaises(client.Refused):client.request(wire, {"machine_identity": identity})
 
     def test_full_owner_preview_and_write_sequence_and_failures(self):
-        for mode in ("preview", "apply", "authority-fail", "host-fail", "post-drift-fail", "post-address-fail", "output-fail", "purge-fail"):
+        for mode in ("preview", "apply", "config-refusal", "authority-fail", "host-fail", "post-drift-fail", "post-address-fail", "output-fail", "purge-fail"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 dest=Path(directory); tools=dest/"tools"; (tools/"sbin").mkdir(parents=True)
                 selected=dest/"ansible/roles/gateway-runner/files";selected.mkdir(parents=True)
@@ -434,6 +559,8 @@ class Reset(unittest.TestCase):
                 (dest/"scripts/cloudflare/mint-token").write_bytes(data);(tools/"sbin/mint-token").write_bytes(data)
                 _, saved, _, _=self.output(False)
                 effects=[]; receipts=[]; plan_calls=[]; first=self.host(); second=copy.deepcopy(first)
+                if mode == "config-refusal":
+                    first["resource_changes"][0]["change"]["after"]["metadata"] = [{"user_data": "SECRET-CANARY"}]
                 second["timestamp"]="2026-12-02T10:24:31Z"
                 post=self.host(True)
                 post["resource_drift"]=[self.drift()]
@@ -479,12 +606,21 @@ class Reset(unittest.TestCase):
                      patch.object(ra,"c0test_receipt",side_effect=receipt), \
                      patch.object(ra,"c0test_backup_rebind",side_effect=rebind),patch.object(ra,"c0test_reset_purge",side_effect=purge), \
                      patch.object(ra,"c0test_first_boot",side_effect=lambda *a:effects.append("first-boot")):
-                    if mode.endswith("fail"):
+                    if mode == "config-refusal":
+                        with self.assertRaisesRegex(ra.Refused, "changes host configuration") as failure:
+                            ra.c0test_reset(str(dest), preview=False)
+                        self.assertNotIn("SECRET-CANARY", str(failure.exception))
+                        self.assertEqual(set(json.loads(str(failure.exception).split(": ", 1)[1])["fields"]), {"metadata"})
+                    elif mode.endswith("fail"):
                         with self.assertRaises(ra.Applied):ra.c0test_reset(str(dest),preview=False)
                     else:self.assertEqual(ra.c0test_reset(str(dest),preview=mode=="preview"),0)
                 for args in plan_calls:
                     self.assertEqual([a for a in args if a.startswith("-target=")],
                                      ["-target=" + ra.C0TEST_HOST, "-target=" + ra.C0TEST_BUILD_TOKEN])
+                if mode == "config-refusal":
+                    self.assertEqual(effects, []); self.assertEqual(receipts, [])
+                    self.assertEqual(len(plan_calls), 1)
+                    continue
                 if mode == "apply": self.assertEqual(len(plan_calls), 3)
                 if mode=="preview":self.assertEqual(effects,["outputs"])
                 else:

@@ -962,6 +962,54 @@ def c0test_reset_host_config(plan: dict) -> dict:
     return rows[0]["expressions"]
 
 
+def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
+    """Diagnostic labels only, not an attribute exemption or normalization.
+
+    Never derive output labels from the plan, including nested/sensitive keys.
+    The fixed labels are Linode 4.7 instance fields already reviewed here.
+    Unknown fields contribute only a count; values never leave this function.
+    """
+    fields = ("alerts", "authorized_keys", "authorized_users", "backup_id", "backups",
+              "backups_enabled", "boot_config_label", "boot_size", "booted", "capabilities",
+              "config", "disk", "disk_encryption", "firewall_id", "has_user_data", "host_uuid",
+              "id", "image", "interface_generation", "ip_address", "ipv4", "ipv6", "kernel",
+              "label", "lke_cluster_id", "locks", "maintenance_policy", "metadata",
+              "migration_type", "network_helper", "placement_group",
+              "placement_group_externally_managed", "private_ip", "private_ip_address",
+              "region", "resize_disk", "root_pass", "shared_ipv4", "specs", "stackscript_data",
+              "stackscript_id", "status", "swap_size", "tags", "type", "watchdog_enabled")
+
+    def shape(value):
+        return {type(None): "null", str: "str", bool: "bool", int: "int",
+                list: "list", dict: "dict"}.get(type(value), "other")
+
+    def differences(before, after, excluded):
+        if type(before) is not dict or type(after) is not dict:
+            return {}, 0
+        def changed(key):
+            return (key in before) != (key in after) or before.get(key) != after.get(key)
+        known = {key: {"before_present": key in before, "after_present": key in after,
+                       "before_type": shape(before.get(key)), "after_type": shape(after.get(key))}
+                 for key in fields if key not in excluded and changed(key)}
+        unknown = sum(changed(key) for key in before.keys() | after.keys()
+                      if key not in fields and key not in excluded)
+        return known, unknown
+
+    try:
+        known, unknown = differences(host.get("before"), host.get("after"), skip)
+        before, after = host.get("before_sensitive"), host.get("after_sensitive")
+        sensitive, sensitive_unknown = differences(before, after, set())
+        detail = {"fields": known, "unknown_changed_count": unknown,
+                  "sensitivity_changed": before != after, "sensitivity_fields": sensitive,
+                  "sensitivity_unknown_changed_count": sensitive_unknown,
+                  "before_sensitive_type": shape(before), "after_sensitive_type": shape(after)}
+        suffix = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+    except Exception:
+        # Diagnostic failure must preserve the refusal, without exception text.
+        suffix = '{"diagnostic_available":false}'
+    return Refused("c0test reset changes host configuration: " + suffix)
+
+
 def c0test_reset_host_check(plan: dict, *, replacement: bool, proof=None) -> str:
     c0test_reset_complete(plan, proof=proof)
     c0test_reset_rows(plan)
@@ -1008,7 +1056,7 @@ def c0test_reset_host_check(plan: dict, *, replacement: bool, proof=None) -> str
         if ({k: v for k, v in before.items() if k not in skip}
                 != {k: v for k, v in after.items() if k not in skip}
                 or host.get("before_sensitive") != host.get("after_sensitive")):
-            raise Refused("c0test reset changes host configuration")
+            raise c0test_reset_host_difference(host, skip)
     elif (host.get("before") != host.get("after") or host.get("after_unknown") not in (None, False, {})
             or host.get("before_sensitive") != host.get("after_sensitive")):
         raise Refused("c0test reset post-plan is not a known unchanged host")
