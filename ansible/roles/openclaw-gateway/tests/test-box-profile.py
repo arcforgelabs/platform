@@ -43,6 +43,7 @@ class Inventory(unittest.TestCase):
         self.addCleanup(shutil.rmtree, work)
         (work / 'customers').mkdir()
         (work / 'ansible/playbooks').mkdir(parents=True)
+        shutil.copytree(ANSIBLE / 'playbooks/tasks', work / 'ansible/playbooks/tasks')
         for f in (V1, V2):
             (work / 'customers' / f"{f['id']}.yaml").write_text(yaml.safe_dump(f))
         first = yaml.safe_load((ANSIBLE / 'playbooks/openclaw-gateway.yml').read_text())[0]
