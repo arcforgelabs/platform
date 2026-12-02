@@ -7,7 +7,7 @@
     platform-customer-gateway device-list <box id> main|<commit>
     platform-customer-gateway device-approve|device-reject <box id> main|<commit> <request id>
     platform-customer-gateway device-remove <box id> main|<commit> <device id>
-    platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
+    platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw|roboforge-client-refresh c235hc <40-character commit on main>
     platform-customer-gateway roboforge-groups-inspect|roboforge-groups-recover-drained c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
@@ -528,7 +528,10 @@ def load_role_self(path: str = ROLE_SELF):
 GROUP_MODES = ("roboforge-groups-inspect", "roboforge-groups-recover-drained")
 
 
-ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-withdraw")
+CLIENT_REFRESH = "roboforge-client-refresh"
+CLIENT_FIX_SHA = "ed8785880023a771abc2bd363215b1eb94cec615"
+CLIENT_FIX_DIGEST = "454e149c5d2c99477248fec650a376e7d2208b605c83a5706cef9d7a1393fdc5"
+ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-withdraw", CLIENT_REFRESH)
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
@@ -633,9 +636,10 @@ def valid_roboforge_host_key(key: object) -> bool:
     return len(wire) == 51 and wire.startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20")
 
 
+ROBOFORGE_INSTALLED_PIN = "UserKnownHostsFile=/root/.ssh/known_hosts"
 ROBOFORGE_SSH_ARGS = (
     "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none "
-    "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/known_hosts "
+    f"-o StrictHostKeyChecking=yes -o {ROBOFORGE_INSTALLED_PIN} "
     "-o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no -o ClearAllForwardings=yes "
     "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 "
     f"-o '{PROXY}'"
@@ -810,6 +814,61 @@ def stage_support_host(dest: str, env: dict) -> int:
                                   timeout=120).returncode
         except subprocess.TimeoutExpired:
             raise ValueError("support host staging timed out; reconcile the apply receipt") from None
+
+
+def run_roboforge_client_refresh(dest, env, binding, sha, repo, token, github, lock_fds):
+    import hashlib
+    import shlex
+
+    reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+    with open(reviewed, "rb") as stream:
+        if stream.read() != INSTALLED_SOURCE:
+            raise ValueError("installed client refresh owner differs from reviewed main")
+    manifest = os.path.join(dest, "hosts/prod-gw-c235hc-01/operator-enrollment.json")
+    with open(manifest) as stream:
+        approved = json.load(stream)
+    if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
+            or approved["server_id"] != binding["server_id"]
+            or not valid_roboforge_host_key(approved["gateway_host_key"])
+            or os.path.lexists(os.path.join(dest, "scripts/openbao/roboforge-withdrawn"))
+            or roboforge_provider_id(dest, env) != binding["server_id"]):
+        raise ValueError("c235hc client refresh enrollment/state/provider binding unavailable")
+    # No caller-supplied source for the deployed bytes. Later main may have
+    # unrelated client changes; this cut installs only the already merged fix.
+    try:
+        blob = github("GET", f"/repos/{repo}/contents/scripts/gateway/operator-client.py?ref={CLIENT_FIX_SHA}", token)
+        if blob["type"] != "file" or blob["encoding"] != "base64" or len(blob["content"]) > 131072:
+            raise ValueError()
+        client = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
+        if hashlib.sha256(client).hexdigest() != CLIENT_FIX_DIGEST:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("pinned #1950 client bytes unavailable") from None
+    with open(os.path.join(dest, "ansible/files/roboforge-client-refresh.py"), encoding="utf-8") as stream:
+        program = stream.read()
+    payload = f"{program}\nreport({binding['server_id']!r}, {client!r})\n".encode()
+    transport = pinned_c235hc_env(dest, env)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii") as known_hosts, tempfile.TemporaryFile() as output:
+        known_hosts.write(f"c235hc-ssh.arcforge.space {approved['gateway_host_key']}\n")
+        known_hosts.flush()
+        options = shlex.split(ROBOFORGE_SSH_ARGS)
+        options[options.index(ROBOFORGE_INSTALLED_PIN)] = f"UserKnownHostsFile={known_hosts.name}"
+        ssh = ["/usr/bin/ssh", *options, "-o", "UpdateHostKeys=no",
+               "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+               "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"]
+        try:
+            result = subprocess.run(ssh, input=payload, env=transport, stdout=output,
+                                    stderr=subprocess.DEVNULL, timeout=120, pass_fds=lock_fds)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("client refresh outcome unknown; inspect the installed hash before any retry") from None
+        output.seek(0)
+        receipt = output.read(129)
+    expected = {f"{state} {CLIENT_FIX_DIGEST}\n".encode(): state for state in ("updated", "already-current")}
+    if result.returncode or receipt not in expected:
+        raise ValueError("client refresh refused or unverified; inspect the installed hash before any retry")
+    print(json.dumps({"box": "c235hc", "source": sha, "client_source": CLIENT_FIX_SHA,
+                      "sha256": CLIENT_FIX_DIGEST, "status": expected[receipt]}, sort_keys=True))
+    return 0
 
 
 def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
@@ -1588,7 +1647,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         if roboforge_write and mode == "roboforge-withdraw":
             lock_fds += (rs.host_lock("roboforge-issuer"),)
         role_fd = rs.host_lock(rs.ROLE_LOCK, shared=True)
-        if roboforge_job and mode == "roboforge-install" and rs.roboforge_withdrawn():
+        if roboforge_job and mode in ("roboforge-install", CLIENT_REFRESH) and rs.roboforge_withdrawn():
             raise ValueError("RoboForge withdrawal is latched outside the selected source")
         if roboforge_job and mode == "roboforge-install" and os.path.lexists(ROBOFORGE_ISSUE_RECEIPT):
             raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
@@ -1600,7 +1659,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         named_source = sha != "main"
-        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job or mode == CLIENT_REFRESH
                else rs.resolve(token_tool.github, repo, token, sha))
         if roboforge_write or groups_job and mode != "roboforge-groups-inspect":
             rs.not_older(token_tool.github, repo, token, sha)
@@ -1690,6 +1749,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if mode == "roboforge-binding":
                 print(json.dumps({**binding, "source": sha}, sort_keys=True))
                 return 0
+            if mode == CLIENT_REFRESH:
+                return run_roboforge_client_refresh(
+                    dest, env, binding, sha, repo, token, token_tool.github, (target_fd, *lock_fds, role_fd)
+                )
             if mode == "roboforge-withdraw":
                 rs.latch_roboforge_withdrawal()
             try:

@@ -302,7 +302,7 @@ def route(original):
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
         return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
-    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained)) ([0-9a-f]{40})", original)
+    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) ([0-9a-f]{40})", original)
     if roboforge:
         return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
@@ -433,7 +433,7 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
-    if rows[0][0] == "/usr/local/sbin/platform-public-guard":
+    if rows[0][0] == "/usr/local/sbin/platform-public-guard" or rows[0][1] == "roboforge-client-refresh":
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("leak-guard-environment-"):
         return account == "arc-operator"
@@ -443,7 +443,7 @@ def admitted(rows, account):
     if rows[0][0] == "/usr/local/sbin/platform-key-window" and len(rows[0]) > 3:
         for encoded in rows[0][3:]:
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
-            if (wire.startswith("1118 warp-profile-apply ") or wire.startswith("c0test-reset ")) and account != "arc-operator":
+            if (wire.startswith(("1118 warp-profile-apply ", "c0test-reset ", "1585 roboforge-client-refresh "))) and account != "arc-operator":
                 return False
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1] in ("c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset"):
         return account == "arc-operator"
@@ -710,6 +710,8 @@ def started_by(directory):
 
 def start_job(inner, account, caller=None, journal=None):
     rows = commands(inner)
+    if rows[0][1] == "roboforge-client-refresh" and journal is None:
+        raise ValueError("client refresh requires a detached job in an open journal")
     if rows[0][1] == "roboforge-groups-recover-drained" and journal is None:
         raise ValueError("group recovery requires a detached job in an open drained-window journal")
     if journal is not None and journal_state(account, journal) != "open":
@@ -888,6 +890,9 @@ def main():
         return 0
     if rows[0][1] == "roboforge-groups-recover-drained":
         print("group recovery requires a detached journal job", file=sys.stderr)
+        return 2
+    if rows[0][1] == "roboforge-client-refresh":
+        print("client refresh requires a detached journal job", file=sys.stderr)
         return 2
     return run_rows(rows, claim=gate(original, rows))
 

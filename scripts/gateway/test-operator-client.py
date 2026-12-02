@@ -65,9 +65,9 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(client.Refused):
                     client.request(invalid, {})
 
-    def test_group_wires_are_arc_only_and_recovery_requires_named_go(self):
+    def test_fixed_roboforge_wires_are_arc_only_and_writes_require_named_go(self):
         sha = "a" * 40
-        for mode in ("groups-inspect", "groups-recover-drained"):
+        for mode in ("groups-inspect", "groups-recover-drained", "client-refresh"):
             wire = f"1585 roboforge-{mode} {sha}"
             rows = forced.commands(wire)
             self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-" + mode, "c235hc", sha)])
@@ -75,7 +75,7 @@ class IntegrationTests(unittest.TestCase):
             for account, permitted in (("arc-operator", True), ("roboforge-operator", False), ("aegis-operator", False)):
                 self.assertEqual(forced.admitted(rows, account), permitted)
                 rules = "\n".join(sudo_rows(account))
-                self.assertEqual("groups-inspect|groups-recover-drained" in rules, permitted)
+                self.assertEqual("groups-inspect|groups-recover-drained|client-refresh" in rules, permitted)
             for form in (wire, "admit " + wire, "job-start-as arc in group-window " + wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(form, {"machine_identity": "prod-arc-haven"})
@@ -88,15 +88,16 @@ class IntegrationTests(unittest.TestCase):
                     forced.commands(invalid)
                 with self.assertRaises(client.Refused):
                     client.request(invalid, {})
-        wire = "1585 roboforge-groups-recover-drained " + sha
-        rows = forced.commands("sitting - - | " + wire)
-        self.assertTrue(forced.admitted(rows, "arc-operator"))
-        self.assertFalse(forced.admitted(rows, "roboforge-operator"))
-        self.assertFalse(forced.admitted(rows, "aegis-operator"))
-        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
-                patch.object(forced.subprocess, "run") as run:
-            self.assertEqual(forced.main(), 2)
-            run.assert_not_called()
+        for mode in ("groups-recover-drained", "client-refresh"):
+            wire = f"1585 roboforge-{mode} {sha}"
+            rows = forced.commands("sitting - - | " + wire)
+            self.assertTrue(forced.admitted(rows, "arc-operator"))
+            self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+            self.assertFalse(forced.admitted(rows, "aegis-operator"))
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                    patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
 
     def setUp(self):
         identity = patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator"))

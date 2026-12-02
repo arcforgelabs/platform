@@ -219,6 +219,36 @@ prove neither live systemd behavior nor RPC/signing/admission.
   units and removes the fixed local key, token, and client files. It does not
   remove packages or touch OpenClaw Gateway.
 
+### File-only client refresh for #1950
+
+This cut is for the already-enrolled c235hc instance, not initial
+enrollment. Select an independently reviewed full main commit that includes
+the refresh route. Use the existing role check and role run to install the
+matching selector, sudo rule and controller on prod-forge-gateway. Use the
+owner-installed Arc client on Haven that recognizes the refresh wire (see
+[gateway operator route](gateway-operator-route.md)). If it needs an update,
+use its owner procedure in a separate authorized cut.
+
+Arc checks admission for `1585 roboforge-client-refresh SHA`. Use the order's
+open journal, list only that exact wire in the YubiKey sitting, then start it
+as a detached journal job. The hash of the code that runs the job and the
+commit for the bytes it installs are separate: the controller accepts only
+the #1950 merge's client, SHA-256
+`454e149c5d2c99477248fec650a376e7d2208b605c83a5706cef9d7a1393fdc5`.
+On the pinned host it verifies the instance ID and settled enrollment, then
+replaces only the root-owned client if it has the exact pre-fix hash. It
+refuses missing files, drift, or unknown versions. The same fixed bytes are
+a no-op if already installed. There is no restart, sign-in as RoboForge for
+this job, new certificate issuance, or change to configuration or trust.
+
+Read the detached receipt and verify the installed hash and file metadata.
+If the result is uncertain, reconcile the installed file before retrying.
+Then use the installed RoboForge client for admission-only checks: Reef
+(`customer-check cw42km SHA`) is allowed; `customer-check c235hc SHA` is
+refused locally. The local refusal does not test the server; verify the
+deployed selector and sudo scope separately. Do not start either workload,
+run the Codex audit, or apply WARP changes in this cut.
+
 ### Failed or interrupted first issuance
 
 The controller records the attempt time and, when returned, the public leaf

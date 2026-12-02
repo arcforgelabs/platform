@@ -223,6 +223,12 @@ why = "install the Agent and bounded client on the exact reviewed Team instance"
 owner = "Samuel"
 control = "fixed host and strict pin; requires instance and private-path checks before issuance"
 
+[job."customer-gateway.roboforge-client-refresh"]
+lane = "yubikey"
+why = "replace only the pre-#1950 client on already-enrolled c235hc"
+owner = "Samuel"
+control = "Arc/Haven only; one exact wire in an open journal; pinned target and bytes; no service, credential or enrollment changes"
+
 [job."customer-gateway.roboforge-withdraw"]
 lane = "yubikey"
 why = "stop the Agent and withdraw host-local custody on the exact reviewed Team instance"
