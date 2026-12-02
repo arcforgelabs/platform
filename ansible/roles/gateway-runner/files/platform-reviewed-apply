@@ -865,6 +865,7 @@ def c0test_rebuild(dest: str, *, preview: bool) -> int:
 # Separate from the backup-preserving rebuild: Samuel's 2 December reset.
 C0TEST_RESET_RECEIPT = "/var/lib/platform-c0test-reset/110786270.json"
 C0TEST_MODULE = 'module.gateway["c0test"]'
+C0TEST_BUILD_TOKEN = 'cloudflare_zero_trust_access_service_token.build[0]'
 C0TEST_TUNNEL = C0TEST_MODULE + '.module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
 C0TEST_CONNECTION_FIELDS = {"connections", "conns_active_at", "conns_inactive_at", "status"}
 
@@ -1225,11 +1226,16 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL)
     checks.start_context()
     saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
-    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}", f"-target={C0TEST_HOST}", f"-out={PLAN}")
+    # The build policy depends on this shared managed token, outside the
+    # host target graph. Explicit targeting supplies candidate after evidence;
+    # the existing validator still refuses any mutation except the host.
+    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}",
+            f"-target={C0TEST_HOST}", f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
     def host_plan(replace):
         return checks.acquire(lambda: generate_host_plan(replace))
     def generate_host_plan(replace):
-        selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}", f"-out={PLAN}")
+        selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}",
+                                         f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
         tofu(dest, stack, *selected, out=subprocess.DEVNULL, quiet=True)
         shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
         if not replace:

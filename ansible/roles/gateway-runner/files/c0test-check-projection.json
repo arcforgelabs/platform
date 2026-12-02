@@ -94,7 +94,11 @@
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
       {"literal":"output \"proof_build_count\" { value = "},
       {"file":"tofu/modules/gateway-edge/access.tf","start":3774,"end":3804,"sha256":"479605246886b6ced75d1fba0b285a1da9eec577c64ca7719959c8d8d1e75cd5"},
-      {"literal":" }\n"}
+      {"literal":" }\n"},
+      {"file":"tofu/modules/gateway-edge/variables.tf","start":679,"end":1154,"sha256":"fc1fe852a4c9eb8f55c251877b4fe359b0675fd07be0c469336d0e971bcf0520"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":0,"end":994,"sha256":"8e363bfc5bb734b8c0d09bc3790df7dd09dc5e7dfe57dcdd946f56ef6ddaa7dc"},
+      {"literal":"resource \"terraform_data\" \"staff_proof\" {\n  input = local.staff_include\n"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":1151,"end":1570,"sha256":"2f039edb9ccb65203e6c9e2681bd72c4a5fd4074601a74441a27eda4d4e70c8e"}
     ],
     "gateway/host/main.tf": [
       {"file":"tofu/modules/gateway-host/variables.tf","start":0,"end":272,"sha256":"c570642423416fd0ef955cb221318252a33a277c9195465aa80b3119de221683"},
@@ -126,12 +130,15 @@
       {"literal":"source = \"./edge\"\n"},
       {"file":"tofu/modules/customer-gateway/edge.tf","start":1173,"end":1462,"sha256":"f0d39b3d3bb564b0f4491f69996ff6afee706d13ff662696c2b3082c80851242"},
       {"file":"tofu/modules/customer-gateway/edge.tf","start":1711,"end":1870,"sha256":"8fc7b6d59ba90762a1daf12b9d6ef3ef48b22653e37f86ee845cd6631320dedd"},
+      {"file":"tofu/modules/customer-gateway/edge.tf","start":2060,"end":2356,"sha256":"e1ea6b3b332209ca0f18ae286adea9413f7df901bd9d6892317a3e2d9d56a15a"},
+      {"file":"tofu/modules/customer-gateway/edge.tf","start":2518,"end":2568,"sha256":"c4c7f49dd916844b086c07a41066152f39d865e2d1ae898af9ac9b742744723d"},
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
       {"file":"tofu/modules/customer-gateway/host.tf","start":268,"end":284,"sha256":"272980bbafa6b6826ea1b9d010af1691b01e232dce7b93da9394b4b955019489"},
       {"literal":"source = \"./host\"\n"},
       {"file":"tofu/modules/customer-gateway/host.tf","start":315,"end":456,"sha256":"40e97056f560fb79ca7c9bf962137f94a0e984346594e3bb7354f67162b06e44"},
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
-      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"}
+      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"},
+      {"file":"tofu/modules/customer-gateway/variables.tf","start":4577,"end":4752,"sha256":"d919c40e91b8257d41a341d9e16827470828670227e8812220ab496ff179f900"}
     ],
     "main.tf": [
       {"file":"tofu/customers/variables.tf","start":0,"end":317,"sha256":"9e56378f7c6e4dd72de5298d2776c4d4694989e088fbb73fdb602804f15d6d85"},
@@ -157,18 +164,21 @@
       {"literal":"source = \"./gateway\"\n"},
       {"file":"tofu/customers/main.tf","start":7498,"end":7859,"sha256":"262d9c2875a9fecad0e9feb8438ca41b154f0d7d72a99f5b4a185891ae5fc6df"},
       {"file":"tofu/customers/main.tf","start":7904,"end":8425,"sha256":"322b2e8a5ff83e390527fe01f831a6286b817f81da31e28173dc71004a060e40"},
+      {"file":"tofu/customers/main.tf","start":8661,"end":8725,"sha256":"ce9c441fdfa5c777904748154dda7104ee229cdde14e0103a9239dcd9f8742f3"},
       {"file":"tofu/customers/main.tf","start":8579,"end":8620,"sha256":"959a4e27ab07593974d1e37f2bbc96c945a6126c63330040d10ffec831c0df27"},
       {"file":"tofu/customers/main.tf","start":9022,"end":9164,"sha256":"4254f4f6f4d0bae9b1e3a04a156c75434e548b0c9e60ae0afededd10460e8dad"},
       {"file":"tofu/customers/main.tf","start":9305,"end":9328,"sha256":"7eab1713e9006c69d19ce95106cbfacb3295ff65f926f2ecf7261be3b6b67664"},
       {"literal":"source = \"./team_server\"\n"},
       {"file":"tofu/customers/main.tf","start":9366,"end":9723,"sha256":"c583bead51ecb048943fff065a5de20c386dbac7d46e67eb20229603701de649"},
       {"file":"tofu/customers/main.tf","start":9768,"end":9896,"sha256":"f3c3f88249bea5e9db11a4ea540af82aabaa47fbcad54721d4d02898b61f3e2a"},
+      {"file":"tofu/customers/main.tf","start":10132,"end":10196,"sha256":"ce9c441fdfa5c777904748154dda7104ee229cdde14e0103a9239dcd9f8742f3"},
       {"file":"tofu/customers/main.tf","start":8579,"end":8620,"sha256":"959a4e27ab07593974d1e37f2bbc96c945a6126c63330040d10ffec831c0df27"},
       {"file":"tofu/customers/main.tf","start":10298,"end":10449,"sha256":"0fb3d7b173bc1a0145ddcc145bf2b46acc38f0382b5bbda2219876605e1d76bd"},
       {"file":"tofu/customers/main.tf","start":10603,"end":10625,"sha256":"530d23bd9242f2f2ce49943417fc7f930c6c6fff0ded11759bfbdf0388289b77"},
       {"literal":"source = \"./team_cloud\"\n"},
       {"file":"tofu/customers/main.tf","start":10662,"end":11020,"sha256":"58d297589931d3064267def79eb8e589fcdc29af8394bfa48897255645d7910c"},
       {"file":"tofu/customers/main.tf","start":11065,"end":11377,"sha256":"ddca3e87bfc574cff3c8fe85b6efc04313729eea8491b4d631c90bc28bb1df7d"},
+      {"file":"tofu/customers/main.tf","start":11613,"end":11677,"sha256":"ce9c441fdfa5c777904748154dda7104ee229cdde14e0103a9239dcd9f8742f3"},
       {"file":"tofu/customers/main.tf","start":8579,"end":8620,"sha256":"959a4e27ab07593974d1e37f2bbc96c945a6126c63330040d10ffec831c0df27"},
       {"file":"tofu/customers/main.tf","start":10298,"end":10449,"sha256":"0fb3d7b173bc1a0145ddcc145bf2b46acc38f0382b5bbda2219876605e1d76bd"},
       {"literal":"output \"root_counts\" { value = { shared_tokens = "},
@@ -186,7 +196,8 @@
       {"file":"tofu/customers/main.tf","start":5064,"end":5228,"sha256":"8324b48851500225c2e7191bf4b67ac297b184e07e17b1e0362fa71676ebb694"}
     ],
     "scope-proof.tf": [
-      {"literal":"output \"root_shared_token_count\" { value = local.shared ? 0 : 1 }\n"}
+      {"literal":"output \"root_shared_token_count\" { value = local.shared ? 0 : 1 }\n"},
+      {"literal":"resource \"terraform_data\" \"opaque_identity_provider\" { input = \"\" }\nlocals {\n  idp_by_login = {\n    email_code = terraform_data.opaque_identity_provider.output\n    arcforge = terraform_data.opaque_identity_provider.output\n  }\n}\n"}
     ],
     "team_cloud/edge/main.tf": [
       {"file":"tofu/modules/gateway-edge/variables.tf","start":113,"end":378,"sha256":"1fa60b35826f3b5b4b90d49d4da559d74d23a239c4d2e9a1947bb74f66c2a04c"},
@@ -201,7 +212,11 @@
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
       {"literal":"output \"proof_build_count\" { value = "},
       {"file":"tofu/modules/gateway-edge/access.tf","start":3774,"end":3804,"sha256":"479605246886b6ced75d1fba0b285a1da9eec577c64ca7719959c8d8d1e75cd5"},
-      {"literal":" }\n"}
+      {"literal":" }\n"},
+      {"file":"tofu/modules/gateway-edge/variables.tf","start":679,"end":1154,"sha256":"fc1fe852a4c9eb8f55c251877b4fe359b0675fd07be0c469336d0e971bcf0520"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":0,"end":994,"sha256":"8e363bfc5bb734b8c0d09bc3790df7dd09dc5e7dfe57dcdd946f56ef6ddaa7dc"},
+      {"literal":"resource \"terraform_data\" \"staff_proof\" {\n  input = local.staff_include\n"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":1151,"end":1570,"sha256":"2f039edb9ccb65203e6c9e2681bd72c4a5fd4074601a74441a27eda4d4e70c8e"}
     ],
     "team_cloud/main.tf": [
       {"file":"tofu/modules/customer-gateway/variables.tf","start":0,"end":550,"sha256":"e2df063d65464ea0d6b97465392144aabf890bf0fc4f02e3998a9d1ed210f56b"},
@@ -225,8 +240,11 @@
       {"literal":"source = \"./edge\"\n"},
       {"file":"tofu/modules/team-server/main.tf","start":1083,"end":1313,"sha256":"538a388f0e70fa8beebe659ff4fc8d885ac238578a9bc848e91b429deb5c61ea"},
       {"file":"tofu/modules/team-server/main.tf","start":1460,"end":1657,"sha256":"5a83e5bc11f709850f5a315e3cf1355684152195a3a5bd076d61b8c037e5d502"},
+      {"file":"tofu/modules/team-cloud/main.tf","start":1945,"end":2105,"sha256":"4b00a6b6bce8114bbbd26b31c16118ca47cba688349beb632fb58db972dd6b52"},
+      {"file":"tofu/modules/team-cloud/main.tf","start":2267,"end":2317,"sha256":"c4c7f49dd916844b086c07a41066152f39d865e2d1ae898af9ac9b742744723d"},
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
-      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"}
+      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"},
+      {"file":"tofu/modules/team-cloud/variables.tf","start":3903,"end":4078,"sha256":"d919c40e91b8257d41a341d9e16827470828670227e8812220ab496ff179f900"}
     ],
     "team_server/edge/main.tf": [
       {"file":"tofu/modules/gateway-edge/variables.tf","start":113,"end":378,"sha256":"1fa60b35826f3b5b4b90d49d4da559d74d23a239c4d2e9a1947bb74f66c2a04c"},
@@ -241,7 +259,11 @@
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
       {"literal":"output \"proof_build_count\" { value = "},
       {"file":"tofu/modules/gateway-edge/access.tf","start":3774,"end":3804,"sha256":"479605246886b6ced75d1fba0b285a1da9eec577c64ca7719959c8d8d1e75cd5"},
-      {"literal":" }\n"}
+      {"literal":" }\n"},
+      {"file":"tofu/modules/gateway-edge/variables.tf","start":679,"end":1154,"sha256":"fc1fe852a4c9eb8f55c251877b4fe359b0675fd07be0c469336d0e971bcf0520"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":0,"end":994,"sha256":"8e363bfc5bb734b8c0d09bc3790df7dd09dc5e7dfe57dcdd946f56ef6ddaa7dc"},
+      {"literal":"resource \"terraform_data\" \"staff_proof\" {\n  input = local.staff_include\n"},
+      {"file":"tofu/modules/gateway-edge/access.tf","start":1151,"end":1570,"sha256":"2f039edb9ccb65203e6c9e2681bd72c4a5fd4074601a74441a27eda4d4e70c8e"}
     ],
     "team_server/main.tf": [
       {"file":"tofu/modules/customer-gateway/variables.tf","start":0,"end":550,"sha256":"e2df063d65464ea0d6b97465392144aabf890bf0fc4f02e3998a9d1ed210f56b"},
@@ -264,21 +286,24 @@
       {"literal":"source = \"./edge\"\n"},
       {"file":"tofu/modules/team-server/main.tf","start":1083,"end":1313,"sha256":"538a388f0e70fa8beebe659ff4fc8d885ac238578a9bc848e91b429deb5c61ea"},
       {"file":"tofu/modules/team-server/main.tf","start":1460,"end":1657,"sha256":"5a83e5bc11f709850f5a315e3cf1355684152195a3a5bd076d61b8c037e5d502"},
+      {"file":"tofu/modules/team-server/main.tf","start":1855,"end":2015,"sha256":"4b00a6b6bce8114bbbd26b31c16118ca47cba688349beb632fb58db972dd6b52"},
+      {"file":"tofu/modules/team-server/main.tf","start":2177,"end":2227,"sha256":"c4c7f49dd916844b086c07a41066152f39d865e2d1ae898af9ac9b742744723d"},
       {"file":"tofu/customers/main.tf","start":555,"end":557,"sha256":"412ca345ccf75bf9c0806bce695be8de808b79984251a7a54d202cf6101dd451"},
-      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"}
+      {"literal":"output \"proof_build_count\" { value = module.edge.proof_build_count }\n"},
+      {"file":"tofu/modules/team-server/variables.tf","start":3903,"end":4078,"sha256":"d919c40e91b8257d41a341d9e16827470828670227e8812220ab496ff179f900"}
     ]
   },
   "rendered_sha256": {
-    "gateway/edge/main.tf": "01b2066c13b1534103e897ceb2b975a4d63d31ce2a114b629af86d9d37edcef9",
+    "gateway/edge/main.tf": "04af8fa632764db0594ad71dc7935220e890bedb2d14ca6899076887fa467974",
     "gateway/host/main.tf": "a65e4f1407c0c4554317a849c7322a7569a9db3921beeb54e97507664509c5e8",
-    "gateway/main.tf": "efc91b67810dc8cd6c8c742641ab973e8fa4a8aa42ecc2e4e6d7d4551d06c2ec",
-    "main.tf": "a1ce6d5bec0f90b232fea16b3738e6dc823d136a01cbfbbc1dc17100070e749b",
+    "gateway/main.tf": "fbed412959e79dc065486dbe8e30c769a73a7723313a4a151c37491bd1e7ce10",
+    "main.tf": "b187b852e77525e1337e72f245880aafbecbad2a29ea563d332ce953654ea5cc",
     "pure-resource-proof.tf": "14067d6ca9872614c2e39f672bbf645d42e265dc6e727a4d300065e2d2134eea",
-    "scope-proof.tf": "ddcc4ce1162178329a589a1423e7e3dcbb7b7b4dadd7d91ab7e88bacfdb20f29",
-    "team_cloud/edge/main.tf": "01b2066c13b1534103e897ceb2b975a4d63d31ce2a114b629af86d9d37edcef9",
-    "team_cloud/main.tf": "f5b3d757303834ece1f59020821a83d6dd2c41e1997d275f95c97a45f176ac7d",
-    "team_server/edge/main.tf": "01b2066c13b1534103e897ceb2b975a4d63d31ce2a114b629af86d9d37edcef9",
-    "team_server/main.tf": "c9081316e7e8d6a1e7a943762cfaebc55a9cf46b54f75c45c58009d48e999379"
+    "scope-proof.tf": "aa8069ec33d4ad59a38b305c26123d2e904f78a24a636c5722d26c71c5cc4e7a",
+    "team_cloud/edge/main.tf": "04af8fa632764db0594ad71dc7935220e890bedb2d14ca6899076887fa467974",
+    "team_cloud/main.tf": "76e99cfb2dce4f31fe18e916604c4729d5233911d498457dda44f46548642e0e",
+    "team_server/edge/main.tf": "04af8fa632764db0594ad71dc7935220e890bedb2d14ca6899076887fa467974",
+    "team_server/main.tf": "e1c7fbeea1c4a8d67c7199ac226bc21e6d5a64db7e6d87d3e3f46610117b00b8"
   },
   "inventory": [
     {"address":{"kind":"resource","name":"space","to_display":"data.cloudflare_zone.space","type":"cloudflare_zone","mode":"data"},"declaration":{"file":"tofu/customers/main.tf","start":3128,"end":3786},"assertions":2,"expansion":null,"projected":{"kind":"resource","mode":"managed","type":"terraform_data","name":"zone_proof","to_display":"terraform_data.zone_proof"}},
@@ -300,7 +325,7 @@
     {"address":{"kind":"var","name":"hostname","to_display":"module.gateway.module.host.var.hostname","module":"module.gateway.module.host"},"declaration":{"file":"tofu/modules/gateway-host/variables.tf","start":0,"end":271},"assertions":1,"expansion":"gateway","projected":{"kind":"var","name":"hostname","to_display":"module.gateway.module.host.var.hostname","module":"module.gateway.module.host"}},
     {"address":{"kind":"var","name":"tailnet_tag","to_display":"module.gateway.module.host.var.tailnet_tag","module":"module.gateway.module.host"},"declaration":{"file":"tofu/modules/gateway-host/variables.tf","start":367,"end":772},"assertions":1,"expansion":"gateway","projected":{"kind":"var","name":"tailnet_tag","to_display":"module.gateway.module.host.var.tailnet_tag","module":"module.gateway.module.host"}},
     {"address":{"kind":"var","name":"tunnel_token","to_display":"module.gateway.module.host.var.tunnel_token","module":"module.gateway.module.host"},"declaration":{"file":"tofu/modules/gateway-host/variables.tf","start":774,"end":1291},"assertions":1,"expansion":"gateway","provider_closure":{"module.gateway[\"c0test\"].random_bytes.tunnel_secret":["base64"],"module.gateway[\"c0test\"].module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway":["id"]}},
-    {"address":{"kind":"resource","name":"staff","to_display":"module.gateway.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.gateway.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"gateway","provider_closure":{"data.cloudflare_zero_trust_access_identity_providers.all":["result"]}},
+    {"address":{"kind":"resource","name":"staff","to_display":"module.gateway.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.gateway.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"gateway","projected":{"kind":"resource","name":"staff_proof","to_display":"module.gateway.module.edge.terraform_data.staff_proof","module":"module.gateway.module.edge","type":"terraform_data","mode":"managed"}},
     {"address":{"kind":"resource","name":"build","to_display":"module.gateway.module.edge.cloudflare_zero_trust_access_policy.build","module":"module.gateway.module.edge","type":"cloudflare_zero_trust_access_policy","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":3707,"end":4205},"assertions":1,"expansion":"gateway","count":"ssh","provider_closure":{"cloudflare_zero_trust_access_service_token.build[0]":["id"]}},
     {"address":{"kind":"var","name":"widget_hostname","to_display":"module.gateway.module.edge.var.widget_hostname","module":"module.gateway.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":153,"end":377},"assertions":1,"expansion":"gateway","projected":{"kind":"var","name":"widget_hostname","to_display":"module.gateway.module.edge.var.widget_hostname","module":"module.gateway.module.edge"}},
     {"address":{"kind":"var","name":"ssh_hostname","to_display":"module.gateway.module.edge.var.ssh_hostname","module":"module.gateway.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":1264,"end":1515},"assertions":1,"expansion":"gateway","projected":{"kind":"var","name":"ssh_hostname","to_display":"module.gateway.module.edge.var.ssh_hostname","module":"module.gateway.module.edge"}},
@@ -317,7 +342,7 @@
     {"address":{"kind":"var","name":"staff_emails","to_display":"module.team_server.var.staff_emails","module":"module.team_server"},"declaration":{"file":"tofu/modules/team-server/variables.tf","start":2715,"end":3186},"assertions":1,"expansion":"team_server","projected":{"kind":"var","name":"staff_emails","to_display":"module.team_server.var.staff_emails","module":"module.team_server"}},
     {"address":{"kind":"var","name":"support_until","to_display":"module.team_server.var.support_until","module":"module.team_server"},"declaration":{"file":"tofu/modules/team-server/variables.tf","start":4462,"end":4792},"assertions":1,"expansion":"team_server","projected":{"kind":"var","name":"support_until","to_display":"module.team_server.var.support_until","module":"module.team_server"}},
     {"address":{"kind":"var","name":"plan","to_display":"module.team_server.var.plan","module":"module.team_server"},"declaration":{"file":"tofu/modules/team-server/variables.tf","start":4894,"end":5350},"assertions":1,"expansion":"team_server","projected":{"kind":"var","name":"plan","to_display":"module.team_server.var.plan","module":"module.team_server"}},
-    {"address":{"kind":"resource","name":"staff","to_display":"module.team_server.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.team_server.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"team_server"},
+    {"address":{"kind":"resource","name":"staff","to_display":"module.team_server.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.team_server.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"team_server","projected":{"kind":"resource","name":"staff_proof","to_display":"module.team_server.module.edge.terraform_data.staff_proof","module":"module.team_server.module.edge","type":"terraform_data","mode":"managed"}},
     {"address":{"kind":"resource","name":"build","to_display":"module.team_server.module.edge.cloudflare_zero_trust_access_policy.build","module":"module.team_server.module.edge","type":"cloudflare_zero_trust_access_policy","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":3707,"end":4205},"assertions":1,"expansion":"team_server","count":"ssh"},
     {"address":{"kind":"var","name":"widget_hostname","to_display":"module.team_server.module.edge.var.widget_hostname","module":"module.team_server.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":153,"end":377},"assertions":1,"expansion":"team_server","projected":{"kind":"var","name":"widget_hostname","to_display":"module.team_server.module.edge.var.widget_hostname","module":"module.team_server.module.edge"}},
     {"address":{"kind":"var","name":"ssh_hostname","to_display":"module.team_server.module.edge.var.ssh_hostname","module":"module.team_server.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":1264,"end":1515},"assertions":1,"expansion":"team_server","projected":{"kind":"var","name":"ssh_hostname","to_display":"module.team_server.module.edge.var.ssh_hostname","module":"module.team_server.module.edge"}},
@@ -335,7 +360,7 @@
     {"address":{"kind":"var","name":"support_until","to_display":"module.team_cloud.var.support_until","module":"module.team_cloud"},"declaration":{"file":"tofu/modules/team-cloud/variables.tf","start":4462,"end":4792},"assertions":1,"expansion":"team_cloud","projected":{"kind":"var","name":"support_until","to_display":"module.team_cloud.var.support_until","module":"module.team_cloud"}},
     {"address":{"kind":"var","name":"plan","to_display":"module.team_cloud.var.plan","module":"module.team_cloud"},"declaration":{"file":"tofu/modules/team-cloud/variables.tf","start":4894,"end":5816},"assertions":1,"expansion":"team_cloud","projected":{"kind":"var","name":"plan","to_display":"module.team_cloud.var.plan","module":"module.team_cloud"}},
     {"address":{"kind":"var","name":"worktrees_gb","to_display":"module.team_cloud.var.worktrees_gb","module":"module.team_cloud"},"declaration":{"file":"tofu/modules/team-cloud/variables.tf","start":5818,"end":6161},"assertions":1,"expansion":"team_cloud","projected":{"kind":"var","name":"worktrees_gb","to_display":"module.team_cloud.var.worktrees_gb","module":"module.team_cloud"}},
-    {"address":{"kind":"resource","name":"staff","to_display":"module.team_cloud.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.team_cloud.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"team_cloud"},
+    {"address":{"kind":"resource","name":"staff","to_display":"module.team_cloud.module.edge.cloudflare_zero_trust_access_group.staff","module":"module.team_cloud.module.edge","type":"cloudflare_zero_trust_access_group","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":994,"end":1568},"assertions":2,"expansion":"team_cloud","projected":{"kind":"resource","name":"staff_proof","to_display":"module.team_cloud.module.edge.terraform_data.staff_proof","module":"module.team_cloud.module.edge","type":"terraform_data","mode":"managed"}},
     {"address":{"kind":"resource","name":"build","to_display":"module.team_cloud.module.edge.cloudflare_zero_trust_access_policy.build","module":"module.team_cloud.module.edge","type":"cloudflare_zero_trust_access_policy","mode":"managed"},"declaration":{"file":"tofu/modules/gateway-edge/access.tf","start":3707,"end":4205},"assertions":1,"expansion":"team_cloud","count":"ssh"},
     {"address":{"kind":"var","name":"widget_hostname","to_display":"module.team_cloud.module.edge.var.widget_hostname","module":"module.team_cloud.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":153,"end":377},"assertions":1,"expansion":"team_cloud","projected":{"kind":"var","name":"widget_hostname","to_display":"module.team_cloud.module.edge.var.widget_hostname","module":"module.team_cloud.module.edge"}},
     {"address":{"kind":"var","name":"ssh_hostname","to_display":"module.team_cloud.module.edge.var.ssh_hostname","module":"module.team_cloud.module.edge"},"declaration":{"file":"tofu/modules/gateway-edge/variables.tf","start":1264,"end":1515},"assertions":1,"expansion":"team_cloud","projected":{"kind":"var","name":"ssh_hostname","to_display":"module.team_cloud.module.edge.var.ssh_hostname","module":"module.team_cloud.module.edge"}},

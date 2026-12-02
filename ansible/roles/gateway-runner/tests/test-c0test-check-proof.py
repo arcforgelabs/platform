@@ -108,17 +108,205 @@ class ExactProof(unittest.TestCase):
                 'after_unknown': {}, 'before_sensitive': {}, 'after_sensitive': {}}} for r in resources]
         return candidate, module
 
-    def test_real_tofu_proves_51_and_ledger_covers_all_63(self):
+    def test_real_tofu_proves_54_and_ledger_covers_all_63(self):
         candidate, module = self.pair()
         ticket = self.prove(candidate, module)
-        self.assertEqual(len(self.proof.pure['checks']), 51)
+        self.assertEqual(len(self.proof.pure['checks']), 54)
         self.assertTrue(all(c['status'] == 'pass' for c in self.proof.pure['checks']))
         self.assertEqual(len(ticket.ledger), 63)
-        self.assertEqual(sum(r['proof'] == 'original-pass-exact-dependency-closure' for r in ticket.ledger), 5)
+        self.assertEqual(sum(r['proof'] == 'original-pass-exact-dependency-closure' for r in ticket.ledger), 4)
         ticket.validate(candidate)
         ticket.validate(module)
         self.assertTrue(all(c['status'] == 'unknown' for c in candidate['checks']))
         self.assertFalse(list(self.source.glob('c0test-pure-*')), 'private plans/vars cleaned after proof')
+
+    def tofu_fixture(self, root, *args, success=True):
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.source),
+               'CHECKPOINT_DISABLE': '1', 'TF_IN_AUTOMATION': '1', 'TF_WORKSPACE': 'default'}
+        done = subprocess.run([str(self.binary), '-chdir=' + str(root), *args], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        if success:
+            self.assertEqual(done.returncode, 0, done.stderr.decode())
+        else:
+            self.assertNotEqual(done.returncode, 0)
+        return done
+
+    def test_actual_projection_staff_passes_with_opaque_unknown_id_not_prior_data(self):
+        candidate, module = self.pair()
+        pure = self.proof.pure
+        opaque = next(r for r in pure['resource_changes'] if r['address'] == 'terraform_data.opaque_identity_provider')
+        self.assertEqual(opaque['change']['actions'], ['create'])
+        self.assertTrue(opaque['change']['after_unknown']['output'])
+        staff = next(r for r in pure['resource_changes'] if r['address'].endswith('.terraform_data.staff_proof'))
+        self.assertTrue(staff['change']['after_unknown']['input'][0]['oidc']['identity_provider_id'])
+        self.assertNotIn('identity_provider_id', staff['change']['after']['input'][0]['oidc'])
+        row = next(c for c in pure['checks'] if c['address']['to_display'] == 'module.gateway.module.edge.terraform_data.staff_proof')
+        self.assertEqual(row['status'], 'pass')
+        self.assertEqual([i['status'] for i in row['instances']], ['pass'])
+        # No IDP provider read/prior/after row exists in either original plan.
+        self.assertFalse(any('identity_provider' in r['address'] for r in candidate['resource_changes']))
+        ticket = self.prove(candidate, module)
+        staff_proof = next(r for r in ticket.ledger if r['address']['to_display'].endswith('access_group.staff')
+                           and r['address'].get('module') == 'module.gateway.module.edge')
+        self.assertEqual(staff_proof['proof'], 'exact-source-pure')
+        # Pure proof can discharge unknowns, NEVER failures or unhealthy originals.
+        for side in (0, 1):
+            for status in ('fail', 'error'):
+                pair = [copy.deepcopy(candidate), copy.deepcopy(module)]
+                original = next(c for c in pair[side]['checks'] if c['address'] == staff_proof['address'])
+                original['status'] = status
+                with self.subTest(side=side, status=status), self.assertRaises(proof_module.Refused):
+                    self.prove(*pair)
+            for marker in ('errored', 'complete', 'deferred_changes', 'action_invocations'):
+                pair = [copy.deepcopy(candidate), copy.deepcopy(module)]
+                pair[side][marker] = False if marker == 'complete' else True
+                with self.subTest(side=side, marker=marker), self.assertRaises(proof_module.Refused):
+                    self.prove(*pair)
+        row['status'] = 'unknown'
+        with self.assertRaisesRegex(proof_module.Refused, 'unproved pure check'):
+            self.prove(candidate, module)
+
+    def test_real_staff_preconditions_empty_conflict_and_email_positive(self):
+        # Direct edge boundary isolates both original preconditions from the
+        # upstream arcforge/no-staff validations; no copied condition expression.
+        root = self.source / 'edge-fixture'
+        (root / 'edge').mkdir(parents=True)
+        data = self.proof.verify_source()
+        pieces = MANIFEST['recipes']['gateway/edge/main.tf']
+        (root / 'edge/main.tf').write_bytes(b''.join(p['literal'].encode() if 'literal' in p
+            else data[p['file']][p['start']:p['end']] for p in pieces))
+        for claim, emails, domain, expected in (
+                ('c0test', [], '', None), ('', ['staff@example.invalid'], '', None),
+                ('', [], 'example.invalid', None),
+                ('', [], '', 'an empty group would let nobody in'),
+                ('c0test', ['staff@example.invalid'], '', 'Do not add staff addresses'),
+                ('c0test', [], 'example.invalid', 'Do not add staff addresses')):
+            (root / 'main.tf').write_text('resource "terraform_data" "opaque" { input = "" }\n'
+                'module "edge" {\n source = "./edge"\n hostname = "example.invalid"\n'
+                'widget_hostname = "widgets.example.invalid"\n'
+                'identity_provider_id = terraform_data.opaque.output\n'
+                f'account_claim = {json.dumps(claim)}\nstaff_emails = {json.dumps(emails)}\n'
+                f'staff_email_domain = {json.dumps(domain)}\n}}\n')
+            if not (root / '.terraform').exists():
+                self.tofu_fixture(root, 'init', '-backend=false', '-input=false', '-no-color')
+            done = self.tofu_fixture(root, 'plan', '-refresh=false', '-input=false', '-no-color',
+                                     '-out=staff.tfplan', success=expected is None)
+            with self.subTest(claim=claim, emails=emails, domain=domain):
+                if expected:
+                    self.assertIn(expected, ' '.join(done.stderr.decode().split()))
+                else:
+                    pure = json.loads(self.tofu_fixture(root, 'show', '-json', 'staff.tfplan').stdout)
+                    row = next(c for c in pure['checks'] if c['address']['to_display'] == 'module.edge.terraform_data.staff_proof')
+                    self.assertEqual(row['status'], 'pass')
+                    opaque = next(r for r in pure['resource_changes'] if r['address'] == 'terraform_data.opaque')
+                    self.assertTrue(opaque['change']['after_unknown']['output'])
+
+    def test_real_builtin_managed_target_has_noop_after_without_apply(self):
+        root = self.source / 'target-fixture'
+        root.mkdir()
+        (root / 'main.tf').write_text('resource "terraform_data" "host" { input = "host" }\n'
+            'resource "terraform_data" "shared" { input = "shared" }\n'
+            'resource "terraform_data" "policy" { input = terraform_data.shared.id }\n'
+            'variable "proof" {\n default = "ok"\n validation {\n condition = var.proof == "ok"\n error_message = "not ok"\n }\n}\n')
+        state = {'version': 4, 'terraform_version': '1.13.1', 'serial': 1,
+                 'lineage': 'synthetic-managed-target', 'outputs': {}, 'resources': []}
+        for name in ('host', 'shared'):
+            value = {'value': name, 'type': 'string'}
+            state['resources'].append({'mode': 'managed', 'type': 'terraform_data', 'name': name,
+                'provider': 'provider["terraform.io/builtin/terraform"]', 'instances': [{
+                    'schema_version': 0, 'attributes': {'id': 'synthetic-' + name, 'input': value,
+                    'output': value, 'triggers_replace': None}, 'sensitive_attributes': []}]})
+        state_path = root / 'terraform.tfstate'
+        state_path.write_text(json.dumps(state))
+        self.proof.state_reader = lambda: json.loads(state_path.read_bytes())
+        self.proof.context = None
+        self.proof.start_context()
+        self.tofu_fixture(root, 'init', '-backend=false', '-input=false', '-no-color')
+        def plan(*args):
+            def generate():
+                self.tofu_fixture(root, 'plan', '-refresh=false', '-input=false', '-no-color',
+                                  *args, '-out=target.tfplan')
+                return json.loads(self.tofu_fixture(root, 'show', '-json', 'target.tfplan').stdout)
+            return self.proof.acquire(generate)
+        for replace in (True, False):
+            targets = ['-target=terraform_data.host']
+            if replace: targets.insert(0, '-replace=terraform_data.host')
+            omitted = plan(*targets)
+            with self.assertRaisesRegex(proof_module.Refused, 'candidate after dependency absent'):
+                self.proof.field(omitted.plan, 'terraform_data.shared', 'id')
+            candidate = plan(*targets, '-target=terraform_data.shared')
+            # Refresh-only and refresh=false are incompatible; use the builtin
+            # provider's actual bounded refresh, with no network or apply.
+            def refresh():
+                self.tofu_fixture(root, 'plan', '-refresh-only', '-input=false', '-no-color',
+                                  '-target=terraform_data.policy', '-out=refresh.tfplan')
+                return json.loads(self.tofu_fixture(root, 'show', '-json', 'refresh.tfplan').stdout)
+            module = self.proof.acquire(refresh)
+            row = next(r for r in candidate.plan['resource_changes'] if r['address'] == 'terraform_data.shared')
+            self.assertEqual(row['change']['actions'], ['no-op'])
+            self.assertEqual(row['change']['after']['id'], 'synthetic-shared')
+            self.assertEqual(self.proof.field(candidate.plan, 'terraform_data.shared', 'id'),
+                             self.proof.field(module.plan, 'terraform_data.shared', 'id', refresh=True))
+            self.proof.acquired_plan(candidate)
+            self.proof.acquired_plan(module)
+        self.assertEqual(json.loads(state_path.read_bytes()), state, 'plans never apply or change saved state')
+
+    def test_build_token_dependency_changes_unknown_missing_and_sensitive_refuse(self):
+        candidate, module = self.pair()
+        address = 'cloudflare_zero_trust_access_service_token.build[0]'
+        for side in (0, 1):
+            for kind in ('changed', 'unknown', 'sensitive', 'missing', 'write', 'prior-mismatch'):
+                plans = [copy.deepcopy(candidate), copy.deepcopy(module)]
+                plan = plans[side]
+                row = next(r for r in plan['resource_changes'] if r['address'] == address)
+                obj = next(r for r in plan['planned_values']['root_module']['resources'] if r['address'] == address)
+                if kind == 'changed': row['change']['after']['id'] = 'changed'
+                elif kind == 'unknown': row['change']['after_unknown']['id'] = True
+                elif kind == 'sensitive': row['change']['after_sensitive']['id'] = True
+                elif kind == 'write': row['change']['actions'] = ['update']
+                elif kind == 'prior-mismatch': obj['values']['id'] = 'changed'
+                else:
+                    plan['resource_changes'].remove(row)
+                    plan['planned_values']['root_module']['resources'].remove(obj)
+                    if side == 1:
+                        # Refresh prior-only is allowed, but cannot invent a
+                        # missing provider dependency on the refresh side.
+                        plan['prior_state']['values']['root_module']['resources'] = [
+                            r for r in plan['prior_state']['values']['root_module']['resources'] if r['address'] != address]
+                with self.subTest(side=side, kind=kind), self.assertRaises(proof_module.Refused):
+                    self.prove(*plans)
+        # Sensitivity is part of equality, not a declassification mechanism.
+        bad = copy.deepcopy(module)
+        for section in (bad['prior_state']['values'], bad['planned_values']):
+            next(r for r in section['root_module']['resources'] if r['address'] == address)['sensitive_values']['id'] = True
+        next(r for r in bad['resource_changes'] if r['address'] == address)['change']['after_sensitive']['id'] = True
+        with self.assertRaisesRegex(proof_module.Refused, 'cross-context provider dependency'):
+            self.prove(candidate, bad)
+
+    def test_staff_source_and_projection_recipe_tamper_refuse_not_laundered(self):
+        # Original full-file identity remains immutable, even when an attacker
+        # adjusts slice and rendered hashes to match altered source.
+        path = self.source / 'tofu/modules/gateway-edge/access.tf'
+        original = path.read_bytes()
+        path.write_bytes(original.replace(b'length(local.staff_include) > 0', b'length(local.staff_include) >= 0'))
+        for name, pieces in self.proof.manifest['recipes'].items():
+            for piece in pieces:
+                if piece.get('file') == 'tofu/modules/gateway-edge/access.tf':
+                    piece['sha256'] = hashlib.sha256(path.read_bytes()[piece['start']:piece['end']]).hexdigest()
+            rendered = b''.join(piece['literal'].encode() if 'literal' in piece else
+                (self.source / piece['file']).read_bytes()[piece['start']:piece['end']] for piece in pieces)
+            self.proof.manifest['rendered_sha256'][name] = hashlib.sha256(rendered).hexdigest()
+        with self.assertRaisesRegex(proof_module.Refused, 'source bytes changed'):
+            self.proof.evaluate(self.base)
+        path.write_bytes(original)
+        for kind in ('slice', 'rendered', 'scaffold'):
+            self.proof = self.new_proof()
+            recipe = self.proof.manifest['recipes']['gateway/edge/main.tf']
+            if kind == 'slice': recipe[-1]['sha256'] = '0' * 64
+            elif kind == 'rendered': self.proof.manifest['rendered_sha256']['gateway/edge/main.tf'] = '0' * 64
+            else: recipe[-2]['literal'] += '# unreviewed\n'
+            with self.subTest(kind=kind), self.assertRaises(proof_module.Refused):
+                self.proof.evaluate(self.base)
 
     def test_real_init_with_all_committed_tests_loads_exact_28_modules(self):
         # The old eight-row handwritten fixture missed normal init's test-run
@@ -440,7 +628,8 @@ boxes:
             return subprocess.CompletedProcess([], 0, stdout=json.dumps(value))
         def fresh_host():
             def generate():
-                owner.tofu('unused', 'tofu/customers', 'plan', '-target=' + owner.C0TEST_HOST)
+                owner.tofu('unused', 'tofu/customers', 'plan', '-target=' + owner.C0TEST_HOST,
+                           '-target=' + owner.C0TEST_BUILD_TOKEN)
                 return json.loads(owner.tofu('unused', 'tofu/customers', 'show', '-json', owner.PLAN).stdout)
             return self.proof.acquire(generate)
         with patch.object(owner, 'tofu', side_effect=boundary):
@@ -452,6 +641,7 @@ boxes:
         post_plans = [args for serial, op, args in calls if serial == 10 and op == 'plan']
         self.assertEqual(len(post_plans), 2)
         self.assertIn('-target=' + owner.C0TEST_HOST, post_plans[0])
+        self.assertIn('-target=' + owner.C0TEST_BUILD_TOKEN, post_plans[0])
         self.assertIn('-refresh-only', post_plans[1])
         self.assertIn('-target=' + owner.C0TEST_MODULE, post_plans[1])
         with self.assertRaisesRegex(proof_module.Refused, 'not acquired'):
