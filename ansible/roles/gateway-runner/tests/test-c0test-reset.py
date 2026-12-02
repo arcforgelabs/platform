@@ -146,6 +146,10 @@ class Reset(unittest.TestCase):
         message = str(failure.exception)
         self.assertNotIn(secret, message)
         detail = json.loads(message.split(": ", 1)[1])
+        # Additional bounded contracts have their own table below; retain the
+        # exact original changed-field/sensitivity diagnostic contract here.
+        for key in ("private_ip", "metadata", "mask_summaries"):
+            detail.pop(key)
         self.assertEqual(detail, {
             "fields": {
                 "metadata": {"before_present": True, "after_present": True,
@@ -173,10 +177,98 @@ class Reset(unittest.TestCase):
         host = {"before": {}, "after": {secret + str(i): secret for i in range(1000)}}
         message = str(ra.c0test_reset_host_difference(host, set()))
         self.assertNotIn(secret, message)
-        self.assertLess(len(message), 400)
+        self.assertLess(len(message), 10000)
         detail = json.loads(message.split(": ", 1)[1])
         self.assertEqual(detail["fields"], {})
         self.assertEqual(detail["unknown_changed_count"], 1000)
+
+    def test_host_refusal_private_ip_and_metadata_facts_at_guard(self):
+        secret = "DO-NOT-PRINT-BOUNDED-USERDATA-CANARY"
+        single = [{"user_data": secret}]
+        cases = (
+            (False, None, single, single, "one", True, True, True),
+            (True, None, single, [{"user_data": secret + "-changed"}], "one", True, True, False),
+            (0, False, single, [], "zero", False, False, False),
+            (1, True, single, single * 2, "multiple", False, False, False),
+            (secret, None, single, {secret: secret}, "not_list", False, False, False),
+            (False, None, single, [secret], "one", False, False, False),
+            (None, None, single, [{"user_data": 1}], "one", True, False, False),
+            (False, None, single, [{"user_data": secret, secret: secret}], "one", False, True, True),
+        )
+        for old_ip, new_ip, old_metadata, new_metadata, category, only, string, equal in cases:
+            with self.subTest(category=category, old_ip_type=type(old_ip).__name__):
+                plan = self.host(); host = plan["resource_changes"][0]["change"]
+                host["before"].update(private_ip=old_ip, metadata=old_metadata)
+                host["after"].update(private_ip=new_ip, metadata=new_metadata)
+                host["after"]["root_pass"] = secret  # Always reach this refusal.
+                with self.assertRaises(ra.Refused) as failure:
+                    ra.c0test_reset_host_check(plan, replacement=True)
+                message = str(failure.exception)
+                self.assertNotIn(secret, message)
+                self.assertNotIn(hashlib.sha256(secret.encode()).hexdigest(), message)
+                detail = json.loads(message.split(": ", 1)[1])
+                self.assertEqual(detail["private_ip"], {
+                    "before_private_ip_is_false": old_ip is False,
+                    "before_private_ip_is_true": old_ip is True,
+                    "after_private_ip_is_null": new_ip is None})
+                self.assertEqual(detail["metadata"], {
+                    "before": {"list_length_category": "one", "single_user_data_only": True,
+                               "user_data_is_string": True},
+                    "after": {"list_length_category": category, "single_user_data_only": only,
+                              "user_data_is_string": string},
+                    "full_user_data_equal": equal})
+        del host["before"]["private_ip"]; del host["after"]["private_ip"]
+        with self.assertRaises(ra.Refused) as failure:
+            ra.c0test_reset_host_check(plan, replacement=True)
+        self.assertEqual(json.loads(str(failure.exception).split(": ", 1)[1])["private_ip"], {
+            "before_private_ip_is_false": False, "before_private_ip_is_true": False,
+            "after_private_ip_is_null": False})
+
+    def test_host_refusal_mask_facts_are_bounded_and_never_expose_labels(self):
+        secret = "DO-NOT-PRINT-MASK-KEY-OR-VALUE-CANARY"
+        deep = False
+        for _ in range(70): deep = [deep]
+        cases = ((False, 0, False), ([], 0, False), ([{secret: False}], 0, False),
+                 ([{secret: [True, False, {secret: True}]}], 2, False),
+                 ([{secret: secret}], 0, True), (None, 0, True), (0, 0, True),
+                (deep, 0, True), ([True] * 10000, None, True))
+        for marker, count, malformed in cases:
+            with self.subTest(count=count, malformed=malformed):
+                plan = self.host(); host = plan["resource_changes"][0]["change"]
+                host["after"]["root_pass"] = secret
+                # Unknowns for these fields must remain false here to reach the
+                # configuration refusal rather than an earlier unknown guard.
+                host["after_unknown"] = {"ipv4": False}
+                host["after_unknown"]["capabilities"] = [False, {secret: True}]
+                host["before_sensitive"] = {"root_pass": True}
+                host["after_sensitive"] = {key: marker for key in
+                    ("alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs")}
+                with self.assertRaises(ra.Refused) as failure:
+                    ra.c0test_reset_host_check(plan, replacement=True)
+                message = str(failure.exception)
+                self.assertNotIn(secret, message)
+                self.assertLess(len(message), 10000)
+                summaries = json.loads(message.split(": ", 1)[1])["mask_summaries"]
+                self.assertEqual(set(summaries), {"alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs"})
+                for key, summary in summaries.items():
+                    actual_count = summary["after_sensitive"]["true_leaf_count"]
+                    if count is None:
+                        self.assertGreater(actual_count, 0)
+                        self.assertLessEqual(actual_count, 4096)
+                    else:
+                        self.assertEqual(actual_count, count)
+                    self.assertEqual(summary, {
+                        "before_sensitive": {"present": False, "true_leaf_count": 0,
+                                             "malformed": False, "all_false": True},
+                        "after_sensitive": {"present": True, "true_leaf_count": actual_count,
+                                            "malformed": malformed, "all_false": actual_count == 0 and not malformed},
+                        "after_unknown": {"present": key in ("ipv4", "capabilities"),
+                                          "true_leaf_count": 1 if key == "capabilities" else 0,
+                                          "malformed": False, "all_false": key != "capabilities"}})
+        # A true unknown remains an earlier refusal, not a diagnostic exemption.
+        host["after_unknown"]["ipv4"] = True
+        with self.assertRaisesRegex(ra.Refused, "unknown configured fields$"):
+            ra.c0test_reset_host_check(plan, replacement=True)
 
     def test_host_refusal_fixed_shapes_malformed_markers_and_diagnostic_failure(self):
         secret = "DO-NOT-PRINT-MALFORMED-CANARY"
@@ -230,7 +322,7 @@ class Reset(unittest.TestCase):
             except Exception as failure:
                 self.assertNotIn(secret, str(failure))
                 return ("refused", type(failure))
-        for field in ("metadata", "root_pass", secret):
+        for field in ("metadata", "private_ip", "root_pass", secret):
             for before in values:
                 for after in values:
                     for sensitive in (False, True):
@@ -560,7 +652,11 @@ class Reset(unittest.TestCase):
                 _, saved, _, _=self.output(False)
                 effects=[]; receipts=[]; plan_calls=[]; first=self.host(); second=copy.deepcopy(first)
                 if mode == "config-refusal":
-                    first["resource_changes"][0]["change"]["after"]["metadata"] = [{"user_data": "SECRET-CANARY"}]
+                    host = first["resource_changes"][0]["change"]
+                    host["after"]["metadata"] = [{"user_data": "SECRET-CANARY"}]
+                    host["after"]["private_ip"] = None
+                    host["after_sensitive"] = dict(host["before_sensitive"], **{
+                        key: [False] for key in ("alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs")})
                 second["timestamp"]="2026-12-02T10:24:31Z"
                 post=self.host(True)
                 post["resource_drift"]=[self.drift()]
@@ -610,7 +706,14 @@ class Reset(unittest.TestCase):
                         with self.assertRaisesRegex(ra.Refused, "changes host configuration") as failure:
                             ra.c0test_reset(str(dest), preview=False)
                         self.assertNotIn("SECRET-CANARY", str(failure.exception))
-                        self.assertEqual(set(json.loads(str(failure.exception).split(": ", 1)[1])["fields"]), {"metadata"})
+                        detail = json.loads(str(failure.exception).split(": ", 1)[1])
+                        self.assertEqual(set(detail["fields"]), {"metadata", "private_ip"})
+                        self.assertEqual(detail["private_ip"], {"before_private_ip_is_false": True,
+                            "before_private_ip_is_true": False, "after_private_ip_is_null": True})
+                        self.assertFalse(detail["metadata"]["full_user_data_equal"])
+                        for summary in detail["mask_summaries"].values():
+                            self.assertTrue(summary["before_sensitive"]["all_false"])
+                            self.assertTrue(summary["after_sensitive"]["all_false"])
                     elif mode.endswith("fail"):
                         with self.assertRaises(ra.Applied):ra.c0test_reset(str(dest),preview=False)
                     else:self.assertEqual(ra.c0test_reset(str(dest),preview=mode=="preview"),0)

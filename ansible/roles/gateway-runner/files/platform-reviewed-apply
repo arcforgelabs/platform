@@ -995,6 +995,40 @@ def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
                       if key not in fields and key not in excluded)
         return known, unknown
 
+    def mask_summary(container, key):
+        # JSON mask keys/values never become labels or raw output. Bound work
+        # and counts too; truncated or non-boolean leaves are not all-false.
+        # Counts can be partial when malformed is true (including truncation).
+        present = type(container) is dict and key in container
+        pending = [(container[key] if present else False, 0)]
+        malformed = type(container) is not dict and container is not None and container is not False
+        count = visited = 0
+        while pending and visited < 4096:
+            value, depth = pending.pop()
+            visited += 1
+            if type(value) is bool:
+                count += int(value)
+            elif type(value) in (dict, list) and depth < 64:
+                values = value.values() if type(value) is dict else value
+                for child in values:
+                    if len(pending) + visited >= 4096:
+                        malformed = True
+                        break
+                    pending.append((child, depth + 1))
+            else:
+                malformed = True
+        malformed = malformed or bool(pending)
+        return {"present": present, "true_leaf_count": count, "malformed": malformed,
+                "all_false": count == 0 and not malformed}
+
+    def metadata_summary(values):
+        metadata = values.get("metadata") if type(values) is dict else None
+        single = type(metadata) is list and len(metadata) == 1 and type(metadata[0]) is dict
+        return {"list_length_category": ("not_list" if type(metadata) is not list else
+                                        "zero" if not metadata else "one" if len(metadata) == 1 else "multiple"),
+                "single_user_data_only": single and set(metadata[0]) == {"user_data"},
+                "user_data_is_string": single and type(metadata[0].get("user_data")) is str}
+
     try:
         known, unknown = differences(host.get("before"), host.get("after"), skip)
         before, after = host.get("before_sensitive"), host.get("after_sensitive")
@@ -1003,6 +1037,21 @@ def c0test_reset_host_difference(host: dict, skip: set) -> Refused:
                   "sensitivity_changed": before != after, "sensitivity_fields": sensitive,
                   "sensitivity_unknown_changed_count": sensitive_unknown,
                   "before_sensitive_type": shape(before), "after_sensitive_type": shape(after)}
+        detail["mask_summaries"] = {
+            key: {"before_sensitive": mask_summary(before, key),
+                  "after_sensitive": mask_summary(after, key),
+                  "after_unknown": mask_summary(host.get("after_unknown"), key)}
+            for key in ("alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs")}
+        before, after = host.get("before"), host.get("after")
+        detail["private_ip"] = {
+            "before_private_ip_is_false": type(before) is dict and before.get("private_ip") is False,
+            "before_private_ip_is_true": type(before) is dict and before.get("private_ip") is True,
+            "after_private_ip_is_null": type(after) is dict and "private_ip" in after and after["private_ip"] is None}
+        before_metadata, after_metadata = metadata_summary(before), metadata_summary(after)
+        detail["metadata"] = {"before": before_metadata, "after": after_metadata,
+                              "full_user_data_equal": (before_metadata["user_data_is_string"]
+                                  and after_metadata["user_data_is_string"]
+                                  and before["metadata"][0]["user_data"] == after["metadata"][0]["user_data"])}
         suffix = json.dumps(detail, sort_keys=True, separators=(",", ":"))
     except Exception:
         # Diagnostic failure must preserve the refusal, without exception text.
