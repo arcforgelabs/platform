@@ -1155,6 +1155,63 @@ def diagnostics(path):
     except Exception:
         return fallback
 
+def drift_facts(rows, specifications):
+    # All-or-nothing, bounded projection. Never copy provider strings or values.
+    fallback = dict(status="unavailable", resources=[], unrelated_count=0)
+    try:
+        if type(rows) is not list or len(rows) > 64:
+            return fallback
+        resources, seen, unrelated = [], set(), 0
+        categories = {
+            ("no-op",): "no-op", ("update",): "update", ("create",): "create",
+            ("delete",): "delete", ("read",): "read",
+            ("delete", "create"): "replace", ("create", "delete"): "replace",
+        }
+        for row in rows:
+            if type(row) is not dict or type(row.get("address")) is not str:
+                return fallback
+            address, change = row["address"], row.get("change")
+            if address in seen or type(change) is not dict:
+                return fallback
+            seen.add(address)
+            actions = change.get("actions")
+            if (type(actions) is not list or not 1 <= len(actions) <= 2
+                    or any(type(action) is not str for action in actions)):
+                return fallback
+            category = categories.get(tuple(actions), "other")
+            if any(key not in change for key in ("before", "after")):
+                return fallback
+            before, after = change["before"], change["after"]
+            if any(value is not None and (type(value) is not dict or len(value) > 64)
+                   for value in (before, after)):
+                return fallback
+            # Sensitive/unknown metadata suppresses even equality information.
+            if any(active(change.get(key, {})) for key in
+                   ("before_sensitive", "after_sensitive", "after_unknown")):
+                return fallback
+            if address not in specifications:
+                unrelated += 1
+                continue
+            wanted, computed = specifications[address]
+            allowed = wanted.keys() | computed
+            old, new = before or {}, after or {}
+            changed = [key for key in sorted(allowed)
+                       if (key in old) != (key in new) or not matches(old.get(key), new.get(key))]
+            fields = []
+            for key in changed:
+                fact = dict(field=key, before_present=key in old, after_present=key in new)
+                if key in wanted:
+                    fact.update(before_desired_match=key in old and matches(old[key], wanted[key]),
+                                after_desired_match=key in new and matches(new[key], wanted[key]))
+                fields.append(fact)
+            resources.append(dict(address=address, action=category, changed_fields=fields,
+                                  before_object=before is not None, after_object=after is not None,
+                                  unknown_field_count=len((old.keys() | new.keys()) - allowed)))
+        return dict(status="available", resources=sorted(resources, key=lambda row: row["address"]),
+                    unrelated_count=unrelated)
+    except Exception:
+        return fallback
+
 rc, shown, path, log = sys.argv[1:]
 result = dict(exit_code=int(rc), classification="plan-error", resources=[])
 if rc not in ("0", "2"):
@@ -1182,8 +1239,6 @@ try:
         refuse("plan-flags")
     if plan.get("output_changes"):
         refuse("output-changes")
-    if plan.get("resource_drift"):
-        refuse("resource-drift")
     specifications = {
         "github_repository_environment.leak_guard": (
             dict(repository="platform", environment="leak-guard", can_admins_bypass=False,
@@ -1194,6 +1249,9 @@ try:
             dict(repository="platform", environment="leak-guard", branch_pattern="main", tag_pattern=(None, "")),
             {"id", "repository_id", "policy_id"}),
     }
+    if plan.get("resource_drift"):
+        result["drift_facts"] = drift_facts(plan["resource_drift"], specifications)
+        refuse("resource-drift")
     if "resource_changes" not in plan:
         refuse("missing-rows")
     rows = plan["resource_changes"]

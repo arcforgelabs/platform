@@ -207,12 +207,76 @@ class ObservationCodes(unittest.TestCase):
                 if code == "json-depth":
                     self.assertIn(first["refusal_code"], ("json-depth", "plan-type"))
                     code = first["refusal_code"]
-                self.assertEqual(first, dict(exit_code=int(rc[0]) if rc else 0,
-                    classification="refused", resources=[], refusal_code=code))
+                expected = dict(exit_code=int(rc[0]) if rc else 0,
+                    classification="refused", resources=[], refusal_code=code)
+                if code == "resource-drift":
+                    expected["drift_facts"] = dict(status="unavailable", resources=[], unrelated_count=0)
+                self.assertEqual(first, expected)
                 self.assertEqual(first, self.observe(raw, rc=rc[0] if rc else "0"))
         for code, kwargs in (("show-failed", dict(shown="false")), ("json-read", dict(missing=True))):
             self.assertEqual(self.observe("{}", **kwargs), dict(exit_code=0,
                 classification="refused", resources=[], refusal_code=code))
+
+    def drift(self, rows):
+        plan = self.noop()
+        plan["resource_drift"] = rows
+        result = self.observe(json.dumps(plan))
+        self.assertEqual(result["classification"], "refused")
+        self.assertEqual(result["refusal_code"], "resource-drift")
+        self.assertEqual(result["resources"], [])
+        return result["drift_facts"]
+
+    def test_refresh_drift_facts_are_bounded_and_never_values(self):
+        rows = copy.deepcopy(self.noop()["resource_changes"])
+        row = rows[0]
+        row["change"]["actions"] = ["update"]
+        row["change"]["before"]["can_admins_bypass"] = True
+        row["change"]["before"]["never-print-field"] = "never-print-value"
+        row["change"]["after"]["repository"] = "never-print-value"
+        rows.append(dict(address="never-print-address", change=dict(
+            actions=["never-print-action"], before={}, after={})))
+        facts = self.drift(rows)
+        self.assertEqual(facts["status"], "available")
+        self.assertEqual(facts["unrelated_count"], 1)
+        self.assertEqual(len(facts["resources"]), 2)
+        found = next(r for r in facts["resources"] if r["address"] == row["address"])
+        self.assertEqual(found["unknown_field_count"], 1)
+        self.assertEqual(found["action"], "update")
+        fields = {f["field"]: f for f in found["changed_fields"]}
+        self.assertFalse(fields["can_admins_bypass"]["before_desired_match"])
+        self.assertTrue(fields["can_admins_bypass"]["after_desired_match"])
+        self.assertFalse(fields["repository"]["after_desired_match"])
+        row["change"]["before"]["prevent_self_review"] = 0
+        type_fields = self.drift([row])["resources"][0]["changed_fields"]
+        self.assertIn("prevent_self_review", [field["field"] for field in type_fields])
+        row["change"]["actions"] = ["never-print-action"]
+        self.assertEqual(next(r for r in self.drift([row])["resources"])["action"], "other")
+        for actions, category in ((["delete", "create"], "replace"), (["create", "delete"], "replace"),
+                                  (["read"], "read"), (["delete"], "delete")):
+            row["change"]["actions"] = actions
+            self.assertEqual(self.drift([row])["resources"][0]["action"], category)
+
+    def test_refresh_drift_malformed_limits_and_sensitive_are_all_or_nothing(self):
+        row = copy.deepcopy(self.noop()["resource_changes"][0])
+        unavailable = dict(status="unavailable", resources=[], unrelated_count=0)
+        cases = ["never-print", {"never-print": True}, [None], [row, row], [row] * 65]
+        for key, value in (("actions", "never-print"), ("actions", []), ("actions", [1]),
+                           ("actions", ["update"] * 3), ("before", []), ("after", 1),
+                           ("after", {str(i): "never-print" for i in range(65)})):
+            bad = copy.deepcopy(row)
+            bad["change"][key] = value
+            cases.append([bad])
+        for key in ("after_sensitive", "before_sensitive", "after_unknown"):
+            for value in ({"never-print": True}, {"never-print": "never-print"}, 1):
+                bad = copy.deepcopy(row)
+                bad["change"][key] = value
+                cases.append([bad])
+        bad = copy.deepcopy(row)
+        bad["address"] = []
+        cases.extend(([bad], [row, dict(address="never-print", change={})]))
+        for rows in cases:
+            with self.subTest(index=cases.index(rows)):
+                self.assertEqual(self.drift(rows), unavailable)
 
     def test_refusal_arguments_are_source_literals_not_provider_data(self):
         import ast
