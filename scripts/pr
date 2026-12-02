@@ -221,17 +221,50 @@ def stage(args, paths, worktree, artifacts):
         require(git("rev-parse", review_ref) == head, "PR head changed during fetch")
         require(observe(args.pr, draft_ok=True) == current, "PR changed during review-init")
         current["mergeBase"] = git("merge-base", current["base"], head)
-        if not worktree.exists():
+        created = not worktree.exists()
+        if created:
             git("worktree", "add", "--detach", "--no-checkout", str(worktree), head)
         require(Path(git("-C", str(worktree), "rev-parse", "--show-toplevel")).resolve() == worktree
                 and Path(git("-C", str(worktree), "rev-parse", "--path-format=absolute",
                              "--git-common-dir")).resolve() == Path(paths["commonGitDir"])
                 and git("-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD") == "HEAD",
                 "review worktree is not a detached worktree of this repository")
-        if git("-C", str(worktree), "rev-parse", "HEAD") != head:
-            require(not git("-C", str(worktree), "status", "--porcelain", "--untracked-files=all"),
-                    "stale review worktree contains local changes; preserve and inspect it")
-            git("-C", str(worktree), "update-ref", "--no-deref", "HEAD", head)
+        old_head = git("-C", str(worktree), "rev-parse", "HEAD")
+        if created or old_head != head:
+            git_dir = Path(git("-C", str(worktree), "rev-parse", "--absolute-git-dir")).resolve()
+            require(git_dir.parent == Path(paths["commonGitDir"]) / "worktrees",
+                    "review worktree has unknown ownership")
+            # Bind ownership to this Git registration, not the path alone:
+            # Git removes this marker if the worktree is removed and recreated.
+            marker = git_dir / "platform-review-worktree.json"
+            owner = {"repository": REPO, "pr": args.pr, "worktree": str(worktree)}
+            if created:
+                require(old_head == head, "review worktree head changed during creation")
+                write_new(marker, owner)
+            else:
+                # status reports every tracked file as staged-deleted without an
+                # index. A written empty index can also mean real staged deletions.
+                require(marker.is_file() and not marker.is_symlink()
+                        and json.loads(marker.read_text()) == owner,
+                        "stale review worktree has unknown ownership; preserve and inspect it")
+                # Serialize with Git index writers through the HEAD update.
+                # Review worktrees are wrapper-owned; do not edit them directly.
+                index_lock = git_dir / "index.lock"
+                refusal = ("stale review worktree contains local changes or is not pristine; "
+                           "preserve and inspect it")
+                try:
+                    fd = os.open(index_lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    raise ValueError(refusal) from None
+                try:
+                    os.close(fd)
+                    require(not os.path.lexists(git_dir / "locked")
+                            and not os.path.lexists(git_dir / "index")
+                            and {entry.name for entry in worktree.iterdir()} == {".git"},
+                            refusal)
+                    git("-C", str(worktree), "update-ref", "--no-deref", "HEAD", head, old_head)
+                finally:
+                    index_lock.unlink()
         require(git("-C", str(worktree), "rev-parse", "HEAD") == head,
                 "review worktree head changed during review-init")
         review_file = artifacts / f'review-{head}-{current["mergeBase"]}.json'
