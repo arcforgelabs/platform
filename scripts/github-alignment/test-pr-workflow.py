@@ -70,7 +70,9 @@ class Workflow(unittest.TestCase):
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
-        self.git("commit", "--allow-empty", "-m", "base")
+        (self.root / "tracked.txt").write_text("tracked content")
+        self.git("add", "tracked.txt")
+        self.git("commit", "-m", "base")
         base = self.git("rev-parse", "HEAD")
         self.git("commit", "--allow-empty", "-m", "reviewed")
         self.head = self.git("rev-parse", "HEAD")
@@ -309,14 +311,21 @@ os.execv({real_git!r}, ["git", *args])
         self.assertFalse(self.artifacts.exists())
 
     def test_review_init_refreshes_empty_worktree_without_checkout(self):
-        self.prepare_review_only()
-        old_head = self.head
+        self.prepare()
+        worktree = self.root / ".worktrees/pr-1"
+        self.assertEqual(self.git("-C", str(worktree), "status", "--porcelain"), "D  tracked.txt")
+        receipts = {path: path.read_bytes() for path in self.artifacts.glob("*.json")}
+        self.assertEqual(len(receipts), 2)
         new_head = self.advance_head()
         result = self.call("review-init", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.git("-C", str(self.root / ".worktrees/pr-1"), "rev-parse", "HEAD"), new_head)
-        self.assertTrue(list(self.artifacts.glob(f"review-{old_head}-*.json")))
+        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD"), new_head)
+        self.assertEqual({path.name for path in worktree.iterdir()}, {".git"})
         self.assertTrue(list(self.artifacts.glob(f"review-{new_head}-*.json")))
+        self.assertFalse(list(self.artifacts.glob(f"prepared-{new_head}-*.json")))
+        for path, before in receipts.items():
+            self.assertEqual(path.read_bytes(), before)
+        self.refused("PR head changed")
 
     def prepare_review_only(self):
         result = self.call("workspace", "1")
@@ -324,16 +333,57 @@ os.execv({real_git!r}, ["git", *args])
         result = self.call("review-init", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_review_init_preserves_changed_stale_worktree(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        (worktree / "reviewer-notes.txt").write_text("keep")
+    def assert_stale_worktree_refused(self, worktree, message):
         new_head = self.advance_head()
         result = self.call("review-init", "1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("contains local changes", result.stderr)
-        self.assertEqual((worktree / "reviewer-notes.txt").read_text(), "keep")
-        self.assertNotEqual(self.git("-C", str(worktree), "rev-parse", "HEAD"), new_head)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD"), self.head)
+        self.assertFalse(list(self.artifacts.glob(f"review-{new_head}-*.json")))
+
+    def test_review_init_preserves_changed_stale_worktree(self):
+        self.prepare_review_only()
+        worktree = self.root / ".worktrees/pr-1"
+        notes = worktree / "reviewer-notes.txt"
+        notes.write_text("keep")
+        self.assert_stale_worktree_refused(worktree, "contains local changes")
+        self.assertEqual(notes.read_text(), "keep")
+
+    def test_review_init_preserves_ignored_stale_worktree_file(self):
+        self.prepare_review_only()
+        worktree = self.root / ".worktrees/pr-1"
+        notes = worktree / "reviewer-notes.txt"
+        (self.root / ".git/info/exclude").write_text("reviewer-notes.txt\n")
+        notes.write_text("keep")
+        self.assert_stale_worktree_refused(worktree, "contains local changes")
+        self.assertEqual(notes.read_text(), "keep")
+
+    def test_review_init_preserves_locked_stale_worktree(self):
+        self.prepare_review_only()
+        worktree = self.root / ".worktrees/pr-1"
+        self.git("worktree", "lock", "--reason", "fixture owner at work", str(worktree))
+        self.assert_stale_worktree_refused(worktree, "not pristine")
+        self.assertIn("fixture owner at work", self.git("worktree", "list", "--porcelain"))
+
+    def test_review_init_preserves_staged_deletions_with_empty_index(self):
+        self.prepare_review_only()
+        worktree = self.root / ".worktrees/pr-1"
+        self.git("-C", str(worktree), "restore", "--source=HEAD", "--staged", "--worktree", ".")
+        self.git("-C", str(worktree), "rm", "tracked.txt")
+        self.assertEqual({path.name for path in worktree.iterdir()}, {".git"})
+        self.assertEqual(self.git("-C", str(worktree), "ls-files"), "")
+        self.assert_stale_worktree_refused(worktree, "contains local changes")
+        self.assertEqual(self.git("-C", str(worktree), "diff", "--cached", "--name-status"),
+                         "D\ttracked.txt")
+
+    def test_review_init_refuses_replacement_worktree_even_with_old_receipt(self):
+        self.prepare_review_only()
+        worktree = self.root / ".worktrees/pr-1"
+        # This no-checkout fixture contains only .git. Replace that registration
+        # by hand; the shared receipt still describes the old head and PR.
+        self.git("worktree", "remove", "--force", str(worktree))
+        self.git("worktree", "add", "--detach", "--no-checkout", str(worktree), self.head)
+        self.assert_stale_worktree_refused(worktree, "unknown ownership")
 
     def test_prepare_rejects_pr_author_as_reviewer(self):
         result = self.call("workspace", "1")
