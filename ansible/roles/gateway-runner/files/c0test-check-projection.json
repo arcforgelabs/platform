@@ -44,6 +44,41 @@
     "tofu/modules/team-cloud/variables.tf": "a9f0c76e89c5dc5f3a55f72a819ac16944b507108564215f4aa330c2e47d110e",
     "tofu/modules/team-cloud/versions.tf": "07f67024f5c7a46cc5c752edaa1e98d40ba2beceb169d7e14f4aa953b1fd46dc"
   },
+  "test_files": {
+    "tofu/customers/tests/plan.tftest.hcl": "342f870cd2de736afd2b50cac37126ed9dd57f67c6bf7e38912fccfdd513b34c",
+    "tofu/customers/tests/team-server-host.tftest.hcl": "6d78495e342602a7769d9b4b327d1d2a4142f6f4577fe2683d61179b6f75924d",
+    "tofu/customers/tests/team-server.tftest.hcl": "135a29240be24774de2057cc8be1943187ddba3661763f46d16501e7784ed6b5"
+  },
+  "modules": [
+    {"Key":"","Source":"","Dir":"."},
+    {"Key":"gateway","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"gateway.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"gateway.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"team_cloud","Source":"../modules/team-cloud","Dir":"../modules/team-cloud"},
+    {"Key":"team_cloud.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"team_server","Source":"../modules/team-server","Dir":"../modules/team-server"},
+    {"Key":"team_server.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.an_unknown_build_type_is_refused","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.an_unknown_build_type_is_refused.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.an_unknown_build_type_is_refused.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.plan.another_accounts_client_id_as_box_id_is_refused","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.another_accounts_client_id_as_box_id_is_refused.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.another_accounts_client_id_as_box_id_is_refused.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.plan.arcforge_login_is_accepted","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.arcforge_login_is_accepted.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.arcforge_login_is_accepted.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.plan.arcforge_login_with_staff_addresses_is_refused","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.arcforge_login_with_staff_addresses_is_refused.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.arcforge_login_with_staff_addresses_is_refused.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.plan.client_name_as_id_is_refused","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.client_name_as_id_is_refused.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.client_name_as_id_is_refused.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.plan.login_not_built_yet_is_refused","Source":"../modules/customer-gateway","Dir":"../modules/customer-gateway"},
+    {"Key":"test.tests.plan.login_not_built_yet_is_refused.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"},
+    {"Key":"test.tests.plan.login_not_built_yet_is_refused.host","Source":"../gateway-host","Dir":"../modules/gateway-host"},
+    {"Key":"test.tests.team-server-host.team_server_host_first_boot","Source":"../modules/team-server","Dir":"../modules/team-server"},
+    {"Key":"test.tests.team-server-host.team_server_host_first_boot.edge","Source":"../gateway-edge","Dir":"../modules/gateway-edge"}
+  ],
   "lock_sha256": "d0c6040ae9147295836b64aa50a056cb0c19f28a48ade28b4815824bdf39697d",
   "recipes": {
     "gateway/edge/main.tf": [
