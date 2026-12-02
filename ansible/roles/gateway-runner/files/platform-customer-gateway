@@ -1394,7 +1394,7 @@ def model_login(dest: str, client: str, maintenance: bool = False, team: bool = 
     return subprocess.run(cmd, env=env).returncode if env is not None else subprocess.run(cmd).returncode
 
 
-def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, dict]:
+def maintenance_inputs(dest: str, env: dict, team: bool = False, users_only: bool = False) -> tuple[dict, dict]:
     stack = "tofu/work-gateway" if team else "tofu/maintenance-gateway"
     out = subprocess.run([PLATFORM_TOFU, "output", stack],
                          cwd=dest, env=env, stdout=subprocess.PIPE)
@@ -1406,7 +1406,7 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     if not isinstance(secret, dict) or not isinstance(config, dict):
         raise ValueError("maintenance output has an invalid shape")
     token = secret.get("tunnel_token")
-    if not isinstance(token, str) or not VALUE.fullmatch(token):
+    if not users_only and (not isinstance(token, str) or not VALUE.fullmatch(token)):
         raise ValueError("maintenance tunnel token is absent or invalid")
     # box: only with the stack's account_access (console-driven access).
     box = config.pop("box", None)
@@ -1450,6 +1450,10 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     identity = dict(config, agent_id="roboforge" if team else "aegis",
                     agent_name="RoboForge" if team else "Aegis",
                     backup_bucket="arcforge-team-backups" if team else "arcforge-aegis-backups")
+    if users_only:
+        if not team or box is None:
+            raise ValueError("users-only internal sync requires the fixed account-access team box")
+        return {}, identity
     return {"tunnel_token": token, **internal_backup(TEAM_HOST if team else MAINTENANCE_HOST)}, identity
 
 
@@ -1528,7 +1532,8 @@ def main(argv: list[str]) -> int:
 # runs config, so a rotated storage key or a new backup folder is in place before the
 # backup. Every other writing mode, and every team or maintenance run (their release and
 # source drift checks are in the openclaw area), runs the whole playbook.
-MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
+# Users runs instead select a dedicated access-data-only playbook.
+MODE_TAGS = {"support": "support", "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
              "restore": "preflight,backup-jobs,config,checks",
@@ -1570,6 +1575,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     groups_job = mode in GROUP_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if mode == "users" and maintenance:
+        raise SystemExit("the maintenance host has no automatic users-only operation")
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
@@ -1800,7 +1807,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         ssh_ca = ""
         expiry = ""
         if maintenance or team:
-            secrets, internal_identity = maintenance_inputs(dest, env, team=team)
+            if mode == "users":
+                secrets, internal_identity = maintenance_inputs(dest, env, team=team, users_only=True)
+            else:
+                secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             outputs = customer_outputs(dest, env, client)
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
@@ -1808,12 +1818,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if login == "arcforge" and mode != "support":
                 box_users = keycloak_box_users(account, client)
-            secrets = {} if mode == "support" else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
+            secrets = {} if mode in ("support", "users") else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
                        **customer_backup(client, initialize=mode != "check"), **router_key(client),
                        **twilio_box(client)}
             run_env = ssh_env(outputs, env)
-            ssh_ca = ssh_ca_key(outputs, client)
-            expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
+            if mode != "users":
+                ssh_ca = ssh_ca_key(outputs, client)
+                expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
             if mode == "support" and (login != "arcforge" or not ssh_ca):
                 raise ValueError("support needs Arc Forge sign-in and an installed SSH CA")
     except rs.Refused as reason:
@@ -1879,6 +1890,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra.update(openclaw_gateway_device_job=DEVICE_JOBS[mode], openclaw_gateway_device_out=out,
                          openclaw_gateway_device_id=point, openclaw_gateway_device_refused=refused_devices(client))
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
+        if mode == "users":
+            playbook = "playbooks/team-gateway-users.yml" if team else "playbooks/customer-gateway-users.yml"
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The short box jobs run the tasks their area needs (side-by-side step C).
 
-platform-customer-gateway runs users, backup-now, update and the backup jobs
-with --tags (MODE_TAGS).
+platform-customer-gateway runs backup-now, update and the backup jobs
+with --tags (MODE_TAGS); users selects its own playbook.
 This lists the real customer playbook's tasks for each tag set and checks that
 the facts every area needs, the config write and the checks are in, and that
 the areas a short job must not touch are out. No host, network or credentials.
@@ -27,11 +27,11 @@ def mode_tags() -> dict:
     raise AssertionError("MODE_TAGS not found in platform-customer-gateway")
 
 
-def tasks(tags: str, skip: str = "") -> str:
+def tasks(tags: str, skip: str = "", playbook: str = "openclaw-gateway.yml") -> str:
     ansible = shutil.which("ansible-playbook")
     if ansible is None:
         raise unittest.SkipTest("ansible-playbook is required")
-    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags, *( ["--skip-tags", skip] if skip else [])],
+    out = subprocess.run([ansible, "playbooks/" + playbook, "--list-tasks", "--tags", tags, *( ["--skip-tags", skip] if skip else [])],
                          cwd=ANSIBLE, capture_output=True, text=True)
     if out.returncode:
         raise AssertionError(out.stdout + out.stderr)
@@ -55,12 +55,18 @@ class ShortJobs(unittest.TestCase):
         for name in CONFIG + BACKUPS + CHECKS + NEVER + ("Make the OpenClaw service user", "Make the team worktree filesystem on a catalogue team server"):
             self.assertNotIn(name, listed)
 
-    def test_users_writes_the_config_and_nothing_else(self):
-        listed = tasks(mode_tags()["users"])
-        for name in ALWAYS + CONFIG + CHECKS:
-            self.assertIn(name, listed)
-        for name in BACKUPS:
-            self.assertNotIn(name, listed)
+    def test_users_entry_points_run_only_access_data_tasks(self):
+        # Import the bounded merge/execution owner below so existing CI runs it.
+        for playbook in ('customer-gateway-users.yml', 'team-gateway-users.yml'):
+            listed = tasks("all", playbook=playbook)
+            for name in ("Merge only user access data", "Validate user access data with installed OpenClaw",
+                         "Write only the user access config", "Require an already installed root-owned role reconciler"):
+                self.assertIn(name, listed)
+            for name in CONFIG + BACKUPS + CHECKS + NEVER + (
+                    "Make the OpenClaw service user", "Repair a config this OpenClaw rejects only for the old Workshop key",
+                    "Memory plugins", "Repair plugin pins", "Start the box role timer and watch",
+                    "Make the team worktree filesystem on a catalogue team server", "Box status (Alloy, status only)"):
+                self.assertNotIn(name, listed)
 
     def test_backup_now_puts_the_current_keys_in_place_first(self):
         # A rotated storage key or a new backup folder reaches the host before the backup.
@@ -119,6 +125,16 @@ class ShortJobs(unittest.TestCase):
             with self.subTest(mode=mode):
                 for name in NEVER:
                     self.assertNotIn(name, listed)
+
+
+def load_tests(loader, tests, pattern):
+    import importlib.util
+    path = ROLE / 'tests/test-users-only.py'
+    spec = importlib.util.spec_from_file_location('users_only_cases', path)
+    cases = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cases)
+    tests.addTests(loader.loadTestsFromModule(cases))
+    return tests
 
 
 if __name__ == "__main__":

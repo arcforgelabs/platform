@@ -1,0 +1,12 @@
+---
+# Fixed team target; never the maintenance/Arc host and never a full apply.
+- name: Synchronize only team access data
+  hosts: team_gateway
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../../hosts/prod-arc-haven-02/gateway.yml
+  tasks:
+    - ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: users

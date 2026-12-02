@@ -1,0 +1,21 @@
+---
+# Users data only on an already provisioned box. No ordinary role apply/tags.
+- name: Read the selected customer host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require one explicit users target
+      ansible.builtin.assert:
+        that:
+          - customer is defined
+          - customer is match('^[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$')
+    - ansible.builtin.import_tasks: tasks/customer-gateway-hosts.yml
+
+- name: Synchronize only customer access data
+  hosts: customer_gateways
+  gather_facts: true
+  tasks:
+    - ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: users

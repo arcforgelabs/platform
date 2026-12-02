@@ -1,8 +1,8 @@
 ---
 # Tags name the area each part changes (side-by-side step C). A short job runs only
-# its area: platform-customer-gateway users runs preflight,config,checks and
-# backup-now runs preflight,backups,checks. Tasks that only set facts every area
-# needs are tagged always. A full set-up runs every tag.
+# its area: backup-now runs preflight,config,backups,checks. The users job
+# has its own access-data-only playbook and never enters this task list.
+# Tasks that only set facts every area needs are tagged always. A full set-up runs every tag.
 - name: Check deployment inputs before host changes
   ansible.builtin.import_tasks: preflight.yml
   tags: [preflight]

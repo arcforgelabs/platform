@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+from types import SimpleNamespace
 
 import yaml
 
@@ -165,6 +167,38 @@ class Internal(unittest.TestCase):
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, types.SimpleNamespace()), {})
 
 
+class EntryPoint(unittest.TestCase):
+    def test_timer_dispatches_customer_and_team_users_never_team_apply(self):
+        sha = 'a' * 40
+        token = SimpleNamespace(installation_token=mock.Mock(return_value='fixture'), github=mock.Mock())
+        rs = SimpleNamespace(host_lock=mock.Mock(), CONFIG='/fixture/config', PATH='/fixture/bin',
+                             LIBEXEC='/fixture/libexec', load=mock.Mock(return_value=token),
+                             resolve=mock.Mock(return_value=sha))
+        pcg = SimpleNamespace(keycloak_box_users=mock.Mock(return_value=ANN))
+        commands = []
+        def sync(boxes, read_lists, run_job, now):
+            self.assertEqual(boxes, [('c7k2mq', 'b4x9tz'), ('c235hc', 'bvmb6e')])
+            for account, box in boxes:
+                self.assertEqual(read_lists(account, box)['users'], ANN['users'])
+                self.assertEqual(run_job(box), 0)
+            return 0
+        with mock.patch.object(s.os, 'geteuid', return_value=0), \
+                mock.patch.object(s, 'load', side_effect=[rs, pcg]), \
+                mock.patch('builtins.open', mock.mock_open(read_data='{"repo":"o/r"}')), \
+                mock.patch.object(s, 'role_commit', return_value=sha), \
+                mock.patch.object(s, 'boxes_on_main', return_value=[('c7k2mq', 'b4x9tz')]), \
+                mock.patch.object(s, 'internal_boxes', return_value={'bvmb6e': ('c235hc', '/fixture/team')}), \
+                mock.patch.object(s, 'built_boxes', return_value={}), \
+                mock.patch.object(s, 'later_boxes', return_value={}), \
+                mock.patch.object(s, 'sync', side_effect=sync), \
+                mock.patch.object(s.subprocess, 'run', side_effect=lambda cmd, **kw: (commands.append(cmd) or SimpleNamespace(returncode=0))):
+            self.assertEqual(s.main(['platform-box-users-sync']), 0)
+        self.assertEqual(commands, [[s.GATEWAY_JOB, 'users', 'b4x9tz', sha], ['/fixture/team', 'users', sha]])
+        rs.host_lock.assert_called_once_with(s.LOCK, wait=0)
+        token.installation_token.assert_called_once_with({'contents': 'read'})
+
+
+
 class Built(unittest.TestCase):
     """A box the order runner built after the last role run gets its people
     at the commit its own build ran, with no role run."""
@@ -238,7 +272,7 @@ class Install(unittest.TestCase):
         lists = {"users": ["a@example.com"], "administrators": []}
         self.assertNotEqual(s.digest(s.with_form(lists, False)), s.digest(lists),
                             "a box last applied before the form gets one users run")
-        self.assertEqual(s.with_form(lists, True), lists, "our own box: its run is a whole apply")
+        self.assertEqual(s.with_form(lists, True), lists, "the internal box retains its independent digest")
 
     def test_takes_no_argument(self):
         with self.assertRaises(SystemExit):
