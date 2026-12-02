@@ -327,6 +327,50 @@ class Reset(unittest.TestCase):
                                  env=dict(os.environ, workspace=workspace), timeout=5)
             self.assertEqual(run.returncode, expected, "reset all-root output snapshot admission")
 
+    def test_exact_build_token_target_admission_is_fixed_profile_and_readonly(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text.split("# >>> reviewed-apply-args\n")[1].split("# <<< reviewed-apply-args")[0]
+        for replace in (True, False):
+            args = ["plan", "-input=false", "-no-color"]
+            if replace: args += ["-replace=" + ra.C0TEST_HOST]
+            args += ["-target=" + ra.C0TEST_HOST, "-target=" + ra.C0TEST_BUILD_TOKEN, "-out=reviewed.tfplan"]
+            cases = [("c0test-exact-proof", "tofu/customers", "", args, 0),
+                     ("", "tofu/customers", "", args, 1),
+                     ("c0test-exact-proof", "tofu/customers", "box-c0test", args, 1),
+                     ("c0test-exact-proof", "tofu/grafana", "", args, 1)]
+            for extra in ("-target=unrelated.resource", "-target=" + ra.C0TEST_BUILD_TOKEN,
+                          "-replace=" + ra.C0TEST_BUILD_TOKEN, "-destroy", "-refresh=false",
+                          "-state=arbitrary", "-var=arbitrary", "-out=other.tfplan"):
+                cases.append(("c0test-exact-proof", "tofu/customers", "", args + [extra], 1))
+            for bad in (ra.C0TEST_BUILD_TOKEN.replace('[0]', '[1]'), ra.C0TEST_MODULE,
+                        'data.cloudflare_zero_trust_access_identity_providers.all'):
+                cases.append(("c0test-exact-proof", "tofu/customers", "",
+                    ["-target=" + bad if a == "-target=" + ra.C0TEST_BUILD_TOKEN else a for a in args], 1))
+            for profile, stack, workspace, tail, expected in cases:
+                result = subprocess.run(["bash", "-c", fn + 'reviewed_apply_args "$@"', "test", stack, *tail],
+                    env=dict(os.environ, workspace=workspace, PLATFORM_TOFU_PROFILE=profile), timeout=5)
+                with self.subTest(replace=replace, stack=stack, workspace=workspace, args=tail):
+                    self.assertEqual(result.returncode, expected)
+
+    def test_build_token_target_never_widens_host_mutation_allowlist(self):
+        token = {"address": ra.C0TEST_BUILD_TOKEN, "mode": "managed", "change": {
+            "actions": ["no-op"], "before": {"id": "synthetic"}, "after": {"id": "synthetic"},
+            "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}}}
+        for replacement in (True, False):
+            plan = self.host(after=not replacement)
+            plan['resource_changes'].append(copy.deepcopy(token))
+            ra.c0test_reset_host_check(plan, replacement=replacement)
+            for kind in ('update', 'create', 'delete', 'replace', 'read', 'unknown', 'changed', 'sensitive'):
+                bad = copy.deepcopy(plan)
+                body = bad['resource_changes'][-1]['change']
+                if kind == 'replace': body['actions'] = ['delete', 'create']
+                elif kind in ('update', 'create', 'delete', 'read'): body['actions'] = [kind]
+                elif kind == 'unknown': body['after_unknown']['id'] = True
+                elif kind == 'changed': body['after']['id'] = 'changed'
+                else: body['after_sensitive']['id'] = True
+                with self.subTest(replacement=replacement, kind=kind), self.assertRaises(ra.Refused):
+                    ra.c0test_reset_host_check(bad, replacement=replacement)
+
     def test_route_and_embedded_sitting_are_arc_only_exact_go(self):
         oc = load("reset_dispatch", FILES / "platform-operator-command")
         for mode in ("c0test-reset-plan", "c0test-reset"):
@@ -389,7 +433,7 @@ class Reset(unittest.TestCase):
                 data=(ROOT/"scripts/cloudflare/mint-token").read_bytes()
                 (dest/"scripts/cloudflare/mint-token").write_bytes(data);(tools/"sbin/mint-token").write_bytes(data)
                 _, saved, _, _=self.output(False)
-                effects=[]; receipts=[]; first=self.host(); second=copy.deepcopy(first)
+                effects=[]; receipts=[]; plan_calls=[]; first=self.host(); second=copy.deepcopy(first)
                 second["timestamp"]="2026-12-02T10:24:31Z"
                 post=self.host(True)
                 post["resource_drift"]=[self.drift()]
@@ -401,6 +445,7 @@ class Reset(unittest.TestCase):
                     post["resource_changes"][0]["change"]["after"]["ipv4"] = []
                 plans=[first,second,post]
                 def boundary(dest,stack,*args,**kw):
+                    if args[0] == "plan": plan_calls.append(args)
                     if args[0]=="apply":
                         effects.append("host-apply")
                         if mode=="host-fail": raise ra.Refused("fixture failure")
@@ -437,6 +482,10 @@ class Reset(unittest.TestCase):
                     if mode.endswith("fail"):
                         with self.assertRaises(ra.Applied):ra.c0test_reset(str(dest),preview=False)
                     else:self.assertEqual(ra.c0test_reset(str(dest),preview=mode=="preview"),0)
+                for args in plan_calls:
+                    self.assertEqual([a for a in args if a.startswith("-target=")],
+                                     ["-target=" + ra.C0TEST_HOST, "-target=" + ra.C0TEST_BUILD_TOKEN])
+                if mode == "apply": self.assertEqual(len(plan_calls), 3)
                 if mode=="preview":self.assertEqual(effects,["outputs"])
                 else:
                     self.assertLess(effects.index("reserve"),effects.index("authority"))

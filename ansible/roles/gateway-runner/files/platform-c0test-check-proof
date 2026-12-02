@@ -3,6 +3,13 @@
 
 The immutable shelf manifest is code-reviewed alongside this owner. It renders
 only its byte slices and fixed scaffolding. OpenTofu supplies language semantics.
+Staff's original pure mappings and two preconditions are evaluated with an
+unknown IDP lookup result, not a fabricated known provider ID. The ID occurs
+only inside the include payload; neither condition inspects it. The builtin
+has a non-null input to keep its uncreated output genuinely computed/unknown
+(an absent input would instead produce known null in OpenTofu 1.13.1). This
+proves neither the provider lookup nor live Access configuration.
+
 All input values, logs, JSON and plans stay inside the caller's private /run tree.
 The only exported artifact is an in-memory ticket bound to two exact plans.
 """
@@ -284,10 +291,17 @@ class Proof:
             pure = json.loads(tofu('show', '-json', 'pure.tfplan'))
             healthy(pure)
             require(pure.get('variables') == self.inputs, "projection inputs differ")
-            # These two local builtin creates are NEVER applied or admitted to
-            # the mutation plan. No other resource/provider is permitted.
-            require({r['address'] for r in pure.get('resource_changes', [])}
-                    <= {'terraform_data.zone_proof', 'terraform_data.support_proof[0]'}, "unexpected proof resource")
+            # Local builtin creates are NEVER applied or admitted to the
+            # mutation plan. The opaque output stays unknown: it proves staff
+            # cardinality/conflict checks without fabricating a provider ID.
+            allowed = {'terraform_data.zone_proof', 'terraform_data.support_proof[0]',
+                       'terraform_data.opaque_identity_provider'}
+            allowed.update('module.' + group + '[' + json.dumps(key) +
+                           '].module.edge.terraform_data.staff_proof'
+                           for group in ('gateway', 'team_server', 'team_cloud')
+                           for key in pure['planned_values']['outputs']['expansion']['value'][group])
+            require({r['address'] for r in pure.get('resource_changes', [])} <= allowed,
+                    "unexpected proof resource")
             outputs = pure['planned_values']['outputs']
             require(outputs['proof_inputs']['value'] == {k: v['value'] for k, v in self.inputs.items()},
                     "typed root input roundtrip differs")

@@ -387,6 +387,11 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
     # Reset only: whole fixed module, never an arbitrary target or full refresh.
     [ "$*" = 'plan -refresh-only -input=false -no-color -target=module.gateway["c0test"] -out=reviewed.tfplan' ] && return 0
     local host='module.gateway["c0test"].module.host.linode_instance.gateway'
+    if [ "${PLATFORM_TOFU_PROFILE:-}" = c0test-exact-proof ]; then
+      local build='cloudflare_zero_trust_access_service_token.build[0]'
+      [ "$*" = "plan -input=false -no-color -replace=$host -target=$host -target=$build -out=reviewed.tfplan" ] && return 0
+      [ "$*" = "plan -input=false -no-color -target=$host -target=$build -out=reviewed.tfplan" ] && return 0
+    fi
     [ "$*" = "plan -input=false -no-color -replace=$host -target=$host -out=reviewed.tfplan" ] && return 0
     [ "$*" = "plan -input=false -no-color -target=$host -out=reviewed.tfplan" ] && return 0
   fi
