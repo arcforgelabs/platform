@@ -148,7 +148,7 @@ class Reset(unittest.TestCase):
         detail = json.loads(message.split(": ", 1)[1])
         # Additional bounded contracts have their own table below; retain the
         # exact original changed-field/sensitivity diagnostic contract here.
-        for key in ("private_ip", "metadata", "mask_summaries"):
+        for key in ("private_ip", "metadata", "mask_summaries", "disk_schema_paths"):
             detail.pop(key)
         self.assertEqual(detail, {
             "fields": {
@@ -270,6 +270,60 @@ class Reset(unittest.TestCase):
         with self.assertRaisesRegex(ra.Refused, "unknown configured fields$"):
             ra.c0test_reset_host_check(plan, replacement=True)
 
+    def test_disk_schema_path_facts_do_not_admit_sensitive_mask_changes(self):
+        secret = "DO-NOT-PRINT-DISK-PATH-CANARY"
+        disk = {"root_pass": None, "stackscript_data": {}, "label": secret,
+                "authorized_keys": [secret]}
+        marker = {"root_pass": True, "stackscript_data": True, "authorized_keys": [False]}
+        cases = [([disk, disk], [marker, marker], True, False, 2, 2, 0),
+                 ([], [], True, False, 0, 0, 0),
+                 ([disk], [dict(marker, root_pass=False)], False, False, 0, 1, 0),
+                 ([disk], [dict(marker, stackscript_data={secret: True})], False, False, 1, 0, 1),
+                 ([disk], [dict(marker, label=True)], False, False, 1, 1, 1),
+                 ([disk], [dict(marker, **{secret: secret})], False, True, 1, 1, 0),
+                 ([disk], [dict(marker, **{secret + str(i): False for i in range(50000)})],
+                  False, True, 0, 0, 0),
+                 ([disk], [True], False, True, 0, 0, 0),
+                 ([disk], [], False, True, 0, 0, 0),
+                 ([disk] * 65, [marker] * 65, False, True, 0, 0, 0)]
+        for disks, markers, expected, malformed, root, stack, unexpected in cases:
+            with self.subTest(count=len(disks), expected=expected, malformed=malformed):
+                plan = self.host(); host = plan["resource_changes"][0]["change"]
+                host["before"]["disk"] = disks
+                host["after"]["disk"] = None
+                host.setdefault("after_unknown", {})["disk"] = True
+                host["before_sensitive"] = dict(host["before_sensitive"], disk=markers)
+                host["after_sensitive"] = dict(host["after_sensitive"], disk=[])
+                host["after"]["metadata"] = [{"user_data": secret}]
+                with self.assertRaises(ra.Refused) as failure:
+                    ra.c0test_reset_host_check(plan, replacement=True)
+                message = str(failure.exception)
+                self.assertNotIn(secret, message)
+                self.assertNotIn(hashlib.sha256(secret.encode()).hexdigest(), message)
+                facts = json.loads(message.split(": ", 1)[1])["disk_schema_paths"]
+                self.assertEqual(facts, {
+                    "before_disk_is_list": True,
+                    "before_disk_count": len(disks) if len(disks) <= 64 else None,
+                    "bounded_limit_exceeded": len(disks) > 64,
+                    "mask_cardinality_coherent": len(disks) <= 64 and len(disks) == len(markers),
+                    "root_pass_true_count": root, "stackscript_data_true_count": stack,
+                    "unexpected_true_count": unexpected, "expected_true_paths_only": expected,
+                    "malformed": malformed, "after_disk_whole_unknown": True,
+                    "after_disk_absent_or_null": True, "after_sensitive_is_empty_list": True,
+                    "configuration_observed": True, "disk_configuration_absent": True,
+                    "private_ip_configuration_absent": True})
+        # A configured field still refuses. The diagnostic must not claim absence.
+        plan = self.host(); host = plan["resource_changes"][0]["change"]
+        host["after"]["root_pass"] = secret
+        config = ra.c0test_reset_host_config(plan)
+        config.update(disk={"constant_value": []}, private_ip={"constant_value": False})
+        with self.assertRaises(ra.Refused) as failure:
+            ra.c0test_reset_host_check(plan, replacement=True)
+        facts = json.loads(str(failure.exception).split(": ", 1)[1])["disk_schema_paths"]
+        self.assertTrue(facts["configuration_observed"])
+        self.assertFalse(facts["disk_configuration_absent"])
+        self.assertFalse(facts["private_ip_configuration_absent"])
+
     def test_host_refusal_fixed_shapes_malformed_markers_and_diagnostic_failure(self):
         secret = "DO-NOT-PRINT-MALFORMED-CANARY"
         for value, kind in ((None, "null"), (secret, "str"), (True, "bool"), (1, "int"),
@@ -310,7 +364,7 @@ class Reset(unittest.TestCase):
 ''', mode="eval").body
         self.assertEqual(ast.dump(guard.test), ast.dump(original_predicate))
         # Execute the same entry point with only the old refusal restored.
-        old_source = source.replace('raise c0test_reset_host_difference(host, skip)',
+        old_source = source.replace('raise c0test_reset_host_difference(host, skip, configured=c0test_reset_host_config(plan))',
                                     'raise Refused("c0test reset changes host configuration")')
         namespace = dict(vars(ra)); exec(compile(old_source, "original_host_guard", "exec"), namespace)
         old_check = namespace["c0test_reset_host_check"]
