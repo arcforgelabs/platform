@@ -846,6 +846,12 @@ why = "saves and reports only the exact Platform leak-guard environment/main-bra
 owner = "Samuel"
 control = "Arc-only fixed stack and target, installed owner equals reviewed main, exact #1981 guard and actual-App read preflight, state/role locks; apply credentials are used only to save a private plan, never apply"
 
+[job."reviewed-apply.leak-guard-environment-reconcile"]
+lane = "no-stop"
+why = "read-only diagnosis of an immutable consumed environment plan; never applies, resets custody or advances the floor"
+owner = "Samuel"
+control = "Arc/Haven only; installed owner equals selected strict main, original source/floor ancestry, shared role and stack locks; consumed manifest and binary digest; plan credentials only; private detailed-exit plan and JSON, fixed-field sanitized receipt, independent exact paginated actual-App verification"
+
 [job."reviewed-apply.leak-guard-environment-apply"]
 lane = "yubikey"
 why = "applies exactly the independently reviewed saved environment plan named by its identity; no replan, grants, keys or other GitHub resources"

@@ -15,6 +15,7 @@
 #                                             create only the protected environment
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
+#   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
 #                                             Arc-only fixed saved-plan route (#1646)
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
 #   platform-tofu output tofu/<stack>         root, from a script too, in a
@@ -889,12 +890,14 @@ except Exception:
 LEAK_GUARD_STATE
 }
 
-# Private saved plans for #1646. Only fixed plan/apply modes below call this.
+# Private saved plans for #1646. Only fixed environment modes below call this.
 # The immutable manifest binds the binary plan, source, shelf, state and floor.
 # The separate durable status is claimed BEFORE any effect; unknown is never retried.
-leak_guard_saved_record() { # create|verify|claim|done dir sha shelf floor state mode id
-  local state_hash
-  state_hash="$(leak_guard_state_fingerprint "$6")" || return 1
+leak_guard_saved_record() { # create|verify|claim|done|reconcile dir sha shelf floor state mode id
+  local state_hash=""
+  if [ "$1" != reconcile ]; then
+    state_hash="$(leak_guard_state_fingerprint "$6")" || return 1
+  fi
   python3 -I - "$@" "$SELF" "$state_hash" <<'LEAK_GUARD_RECORD'
 import hashlib, json, os, re, stat, sys, time
 from pathlib import Path
@@ -933,7 +936,7 @@ def sync_dir(path):
 
 try:
     op, folder, sha, shelf, floor, state, mode, ident, tool, state_hash = sys.argv[1:]
-    if (op not in ("create", "verify", "claim", "done") or not re.fullmatch(r"[0-9a-f]{40}", sha)
+    if (op not in ("create", "verify", "claim", "done", "reconcile") or not re.fullmatch(r"[0-9a-f]{40}", sha)
             or (floor and not re.fullmatch(r"[0-9a-f]{40}", floor)) or mode not in ("fresh", "resume")):
         refuse()
     folder = Path(folder)
@@ -964,6 +967,28 @@ try:
         if hashlib.sha256(raw).hexdigest() != ident:
             refuse()
         body = json.loads(raw)
+        if op == "reconcile":
+            # Read-only custody, NOT authorization: consumed records never regain
+            # readiness, even when expired or installed under a newer tool shelf.
+            private(folder / "status")
+            if (folder / "status").stat().st_size > 16:
+                refuse()
+            status = (folder / "status").read_bytes()
+            if (set(body) != {"source", "shelf", "floor", "mode", "plan_sha256", "state_sha256", "tool_sha256", "created", "expires", "nonce"}
+                    or status not in (b"applying\n", b"applied\n")
+                    or not re.fullmatch(r"[0-9a-f]{40}", body["source"])
+                    or not re.fullmatch(r"(?:[0-9a-f]{40})?", body["floor"])
+                    or not re.fullmatch(r"/opt/platform-tools/releases/[0-9a-f]{40}", body["shelf"])
+                    or body["mode"] not in ("fresh", "resume")
+                    or any(not re.fullmatch(r"[0-9a-f]{64}", body[key])
+                           for key in ("plan_sha256", "state_sha256", "tool_sha256", "nonce"))
+                    or type(body["created"]) is not int or type(body["expires"]) is not int
+                    or body["expires"] != body["created"] + 3600
+                    or body["plan_sha256"] != digest(folder / "tfplan", 32 * 1024 * 1024)):
+                refuse()
+            print(json.dumps(dict(source=body["source"], floor=body["floor"], shelf=body["shelf"],
+                                  plan_sha256=body["plan_sha256"], status=status.decode().strip())))
+            sys.exit(0)
         if (set(body) != {"source", "shelf", "floor", "mode", "plan_sha256", "state_sha256", "tool_sha256", "created", "expires", "nonce"}
                 or body["source"] != sha or body["shelf"] != shelf or body["floor"] != floor
                 or body["tool_sha256"] != tool_hash or body["mode"] != mode
@@ -985,18 +1010,160 @@ except Exception:
 LEAK_GUARD_RECORD
 }
 
-leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/options
-  local action="$1" sha="${2:-}" ident="${3:-}" saved floor preflight new_id state_hash after_hash
+# Reuse the actual main resolver with read-only contents credentials. The
+# selected current tree was already admitted against the live state floor.
+# Also prove original floor <= consumed source <= live floor <= selected SHA.
+leak_guard_reconcile_ancestry() { # custody-json selected-sha live-floor
+  python3 -I - "$LIBEXEC/platform-tofu-source" "$@" <<'LEAK_GUARD_ANCESTRY'
+import importlib.machinery, importlib.util, json, sys
+try:
+    helper, record, selected, floor = sys.argv[1:]
+    loader = importlib.machinery.SourceFileLoader("reconcile_source", helper)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    rs = module.load_role_self()
+    with open(rs.CONFIG) as stream:
+        if json.load(stream)["repo"] != module.REPO:
+            raise ValueError()
+    tools = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    token = tools.installation_token({"contents": "read"})
+    record = json.loads(record)
+    old = record["source"]
+    rs.resolve(tools.github, module.REPO, token, old, trains=False)
+    if not floor:
+        raise ValueError()
+    for base, head in ((record["floor"], old), (old, floor), (floor, selected)):
+        if base and base != head:
+            if tools.github("GET", f"/repos/{module.REPO}/compare/{base}...{head}?per_page=1", token).get("status") != "ahead":
+                raise ValueError()
+except Exception:
+    sys.exit("platform-tofu: consumed environment source ancestry refused")
+LEAK_GUARD_ANCESTRY
+}
+
+# Private binary+JSON and provider logs never leave this process. Only fixed
+# addresses, allowlisted desired fields, action/field names and classifications
+# are emitted. This helper diagnoses drift; it cannot authorize an apply.
+leak_guard_environment_observe() { # output-json-path [read-only]
+  local rc=0 shown=false backend_lock=true
+  # Read-only R2 credentials cannot create a backend lock. Host locks remain held.
+  [ "${2:-}" != read-only ] || backend_lock=false
+  tofu plan -input=false -no-color -lock="$backend_lock" -detailed-exitcode \
+    -target=github_repository_environment_deployment_policy.leak_guard_main \
+    -out="$tmp/postplan" >"$tmp/postplan.log" 2>&1 || rc=$?
+  if [ "$rc" = 0 ] || [ "$rc" = 2 ]; then
+    if tofu show -json "$tmp/postplan" >"$tmp/postplan.json" 2>"$tmp/postshow.log"; then shown=true; fi
+  fi
+  python3 -I - "$rc" "$shown" "$tmp/postplan.json" >"$1" <<'LEAK_GUARD_OBSERVE'
+import json, sys
+
+def refuse():
+    raise ValueError()
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        refuse()
+    return result
+
+def active(value):
+    if isinstance(value, dict):
+        return any(active(v) for v in value.values())
+    if isinstance(value, list):
+        return any(active(v) for v in value)
+    if type(value) is not bool:
+        refuse()
+    return value
+
+def matches(actual, expected):
+    if isinstance(expected, tuple):
+        return any(matches(actual, item) for item in expected)
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(matches(actual[k], v) for k, v in expected.items())
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(matches(a, b) for a, b in zip(actual, expected))
+    return actual == expected
+
+rc, shown, path = sys.argv[1:]
+result = dict(exit_code=int(rc), classification="plan-error", resources=[])
+try:
+    if rc not in ("0", "2") or shown != "true":
+        refuse()
+    with open(path) as stream:
+        plan = json.load(stream, object_pairs_hook=unique, parse_constant=lambda _: refuse())
+    if (not isinstance(plan, dict) or plan.get("errored") or plan.get("deferred_changes")
+            or plan.get("output_changes") or plan.get("resource_drift")):
+        refuse()
+    specifications = {
+        "github_repository_environment.leak_guard": (
+            dict(repository="platform", environment="leak-guard", can_admins_bypass=False,
+                 prevent_self_review=False, wait_timer=(None, 0), reviewers=[],
+                 deployment_branch_policy=[dict(custom_branch_policies=True, protected_branches=False)]),
+            {"id", "repository_id"}),
+        "github_repository_environment_deployment_policy.leak_guard_main": (
+            dict(repository="platform", environment="leak-guard", branch_pattern="main", tag_pattern=(None, "")),
+            {"id", "repository_id", "policy_id"}),
+    }
+    rows = plan["resource_changes"]
+    if not isinstance(rows, list):
+        refuse()
+    seen, resources = set(), []
+    changed = False
+    for row in rows:
+        address, change = row["address"], row["change"]
+        actions = change["actions"]
+        if (not isinstance(address, str) or address in seen or "previous_address" in row
+                or row.get("deposed") is not None or "importing" in change or "generated_config" in change):
+            refuse()
+        seen.add(address)
+        if address not in specifications:
+            if actions != ["no-op"]:
+                refuse()
+            continue
+        wanted, computed = specifications[address]
+        allowed = wanted.keys() | computed
+        after, before = change["after"], change["before"]
+        if (actions not in (["no-op"], ["update"], ["create"])
+                or not isinstance(after, dict) or set(after) - allowed
+                or not wanted.keys() <= after.keys()
+                or any(not matches(after[k], v) for k, v in wanted.items())
+                or (before is not None and (not isinstance(before, dict) or set(before) - allowed))
+                or active(change.get("after_unknown", {}))
+                or active(change.get("after_sensitive", {})) or active(change.get("before_sensitive", {}))):
+            refuse()
+        if ((actions == ["create"]) != (before is None)
+                or (actions == ["no-op"] and before != after)):
+            refuse()
+        fields = sorted(k for k in allowed if (before or {}).get(k) != after.get(k))
+        changed |= actions != ["no-op"]
+        resources.append(dict(address=address, actions=actions, changed_fields=fields,
+                              after={k: after[k] for k in wanted}))
+    if not specifications.keys() <= seen or (rc == "0" and changed) or (rc == "2" and not changed):
+        refuse()
+    result.update(classification="bounded-drift" if changed else "empty", resources=resources)
+except Exception:
+    # No arbitrary provider data or exception text, even for malformed JSON.
+    if rc in ("0", "2"):
+        result["classification"] = "refused"
+print(json.dumps(result, sort_keys=True))
+LEAK_GUARD_OBSERVE
+}
+
+leak_guard_environment() { # plan sha | apply/reconcile sha id; no caller options
+  local action="$1" sha="${2:-}" ident="${3:-}" saved floor preflight new_id state_hash after_hash custody live=false classification
   [ -z "$workspace" ] || usage
   case "$action" in
     plan) [ $# -eq 2 ] || usage ;;
-    apply) [ $# -eq 3 ] && [[ "$ident" =~ ^[0-9a-f]{64}$ ]] || usage ;;
+    apply|reconcile) [ $# -eq 3 ] && [[ "$ident" =~ ^[0-9a-f]{64}$ ]] || usage ;;
     *) usage ;;
   esac
   main_commit "$sha"
   lock github
-  # Reuse source owner, current main ancestry and state floor checks in BOTH modes.
+  # Reuse source owner, current main ancestry and state floor checks in every mode.
   # Apply fetches the same source, but never makes another pre-apply plan.
+  unset PLATFORM_TOFU_OLDER_COMMIT
   main_source "$sha" tofu/github strict-main
   cmp -s "$SELF" "$src/tree/ansible/roles/gateway-runner/files/platform-tofu" ||
     die "installed environment owner differs from selected main"
@@ -1007,14 +1174,39 @@ leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/optio
     floor="$(cat "$applied")"
     [[ "$floor" =~ ^[0-9a-f]{40}$ ]] || die "invalid GitHub state floor"
   fi
-  mkdir -p -m 0700 "$LEAK_GUARD_SAVED_DIR"
+  if [ "$action" != reconcile ]; then mkdir -p -m 0700 "$LEAK_GUARD_SAVED_DIR"; fi
   root_dir "$LEAK_GUARD_SAVED_DIR"
   trusted "$LEAK_GUARD_SAVED_DIR"
-  load_env apply github
+  if [ "$action" = reconcile ]; then
+    saved="$LEAK_GUARD_SAVED_DIR/$ident"
+    custody="$(leak_guard_saved_record reconcile "$saved" "$sha" "$TOOLS" "$floor" - fresh "$ident")" ||
+      die "consumed environment custody refused"
+    leak_guard_reconcile_ancestry "$custody" "$sha" "$floor" || die "consumed environment source refused"
+    load_env plan github
+  else
+    load_env apply github
+  fi
   cd tofu/github
   tofu init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 || die "environment init failed"
   tofu state pull >"$tmp/state.json" 2>"$tmp/state.log" || die "environment state read failed"
   state_hash="$(leak_guard_state_fingerprint "$tmp/state.json")" || die "environment state refused"
+  if [ "$action" = reconcile ]; then
+    leak_guard_environment_observe "$tmp/observation.json" read-only
+    # Independent exact paginated actual-App read, even when the plan failed.
+    if leak_guard_preflight verify >"$tmp/live.log" 2>&1; then live=true; fi
+    python3 -I - "$tmp/observation.json" "$sha" "$ident" "$custody" "$live" <<'LEAK_GUARD_RECONCILE_RECEIPT'
+import json, sys
+path, source, ident, custody, live = sys.argv[1:]
+observation = json.load(open(path))
+record = json.loads(custody)
+verified = observation["classification"] == "empty" and live == "true"
+print(json.dumps(dict(operation="leak-guard-environment-reconcile", source=source, plan_id=ident,
+                     consumed=record, observation=observation, live_verified=live == "true",
+                     result="verified-read-only" if verified else "needs-reconciliation"), sort_keys=True))
+sys.exit(0 if verified else 1)
+LEAK_GUARD_RECONCILE_RECEIPT
+    return
+  fi
   if [ "$action" = plan ]; then
     # Bounded retained evidence; never silently delete uncertain plans to make room.
     [ "$(find "$LEAK_GUARD_SAVED_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -lt 32 ] ||
@@ -1065,12 +1257,21 @@ LEAK_GUARD_RECEIPT
     applied_commit "$sha"
     tofu apply -input=false -no-color "$saved/tfplan" >"$tmp/apply.log" 2>&1 ||
       die "environment apply failed or partial; saved plan consumed, reconcile before retry"
-    tofu plan -input=false -no-color -detailed-exitcode \
-      -target=github_repository_environment_deployment_policy.leak_guard_main >"$tmp/postplan.log" 2>&1 ||
-      die "environment post-apply plan not empty or failed; saved plan consumed, reconcile"
+    leak_guard_environment_observe "$tmp/observation.json"
+    classification="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["classification"])' "$tmp/observation.json")"
+    # Detailed exit and safe classification remain visible, never raw logs.
+    if [ "$classification" != empty ]; then
+      cat "$tmp/observation.json"
+      die "environment post-apply observation failed; saved plan consumed, reconcile"
+    fi
     leak_guard_preflight verify || die "environment live verification failed; saved plan consumed, reconcile"
     leak_guard_saved_record done "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" "$preflight" "$ident"
-    printf '{"operation":"leak-guard-environment-apply","source":"%s","plan_id":"%s","result":"verified"}\n' "$sha" "$ident"
+    python3 -I - "$tmp/observation.json" "$sha" "$ident" <<'LEAK_GUARD_APPLY_RECEIPT'
+import json, sys
+path, source, ident = sys.argv[1:]
+print(json.dumps(dict(operation="leak-guard-environment-apply", source=source, plan_id=ident,
+                     result="verified", observation=json.load(open(path))), sort_keys=True))
+LEAK_GUARD_APPLY_RECEIPT
   fi
 }
 
@@ -1328,6 +1529,7 @@ case "$mode" in
   apply) apply "$@" ;;
   leak-guard-environment-plan) leak_guard_environment plan "$@" ;;
   leak-guard-environment-apply) leak_guard_environment apply "$@" ;;
+  leak-guard-environment-reconcile) leak_guard_environment reconcile "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;
   roboforge-binding-input) roboforge_binding_input "$@" ;;

@@ -395,6 +395,45 @@ cut and #1981 remain held pending actual gateway App evidence and their own
 review/admission; this source change does not release those holds, place a
 key, activate leak-guard, publish Fergus or install a plugin.
 
+**Consumed leak-guard environment reconciliation (#1646)**
+
+The fixed Arc/Haven-only wire is
+`1646 leak-guard-environment-reconcile SHA PLANID`. SHA selects the **new
+reviewed main source installed on the gateway**, not the consumed apply's
+source; PLANID is the original immutable manifest hash. Use the existing
+journal/job route. This is a read-only diagnostic, not another apply sitting.
+
+The stack lock and shared gateway-role lock remain held. Admission checks the
+selected source against the current state floor and installed owner, validates
+root-only manifest/binary custody and the binary digest, requires original
+status `applying` or `applied`, and proves original floor → consumed source →
+current floor → selected source ancestry on main. Observation does not require
+an unexpired plan or equality with the original tool shelf. This exception is
+**read-only**: an expired consumed record can be observed, never replayed.
+Apply's expiry, shelf, state and one-shot guards remain unchanged. Reconciliation never marks the old job complete, rewrites
+saved status, or advances the state floor.
+
+Only `plan/github` credentials reach OpenTofu. The sole target is the existing
+leak-guard main policy and its environment dependency. A private binary plan
+with detailed exit status and private JSON produces a separate receipt:
+`empty` (exit 0), `plan-error` (exit 1), `bounded-drift` (exit 2), or
+`refused` for malformed, inconsistent or out-of-bound evidence. Nonempty
+output changes, refresh drift, deferred changes, imports, moves, replacements
+and unrelated mutations are refused. No arbitrary resource names, provider
+values or diagnostics leave the private files. Only the two fixed addresses,
+validated desired policy fields, allowlisted changed field names and actions
+can appear. The existing actual-App reader separately verifies the exact
+paginated live policy, including when the provider plan fails. Only an empty
+plan **and** successful live verification yield `verified-read-only`; this is
+not proof that the old apply job completed. Future applies use the same safe
+post-plan classifier and still consume before any effect.
+
+Installation requires the **full gateway role**, not just a tool-shelf update:
+the forced-command selector is a separately installed plain file, and the
+Arc-only sudo rule must also be installed. Source tests do not establish live
+installation, credential capability or provider acceptance. No diagnostic
+receipt releases activation, key placement or other explicit holds.
+
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 `tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host`, `tofu/vultr-identities` or `tofu/website` only. It applies the saved plan

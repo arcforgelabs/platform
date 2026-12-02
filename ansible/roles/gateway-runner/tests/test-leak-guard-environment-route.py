@@ -6,6 +6,7 @@ links, guard, hashing, persistence and consumed-plan transitions run unchanged.
 """
 import contextlib
 import copy
+import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -17,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -43,11 +45,11 @@ class Route(unittest.TestCase):
     def test_exact_parser_identity_sudo_and_hardware_gate(self):
         import jinja2
         templates = jinja2.Environment(loader=jinja2.FileSystemLoader(str(SCRIPT.parent.parent / "templates")))
-        for mode in ("plan", "apply"):
-            wire = f"1646 leak-guard-environment-{mode} {SHA}" + (f" {ID}" if mode == "apply" else "")
+        for mode in ("plan", "apply", "reconcile"):
+            wire = f"1646 leak-guard-environment-{mode} {SHA}" + (f" {ID}" if mode != "plan" else "")
             rows = forced.commands(wire)
             self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", f"leak-guard-environment-{mode}", SHA,
-                                    *((ID,) if mode == "apply" else ()))])
+                                    *((ID,) if mode != "plan" else ()))])
             self.assertEqual(forced.needs_go(rows), mode == "apply")
             self.assertEqual(forced.gate(wire, rows), (forced.GO_CLAIM, forced.go_hash(wire)) if mode == "apply" else None)
             for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("roboforge-operator", False)):
@@ -77,7 +79,7 @@ class Route(unittest.TestCase):
                 with self.assertRaises(client.Refused): client.request(invalid, {})
 
     def test_dispatcher_forwards_only_fixed_modes_with_clean_environment(self):
-        for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID]):
+        for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID], ["leak-guard-environment-reconcile", SHA, ID]):
             with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
                 self.assertEqual(reviewed.main(args), 0)
                 self.assertEqual(run.call_args.args[0], [reviewed.TOFU, *args])
@@ -91,6 +93,23 @@ class Route(unittest.TestCase):
         with patch.object(reviewed.os, "geteuid", return_value=1000), patch.object(reviewed.subprocess, "run") as run:
             with self.assertRaises(SystemExit): reviewed.main(["leak-guard-environment-plan", SHA])
             run.assert_not_called()
+
+    def test_reconcile_exact_arity_no_options_or_hardware_grant(self):
+        wire = f"1646 leak-guard-environment-reconcile {SHA} {ID}"
+        for invalid in (wire.rsplit(" ", 1)[0], wire + " --apply", wire.replace(SHA, "main"),
+                        wire.replace(ID, ID[:40]), wire.replace(ID, "../" + ID), wire.replace("1646", "1118")):
+            with self.assertRaises(ValueError): forced.commands(invalid)
+            with self.assertRaises(client.Refused): client.request(invalid, {})
+        for args in (["leak-guard-environment-reconcile", SHA], ["leak-guard-environment-reconcile", SHA, ID, "--apply"]):
+            with patch.object(reviewed.subprocess, "run") as run:
+                with self.assertRaises(SystemExit): reviewed.main(args)
+                run.assert_not_called()
+        rows = forced.commands(wire)
+        self.assertEqual(forced.lane_key(rows), "reviewed-apply.leak-guard-environment-reconcile")
+        self.assertFalse(forced.needs_go(rows))
+        # A no-stop read must not be turned into a hardware sitting/grant.
+        with self.assertRaisesRegex(ValueError, "only YubiKey"):
+            forced.commands("sitting - - | " + wire)
 
     def test_gate_failure_prevents_owner_execution(self):
         wire = f"1646 leak-guard-environment-apply {SHA} {ID}"
@@ -133,11 +152,28 @@ from pathlib import Path
 base=Path(sys.argv[1]); args=sys.argv[2:]
 with (base/'events').open('a') as f:f.write('tofu:'+ ' '.join(args)+'\\n')
 if args[0]=='state': print((base/'state').read_text())
-elif args[0]=='show': print(Path(args[-1]).read_text())
+elif args[0]=='show':
+    if os.environ.get('SHOW_FAIL') and Path(args[-1]).name=='postplan':
+        print('never-print-show-error',file=sys.stderr); sys.exit(1)
+    print(Path(args[-1]).read_text())
 elif args[0]=='plan':
+    # R2 read credentials cannot create the remote state-lock object.
+    if os.environ.get('READONLY_BACKEND') and '-lock=false' not in args:
+        print('read-only backend cannot create lock',file=sys.stderr); sys.exit(1)
     out=next((x[5:] for x in args if x.startswith('-out=')),None)
     if out:
         assert '-target=github_repository_environment_deployment_policy.leak_guard_main' in args
+        if '-detailed-exitcode' in args:
+            if (base/'postplan.json').exists(): data=(base/'postplan.json').read_bytes()
+            else:
+                data=json.loads((base/'provider-plan.json').read_text())
+                for row in data['resource_changes']:
+                    change=row['change']; change.update(actions=['no-op'],before=change['after'],after_unknown={})
+                data=json.dumps(data).encode()
+            Path(out).write_bytes(data)
+            print('never-print-postplan-secret')
+            print('never-print-postplan-diagnostic',file=sys.stderr)
+            sys.exit(int(os.environ.get('POSTPLAN_EXIT','0')))
         Path(out).write_bytes((base/'provider-plan.json').read_bytes())
         if os.environ.get('CHANGE_DURING_PLAN'): (base/'state').write_text('changed')
         if (base/'state-after-plan').exists(): (base/'state').write_bytes((base/'state-after-plan').read_bytes())
@@ -176,12 +212,13 @@ main_source() {
 }
 root_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
 trusted() { :; }
-load_env() { echo credentials >>"$BASE/events"; }
+load_env() { echo credentials >>"$BASE/events"; if [ "$1" = plan ]; then echo readonly >>"$BASE/events"; export READONLY_BACKEND=1; else unset READONLY_BACKEND; fi; }
+leak_guard_reconcile_ancestry() { echo ancestry >>"$BASE/events"; [ -z "$(printenv FAIL_ANCESTRY || true)" ]; }
 leak_guard_preflight() { echo "preflight:$1" >>"$BASE/events"; [ "$(printenv FAIL_PREFLIGHT || true)" != "$1" ]; }
 applied_commit() { echo floor >>"$BASE/events"; printf '%s\n' "$1" >"$applied"; }
 tofu() { python3 -I "$BASE/provider.py" "$BASE" "$@"; }
 if [ "$action" = plan ]; then leak_guard_environment plan aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-else leak_guard_environment apply aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$ident"; fi
+else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$ident"; fi
 ''')
 
     def run_route(self, action, ident="", **env):
@@ -465,6 +502,164 @@ else leak_guard_environment apply aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$ide
         self.assertNotIn("never-print-provider-error", result.stdout + result.stderr)
         self.assertEqual(list((self.base / "saved").iterdir()), [])
 
+    def consume(self):
+        ident, saved = self.prepare()
+        result = self.run_route("apply", ident, APPLY_EXIT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((saved / "status").read_text(), "applying\n")
+        return ident, saved
+
+    def noop_plan(self):
+        data = copy.deepcopy(self.plan)
+        for row in data["resource_changes"]:
+            change = row["change"]
+            change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
+        return data
+
+    def test_reconcile_exit_zero_one_two_and_independent_live_verification(self):
+        ident, saved = self.consume()
+        snapshot = {p.name: p.read_bytes() for p in saved.iterdir()}
+        floor = (self.base / "floor").read_bytes()
+        for rc, live, classification in ((0, True, "empty"), (1, True, "plan-error"),
+                                         (2, True, "bounded-drift"), (0, False, "empty")):
+            data = self.noop_plan()
+            if rc == 2:
+                change = data["resource_changes"][0]["change"]
+                change["actions"] = ["update"]
+                change["before"]["can_admins_bypass"] = True
+            (self.base / "postplan.json").write_text(json.dumps(data))
+            result = self.run_route("reconcile", ident, POSTPLAN_EXIT=str(rc),
+                                    FAIL_PREFLIGHT="" if live else "verify")
+            receipt = json.loads(result.stdout)
+            self.assertEqual(result.returncode, 0 if rc == 0 and live else 1, result.stderr)
+            self.assertEqual(receipt["operation"], "leak-guard-environment-reconcile")
+            self.assertEqual(receipt["observation"]["exit_code"], rc)
+            self.assertEqual(receipt["observation"]["classification"], classification)
+            self.assertEqual(receipt["live_verified"], live)
+            if rc == 2:
+                self.assertEqual(receipt["observation"]["resources"][0]["changed_fields"], ["can_admins_bypass"])
+            self.assertEqual(snapshot, {p.name: p.read_bytes() for p in saved.iterdir()})
+            self.assertEqual((self.base / "floor").read_bytes(), floor)
+            self.assertNotIn("never-print", result.stdout + result.stderr)
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual(events.count("effect"), 1)
+        self.assertEqual(events.count("readonly"), 4)
+        self.assertEqual(events.count("preflight:verify"), 4)
+        self.assertNotEqual(self.run_route("apply", ident).returncode, 0)
+
+    def test_reconcile_refuses_malformed_unexpected_output_drift_and_redacts_everything(self):
+        ident, saved = self.consume()
+        for case in ("malformed", "duplicate", "unexpected", "outputs", "drift", "deferred", "errored",
+                     "extra-field", "unknown", "bad-metadata", "sensitive", "numeric-policy", "delete", "move", "missing", "bad-exit", "show-fail"):
+            with self.subTest(case=case):
+                data = self.noop_plan()
+                change = data["resource_changes"][0]["change"]
+                rc = 0
+                if case == "unexpected":
+                    data["resource_changes"].append(dict(address="never-print-private-address", change=dict(actions=["update"])))
+                    rc = 2
+                elif case == "outputs": data["output_changes"] = {"never-print-output": {"after": "never-print-value"}}
+                elif case == "drift": data["resource_drift"] = [{"address": "never-print-drift"}]
+                elif case == "deferred": data["deferred_changes"] = [{"never-print": "never-print-value"}]
+                elif case == "errored": data["errored"] = True
+                elif case == "extra-field": change["after"]["never-print-field"] = "never-print-value"
+                elif case == "unknown": change["after_unknown"] = {"id": True}
+                elif case == "bad-metadata": change["after_unknown"] = {"id": "never-print-value"}
+                elif case == "sensitive": change["after_sensitive"] = {"environment": True}
+                elif case == "numeric-policy": change["after"]["deployment_branch_policy"][0]["custom_branch_policies"] = 1
+                elif case == "delete": change["actions"] = ["delete"]; rc = 2
+                elif case == "move": data["resource_changes"][0]["previous_address"] = "never-print-old"
+                elif case == "missing": data["resource_changes"].pop(0)
+                elif case == "bad-exit": rc = 7
+                raw = json.dumps(data)
+                if case == "malformed": raw = "never-print-invalid-json"
+                if case == "duplicate": raw = raw[:-1] + ',"resource_changes":[]}'
+                (self.base / "postplan.json").write_text(raw)
+                result = self.run_route("reconcile", ident, POSTPLAN_EXIT=str(rc), SHOW_FAIL="yes" if case == "show-fail" else "")
+                receipt = json.loads(result.stdout)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(receipt["observation"]["resources"], [])
+                self.assertEqual(receipt["live_verified"], True)
+                self.assertNotIn("never-print", result.stdout + result.stderr)
+                self.assertEqual((saved / "status").read_text(), "applying\n")
+
+    def test_reconcile_expired_consumed_old_shelf_and_tool_do_not_authorize_replay(self):
+        ident, saved = self.consume()
+        manifest = saved / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data.update(created=0, expires=3600, shelf="/opt/platform-tools/releases/" + "d" * 40,
+                    tool_sha256="e" * 64, source="c" * 40)
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        manifest.write_bytes(raw)
+        ident = hashlib.sha256(raw).hexdigest()
+        destination = saved.with_name(ident)
+        saved.rename(destination); saved = destination
+        result = self.run_route("reconcile", ident)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["consumed"]["source"], "c" * 40)
+        self.assertEqual(receipt["result"], "verified-read-only")
+        self.assertEqual((saved / "status").read_text(), "applying\n")
+        self.assertNotEqual(self.run_route("apply", ident).returncode, 0)
+        # An already-applied consumed record is observable, not reset either.
+        (saved / "status").write_text("applied\n")
+        self.assertEqual(self.run_route("reconcile", ident).returncode, 0)
+        self.assertEqual((saved / "status").read_text(), "applied\n")
+        self.assertNotEqual(self.run_route("apply", ident).returncode, 0)
+
+    def test_reconcile_waits_for_stack_and_shared_role_locks(self):
+        ident, saved = self.consume()
+        (self.base / "events").write_text("")
+        with (self.base / "stack.lock").open("w") as stack, (self.base / "role.lock").open("w") as role:
+            fcntl.flock(stack, fcntl.LOCK_EX)
+            fcntl.flock(role, fcntl.LOCK_EX)
+            child = subprocess.Popen(["bash", str(self.base / "harness"), str(self.base), "reconcile", ident, str(SCRIPT)],
+                                     env={"PATH": "/usr/bin:/bin"}, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                time.sleep(0.1)
+                self.assertIsNone(child.poll())
+                self.assertNotIn("credentials", (self.base / "events").read_text().splitlines())
+                fcntl.flock(stack, fcntl.LOCK_UN)
+                time.sleep(0.1)
+                self.assertIsNone(child.poll())
+                self.assertNotIn("credentials", (self.base / "events").read_text().splitlines())
+                fcntl.flock(role, fcntl.LOCK_UN)
+                out, err = child.communicate(timeout=20)
+                self.assertEqual(child.returncode, 0, err)
+                self.assertEqual(json.loads(out)["result"], "verified-read-only")
+                self.assertEqual((saved / "status").read_text(), "applying\n")
+            finally:
+                if child.poll() is None:
+                    child.kill(); child.communicate(timeout=20)
+
+    def test_reconcile_custody_and_source_refuse_before_read_credentials(self):
+        ident, saved = self.consume()
+        for case in ("ready", "status", "bytes", "manifest", "symlink", "hardlink", "owner", "mode", "source", "ancestry"):
+            with self.subTest(case=case):
+                target = saved / "tfplan"
+                original = target.read_bytes()
+                manifest = (saved / "manifest.json").read_bytes()
+                env = {}
+                if case == "ready": (saved / "status").write_text("ready\n")
+                elif case == "status": (saved / "status").write_text("unknown\n")
+                elif case == "bytes": target.write_bytes(original + b" ")
+                elif case == "manifest": (saved / "manifest.json").write_bytes(manifest + b" ")
+                elif case == "symlink": target.rename(saved / "other"); target.symlink_to(saved / "other")
+                elif case == "hardlink": os.link(target, saved / "other")
+                elif case == "owner": env["BAD_OWNER"] = str(target)
+                elif case == "mode": target.chmod(0o644)
+                elif case == "source": env["FAIL_SOURCE"] = "yes"
+                elif case == "ancestry": env["FAIL_ANCESTRY"] = "yes"
+                (self.base / "events").write_text("")
+                result = self.run_route("reconcile", ident, **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("credentials", (self.base / "events").read_text().splitlines())
+                if case == "symlink": target.unlink(); (saved / "other").rename(target)
+                if case == "hardlink": (saved / "other").unlink()
+                target.write_bytes(original); target.chmod(0o600)
+                (saved / "manifest.json").write_bytes(manifest)
+                (saved / "status").write_text("applying\n")
+
 
 class StrictMainSource(unittest.TestCase):
     """Actual source helper and resolver: main ancestry cannot fall back to release."""
@@ -630,17 +825,58 @@ env() {
 }
 '''.replace("REPO_FIXTURE", str(ROOT)) + main_source + environment +
             '\nif [ "$action" = plan ]; then leak_guard_environment plan ' + SHA +
-            '; else leak_guard_environment apply ' + SHA + ' ' + ID + '; fi\n')
-        for action in ("plan", "apply"):
+            '; else leak_guard_environment "$action" ' + SHA + ' ' + ID + '; fi\n')
+        for action in ("plan", "apply", "reconcile"):
             result = subprocess.run(["bash", str(harness), str(self.base), action], text=True, capture_output=True)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("no source", result.stderr)
             self.assertFalse((self.base / "credentials").exists())
         calls = [json.loads(line) for line in (self.base / "calls").read_text().splitlines()]
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         self.assertTrue(all(args[0] == SHA and args[-1] == "--strict-main" for args in calls))
         self.assertEqual((self.base / "api").read_text().splitlines(),
-                         [f"/repos/arcforgelabs/platform/compare/{SHA}...main?per_page=1"] * 2)
+                         [f"/repos/arcforgelabs/platform/compare/{SHA}...main?per_page=1"] * 3)
+
+    def test_reconcile_actual_strict_resolver_and_every_ancestry_link(self):
+        # Execute the actual embedded reconciliation admission, source helper,
+        # and role resolver; replace only the external App/API boundary.
+        program = SOURCE.split("<<'LEAK_GUARD_ANCESTRY'\n", 1)[1].split("\nLEAK_GUARD_ANCESTRY", 1)[0]
+        paths, permissions = [], []
+        original_floor, old, floor, selected = "b" * 40, SHA, "c" * 40, "d" * 40
+        prefix = "/repos/arcforgelabs/platform/compare/"
+        expected = [prefix + old + "...main?per_page=1", prefix + original_floor + "..." + old + "?per_page=1",
+                    prefix + old + "..." + floor + "?per_page=1", prefix + floor + "..." + selected + "?per_page=1"]
+        denied = None
+        def github(method, path, token):
+            self.assertEqual(method, "GET")
+            paths.append(path)
+            if path not in expected:
+                raise AssertionError("unexpected API")
+            return {"status": "diverged" if path == denied else "ahead"}
+        def token(perms):
+            permissions.append(perms)
+            return "synthetic-source-token"
+        self.rs.load = lambda *args: types.SimpleNamespace(github=github, installation_token=token)
+        original = importlib.machinery.SourceFileLoader.exec_module
+        def install(loader, module):
+            original(loader, module)
+            if loader.name == "reconcile_source":
+                module.load_role_self = lambda: self.rs
+        record = json.dumps(dict(source=old, floor=original_floor))
+        for denied in (None, *expected):
+            paths.clear(); permissions.clear()
+            with self.subTest(denied=denied), \
+                    patch.object(importlib.machinery.SourceFileLoader, "exec_module", install), \
+                    patch.object(reviewed.sys, "argv", ["observe", str(SCRIPT.with_name("platform-tofu-source")), record, selected, floor]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                if denied:
+                    with self.assertRaises(SystemExit): exec(compile(program, "<actual-ancestry>", "exec"), {})
+                else:
+                    exec(compile(program, "<actual-ancestry>", "exec"), {})
+                    self.assertEqual(paths, expected)
+                self.assertEqual(permissions, [{"contents": "read"}])
+                self.assertTrue(all(path in expected for path in paths))
+        self.assertEqual(self.tarballs, [])
 
 
 class InventoryTokenContract(unittest.TestCase):
