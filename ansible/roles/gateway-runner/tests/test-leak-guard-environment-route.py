@@ -157,6 +157,8 @@ elif args[0]=='show':
         print('never-print-show-error',file=sys.stderr); sys.exit(1)
     print(Path(args[-1]).read_text())
 elif args[0]=='plan':
+    if os.environ.get('REQUIRE_ACTIONS_TOKEN') and '-json' in args:
+        assert os.environ.get('GITHUB_TOKEN') == 'ghs_' + 'A'*40, 'provider needs Actions read'
     # R2 read credentials cannot create the remote state-lock object.
     if os.environ.get('READONLY_BACKEND') and '-lock=false' not in args:
         print('read-only backend cannot create lock',file=sys.stderr); sys.exit(1)
@@ -191,6 +193,11 @@ elif args[0]=='apply':
     sys.exit(int(os.environ.get('APPLY_EXIT','0')))
 elif args[0]!='init': raise AssertionError(args)
 """)
+        broker = self.base / "platform-github-token"
+        broker.write_text('#!/bin/bash\nprintf "mint:%s\\n" "$1" >>"$BASE/events"\n'
+                          '[ -z "$MINT_FAIL" ] || { echo never-print-mint-error >&2; exit 1; }\n'
+                          'printf "%s\\n" "$MINT_OUTPUT"\n')
+        broker.chmod(0o700)
         functions = "check_leak_guard_plan() {" + SOURCE.split("check_leak_guard_plan() {", 1)[1].split("\napply() {", 1)[0]
         functions = functions.replace('python3 -I - "$@" "$SELF" "$state_hash"',
                                       'python3 -I "$BASE/record-driver.py" "$@" "$SELF" "$state_hash"')
@@ -198,6 +205,7 @@ elif args[0]!='init': raise AssertionError(args)
         (self.base / "harness").write_text(r'''set -euo pipefail
 umask 077
 BASE="$1"; action="$2"; ident="$3"; SELF="$4"
+export BASE; LIBEXEC="$BASE"
 TOOLS=/opt/platform-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 LEAK_GUARD_SAVED_DIR="$BASE/saved"; tmp="$(mktemp -d "$BASE/work/job.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -227,7 +235,7 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
 
     def run_route(self, action, ident="", **env):
         return subprocess.run(["bash", str(self.base / "harness"), str(self.base), action, ident, str(SCRIPT)],
-                              env={"PATH": "/usr/bin:/bin", **env}, text=True, capture_output=True)
+                              env={"PATH": "/usr/bin:/bin", "MINT_FAIL": "", "MINT_OUTPUT": "ghs_" + "A" * 40, **env}, text=True, capture_output=True)
 
     def prepare(self):
         result = self.run_route("plan")
@@ -519,6 +527,37 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
             change = row["change"]
             change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
         return data
+
+    def test_post_apply_observation_uses_existing_actions_read_without_replay(self):
+        ident, saved = self.prepare()
+        result = self.run_route("apply", ident, REQUIRE_ACTIONS_TOKEN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "verified")
+        self.assertEqual((saved / "status").read_text(), "applied\n")
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual(events.count("effect"), 1)
+        self.assertEqual([e for e in events if e.startswith("mint:")], ["mint:platform:actions=read"])
+        self.assertNotIn("ghs_", result.stdout + result.stderr)
+
+    def test_reconcile_uses_fixed_existing_actions_read_scope_and_refuses_bad_mint(self):
+        ident, saved = self.consume()
+        snapshot = {p.name: p.read_bytes() for p in saved.iterdir()}
+        floor = (self.base / "floor").read_bytes()
+        result = self.run_route("reconcile", ident, REQUIRE_ACTIONS_TOKEN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "verified-read-only")
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual([e for e in events if e.startswith("mint:")], ["mint:platform:actions=read"])
+        self.assertNotIn("ghs_", result.stdout + result.stderr)
+        for env in ({"MINT_FAIL": "1"}, {"MINT_OUTPUT": "never-print-invalid"},
+                    {"MINT_OUTPUT": "ghs_" + "A" * 40 + "\nnever-print-extra"}):
+            (self.base / "events").write_text("")
+            result = self.run_route("reconcile", ident, REQUIRE_ACTIONS_TOKEN="1", **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu:plan", (self.base / "events").read_text())
+            self.assertNotIn("never-print", result.stdout + result.stderr)
+        self.assertEqual(snapshot, {p.name: p.read_bytes() for p in saved.iterdir()})
+        self.assertEqual((self.base / "floor").read_bytes(), floor)
 
     def diagnostic(self, summary, detail="never-print-private-detail", severity="error"):
         # OpenTofu machine UI envelope, with deliberately unsafe optional fields.
@@ -1021,7 +1060,7 @@ assert os.environ['GITHUB_TOKEN']==json.loads((base/'response.json').read_text()
 (base/'consumer-called').write_text(sys.argv[1])
 sys.exit(int(os.environ.get('CONSUMER_EXIT','0')))
 """)
-        function = "leak_guard_preflight() {" + SOURCE.split("leak_guard_preflight() {", 1)[1].split(chr(10) + "}" + chr(10), 1)[0] + chr(10) + "}" + chr(10)
+        function = "leak_guard_read_token() {" + SOURCE.split("leak_guard_read_token() {", 1)[1].split("# OpenTofu serializes", 1)[0]
         self.harness = self.base / "harness"
         self.harness.write_text('set -euo pipefail' + chr(10) + function +
                                 'LIBEXEC="$1/libexec"; src="$1"; leak_guard_preflight "$2"' + chr(10))

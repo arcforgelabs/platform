@@ -798,10 +798,9 @@ print("fresh" if env in creates else "resume")
 '
 }
 
-leak_guard_preflight() {
-  # Inventory needs Actions read, which the provider's administration/issues
-  # token deliberately lacks. Mint only this fixed repo/permission subset;
-  # keep it local and override GITHUB_TOKEN for the read subprocess only.
+leak_guard_read_token() {
+  # Both environment GET endpoints require Actions read. Use the existing App,
+  # fixed repository and read-only grant, never the generic stack token.
   local inventory_token
   inventory_token="$("$LIBEXEC/platform-github-token" platform:actions=read 2>/dev/null)" || {
     echo "platform-tofu: leak-guard inventory token mint failed" >&2
@@ -815,6 +814,12 @@ leak_guard_preflight() {
     echo "platform-tofu: leak-guard inventory token mint returned invalid output" >&2
     return 1
   }
+  printf '%s\n' "$inventory_token"
+}
+
+leak_guard_preflight() {
+  local inventory_token
+  inventory_token="$(leak_guard_read_token)" || return 1
   GITHUB_TOKEN="$inventory_token" python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
 }
 
@@ -1045,7 +1050,10 @@ LEAK_GUARD_ANCESTRY
 # addresses, allowlisted desired fields, action/field names and classifications
 # are emitted. This helper diagnoses drift; it cannot authorize an apply.
 leak_guard_environment_observe() { # output-json-path [read-only]
-  local rc=0 shown=false backend_lock=true
+  local rc=0 shown=false backend_lock=true GITHUB_TOKEN
+  # Both the post-apply and reconciliation checks use only the existing read grant.
+  GITHUB_TOKEN="$(leak_guard_read_token)" || die "environment read token refused"
+  export GITHUB_TOKEN
   # Read-only R2 credentials cannot create a backend lock. Host locks remain held.
   [ "${2:-}" != read-only ] || backend_lock=false
   tofu plan -json -input=false -no-color -lock="$backend_lock" -detailed-exitcode \
