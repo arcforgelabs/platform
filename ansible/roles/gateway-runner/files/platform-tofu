@@ -781,8 +781,11 @@ leak_guard_preflight() {
     echo "platform-tofu: leak-guard inventory token mint failed" >&2
     return 1
   }
-  # Refuse empty, multiline or otherwise malformed output without printing it.
-  [[ "$inventory_token" =~ ^[A-Za-z0-9_]+$ ]] || {
+  # GitHub installation tokens are opaque: classic and stateless ghs_ tokens
+  # use this documented alphabet (including JWT dots), with variable length.
+  # https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/
+  # Refuse empty, multiline, wrong-kind or malformed output without printing it.
+  [[ "$inventory_token" =~ ^ghs_[A-Za-z0-9._-]{36,}$ ]] || {
     echo "platform-tofu: leak-guard inventory token mint returned invalid output" >&2
     return 1
   }

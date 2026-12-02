@@ -481,5 +481,107 @@ env() {
         self.assertEqual((self.base / "api").read_text().splitlines(),
                          [f"/repos/arcforgelabs/platform/compare/{SHA}...main?per_page=1"] * 2)
 
+
+class InventoryTokenContract(unittest.TestCase):
+    """Actual mint CLI, shell validator and environment handoff; no real keys/API."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.libexec = self.base / "libexec"
+        self.libexec.mkdir()
+        (self.base / "tree/tofu/github").mkdir(parents=True)
+        (self.base / "github-app.json").write_text(json.dumps({"app_id": 123, "installation_id": 456}))
+        (self.base / "runner.json").write_text(json.dumps({"repo": "arcforgelabs/platform", "secrets_dir": str(self.base)}))
+        # Replace only signing and API transport. Actual CLI parsing, token
+        # mint request construction and newline stdout contract all still run.
+        driver = self.libexec / "platform-github-token"
+        driver.write_text("""#!/usr/bin/python3 -I
+import importlib.machinery,importlib.util,json,os,sys
+from pathlib import Path
+from unittest.mock import patch
+base=Path(__file__).resolve().parent.parent
+loader=importlib.machinery.SourceFileLoader('actual_mint',REPO_HELPER)
+module=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))
+loader.exec_module(module)
+module.CONFIG=str(base/'runner.json')
+def github(method,path,token,body):
+    assert method=='POST' and path=='/app/installations/456/access_tokens'
+    assert token=='synthetic-jwt'
+    assert body=={'repositories':['platform'],'permissions':{'actions':'read'}}
+    (base/'mint-called').write_text('fixed request verified')
+    response=json.loads((base/'response.json').read_text())
+    if response.get('fail'):raise ValueError('synthetic-private-error')
+    return response
+with patch.object(module.os,'geteuid',return_value=0),patch.object(module,'app_jwt',return_value='synthetic-jwt'),patch.object(module,'github',github):
+    module.main()
+""".replace("REPO_HELPER", repr(str(SCRIPT.with_name("platform-github-token")))))
+        driver.chmod(0o700)
+        consumer = self.base / "tree/tofu/github/leak_guard_preflight.py"
+        consumer.write_text("""import json,os,sys
+from pathlib import Path
+base=Path(__file__).resolve().parents[3]
+assert sys.argv[1] in ('fresh','resume','verify')
+assert os.environ['GITHUB_TOKEN']==json.loads((base/'response.json').read_text())['token']
+(base/'consumer-called').write_text(sys.argv[1])
+sys.exit(int(os.environ.get('CONSUMER_EXIT','0')))
+""")
+        function = "leak_guard_preflight() {" + SOURCE.split("leak_guard_preflight() {", 1)[1].split(chr(10) + "}" + chr(10), 1)[0] + chr(10) + "}" + chr(10)
+        self.harness = self.base / "harness"
+        self.harness.write_text('set -euo pipefail' + chr(10) + function +
+                                'LIBEXEC="$1/libexec"; src="$1"; leak_guard_preflight "$2"' + chr(10))
+
+    def invoke(self, token, mode="fresh", fail=False, consumer_exit=0):
+        for name in ("mint-called", "consumer-called"):
+            (self.base / name).unlink(missing_ok=True)
+        (self.base / "response.json").write_text(json.dumps({"token": token, "fail": fail}))
+        return subprocess.run(["bash", str(self.harness), str(self.base), mode], text=True, capture_output=True,
+                              env={"PATH": "/usr/bin:/bin", "GITHUB_TOKEN": "inherited-must-not-be-used",
+                                   "CONSUMER_EXIT": str(consumer_exit)})
+
+    def test_classic_and_documented_stateless_tokens_reach_preflight_unchanged(self):
+        # GitHub's documented ghs_[A-Za-z0-9.\-_]{36,} pattern is opaque:
+        # no JWT decoding, fixed-length assumption, or forced classic header.
+        # https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/
+        tokens = ("ghs_" + "A" * 36, "ghs_123_" + "A" * 150 + "." + "B_-" * 65 + "." + "C" * 170,
+                  "ghs_123_" + "A_-" * 600 + ".opaque.signature")
+        for token in tokens:
+            for mode in ("fresh", "resume", "verify"):
+                with self.subTest(length=len(token), mode=mode):
+                    result = self.invoke(token, mode)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout + result.stderr, "")
+                    self.assertTrue((self.base / "mint-called").exists())
+                    self.assertEqual((self.base / "consumer-called").read_text(), mode)
+
+    def test_malformed_wrong_kind_and_multiline_tokens_never_reach_preflight(self):
+        valid = "ghs_" + "A" * 36
+        invalid = ("", "A" * 40, "ghu_" + "A" * 36, "ghs_" + "A" * 35,
+                   " " + valid, valid + " ", valid + chr(10) + "extra", valid + chr(13),
+                   valid + chr(9), valid + ";id", valid + "/", valid + "$()", valid + "é")
+        for token in invalid:
+            with self.subTest(case=invalid.index(token)):
+                result = self.invoke(token)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("token mint returned invalid output", result.stderr)
+                self.assertNotIn(valid, result.stderr)
+                self.assertNotIn("inherited-must-not-be-used", result.stderr)
+                self.assertFalse((self.base / "consumer-called").exists())
+
+    def test_mint_failure_is_sanitized_and_does_not_call_preflight(self):
+        result = self.invoke("ghs_" + "A" * 36, fail=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("token mint failed", result.stderr)
+        self.assertNotIn("synthetic-private-error", result.stderr)
+        self.assertFalse((self.base / "consumer-called").exists())
+
+    def test_preflight_failure_remains_a_failure(self):
+        result = self.invoke("ghs_" + "A" * 36, consumer_exit=7)
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(result.stdout + result.stderr, "")
+        self.assertTrue((self.base / "consumer-called").exists())
+
 if __name__ == "__main__":
     unittest.main()
