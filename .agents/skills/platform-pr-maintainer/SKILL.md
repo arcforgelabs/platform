@@ -19,7 +19,7 @@ description: "Review, triage, repair, or land Arc Forge Platform issues and pull
 ## Select the scope
 
 - **Review/triage/list:** read-only; explain change/findings/proof/uncertainty. Edits, assignment, labels, comments, closes need authority.
-- **Fix only:** investigate/repair/validate locally; publication needs ship/land or scoped equivalent.
+- **Local fix only:** investigate, repair, and validate without publication. In Arc Forge-owned repositories, an authorized end-to-end task includes the PR steps needed to deliver it. External upstream submissions still require explicit direction under root `AGENTS.md`.
 - **Land/ship/autonomous repair:** source proof → review → native submission → verified merge. Track pending requests; repair PR-caused CI/conflicts under same authority, route attributed inherited CI through the exception above. Accepted auto-merge ≠ done. Preserve credit/unrelated work; root gates remain, no repeat routine permission.
 - **Queue/discovery:** read [triage](references/triage.md). Batch live reads/shared discovery; named PR ≠ queue sweep.
 - **Author/regression attribution:** [author and provenance research](references/attribution.md); account age/history conditional.
