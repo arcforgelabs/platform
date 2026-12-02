@@ -230,6 +230,54 @@ The replacement deletes local data, not the offsite backup bucket.
 The fresh role uses the current reviewed OpenClaw release pin.
 The initial selected release is 2026.11.13, verified against GitHub and npm.
 
+The newer order, "delete the backups and the c0test. fresh box" (2 December
+2026), is a separate Arc-only operation, not a change to the preserving
+commands below:
+
+- `c0test-reset-plan SHA` (one-sitting) reads the fixed host replacement
+  and a refresh-only plan targeted at the complete `module.gateway["c0test"]`.
+  It prints the exact non-no-op address/actions, fixed shape, source and saved
+  plan SHA-256; no values or secrets. It never mints, purges, writes a floor,
+  applies a plan or changes a host pin. Any unknown/incomplete/failed check,
+  unapproved dependency drift, output/type/sensitivity change or extra action
+  stops it before destruction. Missing proof is a blocker, not permission to
+  fall back to a full shared refresh.
+- `c0test-reset SHA` requires its exact YubiKey wire (including inside a
+  sitting). Box exclusive → shared-customers state exclusive → role shared
+  locks remain held throughout; source floors and installed owner byte equality
+  precede provider credentials. A root-only exclusive attempt reservation is
+  durable before the first same-body writer authority PUT. Unknown effects
+  retain that receipt and job; no automatic retry, purge or replacement.
+
+The reset applies only the validated saved delete-then-create host plan for
+Linode `110786270`, at its existing address and approved shape. The old host
+is gone before the purge; the fresh stock image has no backup timer, and no
+customer role runs before the purge verifies empty. Thus the old timer cannot
+race the final empty proof. The fixed root helper is exactly
+`/TOOLS/sbin/mint-token c0test-backups-purge` (no options): the parent
+requires JSON `c0test_backups_purge="verified"`, a nonnegative integer
+`deleted` count, `empty=true` and
+`token_revoked=true`. Failure after replacement preserves the new provider
+ID and phase and stops; another request must not replace it again.
+
+A separate target-bound refresh-only saved plan reconciles stale root outputs
+before any customer role reads them. Only the c0test ID/public IP delta is
+allowed; all other outputs, types and sensitivity remain unchanged. Resource
+actions may only be no-op/read. Only this tunnel's computed connection fields
+`connections`, `conns_active_at`, `conns_inactive_at` and
+`status` may drift; identities, name, configuration, secrets and every
+other field remain identical. No WARP/domain/shared-setting drift is admitted.
+The equivalent old-ID/IP preview proof must pass before the authority PUT.
+The old global `c0test_output_check` remains unchanged and strict.
+
+After verified purge, the existing writer is rebound to the new public host
+addresses only, and the existing first-boot checks replace the old SSH pin.
+There is no restore, own-state migration, tunnel rename, bucket resource delete,
+WARP write or change to another box. The reset ends with a fresh role still
+pending; a role failure must not restart this reset. The new Deploy is
+`2026-12-02-c0test-fresh-reset`. Source tests do not establish a live plan,
+provider response, installed shelf or completed deletion.
+
 The Arc-only commands are:
 
 - `c0test-rebuild-plan SHA` checks the saved replacement plan with the apply keys.

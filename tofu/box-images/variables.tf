@@ -28,11 +28,11 @@ variable "stage" {
 variable "image" {
   type        = string
   description = "The image name: team-cloud, the OpenClaw version and a letter. A new name is a new snapshot. Keep it the same between test and keep."
-  default     = "team-cloud-2026.11.13-a"
+  default     = "team-cloud-2026.12.1-a"
 
   validation {
     condition     = can(regex("^team-cloud-[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2}-[a-z]$", var.image))
-    error_message = "Use team-cloud-<OpenClaw version>-<letter>, for example team-cloud-2026.11.13-a."
+    error_message = "Use team-cloud-<OpenClaw version>-<letter>, for example team-cloud-2026.12.1-a."
   }
 }
 

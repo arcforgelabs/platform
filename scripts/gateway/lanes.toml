@@ -101,6 +101,18 @@ why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply 
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
+[job."reviewed-apply.c0test-reset-plan"]
+lane = "one-sitting"
+why = "fixed fresh-box replacement and complete-module output read proof only; no mint, purge, write, pin or floor mutation"
+owner = "Samuel"
+control = "Arc only; exact old ID 110786270; reviewed source, continuous locks and safe saved-plan proof"
+
+[job."reviewed-apply.c0test-reset"]
+lane = "yubikey"
+why = "Samuel's 2 December order: delete c0test and its backups, then fresh box; only old VPS 110786270 and backup objects"
+owner = "Samuel"
+control = "Arc-only exact wire including sitting; reserve before first mutation; no repeats; retained bucket/tunnel/firewall/shared settings; purge empty and revoked proof required"
+
 [job."reviewed-apply.c0test-rebuild-plan"]
 lane = "one-sitting"
 why = "plans the fixed c0test VPS replacement with the apply keys; no provider write or host enrollment"
