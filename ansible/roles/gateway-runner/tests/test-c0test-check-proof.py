@@ -53,7 +53,7 @@ class ExactProof(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='c0test-proof-fixture-')
         self.addCleanup(self.tmp.cleanup)
         self.source = Path(self.tmp.name)
-        for name in [*MANIFEST['files'], 'tofu/customers/.terraform.lock.hcl']:
+        for name in [*MANIFEST['files'], *MANIFEST['test_files'], 'tofu/customers/.terraform.lock.hcl']:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / name).read_bytes())
@@ -61,11 +61,7 @@ class ExactProof(unittest.TestCase):
         (self.source / 'customers/c0test.yaml').write_text(VALID)
         self.modules = self.source / 'tofu/customers/.terraform/modules/modules.json'
         self.modules.parent.mkdir(parents=True)
-        dirs = {'': '.', 'gateway': '../modules/customer-gateway', 'gateway.host': '../modules/gateway-host',
-                'gateway.edge': '../modules/gateway-edge', 'team_server': '../modules/team-server',
-                'team_server.edge': '../modules/gateway-edge', 'team_cloud': '../modules/team-cloud',
-                'team_cloud.edge': '../modules/gateway-edge'}
-        self.modules.write_text(json.dumps({'Modules': [{'Key': k, 'Dir': v} for k, v in dirs.items()]}))
+        self.modules.write_text(json.dumps({'Modules': MANIFEST['modules']}))
         self.state = {'lineage': 'fixture-lineage', 'serial': 9, 'resources': []}
         self.proof = self.new_proof()
         values = {'state_passphrase': 'SYNTHETIC-ONLY-' * 3, 'linode_token': 'SYNTHETIC-ONLY',
@@ -123,6 +119,92 @@ class ExactProof(unittest.TestCase):
         ticket.validate(module)
         self.assertTrue(all(c['status'] == 'unknown' for c in candidate['checks']))
         self.assertFalse(list(self.source.glob('c0test-pure-*')), 'private plans/vars cleaned after proof')
+
+    def test_real_init_with_all_committed_tests_loads_exact_28_modules(self):
+        # The old eight-row handwritten fixture missed normal init's test-run
+        # module trees. Use actual 1.13.1 metadata, not a mocked init response.
+        tests = self.source / 'tofu/customers/tests'
+        shutil.copytree(ROOT / 'tofu/customers/tests', tests, dirs_exist_ok=True)
+        # copytree preserves checkout modes, unlike the private fixture writes.
+        # Keep proof inputs private even when the checkout itself is group-writable.
+        for path in (tests, *tests.rglob('*')):
+            path.chmod(0o700 if path.is_dir() else 0o600)
+        self.modules.unlink()
+        plugins = self.source / 'empty-plugins'
+        plugins.mkdir()
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.source),
+               'CHECKPOINT_DISABLE': '1', 'TF_IN_AUTOMATION': '1', 'TF_WORKSPACE': 'default'}
+        version = subprocess.run([str(self.binary), 'version', '-json'], env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True)
+        self.assertEqual(json.loads(version.stdout)['terraform_version'], '1.13.1')
+        done = subprocess.run([str(self.binary), '-chdir=' + str(self.source / 'tofu/customers'),
+                               'init', '-backend=false', '-input=false', '-no-color',
+                               '-plugin-dir=' + str(plugins)], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0, 'empty plugin directory must refuse provider init')
+        self.assertIn(b'Failed to query available provider packages', done.stderr)
+        self.assertEqual(b' '.join(done.stderr.split()).count(b'not found in any of the search locations'), 5)
+        rows = json.loads(self.modules.read_bytes())['Modules']
+        self.assertEqual(len(rows), 28)
+        self.assertEqual(sum(not row['Key'].startswith('test.') for row in rows), 8)
+        self.assertEqual(sum(row['Key'].startswith('test.tests.') for row in rows), 20)
+        self.proof.verify_modules()
+        candidate, module = self.pair()
+        ticket = self.prove(candidate, module)
+        self.assertEqual(len(ticket.ledger), 63)
+        ticket.validate(candidate)
+
+    def test_loaded_test_bytes_and_inventory_refuse_before_and_after_ticket(self):
+        candidate, module = self.pair()
+        ticket = self.prove(candidate, module)
+        path = self.source / 'tofu/customers/tests/plan.tftest.hcl'
+        saved = path.read_bytes()
+        cases = ('source', 'missing', 'symlink', 'extra-hcl', 'extra-json', 'extra-root')
+        for kind in cases:
+            with self.subTest(kind=kind):
+                extra = self.source / 'tofu/customers/tests/extra.tftest.hcl'
+                try:
+                    if kind == 'source':
+                        path.write_bytes(saved.replace(b'../modules/customer-gateway', b'../modules/team-server'))
+                    elif kind == 'missing': path.unlink()
+                    elif kind == 'symlink': path.unlink(); path.symlink_to(ROOT / 'tofu/customers/tests/plan.tftest.hcl')
+                    else:
+                        if kind == 'extra-json': extra = extra.with_suffix('.json')
+                        elif kind == 'extra-root': extra = self.source / 'tofu/customers/extra.tftest.hcl'
+                        extra.write_text('{}')
+                    with self.assertRaises(proof_module.Refused): self.new_proof()
+                    with self.assertRaises(proof_module.Refused): ticket.validate(candidate)
+                finally:
+                    if path.is_symlink(): path.unlink()
+                    path.write_bytes(saved)
+                    if extra.exists(): extra.unlink()
+
+    def test_full_module_inventory_rejects_unreviewed_rows_and_aliases(self):
+        original = json.loads(self.modules.read_bytes())['Modules']
+        # Exercise both ordinary and alternate test roots/children. Count alone
+        # cannot admit an arbitrary test.* key, duplicate, source or path alias.
+        for index in (1, 2, 8, 9, 26, 27):
+            for kind in ('key', 'duplicate', 'dir', 'dir-alias', 'absolute-dir', 'source',
+                         'source-alias', 'version', 'empty-version', 'missing-source', 'malformed'):
+                rows = copy.deepcopy(original)
+                row = rows[index]
+                if kind == 'key': row['Key'] = 'test.tests.unreviewed.run'
+                elif kind == 'duplicate': row['Key'] = rows[0]['Key']
+                elif kind == 'dir': row['Dir'] = '..'
+                elif kind == 'dir-alias': row['Dir'] += '/.'
+                elif kind == 'absolute-dir': row['Dir'] = str((self.source / 'tofu/customers' / row['Dir']).resolve())
+                elif kind == 'source': row['Source'] = 'https://example.invalid/module'
+                elif kind == 'source-alias': row['Source'] += '/.'
+                elif kind == 'version': row['Version'] = '1.0.0'
+                elif kind == 'empty-version': row['Version'] = ''
+                elif kind == 'missing-source': row.pop('Source')
+                else: rows[index] = None
+                self.modules.write_text(json.dumps({'Modules': rows}))
+                with self.subTest(index=index, kind=kind), self.assertRaises(proof_module.Refused):
+                    self.proof.verify_modules()
+        # Ordering is not identity; rows remain an exact set.
+        self.modules.write_text(json.dumps({'Modules': list(reversed(original))}))
+        self.proof.verify_modules()
 
     def test_fail_error_unknown_missing_duplicate_and_typed_identity_refuse(self):
         candidate, module = self.pair()
@@ -294,11 +376,12 @@ boxes:
     def test_module_inventory_refusal_exports_only_fixed_facts(self):
         original = json.loads(self.modules.read_bytes())['Modules']
         for rows, count, bitmap, unknowns, duplicates, malformed in (
-                ([], 0, '00000000', 0, 0, 0),
-                (original[:-1], 7, '11111110', 0, 0, 0),
-                (original + [{'Key': 'SECRET-KEY', 'Dir': 'SECRET-PATH'}], 9, '11111111', 1, 0, 0),
-                (original + [original[0], None], 10, '11111111', 0, 1, 1),
-                ({'SECRET-KEY': 'SECRET-VALUE'}, 0, '00000000', 0, 0, 0)):
+                ([], 0, '0' * 28, 0, 0, 0),
+                (original[:8], 8, '1' * 8 + '0' * 20, 0, 0, 0),
+                (original[:-1], 27, '1' * 27 + '0', 0, 0, 0),
+                (original + [{'Key': 'SECRET-KEY', 'Dir': 'SECRET-PATH'}], 29, '1' * 28, 1, 0, 0),
+                (original + [original[0], None], 30, '1' * 28, 0, 1, 1),
+                ({'SECRET-KEY': 'SECRET-VALUE'}, 0, '0' * 28, 0, 0, 0)):
             with self.subTest(rows=count, bitmap=bitmap):
                 self.modules.write_text(json.dumps({'Modules': rows}))
                 raw = self.modules.read_bytes()

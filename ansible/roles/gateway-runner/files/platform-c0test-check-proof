@@ -113,6 +113,16 @@ class Proof:
         data = {f: safe_bytes(self.source / f) for f in actual}
         require(all(hashlib.sha256(data[f]).hexdigest() == sha for f, sha in m['files'].items()),
                 "loaded source bytes changed")
+        # Normal init also loads alternate modules from the root/default test
+        # directory. Bind those declarations even though reset never runs tests.
+        # Nested test directories are not loaded without a different test-directory.
+        tests = {str(p.relative_to(self.source))
+                 for d in ('tofu/customers', 'tofu/customers/tests')
+                 for p in (self.source / d).iterdir()
+                 if p.name.endswith(('.tftest.hcl', '.tftest.json'))}
+        require(tests == set(m['test_files']), "loaded test inventory changed")
+        require(all(hashlib.sha256(safe_bytes(self.source / f)).hexdigest() == sha
+                    for f, sha in m['test_files'].items()), "loaded test bytes changed")
         require(hashlib.sha256(safe_bytes(self.source / 'tofu/customers/.terraform.lock.hcl')).hexdigest()
                 == m['lock_sha256'], "provider lock changed")
         return data
@@ -189,13 +199,10 @@ class Proof:
         # otherwise inactive modules, to init's real loaded local module tree.
         raw = safe_bytes(self.source / 'tofu/customers/.terraform/modules/modules.json')
         modules = json.loads(raw)['Modules']
-        expected = {'': 'tofu/customers', 'gateway': 'tofu/modules/customer-gateway',
-                    'gateway.host': 'tofu/modules/gateway-host', 'gateway.edge': 'tofu/modules/gateway-edge',
-                    'team_server': 'tofu/modules/team-server', 'team_server.edge': 'tofu/modules/gateway-edge',
-                    'team_cloud': 'tofu/modules/team-cloud', 'team_cloud.edge': 'tofu/modules/gateway-edge'}
+        expected = {row['Key']: row for row in self.manifest['modules']}
         if not isinstance(modules, list) or len(modules) != len(expected):
             # Export no keys, paths, values or arbitrary type names. The fixed
-            # bitmap follows expected's reviewed insertion order above.
+            # bitmap follows the manifest's reviewed insertion order.
             rows = modules if isinstance(modules, list) else []
             keys = [row.get('Key') for row in rows if isinstance(row, dict)]
             known = [key for key in keys if isinstance(key, str) and key in expected]
@@ -208,13 +215,16 @@ class Proof:
             require(False, "module inventory changed " + json.dumps(facts, sort_keys=True, separators=(",", ":")))
         seen = set()
         for row in modules:
+            require(isinstance(row, dict) and type(row.get('Key')) is str, "module identity changed")
             key = row['Key']
-            require(key in expected and key not in seen and row.get('Version') in (None, ''), "module identity changed")
+            require(key in expected and key not in seen and set(row) == {'Key', 'Source', 'Dir'},
+                    "module identity changed")
             seen.add(key)
-            path = self.source / 'tofu/customers' / row['Dir']
-            require(path.resolve() == (self.source / expected[key]).resolve(), "module resolution changed")
-            # All directory components must be immutable; source file checks
-            # separately refuse links. Local init metadata may not substitute code.
+            # Exact strings reject aliases as well as external sources, versions
+            # and path substitutions. verify_source checks every resolved local
+            # source file and all its parents for links/mutable ownership.
+            require(row['Source'] == expected[key]['Source'], "module source changed")
+            require(row['Dir'] == expected[key]['Dir'], "module resolution changed")
 
     def bind(self, plan):
         healthy(plan)

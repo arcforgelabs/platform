@@ -473,7 +473,10 @@ class RealWorkflow(unittest.TestCase):
         manifest = json.loads((root / "ansible/roles/gateway-runner/files/c0test-check-projection.json").read_text())
         _, _, scopes, _ = s.split_workflow(self.text)
         globs = scopes["checks-roles"]
-        sources = list(manifest["files"]) + ["tofu/customers/.terraform.lock.hcl"]
+        sources = list(manifest["files"]) + list(manifest["test_files"]) + ["tofu/customers/.terraform.lock.hcl"]
+        sources += ["tofu/customers/new.tftest.hcl", "tofu/customers/tests/new.tftest.json",
+                    "tofu/customers/tests/state/box-synthetic/own-state.tftest.hcl",
+                    "tofu/customers/tests/fixtures/synthetic/c0test.yaml"]
         for directory in {str(Path(path).parent) for path in sources}:
             sources.append(directory + "/new-override.tf.json")
         for path in sources:
