@@ -167,13 +167,14 @@ class HTTPPreflight(unittest.TestCase):
                     with self.assertRaises(self.guard.Refused):
                         self.guard.check(self.get, mode)
 
+    # Fixed synthetic modern-format token; production validates the documented ghs_ alphabet.
     def run_apply(self, *, answer="yes\n", resume=False, flag="--leak-guard-only", stack="tofu/github",
-                  mint_output="local_inventory_token\n", mint_status=0, fail_mint_at=1):
+                  mint_output="ghs_fixture_opaque_installation.token_payload.signature\n", mint_status=0, fail_mint_at=1):
         tests = Path(__file__).resolve().parent
         data = run_path(str(tests / "test-leak-guard-cut.py"))["plan"](resume)
         wrapper = (tests.parent / "files/platform-tofu").read_text()
         functions = wrapper[wrapper.index("check_clawhub_plan() {"):].split("# One resource, by address", 1)[0]
-        self.inventory_token = "local_inventory_token"
+        self.inventory_token = "ghs_fixture_opaque_installation.token_payload.signature"
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source_dir = root / "tree/tofu/github"
@@ -203,10 +204,10 @@ assert sys.argv[1:] == ["platform:actions=read"]
 assert os.environ["GITHUB_TOKEN"] == "local_provider_token"
 if count == int((root / "fail_mint_at").read_text()):
     # Neither stream may leak on refusal, even with partial stdout.
-    sys.stderr.write("sensitive mint diagnostic local_inventory_token")
+    sys.stderr.write("sensitive mint diagnostic ghs_fixture_opaque_installation.token_payload.signature")
     sys.stdout.buffer.write((root / "mint_output").read_bytes())
     sys.exit(int((root / "mint_status").read_text()))
-print("local_inventory_token")
+print("ghs_fixture_opaque_installation.token_payload.signature")
 ''')
             mint.chmod(0o700)
             (root / "mint_output").write_text(mint_output)
@@ -253,7 +254,7 @@ tofu() {
             log = root / "mints.jsonl"
             self.mints = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             self.assertEqual(self.mints, [["platform:actions=read"]] * len(self.mints))
-            for token in ("local_provider_token", "local_inventory_token"):
+            for token in ("local_provider_token", "ghs_fixture_opaque_installation.token_payload.signature"):
                 self.assertNotIn(token, result.stdout + result.stderr)
             self.assertNotIn("sensitive mint diagnostic", result.stdout + result.stderr)
             return result
@@ -278,7 +279,7 @@ tofu() {
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(self.mints), 3)
                 self.assertTrue(self.authorizations)
-                self.assertEqual(set(self.authorizations), {"Bearer local_inventory_token"})
+                self.assertEqual(set(self.authorizations), {"Bearer ghs_fixture_opaque_installation.token_payload.signature"})
                 mode = "resume" if resume else "fresh"
                 self.assertEqual(result.stdout.count("leak-guard: verified " + mode), 2)
                 self.assertIn("leak-guard: verified verify", result.stdout)
@@ -292,8 +293,8 @@ tofu() {
 
     def test_mint_refusal_and_malformed_output_stop_before_floor_or_apply(self):
         for fail_mint_at in (1, 2):
-            for output, status in (("local_inventory_token\n", 1), ("", 0),
-                                   ("local_inventory_token\nsecond_line\n", 0),
+            for output, status in (("ghs_fixture_opaque_installation.token_payload.signature\n", 1), ("", 0),
+                                   ("ghs_fixture_opaque_installation.token_payload.signature\nsecond_line\n", 0),
                                    ("token with spaces\n", 0), ("{invalid}\n", 0), ("token\r\n", 0)):
                 with self.subTest(at=fail_mint_at, output=output, status=status):
                     self.requests.clear()
