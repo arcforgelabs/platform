@@ -858,14 +858,35 @@ C0TEST_TUNNEL = C0TEST_MODULE + '.module.edge.cloudflare_zero_trust_tunnel_cloud
 C0TEST_CONNECTION_FIELDS = {"connections", "conns_active_at", "conns_inactive_at", "status"}
 
 
+def c0test_reset_incomplete(plan) -> Refused:
+    """Report fixed labels and counts only; never print plan values or messages."""
+    if not isinstance(plan, dict):
+        detail = {"plan_object": False}
+    else:
+        checks = plan.get("checks") or []
+        counts = {name: 0 for name in ("pass", "fail", "error", "unknown", "other")}
+        if isinstance(checks, list):
+            for check in checks:
+                status = check.get("status") if isinstance(check, dict) else None
+                counts[status if isinstance(status, str) and status in counts else "other"] += 1
+        detail = {"errored": bool(plan.get("errored")), "complete_false": plan.get("complete") is False,
+                  "deferred_changes": bool(plan.get("deferred_changes")),
+                  "action_invocations": bool(plan.get("action_invocations")),
+                  "checks_list": isinstance(checks, list), "check_status_counts": counts,
+                  "resource_changes_list": isinstance(plan.get("resource_changes", []), list),
+                  "resource_drift_list": isinstance(plan.get("resource_drift", []), list)}
+    return Refused("c0test reset has an incomplete plan or unproved check: "
+                   + json.dumps(detail, sort_keys=True, separators=(",", ":")))
+
+
 def c0test_reset_complete(plan: dict) -> None:
     if (not isinstance(plan, dict) or plan.get("errored") or plan.get("complete") is False
             or any(plan.get(k) for k in ("deferred_changes", "action_invocations"))
             or any(not isinstance(c, dict) or c.get("status") != "pass" for c in plan.get("checks") or [])):
-        raise Refused("c0test reset has an incomplete plan or unproved check")
+        raise c0test_reset_incomplete(plan)
     if (not isinstance(plan.get("resource_changes", []), list) or not isinstance(plan.get("resource_drift", []), list)
             or not isinstance(plan.get("checks") or [], list)):
-        raise Refused("c0test reset has an incomplete plan or unproved check")
+        raise c0test_reset_incomplete(plan)
 
 
 def c0test_reset_rows(plan: dict, *, drift=False) -> None:
