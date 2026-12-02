@@ -15,7 +15,9 @@ model_default: plan
 # Deploy #996: the old box's backups under openclaw/ use a passphrase that
 # was lost with it. openclaw-2 used a passphrase the box made itself; #1050
 # moves it to OpenBao custody. The December rebuild starts in openclaw-4.
-# All earlier objects stay untouched. No old Gateway state is restored.
+# The separate c0test-reset deletes this box's backup objects including earlier
+# prefixes (Samuel, 2 December 2026). The preserving rebuild still leaves them
+# untouched. No old Gateway state is restored.
 backup_prefix: openclaw-4
 support_access:
   until: 2026-11-10

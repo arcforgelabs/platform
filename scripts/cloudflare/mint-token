@@ -14,6 +14,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
     sudo mint-token backup-key <box id> --allow-ip <host address>/32 [--allow-ip <host address>/128] [--dry-run]
     mint-token backup-key-rebind --expected-old-provider-id 110786270 --old-allow-ip <old host>/32 [--old-allow-ip <old host>/128] (--preflight | --new-provider-id <verified id> --allow-ip <new host>/32 [--allow-ip <new host>/128])
+    mint-token c0test-backups-purge
     sudo mint-token minter-check --allow-ip <gateway egress>/32 [--bucket <name>-gw-backups]
     <steps> | sudo mint-token --job-approval batch
     sudo mint-token --job-approval window <entry>[,<entry> ...]
@@ -195,6 +196,21 @@ preflight failure MUST stop the rebuild before VPS deletion. This helper does
 not itself verify Linode identities: that remains the root rebuild owner's
 responsibility. It grants no standalone operator command or admission.
 
+c0test-backups-purge is only for the reviewed root fresh-reset owner, with no
+options or sudo caller. It reserves a durable, nonsecret one-shot receipt in
+/var/lib/arcforge/c0test-backups-purge before mint dispatch. The standing minter
+makes only c0test-gw-backups-purge: one-hour item-write on c0test-gw-backups,
+from gateway IPv4 194.195.127.214/32. Its S3 credentials stay in memory/stdin.
+It validates the full paginated inventory before deleting exact keys, verifies
+the bucket is empty, revokes only its new token, and verifies that ID is absent.
+Listing refusal never adds read permissions or falls back to a parent key.
+Any incomplete/unknown outcome exits 4 and preserves the receipt: no automatic
+retry, receipt removal or existing host writer/env/passphrase changes.
+The new ID's authority is read back before S3 use. Work has a 600-second
+budget, with up to 180 seconds reserved separately for revocation/readback.
+Sequential deletes fsync pending intent and confirmed counts per object; a
+large inventory may therefore stop partially complete, requiring reconciliation.
+
 minter-check is the spike of #812: it proves the minter's limits at
 Cloudflare with probe tokens that it deletes at once (each also expires in 1
 hour). (1) The minter makes a backup key token on a -gw-backups bucket. (2)
@@ -218,6 +234,7 @@ import json
 import os
 import pathlib
 import re
+import selectors
 import shutil
 import signal
 import socket
@@ -229,6 +246,8 @@ import tempfile
 import threading
 import time
 import tomllib
+import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 
@@ -272,6 +291,10 @@ MASTER_PATH = "kv-admin/data/cloudflare/master"
 MINTER_PATH = "secret/data/platform/cloudflare/backup-minter"
 C0TEST_OLD_PROVIDER_ID = "110786270"  # exact one-time replacement
 BACKUP_PERM = "Workers R2 Storage Bucket Item Write"
+C0TEST_PURGE_NAME = "c0test-gw-backups-purge"
+C0TEST_PURGE_BUCKET = "c0test-gw-backups"
+C0TEST_PURGE_IP = "194.195.127.214/32"
+C0TEST_PURGE_RECEIPT = "/var/lib/arcforge/c0test-backups-purge/receipt.json"
 BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
 BOX_ID_RE = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_ID
 BACKUP_BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}-gw-backups")
@@ -816,6 +839,412 @@ def cmd_backup_rebind(api: Api, a: argparse.Namespace, checked: dict) -> int:
                           "new_provider_id": a.new_provider_id, "allow_ip": checked["new_ips"],
                           "receipt": receipt_path}))
         return 0
+
+
+class PurgeBudget:
+    """Bound sequential work, leaving a separate window for one-shot cleanup."""
+
+    def __init__(self):
+        self.deadline = time.monotonic() + 600
+        self.cleanup = False
+
+    def request_deadline(self) -> float:
+        now = time.monotonic()
+        # Reserve the entire transport allowance before dispatching work. Never
+        # start another delete near the work deadline, even if earlier ones were fast.
+        if self.deadline - now < (0.1 if self.cleanup else 70):
+            raise ValueError("purge deadline reached")
+        return min(self.deadline, now + 70)
+
+    def begin_cleanup(self) -> None:
+        self.cleanup = True
+        self.deadline = time.monotonic() + 180
+
+
+def purge_run(args: list[str], data: bytes = b"", limit: int = 2097152,
+              deadline: float | None = None) -> bytes:
+    """One bounded curl dispatch; neither response nor stderr is written to disk."""
+    deadline = deadline if deadline is not None else time.monotonic() + 70
+    if deadline <= time.monotonic():
+        raise ValueError("transport deadline reached")
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as child:
+        try:
+            # Inputs are fixed small configs/JSON, well below PIPE_BUF.
+            if len(data) > 4096:
+                raise ValueError("oversize request")
+            child.stdin.write(data)
+            child.stdin.close()
+            out = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise ValueError("transport timeout")
+                    chunk = os.read(child.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    out.extend(chunk)
+                    if len(out) > limit:
+                        raise ValueError("oversize response")
+            if child.wait(timeout=max(0.01, deadline - time.monotonic())):
+                raise ValueError("transport failed")
+            return bytes(out)
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+
+
+class PurgeApi(Api):
+    """The existing standing-minter owner, with bounded, redacted I/O."""
+
+    def __init__(self, *args, budget: PurgeBudget | None = None, **kwargs):
+        self.budget = budget if budget is not None else PurgeBudget()
+        super().__init__(*args, **kwargs)
+
+    def request(self, method: str, path: str, body: dict | None = None) -> dict:
+        deadline = self.budget.request_deadline()
+        args = [self.curl, "--disable", "--silent", "--show-error", "--ipv4",
+                "--proto", "=https", "--connect-timeout", "10", "--max-time", "60",
+                "--max-filesize", "2097152", "--config", self.config,
+                "--request", method, "--header", "Content-Type: application/json",
+                "--write-out", "\n%{http_code}", f"{API}/{path}"]
+        data = b""
+        if body is not None:
+            args += ["--data-binary", "@-"]
+            data = json.dumps(body).encode()
+        raw, code = purge_run(args, data, deadline=deadline).rsplit(b"\n", 1)
+        reply = json.loads(raw)
+        if code not in (b"200", b"201") or not isinstance(reply, dict) or reply.get("success") is not True:
+            raise ValueError("API response refused or unknown")
+        return reply
+
+    def tokens(self) -> list[dict]:
+        out, seen = [], set()
+        total, per_page = None, None
+        for page in range(1, 1001):
+            reply = self.request("GET", f"{self.base}?per_page=50&page={page}")
+            rows, info = reply.get("result"), reply.get("result_info")
+            # ListTokens documents count/page/per_page/total_count, not total_pages.
+            # Validate every actual page length, including empty and final pages:
+            # a short page must never turn a truncated inventory into absence.
+            if (not isinstance(rows, list) or not isinstance(info, dict)
+                    or any(type(info.get(key)) is not int
+                           for key in ("count", "page", "per_page", "total_count"))
+                    or info["page"] != page or not 5 <= info["per_page"] <= 50
+                    or not 0 <= info["total_count"] <= 1000 * info["per_page"]
+                    or info["count"] != len(rows)):
+                raise ValueError("unknown token inventory")
+            if total is not None and (total, per_page) != (info["total_count"], info["per_page"]):
+                raise ValueError("token inventory changed during pagination")
+            total, per_page = info["total_count"], info["per_page"]
+            pages = max(1, (total + per_page - 1) // per_page)
+            if (page > pages or len(rows) != min(per_page, max(0, total - len(out)))
+                    or ("total_pages" in info and
+                        (type(info["total_pages"]) is not int or
+                         info["total_pages"] not in ({0, 1} if total == 0 else {pages})))):
+                raise ValueError("contradictory token inventory")
+            for row in rows:
+                if (not isinstance(row, dict) or not re.fullmatch(r"[0-9a-f]{32}", row.get("id", ""))
+                        or not isinstance(row.get("name"), str) or row["id"] in seen):
+                    raise ValueError("invalid token inventory")
+                seen.add(row["id"])
+            out.extend(rows)
+            if page == pages and len(out) == total:
+                return out
+        raise ValueError("token inventory did not finish")
+
+
+def purge_receipt_path() -> pathlib.Path:
+    path = pathlib.Path(C0TEST_PURGE_RECEIPT)
+    # Validate each ancestor BEFORE creating anything below it.
+    for directory in reversed((path.parent, *path.parent.parents)):
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            directory.mkdir(mode=0o700)
+            info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o022):
+            raise ValueError("unsafe receipt directory")
+    if stat.S_IMODE(path.parent.stat().st_mode) != 0o700:
+        raise ValueError("receipt directory is not private")
+    return path
+
+
+def purge_receipt(record: dict, reserve: bool = False) -> None:
+    """Nonsecret, durable one-shot reservation. Never remove it as cleanup."""
+    path = purge_receipt_path()
+    if reserve:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as output:
+            json.dump(record, output, sort_keys=True)
+            output.flush()
+            os.fsync(output.fileno())
+    else:
+        # Atomic replacement prevents a crash from destroying the reservation.
+        fd, temporary = tempfile.mkstemp(prefix=".receipt-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump(record, output, sort_keys=True)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    if reserve:
+        # Also persist newly created ancestor directory entries.
+        for parent in path.parent.parents:
+            directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+
+
+def purge_verify_authority(api: PurgeApi, token_id: str, expected: dict) -> None:
+    """Read the bound new ID before any S3 use; a POST echo is not proof."""
+    token = api.request("GET", f"{api.base}/{token_id}").get("result")
+    metadata = {"id", "issued_on", "modified_on", "last_used_on",
+                "creator_email_at_creation", "provisioner_id", "provisioner_type",
+                "token_prefix", "token_suffix"}
+    if (not isinstance(token, dict) or token.get("id") != token_id
+            or token.get("name") != expected["name"] or token.get("status") != "active"
+            or token.get("not_before") is not None
+            or set(token) - (metadata | set(expected) | {"status", "not_before"})):
+        raise ValueError("minted token identity or metadata mismatch")
+    expires = token.get("expires_on")
+    if (not isinstance(expires, str) or
+            datetime.fromisoformat(expires.replace("Z", "+00:00")) !=
+            datetime.fromisoformat(expected["expires_on"].replace("Z", "+00:00"))):
+        raise ValueError("minted token expiry mismatch")
+    condition = token.get("condition")
+    if (not isinstance(condition, dict) or set(condition) != {"request_ip"}
+            or not isinstance(condition["request_ip"], dict)
+            or not {"in"} <= set(condition["request_ip"]) <= {"in", "not_in"}
+            or condition["request_ip"].get("not_in", []) != []
+            or condition["request_ip"]["in"] != [C0TEST_PURGE_IP]):
+        raise ValueError("minted token IP mismatch")
+    policies = token.get("policies")
+    if not isinstance(policies, list) or len(policies) != 1 or not isinstance(policies[0], dict):
+        raise ValueError("minted token policies mismatch")
+    policy, wanted = policies[0], expected["policies"][0]
+    groups = policy.get("permission_groups")
+    if (set(policy) - {"id", "effect", "resources", "permission_groups"}
+            or policy.get("effect") != "allow" or policy.get("resources") != wanted["resources"]
+            or not isinstance(groups, list) or len(groups) != 1 or not isinstance(groups[0], dict)
+            or groups[0].get("id") != wanted["permission_groups"][0]["id"]
+            or set(groups[0]) - {"id", "name", "meta", "scopes"}
+            or groups[0].get("name", BACKUP_PERM) != BACKUP_PERM
+            or groups[0].get("scopes", [R2_BUCKET_SCOPE]) != [R2_BUCKET_SCOPE]):
+        raise ValueError("minted token permissions mismatch")
+
+
+class C0testPurgeS3:
+    """Only this fixed bucket, no caller URL, credentials only on stdin."""
+
+    def __init__(self, token_id: str, value: str, curl: str, budget: PurgeBudget):
+        self.curl = curl
+        self.budget = budget
+        self.config = ('user = "%s:%s"\n' %
+                       (token_id, hashlib.sha256(value.encode()).hexdigest())).encode()
+        self.endpoint = f"https://{ACCOUNT_ID}.r2.cloudflarestorage.com/{C0TEST_PURGE_BUCKET}"
+
+    def request(self, method: str, suffix: str) -> bytes:
+        deadline = self.budget.request_deadline()
+        args = [self.curl, "--disable", "--silent", "--show-error", "--ipv4",
+                "--proto", "=https", "--connect-timeout", "10", "--max-time", "60",
+                "--max-filesize", "2097152", "--path-as-is", "--globoff",
+                "--config", "-", "--aws-sigv4", "aws:amz:auto:s3",
+                "--request", method, "--write-out", "\n%{http_code}", self.endpoint + suffix]
+        raw, code = purge_run(args, self.config, deadline=deadline).rsplit(b"\n", 1)
+        if code != (b"200" if method == "GET" else b"204") or (method == "DELETE" and raw):
+            raise ValueError("S3 response refused or unknown")
+        return raw
+
+    def keys(self) -> list[str]:
+        namespace = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+        keys, seen, cursors = [], set(), set()
+        cursor = None
+        for _ in range(1000):
+            query = {"list-type": "2", "encoding-type": "url", "max-keys": "1000"}
+            if cursor is not None:
+                query["continuation-token"] = cursor
+            raw = self.request("GET", "?" + urllib.parse.urlencode(query))
+            xml = raw.decode("utf-8", "strict")
+            if "<!" in xml or "\0" in xml:
+                raise ValueError("unsafe XML")
+            root = ET.fromstring(xml)
+            if root.tag != namespace + "ListBucketResult" or root.attrib:
+                raise ValueError("not a bucket listing")
+            allowed = {"Name", "Prefix", "KeyCount", "MaxKeys", "IsTruncated", "EncodingType",
+                       "Contents", "ContinuationToken", "NextContinuationToken"}
+            if any(child.tag not in {namespace + name for name in allowed} for child in root):
+                raise ValueError("unknown listing fields")
+            def field(name, required=True):
+                rows = root.findall(namespace + name)
+                if (len(rows) != (1 if required else min(len(rows), 1))
+                        or any(len(row) or row.attrib for row in rows)):
+                    raise ValueError("invalid listing field")
+                return (rows[0].text or "") if rows else None
+            if (field("Name") != C0TEST_PURGE_BUCKET or field("Prefix") != ""
+                    or field("EncodingType") != "url" or field("MaxKeys") != "1000"
+                    or field("ContinuationToken", False) != cursor):
+                raise ValueError("listing identity mismatch")
+            truncated = field("IsTruncated")
+            if truncated not in ("true", "false"):
+                raise ValueError("invalid truncation flag")
+            rows = root.findall(namespace + "Contents")
+            if field("KeyCount") != str(len(rows)) or len(rows) > 1000:
+                raise ValueError("invalid listing count")
+            for row in rows:
+                metadata = {namespace + name for name in
+                            ("Key", "Size", "LastModified", "ETag", "StorageClass",
+                             "ChecksumAlgorithm", "ChecksumType")}
+                if row.attrib or any(child.tag not in metadata or child.attrib or len(child) for child in row):
+                    raise ValueError("invalid object metadata")
+                sizes = row.findall(namespace + "Size")
+                if len(sizes) != 1 or not re.fullmatch(r"0|[1-9][0-9]{0,19}", sizes[0].text or ""):
+                    raise ValueError("invalid object size")
+                values = row.findall(namespace + "Key")
+                if len(values) != 1 or len(values[0]) or not values[0].text:
+                    raise ValueError("invalid object key")
+                encoded = values[0].text
+                if len(encoded) > 3072 or re.search(r"%(?![0-9A-Fa-f]{2})", encoded):
+                    raise ValueError("invalid URL encoding")
+                key = urllib.parse.unquote_to_bytes(encoded).decode("utf-8", "strict")
+                if not key or len(key.encode()) > 1024 or "\0" in key or key in seen:
+                    raise ValueError("duplicate or invalid object key")
+                seen.add(key)
+                keys.append(key)
+                if len(keys) > 100000:
+                    raise ValueError("object inventory limit")
+            next_cursor = field("NextContinuationToken", False)
+            if truncated == "false":
+                if next_cursor is not None:
+                    raise ValueError("unexpected continuation")
+                return keys
+            if not rows or not next_cursor or len(next_cursor) > 4096 or next_cursor in cursors:
+                raise ValueError("listing made no progress")
+            cursors.add(next_cursor)
+            cursor = next_cursor
+        raise ValueError("listing page limit")
+
+
+def cmd_c0test_backups_purge(api: PurgeApi, now: datetime) -> int:
+    if api.base != "user/tokens" or api.account != ACCOUNT_ID:
+        raise ValueError("wrong minter owner")
+    # Reservation precedes every provider call; an existing receipt never retries.
+    record = {"status": "reserved", "name": C0TEST_PURGE_NAME, "account": ACCOUNT_ID,
+              "bucket": C0TEST_PURGE_BUCKET, "allow_ip": C0TEST_PURGE_IP,
+              "source_sha256": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
+              "pid": os.getpid(), "parent_pid": os.getppid(), "started": now.isoformat(),
+              "deleted": 0, "delete_dispatched": 0, "delete_pending": False,
+              "empty": False, "token_revoked": False}
+    purge_receipt(record, reserve=True)
+    tokens = api.tokens()
+    if any(t["name"] == C0TEST_PURGE_NAME for t in tokens):
+        raise ValueError("token name collision")
+    existing_ids = {t["id"] for t in tokens}
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
+    offered = [g for g in groups if g.get("name") == BACKUP_PERM and R2_BUCKET_SCOPE in g.get("scopes", [])]
+    if len(offered) != 1:
+        raise ValueError("ambiguous item write permission")
+    body = token_body(C0TEST_PURGE_NAME, offered, [BACKUP_PERM], [C0TEST_PURGE_BUCKET],
+                      [C0TEST_PURGE_IP], parse_ttl("1h", now), ACCOUNT_ID)
+    api.budget.request_deadline()  # do not record a mint dispatch after work expires
+    record.update(status="mint-dispatched", body=body)
+    purge_receipt(record)  # fsync BEFORE dispatch, even for a lost reply/crash
+    token_id = None
+    try:
+        created = api.request("POST", api.base, body)["result"]
+        candidate = created.get("id")
+        if (not isinstance(candidate, str) or not re.fullmatch(r"[0-9a-f]{32}", candidate)
+                or candidate in existing_ids):
+            raise ValueError("unknown minted identity")
+        token_id = candidate  # cleanup is now bound ONLY to the newly created id
+        record.update(status="minted", token_id=token_id)
+        purge_receipt(record)
+        value = created.get("value")
+        if not isinstance(value, str) or not TOKEN_RE.fullmatch(value):
+            raise ValueError("unknown minted value")
+        purge_verify_authority(api, token_id, body)
+        record.update(status="authority-verified", authority_verified=True)
+        purge_receipt(record)
+        s3 = C0testPurgeS3(token_id, value, api.curl, api.budget)
+        # Full, validated inventory before the FIRST irreversible delete. The
+        # item-write permission must itself allow listing: no read/parent fallback.
+        keys = s3.keys()
+        record.update(status="inventory-verified", listed=len(keys))
+        purge_receipt(record)
+        for key in keys:
+            api.budget.request_deadline()
+            record.update(status="delete-dispatched", delete_pending=True,
+                          delete_dispatched=record["delete_dispatched"] + 1)
+            purge_receipt(record)  # durable intent, never keys or key hashes
+            s3.request("DELETE", "/" + urllib.parse.quote(key, safe=""))
+            record["deleted"] += 1
+            record.update(status="deleting", delete_pending=False)
+            purge_receipt(record)  # fsync confirmed progress after EVERY response
+        if s3.keys():
+            raise ValueError("bucket not empty")
+        record.update(status="empty-verified", empty=True)
+    finally:
+        if token_id is not None:
+            api.budget.begin_cleanup()
+            # Exactly one revoke attempt. A lost acknowledgment remains unknown,
+            # even if a subsequent list could be temporarily stale. Never retry.
+            record.update(work_status=record["status"], status="revoke-dispatched")
+            try:
+                purge_receipt(record)
+            finally:
+                api.request("DELETE", f"{api.base}/{token_id}")
+            if any(t["id"] == token_id for t in api.tokens()):
+                raise ValueError("new token still visible")
+            record.update(token_revoked=True, status="revoked")
+            purge_receipt(record)
+    record["status"] = "verified"
+    purge_receipt(record)
+    print(json.dumps({"c0test_backups_purge": "verified", "deleted": record["deleted"],
+                      "empty": True, "token_revoked": True}))
+    return 0
+
+
+def c0test_backups_purge_job(a: argparse.Namespace, curl: str, now: datetime) -> int:
+    if (os.geteuid() != 0 or os.environ.get("SUDO_USER") or os.environ.get("SUDO_UID")
+            or a.job_approval or a.master != "openbao"):
+        die("c0test-backups-purge is only for the reviewed root job with the standing minter; no overrides")
+    api = None
+    budget = PurgeBudget()
+    def interrupted(_signum, _frame):
+        # One cancellation unwinds curl and enters finally. Further TERM/INT
+        # must not interrupt the one revoke attempt or its bounded readback.
+        if not budget.cleanup:
+            raise KeyboardInterrupt
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        for sig in handlers:
+            signal.signal(sig, interrupted)
+        with contextlib.redirect_stderr(io.StringIO()):
+            api = PurgeApi(minter_from_openbao(), curl=curl, owner="user", budget=budget)
+            return cmd_c0test_backups_purge(api, now)
+    except (SystemExit, KeyboardInterrupt, Exception):
+        print("mint-token: c0test backup purge incomplete or unknown; preserve receipt and reconcile; no retry",
+              file=sys.stderr)
+        return KEPT_IN_DOUBT
+    finally:
+        if api is not None:
+            api.close()
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
 
 def minter_probes(bucket: str) -> list[tuple]:
@@ -2210,6 +2639,7 @@ def parser() -> argparse.ArgumentParser:
     rb.add_argument("--new-provider-id")
     rb.add_argument("--allow-ip", action="append", default=[])
     rb.add_argument("--preflight", action="store_true")
+    sub.add_parser("c0test-backups-purge", help="reviewed root fresh-reset job only; fixed one-shot bucket purge")
     mc = sub.add_parser("minter-check", help="#812: prove the standing backup minter's limits with probe tokens")
     mc.add_argument("--allow-ip", action="append", default=[], help="the gateway's egress, as /32")
     mc.add_argument("--bucket", default="minter-probe-gw-backups", help="a -gw-backups bucket for check 1")
@@ -2233,6 +2663,13 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
     now = now or datetime.now(timezone.utc)
+    if a.cmd == "c0test-backups-purge":
+        if argv != ["c0test-backups-purge"]:
+            die("c0test-backups-purge takes no options or parent overrides")
+        code = c0test_backups_purge_job(a, curl, now)
+        if code:
+            sys.exit(code)
+        return
     checked = check_mint(a, now) if a.cmd == "mint" else None
     if checked and a.preflight:
         print(json.dumps({"preflight": "ok", "name": a.name}))

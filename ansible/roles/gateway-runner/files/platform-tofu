@@ -377,6 +377,10 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   if [ "$stack" = tofu/customers ] && [ -z "${workspace:-}" ]; then
     [ "$*" = "plan -refresh-only -input=false -no-color -out=reviewed.tfplan" ] && return 0
     [ "$*" = "output -json gateways" ] && return 0
+    # Reset snapshots all root values privately to bind unchanged outputs.
+    [ "$*" = "output -json" ] && return 0
+    # Reset only: whole fixed module, never an arbitrary target or full refresh.
+    [ "$*" = 'plan -refresh-only -input=false -no-color -target=module.gateway["c0test"] -out=reviewed.tfplan' ] && return 0
     local host='module.gateway["c0test"].module.host.linode_instance.gateway'
     [ "$*" = "plan -input=false -no-color -replace=$host -target=$host -out=reviewed.tfplan" ] && return 0
     [ "$*" = "plan -input=false -no-color -target=$host -out=reviewed.tfplan" ] && return 0

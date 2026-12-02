@@ -736,6 +736,7 @@ jobs:
       name: Test the token mint scripts
       run: |
         python3 scripts/cloudflare/test-mint-token
+        python3 scripts/cloudflare/test-c0test-backup-purge.py
         python3 scripts/linode/test-mint-token
         python3 scripts/twilio/test-twilio-box
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
@@ -946,6 +947,8 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
         python3 -I scripts/gateway/test-operator-client.py
         python3 -I scripts/gateway/test-operator-jobs.py

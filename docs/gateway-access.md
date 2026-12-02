@@ -1199,3 +1199,13 @@ the mint writer and the steps of one stack's switch.
 [Draft journal and queue](deploy-drafts/stack-keys-756.md) is not an
 approval. No key file or provider key is removed by any of this. Commands
 still take main; saved allow rules do not change.
+
+### Separate c0test fresh reset
+
+Arc-only `c0test-reset-plan SHA` (one-sitting) and
+`c0test-reset SHA` (exact YubiKey wire) implement Samuel's scoped
+2 December deletion of c0test backup objects and old VPS 110786270 only.
+The preserving `c0test-rebuild` behavior is unchanged. The complete-module
+refresh proof, durable no-repeat phases, purge verification and first-boot
+contract are in [the operator guide](gateway-operator-route.md). No bucket,
+WARP, tunnel rename, own-state migration or other box is admitted.
