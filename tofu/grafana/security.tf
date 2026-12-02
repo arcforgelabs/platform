@@ -116,6 +116,29 @@ locals {
   # the Loki stream).
   wazuh_fields = "json rule_id=\"rule.id\", rule_level=\"rule.level\", rule_description=\"rule.description\", agent_name=\"agent.name\""
 
+  # Grafana groups Critical alerts by rule and host, not by description.
+  # Keep this annotation identical across that group so IRM can render it
+  # even when individual descriptions differ. Never infer approval here.
+  wazuh_gateway_triage = {
+    "100300" = "**Operator SSH sign-in — approval not verified.** Check the accepted SSH connection against the authorized request and gateway job receipt. An account, source address or nearby job is not proof."
+    "100314" = "**Admin-access file changed — expected change not verified.** Compare the observed path, operation and available hashes with the reviewed diff and the job receipt. If the evidence is missing or differs, investigate before resolving."
+  }
+  wazuh_gateway_journal_guide = "https://github.com/arcforgelabs/platform/blob/main/docs/gateway-operator-route.md"
+  wazuh_gateway_evidence = {
+    for id in keys(local.wazuh_gateway_triage) : id => "https://arcforgelabs.grafana.net/explore?schemaVersion=1&panes=${replace(urlencode(jsonencode({
+      wazuh = {
+        datasource = local.loki
+        queries = [{
+          refId      = "A"
+          datasource = { type = "loki", uid = local.loki }
+          expr       = "{source=\"wazuh\"} | ${local.wazuh_fields} | rule_id=\"${id}\" | agent_name=\"prod-forge-gateway\""
+          queryType  = "range"
+        }]
+        range = { from = "now-1h", to = "now" }
+      }
+    })), "+", "%20")}"
+  }
+
   # name => [datasource, query, severity, for, no-data state, summary, fires when value is "gt" 0 or "lt" 1]
   security_rules = {
     "Wazuh critical event" = [
@@ -124,6 +147,12 @@ locals {
       "critical", "0s", "OK",
       "Wazuh rule {{ $labels.rule_id }} on {{ $labels.agent_name }}: {{ $labels.rule_description }}",
       "gt",
+      {
+        triage = join("", [for id, instruction in local.wazuh_gateway_triage : format(
+          "{{ if and (eq $labels.rule_id %q) (eq $labels.agent_name \"prod-forge-gateway\") }}%s [Open Wazuh evidence](%s). The link starts with the last hour; for an older page, use the five minutes before the alert fired. [Find the order and receipt](%s).{{ end }}",
+          id, instruction, local.wazuh_gateway_evidence[id], local.wazuh_gateway_journal_guide,
+        )])
+      },
     ]
     "Wazuh high event" = [
       local.loki,
