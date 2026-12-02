@@ -202,6 +202,11 @@ class ObservationCodes(unittest.TestCase):
             code, raw, *rc = case
             with self.subTest(code=code, index=index):
                 first = self.observe(raw, rc=rc[0] if rc else "0")
+                # Python 3.14 can parse this deep array without recursion.
+                # Both parser paths must refuse it and disclose no input.
+                if code == "json-depth":
+                    self.assertIn(first["refusal_code"], ("json-depth", "plan-type"))
+                    code = first["refusal_code"]
                 self.assertEqual(first, dict(exit_code=int(rc[0]) if rc else 0,
                     classification="refused", resources=[], refusal_code=code))
                 self.assertEqual(first, self.observe(raw, rc=rc[0] if rc else "0"))
