@@ -813,11 +813,85 @@ leak_guard_preflight() {
   GITHUB_TOKEN="$inventory_token" python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
 }
 
+# OpenTofu serializes check results from maps. Normalize only those two
+# identity-keyed arrays; all state values and every other array stay bound.
+# This same strict fingerprint is used during planning and saved-plan custody.
+leak_guard_state_fingerprint() {
+  python3 -I - "$@" <<'LEAK_GUARD_STATE'
+import hashlib, json, sys
+from decimal import Decimal
+from pathlib import Path
+
+def refuse():
+    raise ValueError("invalid state")
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            refuse()
+        result[key] = value
+    return result
+
+def ordered(rows, fields):
+    if not isinstance(rows, list):
+        refuse()
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            refuse()
+        identity = tuple(row.get(field) for field in fields)
+        if any(not isinstance(value, str) or not value.strip() for value in identity):
+            refuse()
+        if identity in seen:
+            refuse()
+        seen.add(identity)
+    rows.sort(key=lambda row: tuple(row[field] for field in fields))
+
+# Preserve arbitrary JSON numbers exactly, rather than rounding state values
+# through binary floats. Typed/framed nodes also keep strings/numbers distinct.
+def canonical(value):
+    if isinstance(value, dict):
+        return ["object", [[key, canonical(value[key])] for key in sorted(value)]]
+    if isinstance(value, list):
+        return ["array", [canonical(item) for item in value]]
+    if isinstance(value, Decimal):
+        parts = value.as_tuple()
+        digits = list(parts.digits)
+        exponent = parts.exponent
+        while len(digits) > 1 and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        return ["number", parts.sign, digits, exponent]
+    return ["scalar", value]
+
+try:
+    state, = sys.argv[1:]
+    value = json.loads(Path(state).read_text(encoding="utf-8"), object_pairs_hook=unique,
+                       parse_int=Decimal, parse_float=Decimal, parse_constant=lambda _: refuse())
+    if not isinstance(value, dict):
+        refuse()
+    if "check_results" in value and value["check_results"] is not None:
+        checks = value["check_results"]
+        ordered(checks, ("object_kind", "config_addr"))
+        for check in checks:
+            # A check without any object results is valid; preserve absence/null.
+            if "objects" in check and check["objects"] is not None:
+                ordered(check["objects"], ("object_addr",))
+    raw = json.dumps(canonical(value), separators=(",", ":"), ensure_ascii=True).encode()
+    print(hashlib.sha256(raw).hexdigest())
+except Exception:
+    sys.exit("platform-tofu: invalid leak-guard state; nothing applied")
+LEAK_GUARD_STATE
+}
+
 # Private saved plans for #1646. Only fixed plan/apply modes below call this.
 # The immutable manifest binds the binary plan, source, shelf, state and floor.
 # The separate durable status is claimed BEFORE any effect; unknown is never retried.
 leak_guard_saved_record() { # create|verify|claim|done dir sha shelf floor state mode id
-  python3 -I - "$@" "$SELF" <<'LEAK_GUARD_RECORD'
+  local state_hash
+  state_hash="$(leak_guard_state_fingerprint "$6")" || return 1
+  python3 -I - "$@" "$SELF" "$state_hash" <<'LEAK_GUARD_RECORD'
 import hashlib, json, os, re, stat, sys, time
 from pathlib import Path
 
@@ -854,7 +928,7 @@ def sync_dir(path):
         os.close(fd)
 
 try:
-    op, folder, sha, shelf, floor, state, mode, ident, tool = sys.argv[1:]
+    op, folder, sha, shelf, floor, state, mode, ident, tool, state_hash = sys.argv[1:]
     if (op not in ("create", "verify", "claim", "done") or not re.fullmatch(r"[0-9a-f]{40}", sha)
             or (floor and not re.fullmatch(r"[0-9a-f]{40}", floor)) or mode not in ("fresh", "resume")):
         refuse()
@@ -866,7 +940,7 @@ try:
     if op == "create":
         body = dict(source=sha, shelf=shelf, floor=floor, mode=mode,
                     plan_sha256=digest(folder / "tfplan", 32 * 1024 * 1024),
-                    state_sha256=hashlib.sha256(Path(state).read_bytes()).hexdigest(),
+                    state_sha256=state_hash,
                     tool_sha256=tool_hash, created=now, expires=now + 3600,
                     nonce=os.urandom(32).hex())
         ident = hashlib.sha256(canonical(body)).hexdigest()
@@ -892,7 +966,7 @@ try:
                 or type(body["created"]) is not int or type(body["expires"]) is not int
                 or body["expires"] != body["created"] + 3600 or not body["created"] <= now < body["expires"]
                 or body["plan_sha256"] != digest(folder / "tfplan", 32 * 1024 * 1024)
-                or body["state_sha256"] != hashlib.sha256(Path(state).read_bytes()).hexdigest()):
+                or body["state_sha256"] != state_hash):
             refuse()
         private(folder / "status")
         status = (folder / "status").read_bytes()
@@ -908,7 +982,7 @@ LEAK_GUARD_RECORD
 }
 
 leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/options
-  local action="$1" sha="${2:-}" ident="${3:-}" saved floor preflight new_id
+  local action="$1" sha="${2:-}" ident="${3:-}" saved floor preflight new_id state_hash after_hash
   [ -z "$workspace" ] || usage
   case "$action" in
     plan) [ $# -eq 2 ] || usage ;;
@@ -936,6 +1010,7 @@ leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/optio
   cd tofu/github
   tofu init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 || die "environment init failed"
   tofu state pull >"$tmp/state.json" 2>"$tmp/state.log" || die "environment state read failed"
+  state_hash="$(leak_guard_state_fingerprint "$tmp/state.json")" || die "environment state refused"
   if [ "$action" = plan ]; then
     # Bounded retained evidence; never silently delete uncertain plans to make room.
     [ "$(find "$LEAK_GUARD_SAVED_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -lt 32 ] ||
@@ -946,7 +1021,8 @@ leak_guard_environment() { # plan sha | apply sha id; no caller stack/path/optio
     preflight="$(check_leak_guard_plan <"$tmp/plan.json")" || die "bounded environment plan refused"
     leak_guard_preflight "$preflight" || die "environment live preflight failed"
     tofu state pull >"$tmp/state-after.json" 2>"$tmp/state.log" || die "environment state reread failed"
-    cmp -s "$tmp/state.json" "$tmp/state-after.json" || die "state changed during environment plan"
+    after_hash="$(leak_guard_state_fingerprint "$tmp/state-after.json")" || die "environment state reread refused"
+    [ "$state_hash" = "$after_hash" ] || die "state changed during environment plan"
     saved="$(mktemp -d "$LEAK_GUARD_SAVED_DIR/.pending.XXXXXX")"
     cp "$tmp/tfplan" "$saved/tfplan"
     chmod 0600 "$saved/tfplan"

@@ -5,9 +5,11 @@ Root uid/gid metadata alone is replaced for unprivileged fixtures. Actual modes,
 links, guard, hashing, persistence and consumed-plan transitions run unchanged.
 """
 import contextlib
+import copy
 import hashlib
 import importlib.machinery
 import importlib.util
+import itertools
 import io
 import json
 import os
@@ -138,6 +140,7 @@ elif args[0]=='plan':
         assert '-target=github_repository_environment_deployment_policy.leak_guard_main' in args
         Path(out).write_bytes((base/'provider-plan.json').read_bytes())
         if os.environ.get('CHANGE_DURING_PLAN'): (base/'state').write_text('changed')
+        if (base/'state-after-plan').exists(): (base/'state').write_bytes((base/'state-after-plan').read_bytes())
         if os.environ.get('PROVIDER_ERROR'): print('never-print-provider-error',file=sys.stderr)
     else: sys.exit(int(os.environ.get('POSTPLAN_EXIT','0')))
 elif args[0]=='apply':
@@ -149,7 +152,8 @@ elif args[0]=='apply':
 elif args[0]!='init': raise AssertionError(args)
 """)
         functions = "check_leak_guard_plan() {" + SOURCE.split("check_leak_guard_plan() {", 1)[1].split("\napply() {", 1)[0]
-        functions = functions.replace('python3 -I - "$@" "$SELF"', 'python3 -I "$BASE/record-driver.py" "$@" "$SELF"')
+        functions = functions.replace('python3 -I - "$@" "$SELF" "$state_hash"',
+                                      'python3 -I "$BASE/record-driver.py" "$@" "$SELF" "$state_hash"')
         (self.base / "functions").write_text(functions)
         (self.base / "harness").write_text(r'''set -euo pipefail
 umask 077
@@ -194,6 +198,163 @@ else leak_guard_environment apply aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$ide
         ident = receipt["plan_id"]
         self.assertRegex(ident, "^[0-9a-f]{64}$")
         return ident, self.base / "saved" / ident
+
+    def checked_state(self):
+        return dict(version=4, terraform_version="1.13.1", serial=1, lineage="fixture", number=1,
+                    outputs={"fixture": {"value": ["one", "two"], "type": ["list", "string"]}},
+                    resources=[{"type": "fixture", "instances": [
+                        {"attributes": {"private": "never-print-state", "values": [1, 2]}},
+                        {"attributes": {"id": "second"}}]}, {"type": "other", "instances": []}],
+                    check_results=[
+                        {"object_kind": kind, "config_addr": address, "status": "pass", "objects": [
+                            {"object_addr": address + '["one"]', "status": "pass"},
+                            {"object_addr": address + '["two"]', "status": "pass"}]}
+                        for kind, address in (("resource", "fixture.a"), ("resource", "fixture.b"),
+                                              ("var", "var.input"))])
+
+    def state_permutations(self):
+        state = self.checked_state()
+        # Each outer permutation includes independently reversed object results.
+        for index, checks in enumerate(itertools.permutations(state["check_results"])):
+            changed = copy.deepcopy(state)
+            changed["check_results"] = copy.deepcopy(list(checks))
+            for row_index, row in enumerate(changed["check_results"]):
+                if (index + row_index) % 2:
+                    row["objects"].reverse()
+            yield changed
+
+    def test_check_order_permutations_pass_plan_and_saved_apply(self):
+        for state in self.state_permutations():
+            with self.subTest(order=[r["config_addr"] for r in state["check_results"]]):
+                (self.base / "state").write_text(json.dumps(self.checked_state()))
+                (self.base / "state-after-plan").write_text(json.dumps(state, sort_keys=True, indent=2))
+                ident, saved = self.prepare()
+                # Planning saw both serializations; saved apply must bind the same state too.
+                (self.base / "state").write_text(json.dumps(state))
+                result = self.run_route("apply", ident)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((saved / "status").read_text(), "applied\n")
+                self.assertNotIn("never-print-state", result.stdout + result.stderr)
+                (self.base / "floor").unlink()
+
+    def state_changes(self):
+        base = self.checked_state()
+        changes = [
+            ("serial", lambda s: s.update(serial=2)),
+            ("lineage", lambda s: s.update(lineage="different")),
+            ("resource value", lambda s: s["resources"][0]["instances"][0]["attributes"].update(private="different")),
+            ("resource order", lambda s: s["resources"].reverse()),
+            ("instance order", lambda s: s["resources"][0]["instances"].reverse()),
+            ("attribute array order", lambda s: s["resources"][0]["instances"][0]["attributes"]["values"].reverse()),
+            ("output order", lambda s: s["outputs"]["fixture"]["value"].reverse()),
+            ("check status", lambda s: s["check_results"][0].update(status="fail")),
+            ("object status", lambda s: s["check_results"][0]["objects"][0].update(status="fail")),
+            ("check identity", lambda s: s["check_results"][0].update(config_addr="fixture.changed")),
+            ("check kind", lambda s: s["check_results"][0].update(object_kind="output")),
+            ("object identity", lambda s: s["check_results"][0]["objects"][0].update(object_addr="fixture.changed")),
+            ("extra check value", lambda s: s["check_results"][0].update(extra=["new"])),
+            ("precision", lambda s: s.update(number=1.0000000000000002)),
+        ]
+        for label, mutate in changes:
+            changed = copy.deepcopy(base)
+            mutate(changed)
+            yield label, json.dumps(changed)
+
+    def malformed_states(self):
+        base = self.checked_state()
+        changes = [
+            ("checks not list", lambda s: s.update(check_results={})),
+            ("check not object", lambda s: s["check_results"].append(None)),
+            ("duplicate check", lambda s: s["check_results"].append(copy.deepcopy(s["check_results"][0]))),
+            ("duplicate object", lambda s: s["check_results"][0]["objects"].append(copy.deepcopy(s["check_results"][0]["objects"][0]))),
+            ("objects not list", lambda s: s["check_results"][0].update(objects={})),
+            ("object not object", lambda s: s["check_results"][0]["objects"].append(None)),
+        ]
+        for field in ("object_kind", "config_addr"):
+            for invalid in (None, "", " ", 1, [], {}):
+                changes.append((f"bad {field} {invalid!r}",
+                                lambda s, f=field, v=invalid: s["check_results"][0].update({f: v})))
+            changes.append((f"missing {field}", lambda s, f=field: s["check_results"][0].pop(f)))
+        for invalid in (None, "", " ", 1, [], {}):
+            changes.append((f"bad object_addr {invalid!r}",
+                            lambda s, v=invalid: s["check_results"][0]["objects"][0].update(object_addr=v)))
+        changes.append(("missing object_addr", lambda s: s["check_results"][0]["objects"][0].pop("object_addr")))
+        for label, mutate in changes:
+            changed = copy.deepcopy(base)
+            mutate(changed)
+            yield label, json.dumps(changed)
+        raw = json.dumps(base)
+        yield "duplicate top key", raw[:-1] + ',"serial":1}'
+        yield "duplicate nested key", raw.replace('"status": "pass"', '"status": "fail", "status": "pass"', 1)
+        for invalid in ("null", "[]", "not-json", '{"number":NaN}', '{"number":Infinity}'):
+            yield invalid, invalid
+
+    def assert_state_refused_in_both_modes(self, label, raw):
+        initial = json.dumps(self.checked_state())
+        (self.base / "state").write_text(initial)
+        ident, saved = self.prepare()
+        (self.base / "events").write_text("")
+        (self.base / "state").write_text(raw)
+        result = self.run_route("apply", ident)
+        self.assertNotEqual(result.returncode, 0, label)
+        self.assertEqual((saved / "status").read_text(), "ready\n")
+        self.assertFalse((self.base / "floor").exists())
+        self.assertNotIn("effect", (self.base / "events").read_text().splitlines())
+        self.assertNotIn("never-print-state", result.stdout + result.stderr)
+        (self.base / "state").write_text(initial)
+        (self.base / "state-after-plan").write_text(raw)
+        retained = set((self.base / "saved").iterdir())
+        result = self.run_route("plan")
+        self.assertNotEqual(result.returncode, 0, label)
+        self.assertEqual(set((self.base / "saved").iterdir()), retained)
+        self.assertNotIn("never-print-state", result.stdout + result.stderr)
+        (self.base / "state-after-plan").unlink()
+        # Clean this disposable failed-ready fixture to keep the test cap bounded.
+        for path in saved.iterdir():
+            path.unlink()
+        saved.rmdir()
+
+    def test_substantive_state_changes_refuse_plan_and_saved_apply(self):
+        for label, raw in self.state_changes():
+            with self.subTest(change=label):
+                self.assert_state_refused_in_both_modes(label, raw)
+
+    def test_malformed_or_ambiguous_state_refuses_plan_and_saved_apply(self):
+        for label, raw in self.malformed_states():
+            with self.subTest(malformed=label):
+                self.assert_state_refused_in_both_modes(label, raw)
+
+    def test_exact_numeric_values_and_optional_checks_remain_bound(self):
+        # Exercise the actual helper for numeric spellings beyond binary-float precision.
+        state = self.checked_state()
+        path = self.base / "state"
+        def fingerprint(raw):
+            path.write_text(raw)
+            result = subprocess.run(["bash", "-c", 'source "$1"; leak_guard_state_fingerprint "$2"',
+                                     "fixture", str(self.base / "functions"), str(path)],
+                                    env={"PATH": "/usr/bin:/bin"}, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(result.stdout.strip(), "^[0-9a-f]{64}$")
+            return result.stdout
+        raw = json.dumps(state)
+        baseline = fingerprint(raw)
+        self.assertEqual(baseline, fingerprint(raw.replace('"number": 1,', '"number": 1.0000,')))
+        self.assertNotEqual(baseline, fingerprint(raw.replace('"number": 1,', '"number": 1.00000000000000001,')))
+        state.pop("check_results")
+        absent = fingerprint(json.dumps(state))
+        state["check_results"] = None
+        null = fingerprint(json.dumps(state))
+        state["check_results"] = []
+        empty = fingerprint(json.dumps(state))
+        self.assertEqual(len({absent, null, empty}), 3)
+        state = self.checked_state()
+        state["check_results"][0].pop("objects")
+        absent = fingerprint(json.dumps(state))
+        state["check_results"][0]["objects"] = None
+        null = fingerprint(json.dumps(state))
+        state["check_results"][0]["objects"] = []
+        empty = fingerprint(json.dumps(state))
+        self.assertEqual(len({absent, null, empty}), 3)
 
     def test_review_then_exact_saved_bytes_apply_once_no_preapply_replan(self):
         ident, saved = self.prepare()
