@@ -27457,7 +27457,35 @@ REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
 var range = /* @__PURE__ */ __name((from, to2, skip = []) => Array.from({ length: to2 - from + 1 }, (_, i) => from + i).filter((n) => !skip.includes(n)).map((n) => String(n).padStart(4, "0")), "range");
 var migrations = [
   // D1 has no 0019.
-  { version: 1, d1: range(1, 25, [19]), sql: schema_default }
+  { version: 1, d1: range(1, 25, [19]), sql: schema_default },
+  {
+    version: 2,
+    d1: ["0026"],
+    sql: `
+CREATE TABLE staff_box_build_requests (
+  id TEXT PRIMARY KEY NOT NULL,
+  account TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL
+);
+CREATE INDEX staff_box_build_requests_recent ON staff_box_build_requests (requested_at, id);
+CREATE TABLE staff_box_build_results (
+  request_id TEXT PRIMARY KEY NOT NULL REFERENCES staff_box_build_requests(id),
+  box_id TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('building', 'needs_attention', 'ready'))
+);
+ALTER TABLE staff_box_build_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_results FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_results USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE (status) ON staff_box_build_results TO console_system;
+ALTER TABLE staff_box_build_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
+`
+  }
 ];
 
 // worker/pg/roles.ts
@@ -28252,6 +28280,7 @@ var MATRIX2 = {
   "staff.remove": { roles: ["admin"], stepUp: true },
   "staff.accounts.create": { roles: ["admin"], stepUp: true },
   "staff.accounts.rename": { roles: ["admin"], stepUp: true },
+  "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
   "staff.boxes.build": { roles: ["admin"], stepUp: true },
   "staff.grants": { roles: ["admin"], stepUp: true },
   // Read and answer every account's support tickets (routes/tickets.ts).
@@ -29300,13 +29329,105 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
   ctx
 ), "handleBilling");
 
+// worker/routes/box-build-requests.ts
+var LIST3 = "/api/staff/box-build-requests";
+var SUBMIT = "/api/staff/high/box-build-requests";
+var FIELDS3 = "id, account, recipient, agent_name, requested_by, requested_at";
+var REQUESTS = `SELECT ${FIELDS3}, box_id, status FROM staff_box_build_requests
+  LEFT JOIN staff_box_build_results ON request_id = id`;
+function display(row) {
+  return {
+    ...row,
+    status: row.status ?? "awaiting_review",
+    plan: "g6-standard-2"
+  };
+}
+__name(display, "display");
+var ACCOUNT2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
+var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  if (path !== LIST3 && path !== SUBMIT) return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
+    return json({ error: "not found" }, 404);
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    path === LIST3 ? "staff.boxes.requests.read" : "staff.boxes.build"
+  );
+  if (request.method !== (path === LIST3 ? "GET" : "POST"))
+    return json({ error: "method not allowed" }, 405);
+  const db = ctx.data.system();
+  if (path === LIST3) {
+    const rows2 = await db.prepare(`${REQUESTS} ORDER BY requested_at DESC, id DESC LIMIT 25`).all();
+    return json({ requests: rows2.results.map(display) });
+  }
+  const input2 = await request.json().catch(() => null);
+  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some(
+    (key) => !["id", "account", "recipient", "agent_name"].includes(key)
+  ))
+    throw new HttpError(
+      400,
+      "Send only the request ID, account, owner ID and agent name"
+    );
+  const { id, account: account2, recipient, agent_name } = input2;
+  if (typeof id !== "string" || !REQUEST_ID.test(id) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
+    throw new HttpError(
+      400,
+      "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
+    );
+  if (!await ctx.dir.account(account2))
+    throw new HttpError(404, "No such account");
+  if (await ctx.dir.roleOf(account2, recipient) !== "owner")
+    return json({ error: "The recipient is not an owner of this account" }, 409);
+  const actor = ctx.identity.uid;
+  const name = agent_name.trim();
+  const inserted = await db.prepare(
+    `INSERT INTO staff_box_build_requests (${FIELDS3}) VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT (id) DO NOTHING`
+  ).bind(id, account2, recipient, name, actor, Date.now()).run();
+  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id).first();
+  if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
+    return json({ error: "Request ID is already in use" }, 409);
+  return json(display(row), inserted.meta.changes ? 201 : 200);
+}, "handleBoxBuildRequests");
+var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var BOX3 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
+async function reportStaffBoxBuild(db, id, input2) {
+  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
+    return json({ error: "invalid build report" }, 400);
+  const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
+  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX3.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
+    return json({ error: "invalid build report" }, 400);
+  if (status2 === "building") {
+    await db.prepare(
+      `INSERT INTO staff_box_build_results (request_id, box_id, status)
+       SELECT id, ?, 'building' FROM staff_box_build_requests
+        WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
+       ON CONFLICT DO NOTHING`
+    ).bind(box_id, id, account2, recipient, agent_name).run();
+  }
+  const row = await db.prepare(
+    `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
+  ).bind(id, account2, recipient, agent_name, box_id).first();
+  if (!row) return json({ error: "request or slot does not match" }, 409);
+  await db.prepare(
+    `UPDATE staff_box_build_results SET status = ?
+      WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
+  ).bind(status2, id, box_id).run();
+  return json({ recorded: true });
+}
+__name(reportStaffBoxBuild, "reportStaffBoxBuild");
+
 // worker/routes/boxes.ts
-var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes$`);
+var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var UID3 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+var LIST4 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
 var USER = new RegExp(
-  `^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/(users|blocked)/${UID2}$`
+  `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/(users|blocked)/${UID3}$`
 );
 var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -29369,7 +29490,7 @@ async function queueUsers(ctx, accountId, boxId) {
 __name(queueUsers, "queueUsers");
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list3 = LIST3.exec(path);
+  const list3 = LIST4.exec(path);
   const user = list3 ? null : USER.exec(path);
   if (!list3 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
@@ -29448,9 +29569,9 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBoxes");
 
 // worker/routes/connector.ts
-var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/connector$`);
+var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -29645,12 +29766,12 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/devices.ts
-var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/devices`;
-var LIST4 = new RegExp(`${BASE}$`);
+var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX6}/devices`;
+var LIST5 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
 var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
@@ -29812,7 +29933,7 @@ __name(action, "action");
 var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const m = {
-    list: LIST4.exec(path),
+    list: LIST5.exec(path),
     check: CHECK.exec(path),
     connect: CONNECT.exec(path),
     decide: DECIDE.exec(path),
@@ -29848,7 +29969,7 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
       const id = m.decide[3];
-      if (!REQUEST_ID.test(id)) throw new BadRequest4("invalid request id");
+      if (!REQUEST_ID2.test(id)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
       const report3 = parse2((await lastRead(db, record.name))?.report ?? null);
       const asked = report3?.requests.find((r) => r.id === id);
@@ -29926,7 +30047,7 @@ function deviceReport(value) {
   }
   for (const r of requests) {
     const o = r ?? {};
-    if (typeof o.id !== "string" || !REQUEST_ID.test(o.id)) return null;
+    if (typeof o.id !== "string" || !REQUEST_ID2.test(o.id)) return null;
     if (typeof o.device_id !== "string" || !DEVICE_ID.test(o.device_id))
       return null;
     out.requests.push({
@@ -29956,7 +30077,7 @@ __name(deviceReport, "deviceReport");
 
 // worker/routes/grants.ts
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var NAME4 = /^[a-z][a-z0-9-]{0,39}$/;
+var NAME5 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/(high\/)?accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
     ctx.url.pathname
@@ -29980,7 +30101,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (sku === void 0 || !NAME4.test(sku))
+  if (sku === void 0 || !NAME5.test(sku))
     throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.data.system().prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
@@ -29996,7 +30117,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     input2 = null;
   }
   const promotion = input2 && typeof input2 === "object" ? input2.promotion : null;
-  if (typeof promotion !== "string" || !NAME4.test(promotion) || Object.keys(input2).length !== 1)
+  if (typeof promotion !== "string" || !NAME5.test(promotion) || Object.keys(input2).length !== 1)
     throw new HttpError(400, "Give one promotion name");
   const known = coupons(ctx.checkout ?? {})[promotion];
   if (!known || !known.products.includes(sku))
@@ -30531,7 +30652,7 @@ var SESSION_SECONDS = 10 * 60 * 60;
 var CHECK_MS = 5 * 60 * 1e3;
 var GRACE_MS = 15 * 60 * 1e3;
 var FRESH_SECONDS = 2 * 60;
-var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var AMR2 = ["pwd", "otp", "hwk"];
 var BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/;
 function signInOn(env) {
@@ -30587,7 +30708,7 @@ var random = /* @__PURE__ */ __name((n) => b64url(crypto.getRandomValues(new Uin
 function claimsOf(payload) {
   const sub = typeof payload.sub === "string" ? payload.sub : "";
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-  if (!UID3.test(sub) || !email) return null;
+  if (!UID4.test(sub) || !email) return null;
   const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : email.split("@")[0];
   const raw = payload.organization;
   const list3 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : raw && typeof raw === "object" ? Object.keys(raw) : [];
@@ -30760,7 +30881,7 @@ async function sessionOf(request, env, deps = {}) {
   const now = deps.now ?? Date.now();
   const key = await keyOf(env, "held");
   const held2 = await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
-  if (!held2 || typeof held2.rt !== "string" || !UID3.test(held2.uid))
+  if (!held2 || typeof held2.rt !== "string" || !UID4.test(held2.uid))
     return { identity: null };
   if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
   if (held2.retry && now < held2.retry && now - held2.checked < GRACE_MS)
@@ -30817,9 +30938,9 @@ function freshSignIn(identity, now = Date.now()) {
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS2;
 }
 __name(freshSignIn, "freshSignIn");
-var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var STATE = new RegExp(`^/api/claws/${BOX6}/removal$`);
-var ASK = new RegExp(`^/api/high/claws/${BOX6}/removal$`);
+var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var STATE = new RegExp(`^/api/claws/${BOX7}/removal$`);
+var ASK = new RegExp(`^/api/high/claws/${BOX7}/removal$`);
 var READY = "/api/high/ready";
 var BACK2 = /^\/[a-z0-9/-]{0,80}$/;
 async function boxRecord(ctx, box3) {
@@ -30956,8 +31077,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleRemovals");
 
 // worker/routes/resizes.ts
-var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/claws/${BOX7}/resize$`);
+var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/claws/${BOX8}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -31117,7 +31238,7 @@ var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
 var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-var UID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UID5 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const card = CARD.exec(path);
@@ -31142,7 +31263,7 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
       }
-    } else if (UID4.test(id)) {
+    } else if (UID5.test(id)) {
       for (const a of await dir.membershipsOf(id)) found.set(a.id, a);
     } else if (EMAIL3.test(q)) {
       const result = await dir.accountsWithEmail(id);
@@ -31189,14 +31310,14 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStaffAccounts");
 
 // worker/routes/staff-people.ts
-var UID5 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var UID6 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var ACC = "c[0-9a-hjkmnp-tv-z]{5}";
 var PATHS = {
   invites: new RegExp(`^/api/staff/accounts/(${ACC})/invites$`),
-  resend: new RegExp(`^/api/staff/accounts/(${ACC})/invites/(${UID5})/resend$`),
-  role: new RegExp(`^/api/staff/high/accounts/(${ACC})/members/(${UID5})/role$`),
+  resend: new RegExp(`^/api/staff/accounts/(${ACC})/invites/(${UID6})/resend$`),
+  role: new RegExp(`^/api/staff/high/accounts/(${ACC})/members/(${UID6})/role$`),
   support: /^\/api\/staff\/support$/,
-  supporter: new RegExp(`^/api/staff/high/support/(${UID5})$`)
+  supporter: new RegExp(`^/api/staff/high/support/(${UID6})$`)
 };
 var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
@@ -31414,8 +31535,8 @@ var MAX_MS = {
   breakglass: 4 * HOUR
 };
 var ROLES2 = ["support", "support-deep"];
-var ACCOUNT5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX8 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX9 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -31452,8 +31573,8 @@ function checkGrant(g, now = Date.now()) {
   if (g.lane !== level3.lane) fail("the level is not in this lane");
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
-  if (!text5(g.scope.account, ACCOUNT5)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text5(g.scope.box, BOX8)) fail("invalid box id");
+  if (!text5(g.scope.account, ACCOUNT6)) fail("invalid account id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX9)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -31778,14 +31899,14 @@ var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleSupportAccess");
 
 // worker/routes/team.ts
-var UID6 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var UID7 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS2 = {
   team: new RegExp("^/api/accounts/([a-z0-9]{6})/team$"),
   invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
-  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID6})$`),
-  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID6})/resend$`),
-  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID6})/role$`),
-  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID6})$`),
+  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID7})$`),
+  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID7})/resend$`),
+  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID7})/role$`),
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID7})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
 var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
@@ -31971,7 +32092,7 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/tickets.ts
 var T = "s[0-9a-hjkmnp-tv-z]{9}";
-var ACCOUNT6 = new RegExp(
+var ACCOUNT7 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
 );
 var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
@@ -31992,7 +32113,7 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const staff = STAFF.exec(path);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2]);
-  const m = ACCOUNT6.exec(path);
+  const m = ACCOUNT7.exec(path);
   if (!m) return null;
   return customerRoute(request, ctx, m[1], m[2], !!m[3]);
 }, "handleTickets");
@@ -32147,6 +32268,7 @@ var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
+var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
 var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
 var MAX_PROGRESS = 24 * 1024;
@@ -32258,6 +32380,12 @@ async function handleRunner(request, env, deps = {}) {
   const url = new URL(request.url);
   const path = url.pathname;
   try {
+    const staffBox = STAFF_BOX.exec(path);
+    if (staffBox) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportStaffBoxBuild(db, staffBox[1], await body7(request));
+    }
     const receipt = SUPPORT_RECEIPT.exec(path);
     if (receipt) {
       if (request.method !== "GET")
@@ -33002,6 +33130,7 @@ var routes = [
   handleBilling,
   handleGrants,
   handleAdoptions,
+  handleBoxBuildRequests,
   handleStaffAccounts,
   handleStaffPeople,
   handleActivity,

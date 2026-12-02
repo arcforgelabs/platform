@@ -2071,7 +2071,7 @@ class FixedGrant(unittest.TestCase):
         (customers / (self.account + ".yaml")).write_text(r.emit(self.account, boxes))
         plan = self.prepare(self.account, self.box, "")[0]
         quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
-        self.g.update(quotes={self.box: quote})
+        self.g.update(quotes={self.box: quote}, staff_request=True)
         tofu = mock.Mock()
         locked = []
         @contextlib.contextmanager
@@ -2091,15 +2091,28 @@ class FixedGrant(unittest.TestCase):
                     tofu=tofu, checkout=checkout,
                     console_lock=console_lock, keycloak_new_box=mock.Mock(),
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
+        staff_api = mock.Mock()
+        deps["staff_api"] = lambda: staff_api
+        second = self.g["slots"].pop("b22222")
         def run(tree=root):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
             return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
         with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
-                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
+                    side_effect=[("one", plan), ("unbound", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
+            # Multiple slots stop before the plan. A bad quote never binds.
+            self.g["slots"]["b22222"] = second
+            with self.assertRaisesRegex(Refused, "exactly one box"):
+                run()
+            del self.g["slots"]["b22222"]
             self.assertEqual(run(), 1)
+            staff_api.report_staff_box.assert_not_called()
             quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            staff_api.report_staff_box.side_effect = Refused("request does not match")
+            self.assertEqual(run(), 1)
+            self.assertFalse(any("apply" in c.args for c in tofu.call_args_list))
+            staff_api.report_staff_box.side_effect = None
             # The Deploy closes after plan creation. A fresh request must
             # still be able to reserve the slot once approval is restored.
             approval = deps["gh"].return_value
@@ -2124,8 +2137,24 @@ class FixedGrant(unittest.TestCase):
             self.assertEqual(run(), 0)
             self.assertEqual(run(), 0)
             listed.assert_called_once()
+            self.assertEqual(staff_api.report_staff_box.call_args.args,
+                             (ORDER_B, self.account, BUYER, "Client", self.box, "ready"))
             self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
             deps["keycloak_new_box"].assert_called_once_with(self.account, self.box, BUYER)
+            # Model the ledger after a killed writer: retry reports attention,
+            # but cannot repeat a provider write or declare the box ready.
+            import sqlite3
+            with sqlite3.connect(root / "grant-reservations.sqlite") as ledger:
+                ledger.execute("UPDATE reservations SET done=0 WHERE box=?", (self.box,))
+            staff_api.report_staff_box.reset_mock()
+            self.assertEqual(run(), 1)
+            staff_api.report_staff_box.assert_called_once_with(
+                ORDER_B, self.account, BUYER, "Client", self.box, "needs_attention")
+            staff_api.report_staff_box.side_effect = TimeoutError("simulated console timeout")
+            with mock.patch("builtins.print") as logged:
+                self.assertEqual(run(), 1)
+                self.assertTrue(any("unresolved provider outcome" in c.args[0] for c in logged.call_args_list))
+            self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
 
     def test_planning_does_not_lock_other_slots_or_allow_same_slot_planner(self):
         import sqlite3

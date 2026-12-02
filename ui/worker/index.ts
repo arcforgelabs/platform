@@ -51,6 +51,7 @@ import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
+import { handleBoxBuildRequests } from './routes/box-build-requests'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
@@ -155,6 +156,7 @@ const routes: Route[] = [
   handleBilling,
   handleGrants,
   handleAdoptions,
+  handleBoxBuildRequests,
   handleStaffAccounts,
   handleStaffPeople,
   handleActivity,

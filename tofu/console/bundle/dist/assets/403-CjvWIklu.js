@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-CAcN_pyW.js";var t=e;export{t as component};

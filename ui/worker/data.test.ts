@@ -20,6 +20,7 @@ const systemCallers = new Set([
   'index.ts',
   'runner.ts',
   'routes/adoptions.ts',
+  'routes/box-build-requests.ts', // Cross-account intake after Staff authorization.
   'routes/grants.ts',
   'routes/staff-accounts.ts',
   'routes/tickets.ts',

@@ -248,6 +248,10 @@ class Refused(Exception):
         self.detail = detail
 
 
+class UncertainGrant(Refused):
+    """This exact grant has a durable reservation with an unknown provider outcome."""
+
+
 # A word that can name a credential, and a long run that can be one: a line
 # with either is left out of a journal comment.
 SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
@@ -672,7 +676,7 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes, removed=removed), True
 
 
-def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=()):
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=(), admit=None):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
@@ -720,8 +724,14 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
         # 0: uncertain host apply, 1: finished (including old ledgers).
         # 2+: host confirmed, plus the number of completed setup steps.
+        if prior and prior[0] == binding and prior[1] == 0:
+            raise UncertainGrant("slot conflict or unresolved provider outcome")
         if prior and (prior[0] != binding or not 1 <= prior[1] <= 2 + len(setup)):
             raise Refused("slot conflict or unresolved provider outcome")
+        # Zero is an uncertain provider result (refused above). Only one
+        # means the host and all setup steps completed.
+        if prior and admit is not None:
+            admit()
         if prior and prior[1] == 1:
             return rendered
         if not prior:
@@ -737,6 +747,11 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                                 (grant_id,)).fetchone()
             if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
                 raise Refused("provider quote exceeds approved monthly spend")
+            if admit is not None:
+                # Bind only the validated quote, before the provider write.
+                # Keep the budget lock until the local reservation commits.
+                admit()
+                current()
             db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
             db.commit()
             apply(handle)
@@ -994,6 +1009,15 @@ class RunnerAPI:
         if not isinstance(row, dict):
             raise Refused("the runner API did not give the order")
         return row
+
+    def report_staff_box(self, request_id, account, recipient, name, box, status):
+        if not UUID.fullmatch(request_id):
+            raise Refused("invalid Staff box request ID")
+        answer = self.call("POST", f"{self.base}/api/runner/staff-box-builds/{request_id}",
+                           self.headers, dict(account=account, recipient=recipient,
+                                              agent_name=name, box_id=box, status=status))
+        if answer != {"recorded": True}:
+            raise Refused("the console did not confirm the Staff box binding")
 
     def save_progress(self, order_id: str, text: str) -> None:
         if not UUID.fullmatch(order_id) or not isinstance(text, str) or len(text) > MAX_PROGRESS:
@@ -2311,6 +2335,12 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         try:
             provision_grant(**grant_request, **deps["grant"])
         except Refused as error:
+            if isinstance(error, UncertainGrant) and (report := deps.get("report_uncertain")):
+                # The provision call already released the slot and ledger.
+                try:
+                    report()
+                except Exception as failure:
+                    print(f"fixed grant attention report failed: {type(failure).__name__}")
             print(f"fixed grant {grant_request}: {error}")
             return 1
         return 0
@@ -3071,6 +3101,20 @@ def run_fixed_grant(req, dest, sha, deps):
             raise Refused("missing open grant journal")
         return grant
     grant = reviewed(gid)
+    staff_request = grant.get("staff_request", False)
+    if type(staff_request) is not bool or (staff_request and set(grant["slots"]) != {box}):
+        raise Refused("a Staff request must review exactly one box")
+    staff_api = None
+
+    def report(api, status):
+        api.report_staff_box(gid, grant["account"], grant["recipient"], grant["slots"][box], box, status)
+
+    def admit():
+        nonlocal staff_api
+        api = deps["staff_api"]()
+        report(api, "building")
+        staff_api = api
+
     def inventory(account):
         folder = Path(dest) / CUSTOMERS
         existing = (folder / (account + ".yaml")).read_text()
@@ -3124,11 +3168,16 @@ def run_fixed_grant(req, dest, sha, deps):
              lambda: (grafana_step(deps, f"grant-{gid}-{box}", box), gateway("apply")),
              lambda: gateway("restore-test"),
              lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
-    return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
+    result = tick({"report_uncertain": (lambda: report(deps["staff_api"](), "needs_attention")) if staff_request else None,
+                   "grant": dict(admit=admit if staff_request else None,
+                               reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
+    if staff_api is not None:
+        report(staff_api, "needs_attention" if result else "ready")
+    return result
 
 
 def run_once(grant_request=None) -> int:
@@ -3192,6 +3241,10 @@ def run_once(grant_request=None) -> int:
                         unpack(data, other)
                         overlay_customers(dest, other)
                 yield dest
+
+        def staff_api():
+            with open(RUNNER_API_TOKEN) as f:
+                return RunnerAPI(json.load(f))
 
         api = stripe = progress = cancel = resize = None
         if grant_request is None:
@@ -3271,7 +3324,7 @@ def run_once(grant_request=None) -> int:
 
         alphabet = ALPHABET
         deps = {
-            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "cancel": cancel, "resize": resize,
+            "api": api, "staff_api": staff_api, "progress": progress, "gh": gh, "stripe": stripe, "cancel": cancel, "resize": resize,
             "owner": owner,
             "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),

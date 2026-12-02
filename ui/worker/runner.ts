@@ -60,6 +60,7 @@ import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
 import { POINT_KEY } from './routes/backups'
+import { reportStaffBoxBuild } from './routes/box-build-requests'
 import { json } from './routes/context'
 import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
@@ -79,6 +80,7 @@ const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID})?$`
 )
+const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 // platform-order-runner MAX_PROGRESS: one order's signed progress.
@@ -217,6 +219,12 @@ export async function handleRunner(
   const url = new URL(request.url)
   const path = url.pathname
   try {
+    const staffBox = STAFF_BOX.exec(path)
+    if (staffBox) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportStaffBoxBuild(db, staffBox[1], await body(request))
+    }
     const receipt = SUPPORT_RECEIPT.exec(path)
     if (receipt) {
       if (request.method !== 'GET')
