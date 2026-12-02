@@ -187,12 +187,25 @@ class Proof:
     def verify_modules(self):
         # Reset runs in default workspace. Bind source resolution, including
         # otherwise inactive modules, to init's real loaded local module tree.
-        modules = json.loads(safe_bytes(self.source / 'tofu/customers/.terraform/modules/modules.json'))['Modules']
+        raw = safe_bytes(self.source / 'tofu/customers/.terraform/modules/modules.json')
+        modules = json.loads(raw)['Modules']
         expected = {'': 'tofu/customers', 'gateway': 'tofu/modules/customer-gateway',
                     'gateway.host': 'tofu/modules/gateway-host', 'gateway.edge': 'tofu/modules/gateway-edge',
                     'team_server': 'tofu/modules/team-server', 'team_server.edge': 'tofu/modules/gateway-edge',
                     'team_cloud': 'tofu/modules/team-cloud', 'team_cloud.edge': 'tofu/modules/gateway-edge'}
-        require(isinstance(modules, list) and len(modules) == len(expected), "module inventory changed")
+        if not isinstance(modules, list) or len(modules) != len(expected):
+            # Export no keys, paths, values or arbitrary type names. The fixed
+            # bitmap follows expected's reviewed insertion order above.
+            rows = modules if isinstance(modules, list) else []
+            keys = [row.get('Key') for row in rows if isinstance(row, dict)]
+            known = [key for key in keys if isinstance(key, str) and key in expected]
+            facts = {"list": isinstance(modules, list), "rows": len(rows),
+                     "known_bitmap": ''.join('1' if key in known else '0' for key in expected),
+                     "unknown_keys": len(keys) - len(known),
+                     "duplicate_known_keys": len(known) - len(set(known)),
+                     "malformed_rows": len(rows) - len(keys),
+                     "manifest_sha256": hashlib.sha256(raw).hexdigest()}
+            require(False, "module inventory changed " + json.dumps(facts, sort_keys=True, separators=(",", ":")))
         seen = set()
         for row in modules:
             key = row['Key']

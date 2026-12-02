@@ -6,6 +6,7 @@ credentials, package install, apply or external request occurs in this suite.
 Provider context rows below are synthetic boundary evidence, NOT live proof.
 """
 import copy
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -289,6 +290,27 @@ boxes:
         captured.plan['timestamp'] = 'tampered-after-show'
         with self.assertRaisesRegex(proof_module.Refused, 'acquired plan changed'):
             self.proof.prove(captured, other)
+
+    def test_module_inventory_refusal_exports_only_fixed_facts(self):
+        original = json.loads(self.modules.read_bytes())['Modules']
+        for rows, count, bitmap, unknowns, duplicates, malformed in (
+                ([], 0, '00000000', 0, 0, 0),
+                (original[:-1], 7, '11111110', 0, 0, 0),
+                (original + [{'Key': 'SECRET-KEY', 'Dir': 'SECRET-PATH'}], 9, '11111111', 1, 0, 0),
+                (original + [original[0], None], 10, '11111111', 0, 1, 1),
+                ({'SECRET-KEY': 'SECRET-VALUE'}, 0, '00000000', 0, 0, 0)):
+            with self.subTest(rows=count, bitmap=bitmap):
+                self.modules.write_text(json.dumps({'Modules': rows}))
+                raw = self.modules.read_bytes()
+                with self.assertRaises(proof_module.Refused) as caught:
+                    self.proof.verify_modules()
+                message = str(caught.exception)
+                self.assertNotIn('SECRET', message)
+                facts = json.loads(message.split('module inventory changed ', 1)[1])
+                self.assertEqual(facts, {'list': isinstance(rows, list), 'rows': count,
+                    'known_bitmap': bitmap, 'unknown_keys': unknowns,
+                    'duplicate_known_keys': duplicates, 'malformed_rows': malformed,
+                    'manifest_sha256': hashlib.sha256(raw).hexdigest()})
 
     def test_ticket_rechecks_loaded_module_resolution_at_use(self):
         candidate, module = self.pair()
