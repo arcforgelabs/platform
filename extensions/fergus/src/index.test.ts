@@ -38,6 +38,17 @@ function registeredTools(pluginConfig: Config, current?: () => Config) {
 }
 
 describe("fergus plugin", () => {
+  it("points package metadata at the canonical source", () => {
+    const metadata = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"),
+    );
+    expect(metadata.repository).toEqual({
+      type: "git",
+      url: "https://github.com/arcforgelabs/platform.git",
+      directory: "extensions/fergus",
+    });
+  });
+
   it("declares the full official-API tool surface", () => {
     expect(entry.id).toBe("arcforgelabs-fergus");
     expect([...registeredTools({}).keys()]).toEqual(expectedTools);
