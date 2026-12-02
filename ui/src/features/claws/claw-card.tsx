@@ -234,18 +234,18 @@ export function ClawCard({
           <div className='flex min-w-0 items-center gap-3'>
             {/* Only this button opens the agent; the card does not
                 (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
-                hover or focus it turns the accent and grows to say Open. */}
+                card hover, keyboard focus, or touch it says Open. */}
             <a
               href={claw.url}
               target='_blank'
               rel='noopener noreferrer'
               aria-label={`Open ${claw.label}`}
-              className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
+              className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
             >
               <OpenClawMark outline className='size-4 shrink-0' />
               <span
                 aria-hidden
-                className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/open:ms-1.5 group-hover/open:me-1 group-hover/open:max-w-16 group-hover/open:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100'
+                className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
               >
                 Open
               </span>

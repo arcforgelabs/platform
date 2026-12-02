@@ -51,10 +51,10 @@ def read_pin(prompt: str) -> str:
     with open("/dev/tty", "rb+", buffering=0) as t:
         fd = t.fileno()
         old = termios.tcgetattr(fd)
-        t.write(prompt.encode())
         pin = []
         try:
             tty.setcbreak(fd)  # no echo, one key at a time
+            t.write(prompt.encode())
             while True:
                 ch = t.read(1)
                 if ch in (b"\r", b"\n", b""):

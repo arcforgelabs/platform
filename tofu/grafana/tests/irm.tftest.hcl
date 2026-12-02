@@ -97,3 +97,25 @@ run "each_severity_has_its_own_route" {
     error_message = "Warnings repeat once a day."
   }
 }
+
+run "gateway_triage_is_context_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for rule in grafana_rule_group.group["security"].rule :
+      rule.labels.severity == "critical" &&
+      strcontains(rule.annotations.triage, "100300") &&
+      strcontains(rule.annotations.triage, "100314") &&
+      strcontains(rule.annotations.triage, "prod-forge-gateway") &&
+      strcontains(rule.annotations.triage, "approval not verified") &&
+      strcontains(rule.annotations.triage, "expected change not verified") &&
+      strcontains(rule.annotations.triage, "https://arcforgelabs.grafana.net/explore?")
+      if rule.name == "Wazuh critical event"
+      ]) && length([
+      for rule in grafana_rule_group.group["security"].rule :
+      rule if contains(keys(rule.annotations), "triage")
+    ]) == 1
+    error_message = "Only the existing Critical Wazuh rule gets the gateway triage annotation."
+  }
+}
