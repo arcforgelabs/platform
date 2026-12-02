@@ -139,7 +139,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-tool-shelf": ["ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**"], "roles-tool-shelf": ["ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -941,6 +941,15 @@ jobs:
     - name: Org Actions pin writes only the ClawHub entry (#1644)
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
+    - name: Install pinned OpenTofu for the reset proof
+      if: matrix.part == 'base'
+      run: |
+        readarray -t tofu_pin < <(python3 -c 'import yaml; p=yaml.safe_load(open("versions.yaml"))["tools"]["tofu"]; print(p["url"]); print(p["sha256"])')
+        curl -fsSL --proto '=https' --connect-timeout 20 --max-time 120 -o "$RUNNER_TEMP/reset-tofu.tar.gz" "${tofu_pin[0]}"
+        echo "${tofu_pin[1]}  $RUNNER_TEMP/reset-tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/reset-tofu"
+        tar -xzf "$RUNNER_TEMP/reset-tofu.tar.gz" -C "$RUNNER_TEMP/reset-tofu" tofu
+        echo "PLATFORM_TEST_TOFU=$RUNNER_TEMP/reset-tofu/tofu" >> "$GITHUB_ENV"
     - name: Bounded reviewed-main plan route (offline)
       if: matrix.part == 'base'
       run: |
@@ -948,6 +957,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
         python3 -I scripts/gateway/test-operator-client.py

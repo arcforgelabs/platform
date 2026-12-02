@@ -228,7 +228,7 @@ customer role or authorize a c0test apply or restart.
 Samuel selected replacement of the whole c0test VPS on 2 December 2026.
 The replacement deletes local data, not the offsite backup bucket.
 The fresh role uses the current reviewed OpenClaw release pin.
-The initial selected release is 2026.11.13, verified against GitHub and npm.
+The reset install pin is 2026.12.1. Recheck the official stable release before installation.
 
 The newer order, "delete the backups and the c0test. fresh box" (2 December
 2026), is a separate Arc-only operation, not a change to the preserving
@@ -238,10 +238,12 @@ commands below:
   and a refresh-only plan targeted at the complete `module.gateway["c0test"]`.
   It prints the exact non-no-op address/actions, fixed shape, source and saved
   plan SHA-256; no values or secrets. It never mints, purges, writes a floor,
-  applies a plan or changes a host pin. Any unknown/incomplete/failed check,
-  unapproved dependency drift, output/type/sensitivity change or extra action
-  stops it before destruction. Missing proof is a blocker, not permission to
-  fall back to a full shared refresh.
+  applies a plan or changes a host pin. An unknown check needs separate,
+  exact-source proof. Failed or incomplete checks always stop the reset.
+  Unapproved dependency drift, output/type/sensitivity changes and extra actions
+  also stop it. Missing proof does not permit a full shared refresh.
+  The [reset proof contract](gateway-access.md#separate-c0test-fresh-reset)
+  binds actual inputs, source, state and exact dynamic check instances.
 - `c0test-reset SHA` requires its exact YubiKey wire (including inside a
   sitting). Box exclusive → shared-customers state exclusive → role shared
   locks remain held throughout; source floors and installed owner byte equality

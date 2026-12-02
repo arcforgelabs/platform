@@ -376,6 +376,10 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   fi
   # One named, one-time VPS replacement. The root owner validates its saved plan.
   if [ "$stack" = tofu/customers ] && [ -z "${workspace:-}" ]; then
+    # Backend snapshot only for reset proof; never a broader provider refresh.
+    if [ "${PLATFORM_TOFU_PROFILE:-}" = c0test-exact-proof ]; then
+      [ "$*" = "state pull" ] && return 0
+    fi
     [ "$*" = "plan -refresh-only -input=false -no-color -out=reviewed.tfplan" ] && return 0
     [ "$*" = "output -json gateways" ] && return 0
     # Reset snapshots all root values privately to bind unchanged outputs.

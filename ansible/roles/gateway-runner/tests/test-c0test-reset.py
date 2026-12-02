@@ -342,6 +342,21 @@ class Reset(unittest.TestCase):
         for wire in ("c0test-reset main", "c0test-reset " + SHA + " extra", "other-reset " + SHA):
             with self.assertRaises(ValueError): oc.route(wire)
 
+    def test_exact_proof_state_read_has_no_general_command_admission(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text.split("# >>> reviewed-apply-args\n")[1].split("# <<< reviewed-apply-args")[0]
+        for profile, stack, workspace, args, expected in (
+                ("c0test-exact-proof", "tofu/customers", "", ["state", "pull"], 0),
+                ("", "tofu/customers", "", ["state", "pull"], 1),
+                ("c0test-exact-proof", "tofu/customers", "box-c0test", ["state", "pull"], 1),
+                ("c0test-exact-proof", "tofu/grafana", "", ["state", "pull"], 1),
+                ("c0test-exact-proof", "tofu/customers", "", ["state", "push", "arbitrary"], 1),
+                ("c0test-exact-proof", "tofu/customers", "", ["state", "pull", "-state=arbitrary"], 1),
+                ("c0test-exact-proof", "tofu/customers", "", ["apply", "pure.tfplan"], 1)):
+            result = subprocess.run(["bash", "-c", fn + 'reviewed_apply_args "$@"', "test", stack, *args],
+                                    env=dict(os.environ, workspace=workspace, PLATFORM_TOFU_PROFILE=profile), timeout=5)
+            self.assertEqual(result.returncode, expected)
+
     def test_sudo_literal_is_arc_only(self):
         from jinja2 import Template
         template = (FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text()
@@ -367,6 +382,9 @@ class Reset(unittest.TestCase):
                 selected=dest/"ansible/roles/gateway-runner/files";selected.mkdir(parents=True)
                 for name in ("platform-reviewed-apply", "platform-tofu", "platform-customer-gateway", "platform-role-self"):
                     data=(FILES/name).read_bytes();(selected/name).write_bytes(data);(tools/"sbin"/name).write_bytes(data)
+                helpers = tools/"libexec/platform-runner"; helpers.mkdir(parents=True)
+                for name in ("platform-c0test-check-proof", "c0test-check-projection.json"):
+                    data=(FILES/name).read_bytes();(selected/name).write_bytes(data);(helpers/name).write_bytes(data)
                 (dest/"scripts/cloudflare").mkdir(parents=True)
                 data=(ROOT/"scripts/cloudflare/mint-token").read_bytes()
                 (dest/"scripts/cloudflare/mint-token").write_bytes(data);(tools/"sbin/mint-token").write_bytes(data)
@@ -400,9 +418,18 @@ class Reset(unittest.TestCase):
                 def receipt(body, **kw):
                     receipts.append(copy.deepcopy(body))
                     effects.append("reserve" if kw else body["phase"])
-                source=types.SimpleNamespace(load=lambda *a:object(),record=lambda *a:effects.append("floor"))
+                # The exact evaluator/ledger has its own real-Tofu suite. This
+                # harness exercises unchanged mutation/receipt boundaries; its
+                # ticket still enforces the original all-pass fixture guard.
+                ticket=types.SimpleNamespace(validate=lambda plan:ra.c0test_reset_complete(plan))
+                checks=types.SimpleNamespace(prove=lambda *a:ticket,start_context=lambda **kw:None,
+                                             acquire=lambda generate:types.SimpleNamespace(plan=generate()))
+                proof_owner=types.SimpleNamespace(Proof=lambda *a,**kw:checks)
+                source=types.SimpleNamespace(PATH="/usr/bin:/bin",load=lambda name,*a:proof_owner if name=="c0test_check_proof" else object(),record=lambda *a:effects.append("floor"))
                 with patch.multiple(ra,TOOLS=str(tools),TOFU=str(tools/"sbin/platform-tofu"),ROLE_SELF=str(tools/"sbin/platform-role-self"),RS=source,C0TEST_RESET_RECEIPT=str(dest/"receipt.json")), \
                      patch.object(ra,"SOURCE_SHA",SHA,create=True),patch.object(ra,"c0test_pin",return_value=["old-pin"]), \
+                     patch.object(ra.shutil,"which",return_value="/installed/tofu"), \
+                     patch.object(ra,"c0test_reset_module_plan",return_value=({}, {})), \
                      patch.object(ra,"tofu",side_effect=boundary),patch.object(ra,"c0test_reset_outputs",side_effect=lambda *a,**kw:effects.append("outputs")), \
                      patch.object(ra,"c0test_receipt",side_effect=receipt), \
                      patch.object(ra,"c0test_backup_rebind",side_effect=rebind),patch.object(ra,"c0test_reset_purge",side_effect=purge), \

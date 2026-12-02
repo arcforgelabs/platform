@@ -88,6 +88,7 @@ import urllib.request
 import os
 import re
 import signal
+import shutil
 import subprocess
 import stat
 import sys
@@ -572,6 +573,15 @@ def c0test_output_check(plan: dict, before: dict, expected: dict) -> bool:
     """A refresh-only apply may update only the exact c0test ID/IP output."""
     if any(check.get("status") != "pass" for check in plan.get("checks") or []):
         raise Refused("c0test output refresh has an unproved check")
+    return c0test_output_effects(plan, before, expected)
+
+
+def c0test_output_effects(plan: dict, before: dict, expected: dict) -> bool:
+    """Unchanged effect validation, after the caller's independent check proof.
+
+    The backup-preserving/global entry above STILL requires original all-pass
+    checks. Only reset's exact ledger can use the separate proof route below.
+    """
     if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
         # Report addresses and field names, never provider values or diagnostics.
         reasons = [name for name in ("errored", "deferred_changes") if plan.get(name)]
@@ -880,7 +890,11 @@ def c0test_reset_incomplete(plan) -> Refused:
                    + json.dumps(detail, sort_keys=True, separators=(",", ":")))
 
 
-def c0test_reset_complete(plan: dict) -> None:
+def c0test_reset_complete(plan: dict, *, proof=None) -> None:
+    if proof is not None:
+        # Reset-only exact-plan ledger; never rewrite the original statuses.
+        proof.validate(plan)
+        return
     if (not isinstance(plan, dict) or plan.get("errored") or plan.get("complete") is False
             or any(plan.get(k) for k in ("deferred_changes", "action_invocations"))
             or any(not isinstance(c, dict) or c.get("status") != "pass" for c in plan.get("checks") or [])):
@@ -947,8 +961,8 @@ def c0test_reset_host_config(plan: dict) -> dict:
     return rows[0]["expressions"]
 
 
-def c0test_reset_host_check(plan: dict, *, replacement: bool) -> str:
-    c0test_reset_complete(plan)
+def c0test_reset_host_check(plan: dict, *, replacement: bool, proof=None) -> str:
+    c0test_reset_complete(plan, proof=proof)
     c0test_reset_rows(plan)
     c0test_reset_drift_check(plan)
     identity = c0test_rebuild_check(plan, replacement=replacement)
@@ -1013,14 +1027,14 @@ def c0test_reset_semantics(plan: dict) -> dict:
     return {k: v for k, v in plan.items() if k != "timestamp"}
 
 
-def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_outputs: dict) -> bool:
+def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_outputs: dict, *, proof=None) -> bool:
     """Prove actual refresh JSON against an external pre-plan output snapshot.
 
     prior_state contains REFRESHED outputs, not output_changes.before. OpenTofu
     omits unchanged outputs from both planned_values and output_changes; only
     externally bound, fully known unchanged outputs may be normalized below.
     """
-    c0test_reset_complete(plan)
+    c0test_reset_complete(plan, proof=proof)
     c0test_reset_rows(plan)
     c0test_reset_drift_check(plan)
     if not isinstance(before, dict) or not isinstance(expected, dict) or set(before) != set(expected):
@@ -1077,19 +1091,33 @@ def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_ou
             normalized[name] = {"actions": ["no-op"], "before": saved["value"], "after": saved["value"],
                                 "before_sensitive": saved["sensitive"], "after_sensitive": saved["sensitive"],
                                 "after_unknown": False}
-    # No changes to the strict old guard: normalize omissions only AFTER the
-    # real plan and external snapshot have established the actual contracts.
+    # Normalize omissions only AFTER the exact ledger, real plan and external
+    # snapshot established their contracts. Share the unchanged effect checks,
+    # NOT the old global all-pass entry. Original check rows stay untouched.
     checked = dict(plan, resource_drift=[], output_changes=normalized)
-    return c0test_output_check(checked, before, expected)
+    return c0test_output_effects(checked, before, expected)
 
 
-def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool) -> None:
-    # All root values/types/sensitivity, before the plan (not refreshed prior).
-    saved = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
-    tofu(dest, "tofu/customers", "plan", "-refresh-only", "-input=false", "-no-color",
-         '-target=' + C0TEST_MODULE, f"-out={PLAN}", out=subprocess.DEVNULL, quiet=True)
-    plan = json.loads(tofu(dest, "tofu/customers", "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
-    changed = c0test_reset_output_check(plan, before, expected, saved)
+def c0test_reset_module_plan(dest: str, *, checks=None):
+    saved = None
+    def generate():
+        nonlocal saved
+        # All root values/types/sensitivity, before the plan (not refreshed prior).
+        saved = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
+        tofu(dest, "tofu/customers", "plan", "-refresh-only", "-input=false", "-no-color",
+             '-target=' + C0TEST_MODULE, f"-out={PLAN}", out=subprocess.DEVNULL, quiet=True)
+        return json.loads(tofu(dest, "tofu/customers", "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
+    captured = checks.acquire(generate) if checks is not None else generate()
+    return saved, captured
+
+
+def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool,
+                         checks=None, host=None, host_plan=None, prepared=None, proof=None) -> None:
+    saved, captured = prepared if prepared is not None else c0test_reset_module_plan(dest, checks=checks)
+    if checks is not None:
+        proof = checks.prove(host, captured)
+    plan = captured.plan if checks is not None else captured
+    changed = c0test_reset_output_check(plan, before, expected, saved, proof=proof)
     print("platform-reviewed-apply: c0test reset targeted output proof " +
           hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest() +
           f"; {len(plan.get('resource_drift') or [])} connection metadata drift rows; gateways " +
@@ -1097,13 +1125,27 @@ def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool
     if changed:
         if not apply:
             raise Refused("c0test reset preflight outputs are not already consistent")
+        if checks is not None:
+            if host_plan is None:
+                raise Refused("c0test reset output convergence requires a fresh host generator")
+            proof.validate(plan)
         tofu(dest, "tofu/customers", "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
+        if checks is not None:
+            checks.start_context(advance=True)
     persisted = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
     wanted = dict(saved, gateways=dict(saved["gateways"], value=expected))
     if persisted != wanted:
         raise Refused("c0test reset persisted root outputs did not converge")
     if changed:
-        c0test_reset_outputs(dest, expected, expected, apply=False)
+        # Output apply advances the saved state too: reacquire BOTH plans.
+        # Reusing the pre-apply host handle is refused by the proof owner.
+        fresh_host = host_plan() if checks is not None else None
+        fresh = c0test_reset_module_plan(dest, checks=checks)
+        if checks is not None:
+            ticket = checks.prove(fresh_host, fresh[1])
+            c0test_reset_host_check(fresh_host.plan, replacement=False, proof=ticket)
+        c0test_reset_outputs(dest, expected, expected, apply=False, checks=checks,
+                             host=fresh_host, host_plan=host_plan, prepared=fresh)
 
 
 def c0test_reset_purge() -> dict:
@@ -1144,7 +1186,8 @@ def c0test_reset_purge() -> dict:
 
 
 def c0test_reset(dest: str, *, preview: bool) -> int:
-    global C0TEST_RECEIPT
+    global C0TEST_RECEIPT, RESET_PROOF_MODE
+    RESET_PROOF_MODE = True
     C0TEST_RECEIPT = C0TEST_RESET_RECEIPT
     with open(os.path.realpath(__file__), "rb") as running:
         if running.read() != INSTALLED_SOURCE:
@@ -1155,21 +1198,37 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
                               (os.path.realpath(TOFU), files + "platform-tofu"),
                               (os.path.realpath(customer_path), files + "platform-customer-gateway"),
                               (os.path.realpath(ROLE_SELF), files + "platform-role-self"),
+                              (os.path.realpath(f"{TOOLS}/libexec/platform-runner/platform-c0test-check-proof"), files + "platform-c0test-check-proof"),
+                              (os.path.realpath(f"{TOOLS}/libexec/platform-runner/c0test-check-projection.json"), files + "c0test-check-projection.json"),
                               (os.path.realpath(f"{TOOLS}/sbin/mint-token"), "scripts/cloudflare/mint-token")):
         with open(running, "rb") as actual, open(os.path.join(dest, relative), "rb") as selected:
             if actual.read() != selected.read():
                 raise Refused("installed reset owner differs from reviewed source")
     if os.path.lexists(C0TEST_RECEIPT) or os.path.lexists("/var/lib/platform-c0test-rebuild/110786270.json"):
         raise Refused("c0test replacement already attempted; reconcile its private receipt")
+    proof_owner = RS.load("c0test_check_proof", f"{TOOLS}/libexec/platform-runner/platform-c0test-check-proof")
+    # The helper emits only fixed labels and reviewed static identities.
+    # Surface a concrete undischarged obligation through the owner's refusal.
+    proof_owner.Refused = Refused
+    evaluator = shutil.which("tofu", path=RS.PATH)
+    if evaluator is None:
+        raise Refused("installed OpenTofu evaluator is missing")
+    def private_state():
+        return json.loads(tofu(dest, "tofu/customers", "state", "pull", out=subprocess.PIPE, quiet=True).stdout)
+    checks = proof_owner.Proof(dest, evaluator, f"{TOOLS}/libexec/platform-runner/c0test-check-projection.json",
+                               state_reader=private_state)
     old_pin = c0test_pin()
     if not old_pin:
         raise Refused("the existing c0test host pin is missing")
     customer = RS.load("c0test_reset_customer", customer_path)
     stack = "tofu/customers"
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL)
+    checks.start_context()
     saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
     args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}", f"-target={C0TEST_HOST}", f"-out={PLAN}")
     def host_plan(replace):
+        return checks.acquire(lambda: generate_host_plan(replace))
+    def generate_host_plan(replace):
         selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}", f"-out={PLAN}")
         tofu(dest, stack, *selected, out=subprocess.DEVNULL, quiet=True)
         shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
@@ -1179,14 +1238,26 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
             identity = c0test_rebuild_check(shown, replacement=False)
             receipt.update(new_id=identity, phase="provider-identity-verified")
             c0test_receipt(receipt)
-        identity = c0test_reset_host_check(shown, replacement=replace)
-        return shown, identity, c0test_backup_addresses(shown)
-    shown, _, old_ips = host_plan(True)
+        return shown
+    shown_plan = host_plan(True)
+    shown = shown_plan.plan
+    # Obtain BOTH actual saved plans before attempting check validation.
+    prepared = c0test_reset_module_plan(dest, checks=checks)
+    ticket = checks.prove(shown_plan, prepared[1])
+    c0test_reset_host_check(shown, replacement=True, proof=ticket)
+    old_ips = c0test_backup_addresses(shown)
     c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
     # Exercise the same complete-module read boundary before any write. A full
     # shared refresh is intentionally not part of this new reset operation.
-    c0test_reset_outputs(dest, saved, saved, apply=False)
-    proof, _, ips = host_plan(True)
+    c0test_reset_outputs(dest, saved, saved, apply=False, checks=checks,
+                         host=shown_plan, prepared=prepared, proof=ticket)
+    # Reconstruct the narrow host binary LAST. Neither proof can be applied
+    # instead of that exact semantic-equality-checked replacement plan.
+    replacement_plan = host_plan(True)
+    proof = replacement_plan.plan
+    ticket = checks.prove(replacement_plan, prepared[1])
+    c0test_reset_host_check(proof, replacement=True, proof=ticket)
+    ips = c0test_backup_addresses(proof)
     if c0test_reset_semantics(proof) != c0test_reset_semantics(shown) or ips != old_ips:
         raise Refused("c0test reset replacement plan changed during preflight")
     print(json.dumps({"operation": "c0test-reset", "source": SOURCE_SHA,
@@ -1214,8 +1285,15 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
         c0test_backup_rebind(old_ips)
         receipt["phase"] = "host-apply-unknown"
         c0test_receipt(receipt)
+        ticket.validate(proof)
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
-        after, new_id, new_ips = host_plan(False)
+        checks.start_context(advance=True)
+        after_plan = host_plan(False)
+        after = after_plan.plan
+        prepared = c0test_reset_module_plan(dest, checks=checks)
+        ticket = checks.prove(after_plan, prepared[1])
+        new_id = c0test_reset_host_check(after, replacement=False, proof=ticket)
+        new_ips = c0test_backup_addresses(after)
         if new_ips == old_ips:
             raise Refused("c0test replacement has not proved new public addresses")
         receipt.update(new_id=new_id, new_ips=new_ips, phase="provider-replaced")
@@ -1225,7 +1303,8 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
         current = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
         if current not in (saved, expected):
             raise Refused("c0test host apply changed an unapproved output")
-        c0test_reset_outputs(dest, current, expected, apply=True)
+        c0test_reset_outputs(dest, current, expected, apply=True, checks=checks, host=after_plan,
+                             host_plan=lambda: host_plan(False), prepared=prepared)
         receipt["phase"] = "purge-unknown"
         c0test_receipt(receipt)
         # Old host is gone; the stock fresh image has no backup writer timer.
@@ -1397,6 +1476,8 @@ def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess
     inherited = ()
     if WARP_PROFILE_MODE:
         env["PLATFORM_TOFU_PROFILE"] = "warp-include"
+    if RESET_PROOF_MODE:
+        env["PLATFORM_TOFU_PROFILE"] = "c0test-exact-proof"
     if own_state(stack) or WARP_PROFILE_MODE or REBUILD_MODE:
         env["PLATFORM_TOFU_STATE_LOCK"] = str(STATE_LOCK)
         inherited = (STATE_LOCK,)
@@ -2003,6 +2084,7 @@ HOOKS_MODE = False
 WARP_MODE = False
 WARP_PROFILE_MODE = False
 REBUILD_MODE = False
+RESET_PROOF_MODE = False
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
