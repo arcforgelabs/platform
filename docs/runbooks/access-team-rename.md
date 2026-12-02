@@ -14,7 +14,7 @@ Do not rename the team again without this page.
 | Console Worker | `tofu/console` (`ACCESS_TEAM_DOMAIN`) | The Worker checks the token issuer, so every API call returns 401. |
 | Tunnels (`origin_request.access.team_name`, `required = true`) | `tofu/customers` per box, `tofu/keycloak-host`, `tofu/chatwoot-host`, `tofu/work-gateway`, `tofu/maintenance-gateway` | The tunnel refuses the new tokens: 502 or a chat that stays on "Connecting". |
 | Crabbox coordinator | `tofu/crabbox-coordinator` (`CRABBOX_ACCESS_TEAM_DOMAIN`) | Its Access check fails. |
-| WARP host list | `tofu/customers/warp.tf` | Devices do not reach the team domain. |
+| WARP host list | `tofu/customers/warp.tf`, shared `tofu/customers` state | Devices do not reach the team domain. Box states do not update this profile. |
 | Connect-computer download | `ui/src/lib/downloads.ts` | The WARP enrolment uses the old team. |
 | GitHub login method | GitHub OAuth app "OpenClaw Identity for Arc Forge" (not in this repo) | GitHub says "The redirect_uri is not associated with this application". |
 | Access MFA security keys | Each user's enrolled keys (not in this repo) | A WebAuthn key works only for the name it was enrolled on: "This security key doesn't look familiar". |
@@ -25,14 +25,22 @@ the `cf-access-*` headers (`ansible/roles/openclaw-gateway/templates/recommended
 
 ## Order for a planned rename
 
-1. Merge a PR that changes every `team_name` default and test (see PR #1965).
-2. Rename the team in the Zero Trust dashboard.
-3. Apply in this order, each change-only (0 add, 0 destroy): `tofu/keycloak-host`,
-   `tofu/keycloak`, `tofu/console`, then each `tofu/customers@box-<id>`, then the
-   other stacks above that are live.
-4. In GitHub, add the new callback to the Access GitHub OAuth app:
+1. Prepare the operator route in [Gateway access](../gateway-access.md) before the rename.
+   Record the reviewed main SHA and each approved target in a [Deploy record](../tracking.md#deploys).
+   Keep all existing holds and required human steps. This page grants no deployment authority.
+2. Merge a PR that changes every team-domain setting and relevant test (see PR #1965).
+3. Rename the team in the Zero Trust dashboard.
+4. Apply in this order: `tofu/keycloak-host`, `tofu/keycloak`, `tofu/console`,
+   shared `tofu/customers`, each approved `tofu/customers@box-<id>`, then the other live stacks above.
+   Shared `tofu/customers` uses the default workspace and updates the WARP profile.
+   Each box state updates only that box; it does not update the shared profile.
+   Require independent plan review before each apply. Stop for additions, destroys, or unrelated changes.
+5. In GitHub, set the Access GitHub OAuth app callback to
    `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`.
-5. Tell every user to do the steps in "Each user" below.
+6. Tell every user to do the steps in "Each user" below.
+7. Verify that enrolled computers receive the new team domain in their WARP Include profile.
+   Verify sign-in through each changed tunnel and service.
+   Record each result and the post-apply plan in its Deploy record.
 
 Arc and RoboForge sign in through Access. During a rename they cannot run the
 applies. Plan for the break-glass route below, or rename only when an operator
@@ -51,16 +59,62 @@ Keycloak passkeys (`accounts.arcforge.au`) do not change.
 
 ## Break-glass from a Windows workstation
 
-Used on 30 Nov 2026 because every agent route depended on Access.
+Samuel used this route on 30 Nov 2026 because every agent route depended on Access.
+The [incident record](https://github.com/arcforgelabs/platform/issues/1966) records the results.
 
-- Sign in as `samuel` on `prod-forge-gateway` (tailnet, port 2222) and run
-  `sudo -n platform-tofu apply tofu/<stack>[@box-<id>] <full main SHA>`. It prints the plan
-  and asks `Type yes:`. Press no key before that line, then type `yes` once.
-  Typeahead or an empty answer gives "not applied".
-- Windows OpenSSH (9.5, 10.4) cannot list resident FIDO keys: `ssh-keygen -K` fails
-  with "invalid format". Copy the key handle (`id_*_sk` and `.pub`) from a Linux
-  machine where it was saved. The handle is useless without the YubiKey, PIN and touch.
-- Open one ssh window at a time. A second window, or a cancelled prompt, leaves an
-  `ssh-sk-helper` that holds the key. The next sign-in then fails at once with
-  "invalid format". Stop the helper and plug the key in again.
-- Check the gateway host key against the last recorded fingerprint before you accept it.
+### Required access safeguards
+
+Follow [Gateway access](../gateway-access.md#the-rule) before sign-in.
+Use Samuel's trusted workstation, not an agent host.
+Use his dedicated SSH configuration with the verified `IdentityFile` and these settings:
+
+```sshconfig
+IdentitiesOnly yes
+IdentityAgent none
+ControlMaster no
+ControlPath none
+ForwardAgent no
+```
+
+Do not share or forward this connection. Another local process could otherwise reuse privileged access without a fresh PIN and touch.
+Check the gateway host key against the retained trusted fingerprint before acceptance.
+Sign in as `samuel` on `prod-forge-gateway` through the tailnet, port 2222.
+Each new sign-in must require his YubiKey PIN and touch.
+
+Use the reviewed main SHA and approved target from the named Deploy record.
+Run only the admitted command:
+
+```sh
+sudo -n platform-tofu apply tofu/<stack>[@box-<id>] <full main SHA>
+```
+
+The command prints the plan and asks `Type yes:`.
+Complete independent plan review before approval.
+Press no key before that prompt.
+Type `yes` once only for the approved plan.
+Typeahead or an empty answer gave "not applied" during the incident.
+Record the receipt and verify the post-apply plan before closing the Deploy record.
+
+### Windows observations and key handles
+
+The incident workstation reported `ssh-keygen -K` failures with "invalid format" on the tested Windows OpenSSH 9.5 and 10.4 builds.
+This was a resident-key download failure, not proof that authentication with an existing handle fails.
+It is not a claim about all Windows installations.
+See [Win32-OpenSSH #2427](https://github.com/PowerShell/Win32-OpenSSH/issues/2427) for a related report.
+
+If resident-key download fails, Samuel can transfer his existing matching handle from a trusted Linux workstation.
+Use the handle named by his `IdentityFile`, such as `~/.ssh/arc-keychain-yk`, and its `.pub` file.
+Check its public fingerprint against the authorized operator key before use.
+Use a private authenticated transfer or trusted removable device.
+Never put handle files in chat, Git, logs, or an agent host.
+Restrict the destination directory and handle to Samuel's account.
+On Linux, use directory mode `700` and handle mode `600`.
+On Windows, use a private user directory and restrict the handle's ACL to his account.
+The handle does not contain the hardware private key; authentication still requires the matching YubiKey, PIN, and touch.
+
+Use one SSH window for the recovery operation.
+During the incident, a second window or cancelled prompt appeared to leave a helper that held the key.
+An "invalid format" error alone does not prove this cause.
+Stop only a confirmed stale `ssh-sk-helper` owned by the user, with no active key operation.
+Then reconnect the key and retry the sign-in.
+Do not stop another user's helper or an active operation.
