@@ -195,8 +195,8 @@ elif args[0]!='init': raise AssertionError(args)
 """)
         broker = self.base / "platform-github-token"
         broker.write_text('#!/bin/bash\nprintf "mint:%s\\n" "$1" >>"$BASE/events"\n'
-                          '[ -z "$MINT_FAIL" ] || { echo never-print-mint-error >&2; exit 1; }\n'
-                          'printf "%s\\n" "$MINT_OUTPUT"\n')
+                          '[ -z "${MINT_FAIL-}" ] || { echo never-print-mint-error >&2; exit 1; }\n'
+                          'printf "%s\\n" "${MINT_OUTPUT-ghs_' + "A" * 40 + '}"\n')
         broker.chmod(0o700)
         functions = "check_leak_guard_plan() {" + SOURCE.split("check_leak_guard_plan() {", 1)[1].split("\napply() {", 1)[0]
         functions = functions.replace('python3 -I - "$@" "$SELF" "$state_hash"',
