@@ -2,8 +2,9 @@ import { Suspense, lazy } from 'react'
 import type { ClassKey } from 'keycloakify/login'
 import DefaultPage from 'keycloakify/login/DefaultPage'
 import type { KcContext } from './KcContext'
-import Template from './Template'
+import Template, { PageFrame } from './Template'
 import { useI18n } from './i18n'
+import { lead, primaryButton } from './ui'
 
 const Login = lazy(() => import('./pages/Login'))
 const LoginConfigTotp = lazy(() => import('./pages/LoginConfigTotp'))
@@ -75,6 +76,35 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
             return <WebauthnAuthenticate kcContext={kcContext} {...common} />
           case 'webauthn-register.ftl':
             return <WebauthnRegister kcContext={kcContext} {...common} />
+          case 'error.ftl': {
+            const restartFailed =
+              location.pathname.endsWith('/login-actions/restart') &&
+              kcContext.message.type === 'error' &&
+              kcContext.message.summary === i18n.msgStr('cookieNotFoundMessage')
+            if (restartFailed) {
+              // Access uses one Keycloak client for many apps. Do not infer
+              // the app from stale client data or a return URL in the request.
+              const isPlatform = kcContext.client?.clientId === 'console-signin'
+              return (
+                <PageFrame
+                  {...common}
+                  kcContext={{ ...kcContext, auth: undefined }}
+                  displayMessage={false}
+                  headerNode={i18n.msg('cookieNotFoundMessage')}
+                >
+                  <p className={lead}>
+                    {i18n.msg(
+                      isPlatform ? 'restartPlatformHelp' : 'restartOriginalAppHelp'
+                    )}
+                  </p>
+                  <a className={primaryButton} href='https://platform.arcforge.au/'>
+                    {i18n.msg(isPlatform ? 'signInAgain' : 'openPlatform')}
+                  </a>
+                </PageFrame>
+              )
+            }
+          }
+          // Other errors fall through to Keycloak's default page.
           default:
             return (
               <DefaultPage

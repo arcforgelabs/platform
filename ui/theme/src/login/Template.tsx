@@ -28,6 +28,19 @@ const footerLinks = showFooterLinks
   : []
 
 export default function Template(props: TemplateProps<KcContext, I18n>) {
+  const { kcContext, doUseDefaultCss } = props
+  const { isReadyToRender } = useInitialize({
+    kcContext: {
+      ...kcContext,
+      url: { ...kcContext.url, ssoLoginInOtherTabsUrl: otherTabUrl(kcContext) },
+    },
+    doUseDefaultCss,
+  })
+  return isReadyToRender ? <PageFrame {...props} /> : null
+}
+
+// Terminal recovery uses the same frame without Keycloak's session polling.
+export function PageFrame(props: TemplateProps<KcContext, I18n>) {
   const {
     displayInfo = false,
     displayMessage = true,
@@ -37,7 +50,6 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     documentTitle,
     kcContext,
     i18n,
-    doUseDefaultCss,
     children,
   } = props
 
@@ -47,15 +59,6 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
   useEffect(() => {
     document.title = documentTitle ?? msgStr('loginTitle', realm.displayName)
   }, [documentTitle, msgStr, realm.displayName])
-
-  const { isReadyToRender } = useInitialize({
-    kcContext: {
-      ...kcContext,
-      url: { ...kcContext.url, ssoLoginInOtherTabsUrl: otherTabUrl(kcContext) },
-    },
-    doUseDefaultCss,
-  })
-  if (!isReadyToRender) return null
 
   const showUsername =
     auth !== undefined && auth.showUsername && !auth.showResetCredentials
