@@ -1248,3 +1248,18 @@ The preserving `c0test-rebuild` behavior is unchanged. The complete-module
 refresh proof, durable no-repeat phases, purge verification and first-boot
 contract are in [the operator guide](gateway-operator-route.md). No bucket,
 WARP, tunnel rename, own-state migration or other box is admitted.
+
+Reset check proof uses a reviewed source manifest and a private, provider-free
+OpenTofu plan. It binds all 63 check objects to the actual plan inputs and
+customer files. The supported context is the default workspace with c0test
+alone in the gateway expansion. Team module expansions must be empty.
+The helper refuses changed source, unsupported paths, missing evidence and
+failed checks. A separate ledger can prove an unknown result without changing
+its status. Provider-dependent proof requires matching effective inputs across
+the exact host and module plans. The private state snapshot binds lineage and
+serial through reset-only `state pull`. The proof plan is never applied.
+
+The final saved binary remains the narrow host replacement plan. Post-apply
+checks require a fresh state context. The preserving rebuild and global
+all-pass guard remain separate. Source tests do not prove live provider
+acceptance or authorize device approval.

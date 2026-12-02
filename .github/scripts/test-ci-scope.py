@@ -468,6 +468,20 @@ class RealWorkflow(unittest.TestCase):
             self.assertTrue(s.selected_jobs(self.text, scopes, {lane}), lane)
         self.assertLessEqual(set(selected), self.gate_needs())
 
+    def test_reset_manifest_sources_select_and_invalidate_roles(self):
+        root = HERE.parents[1]
+        manifest = json.loads((root / "ansible/roles/gateway-runner/files/c0test-check-projection.json").read_text())
+        _, _, scopes, _ = s.split_workflow(self.text)
+        globs = scopes["checks-roles"]
+        sources = list(manifest["files"]) + ["tofu/customers/.terraform.lock.hcl"]
+        for directory in {str(Path(path).parent) for path in sources}:
+            sources.append(directory + "/new-override.tf.json")
+        for path in sources:
+            with self.subTest(path=path):
+                self.assertTrue(any(s.regex(g).match(path) for g in globs), path)
+                self.assertNotEqual(s.fingerprint(globs, [("before", path)], part="roles"),
+                                    s.fingerprint(globs, [("after", path)], part="roles"))
+
     def gate(self, needs):
         code = self.text.split("- name: Every selected lane passed", 1)[1].split("python3 -I -c '", 1)[1].split("\n        '\n", 1)[0]
         return subprocess.run([sys.executable, "-I", "-c", textwrap.dedent(code)], env={"NEEDS": json.dumps(needs)},
