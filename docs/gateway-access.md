@@ -418,8 +418,20 @@ leak-guard main policy and its environment dependency. A private binary plan
 with detailed exit status and private JSON produces a separate receipt:
 `empty` (exit 0), `plan-error` (exit 1), `bounded-drift` (exit 2), or
 `refused` for malformed, inconsistent or out-of-bound evidence. Nonempty
-output changes, refresh drift, deferred changes, imports, moves, replacements
-and unrelated mutations are refused. No arbitrary resource names, provider
+output changes, refresh drift (except the exact no-delay representation below),
+deferred changes, imports, moves, replacements and unrelated mutations are refused.
+The observation parser recognizes only one refresh update of the fixed
+leak-guard environment whose sole difference is wait_timer null ↔ integer zero,
+with both complete policies desired and all other fields (including computed
+IDs) strictly identical. Unknown fields, active/invalid metadata, moves,
+imports and additional drift rows remain refused. The receipt preserves
+`drift_facts` and reports `recognized_refresh` with canonical `no-delay`;
+it does not claim refresh drift was absent. This follows the pinned
+[GitHub provider v6.13.0 source contract](https://raw.githubusercontent.com/integrations/terraform-provider-github/v6.13.0/github/resource_github_repository_environment.go):
+Read uses `d.Set("wait_timer", nil)` when absent, while Create/Update uses
+`GetOk` so integer zero is not set. This equivalence alone never verifies a
+plan: exact desired no-op resource rows, exit 0 and independent live preflight
+verification remain mandatory. The fresh apply-plan guard is unchanged. No arbitrary resource names, provider
 values or diagnostics leave the private files. Only the two fixed addresses,
 validated desired policy fields, allowlisted changed field names and actions
 can appear. The existing actual-App reader separately verifies the exact
