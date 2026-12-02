@@ -82,7 +82,7 @@ UNGATED = frozenset((
     "reviewed-apply.c0test-rebuild-plan", "reviewed-apply.c0test-reset-plan", "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "reviewed-plan.retire-state", "role-self.check", "role-self.run", "role-self.tools", "stack-setup.keys",
     "stack-setup.state-key", "stack-setup.retire-read-key", "stack-setup.retire-read-key-resend", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
-    "reviewed-apply.leak-guard-environment-plan", "public-guard.list",
+    "reviewed-apply.leak-guard-environment-plan", "reviewed-apply.leak-guard-environment-reconcile", "public-guard.list",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
     "workstation.check",
 ))
@@ -111,7 +111,7 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.retire-state" if args[0] == "retire-state" else "reviewed-plan.plan"
     if name == "reviewed-apply":
-        if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply",
+        if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile",
                        "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset"):
             return "reviewed-apply." + args[0]
         if args[0] == "warp-profile":
@@ -173,8 +173,8 @@ def route(original):
     custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify) ([0-9a-f]{40})", original)
     if custody:
         return [("/usr/local/sbin/platform-public-guard", custody[1], custody[2])]
-    environment = re.fullmatch(r"1646 leak-guard-environment-(plan|apply) ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)
-    if environment and ((environment[1] == "apply") == bool(environment[3])):
+    environment = re.fullmatch(r"1646 leak-guard-environment-(plan|apply|reconcile) ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)
+    if environment and ((environment[1] != "plan") == bool(environment[3])):
         return [("/usr/local/sbin/platform-reviewed-apply", "leak-guard-environment-" + environment[1], environment[2],
                  *((environment[3],) if environment[3] else ()))]
     profile = re.fullmatch(r"1118 warp-profile-(plan|apply) ([0-9a-f]{40})", original)

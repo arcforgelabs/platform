@@ -3,6 +3,7 @@
 
     platform-reviewed-apply leak-guard-environment-plan <main SHA> (#1646; saves only)
     platform-reviewed-apply leak-guard-environment-apply <main SHA> <plan id> (#1646; hardware gated)
+    platform-reviewed-apply leak-guard-environment-reconcile <main SHA> <consumed plan id> (#1646; read only)
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
@@ -1820,7 +1821,8 @@ def main(argv: list[str]) -> int:
     if argv and argv[0].startswith("leak-guard-environment-"):
         planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"
         applying = len(argv) == 3 and argv[0] == "leak-guard-environment-apply" and re.fullmatch(r"[0-9a-f]{64}", argv[2])
-        if not (planning or applying) or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        reconciling = len(argv) == 3 and argv[0] == "leak-guard-environment-reconcile" and re.fullmatch(r"[0-9a-f]{64}", argv[2])
+        if not (planning or applying or reconciling) or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
             raise SystemExit(__doc__)
         if os.geteuid() != 0:
             raise SystemExit("run as root")

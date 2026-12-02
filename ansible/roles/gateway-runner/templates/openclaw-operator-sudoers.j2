@@ -25,7 +25,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count
 # #1646: fixed custody modes; prepare and verify retain hardware approval.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-public-guard ^(prepare|list|verify) [0-9a-f]{40}$
 # #1646: only these fixed saved-plan modes, never generic platform-tofu.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-plan [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-plan [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}$, /usr/local/sbin/platform-reviewed-apply ^leak-guard-environment-reconcile [0-9a-f]{40} [0-9a-f]{64}$
 # One shared profile. No stack, workspace, target or count from the caller.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^warp-profile [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp-profile [0-9a-f]{40}$

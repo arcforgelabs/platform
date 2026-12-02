@@ -190,6 +190,7 @@ def request(command, config, data=None):
     plan = plan or re.fullmatch(r"1118 warp-profile-plan [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
     plan = plan or re.fullmatch(r"1646 leak-guard-environment-plan [0-9a-f]{40}", command_checked)
+    plan = plan or re.fullmatch(r"1646 leak-guard-environment-reconcile [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
