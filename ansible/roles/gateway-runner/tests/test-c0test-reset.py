@@ -96,6 +96,25 @@ class Reset(unittest.TestCase):
             "actions": ["update"], "before": before, "after": after,
             "before_sensitive": {"tunnel_secret": True}, "after_sensitive": {"tunnel_secret": True}}}
 
+    def test_incomplete_diagnostics_never_include_plan_values(self):
+        secret = "DO-NOT-PRINT-SYNTHETIC"
+        for plan in (None, {"complete": False}, {"errored": secret},
+                     {"checks": [{"status": "unknown", "message": secret},
+                                 {"status": secret}, {"status": []}, secret]},
+                     {"checks": {"private": secret}}, {"resource_changes": secret},
+                     {"resource_drift": secret}, {"deferred_changes": [secret]},
+                     {"action_invocations": [secret]}):
+            with self.subTest(plan=plan), self.assertRaises(ra.Refused) as failure:
+                ra.c0test_reset_complete(plan)
+            message = str(failure.exception)
+            self.assertNotIn(secret, message)
+            detail = json.loads(message.split(": ", 1)[1])
+            self.assertIsInstance(detail, dict)
+        with self.assertRaises(ra.Refused) as failure:
+            ra.c0test_reset_complete({"checks": [{"status": "unknown"}, {"status": "pass"}]})
+        self.assertEqual(json.loads(str(failure.exception).split(": ", 1)[1])[
+            "check_status_counts"], {"pass": 1, "unknown": 1, "fail": 0, "error": 0, "other": 0})
+
     def test_known_host_only_and_all_incomplete_states_refuse(self):
         self.assertEqual(ra.c0test_reset_host_check(self.host(), replacement=True), ra.C0TEST_OLD_ID)
         for field, value in (("errored", True), ("complete", False), ("deferred_changes", [{}]),
