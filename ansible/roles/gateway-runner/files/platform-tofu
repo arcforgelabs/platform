@@ -1069,13 +1069,16 @@ leak_guard_environment_observe() { # output-json-path [read-only]
   python3 -I - "$rc" "$shown" "$tmp/postplan.json" "$tmp/postplan.log" >"$1" <<'LEAK_GUARD_OBSERVE'
 import json, re, sys
 
-def refuse():
-    raise ValueError()
+class Refused(ValueError):
+    pass
+
+def refuse(code="internal-error"):
+    raise Refused(code)
 
 def unique(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
-        refuse()
+        refuse("json-duplicate")
     return result
 
 def active(value):
@@ -1084,7 +1087,7 @@ def active(value):
     if isinstance(value, list):
         return any(active(v) for v in value)
     if type(value) is not bool:
-        refuse()
+        refuse("metadata-type")
     return value
 
 def matches(actual, expected):
@@ -1157,13 +1160,30 @@ result = dict(exit_code=int(rc), classification="plan-error", resources=[])
 if rc not in ("0", "2"):
     result["diagnostics"] = diagnostics(log)
 try:
-    if rc not in ("0", "2") or shown != "true":
-        refuse()
-    with open(path) as stream:
-        plan = json.load(stream, object_pairs_hook=unique, parse_constant=lambda _: refuse())
-    if (not isinstance(plan, dict) or plan.get("errored") or plan.get("deferred_changes")
-            or plan.get("output_changes") or plan.get("resource_drift")):
-        refuse()
+    if rc not in ("0", "2"):
+        refuse("plan-exit")
+    if shown != "true":
+        refuse("show-failed")
+    try:
+        with open(path) as stream:
+            plan = json.load(stream, object_pairs_hook=unique,
+                             parse_constant=lambda _: refuse("json-nonfinite"))
+    except Refused:
+        raise
+    except (json.JSONDecodeError, UnicodeError):
+        refuse("json-syntax")
+    except RecursionError:
+        refuse("json-depth")
+    except OSError:
+        refuse("json-read")
+    if not isinstance(plan, dict):
+        refuse("plan-type")
+    if plan.get("errored") or plan.get("deferred_changes"):
+        refuse("plan-flags")
+    if plan.get("output_changes"):
+        refuse("output-changes")
+    if plan.get("resource_drift"):
+        refuse("resource-drift")
     specifications = {
         "github_repository_environment.leak_guard": (
             dict(repository="platform", environment="leak-guard", can_admins_bypass=False,
@@ -1174,46 +1194,66 @@ try:
             dict(repository="platform", environment="leak-guard", branch_pattern="main", tag_pattern=(None, "")),
             {"id", "repository_id", "policy_id"}),
     }
+    if "resource_changes" not in plan:
+        refuse("missing-rows")
     rows = plan["resource_changes"]
     if not isinstance(rows, list):
-        refuse()
+        refuse("rows-type")
     seen, resources = set(), []
     changed = False
     for row in rows:
+        if not isinstance(row, dict) or "address" not in row or "change" not in row:
+            refuse("row-shape")
         address, change = row["address"], row["change"]
+        if not isinstance(address, str) or not isinstance(change, dict) or "actions" not in change:
+            refuse("row-shape")
         actions = change["actions"]
-        if (not isinstance(address, str) or address in seen or "previous_address" in row
-                or row.get("deposed") is not None or "importing" in change or "generated_config" in change):
-            refuse()
+        if address in seen:
+            refuse("duplicate-resource")
+        if ("previous_address" in row or row.get("deposed") is not None
+                or "importing" in change or "generated_config" in change):
+            refuse("resource-metadata")
         seen.add(address)
         if address not in specifications:
             if actions != ["no-op"]:
-                refuse()
+                refuse("unexpected-resource-action")
             continue
         wanted, computed = specifications[address]
         allowed = wanted.keys() | computed
+        if actions not in (["no-op"], ["update"], ["create"]):
+            refuse("resource-actions")
+        if "after" not in change or "before" not in change:
+            refuse("resource-shape")
         after, before = change["after"], change["before"]
-        if (actions not in (["no-op"], ["update"], ["create"])
-                or not isinstance(after, dict) or set(after) - allowed
-                or not wanted.keys() <= after.keys()
-                or any(not matches(after[k], v) for k, v in wanted.items())
-                or (before is not None and (not isinstance(before, dict) or set(before) - allowed))
-                or active(change.get("after_unknown", {}))
-                or active(change.get("after_sensitive", {})) or active(change.get("before_sensitive", {}))):
-            refuse()
+        if not isinstance(after, dict) or (before is not None and not isinstance(before, dict)):
+            refuse("resource-shape")
+        if set(after) - allowed or (before is not None and set(before) - allowed):
+            refuse("resource-fields")
+        if not wanted.keys() <= after.keys():
+            refuse("missing-wanted")
+        if any(not matches(after[k], v) for k, v in wanted.items()):
+            refuse("wanted-mismatch")
+        if active(change.get("after_unknown", {})):
+            refuse("unknown-values")
+        if active(change.get("after_sensitive", {})) or active(change.get("before_sensitive", {})):
+            refuse("sensitive-values")
         if ((actions == ["create"]) != (before is None)
                 or (actions == ["no-op"] and before != after)):
-            refuse()
+            refuse("action-state-mismatch")
         fields = sorted(k for k in allowed if (before or {}).get(k) != after.get(k))
         changed |= actions != ["no-op"]
         resources.append(dict(address=address, actions=actions, changed_fields=fields,
                               after={k: after[k] for k in wanted}))
-    if not specifications.keys() <= seen or (rc == "0" and changed) or (rc == "2" and not changed):
-        refuse()
+    if not specifications.keys() <= seen:
+        refuse("missing-targets")
+    if (rc == "0" and changed) or (rc == "2" and not changed):
+        refuse("exit-mismatch")
     result.update(classification="bounded-drift" if changed else "empty", resources=resources)
-except Exception:
-    # No arbitrary provider data or exception text, even for malformed JSON.
+except Exception as error:
+    # Only our fixed literals cross this boundary, never arbitrary exception text.
+    # Failed-plan receipts retain their existing bounded diagnostic contract.
     if rc in ("0", "2"):
+        result["refusal_code"] = error.args[0] if isinstance(error, Refused) else "internal-error"
         result["classification"] = "refused"
 print(json.dumps(result, sort_keys=True))
 LEAK_GUARD_OBSERVE

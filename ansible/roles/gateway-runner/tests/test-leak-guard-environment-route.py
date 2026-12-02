@@ -122,6 +122,121 @@ class Route(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
 
+class ObservationCodes(unittest.TestCase):
+    """Exercise the actual private-plan parser without credentials or providers."""
+    def observe(self, raw, rc="0", shown="true", missing=False):
+        code = SOURCE.split("<<'LEAK_GUARD_OBSERVE'", 1)[1].split("\nLEAK_GUARD_OBSERVE", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            if not missing:
+                path.write_text(raw)
+            result = subprocess.run(["python3", "-I", "-", rc, shown, str(path), str(path)],
+                                    input=code, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("never-print", result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout)
+
+    def noop(self):
+        plan = guard_test.plan()
+        for row in plan["resource_changes"]:
+            change = row["change"]
+            change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
+        return plan
+
+    def test_every_success_plan_refusal_category_is_fixed_and_deterministic(self):
+        cases = [
+            ("json-syntax", "never-print-invalid"),
+            ("json-duplicate", '{"never-print-key":1,"never-print-key":2}'),
+            ("json-nonfinite", '{"never-print-key":NaN}'),
+            ("json-nonfinite", '{"never-print-key":Infinity}'),
+            ("json-nonfinite", '{"never-print-key":-Infinity}'),
+            ("json-depth", '[' * 100000 + '0' + ']' * 100000),
+            ("plan-type", '[]'),
+            ("missing-rows", '{}'),
+            ("rows-type", '{"resource_changes":null}'),
+            ("row-shape", '{"resource_changes":[null]}'),
+        ]
+        def add(code, mutate, rc="0"):
+            plan = self.noop()
+            mutate(plan, plan["resource_changes"][0], plan["resource_changes"][0]["change"])
+            cases.append((code, json.dumps(plan), rc))
+        for key, value in (("errored", True), ("deferred_changes", ["never-print"])):
+            add("plan-flags", lambda p, r, c, k=key, v=value: p.update({k: v}))
+        add("output-changes", lambda p, r, c: p.update(output_changes={"never-print": "never-print"}))
+        add("resource-drift", lambda p, r, c: p.update(resource_drift=["never-print"]))
+        for mutate in (lambda p, r, c: r.pop("address"), lambda p, r, c: r.update(address=[]),
+                       lambda p, r, c: r.update(change=[]), lambda p, r, c: r.pop("change"),
+                       lambda p, r, c: c.pop("actions")):
+            add("row-shape", mutate)
+        add("duplicate-resource", lambda p, r, c: p["resource_changes"].append(copy.deepcopy(r)))
+        for mutate in (lambda p, r, c: r.update(previous_address="never-print"),
+                       lambda p, r, c: r.update(deposed="never-print"),
+                       lambda p, r, c: c.update(importing="never-print"),
+                       lambda p, r, c: c.update(generated_config="never-print")):
+            add("resource-metadata", mutate)
+        add("unexpected-resource-action", lambda p, r, c: p["resource_changes"].append(
+            dict(address="never-print", change=dict(actions=["delete"]))))
+        for actions in (["delete"], None, "never-print", {"never-print": True}):
+            add("resource-actions", lambda p, r, c, a=actions: c.update(actions=a))
+        for mutate in (lambda p, r, c: c.pop("after"), lambda p, r, c: c.pop("before"),
+                       lambda p, r, c: c.update(after=[]), lambda p, r, c: c.update(before=[])):
+            add("resource-shape", mutate)
+        for key in ("before", "after"):
+            add("resource-fields", lambda p, r, c, k=key: c[k].update({"never-print-key": "never-print-value"}))
+        add("missing-wanted", lambda p, r, c: c["after"].pop("repository"))
+        add("wanted-mismatch", lambda p, r, c: c["after"].update(repository="never-print"))
+        add("wanted-mismatch", lambda p, r, c: c["after"].update(can_admins_bypass=0))
+        add("unknown-values", lambda p, r, c: c.update(after_unknown={"never-print": True}))
+        for key in ("after_unknown", "after_sensitive", "before_sensitive"):
+            add("metadata-type", lambda p, r, c, k=key: c.update({k: {"never-print": "never-print"}}))
+        for key in ("after_sensitive", "before_sensitive"):
+            add("sensitive-values", lambda p, r, c, k=key: c.update({k: {"never-print": True}}))
+        add("action-state-mismatch", lambda p, r, c: c.update(before=None))
+        add("action-state-mismatch", lambda p, r, c: c.update(actions=["create"]))
+        add("action-state-mismatch", lambda p, r, c: c["before"].update(can_admins_bypass=True))
+        add("missing-targets", lambda p, r, c: p["resource_changes"].pop(0))
+        add("exit-mismatch", lambda p, r, c: None, "2")
+        add("exit-mismatch", lambda p, r, c: c.update(actions=["update"]))
+        for index, case in enumerate(cases):
+            code, raw, *rc = case
+            with self.subTest(code=code, index=index):
+                first = self.observe(raw, rc=rc[0] if rc else "0")
+                # Python 3.14 can parse this deep array without recursion.
+                # Both parser paths must refuse it and disclose no input.
+                if code == "json-depth":
+                    self.assertIn(first["refusal_code"], ("json-depth", "plan-type"))
+                    code = first["refusal_code"]
+                self.assertEqual(first, dict(exit_code=int(rc[0]) if rc else 0,
+                    classification="refused", resources=[], refusal_code=code))
+                self.assertEqual(first, self.observe(raw, rc=rc[0] if rc else "0"))
+        for code, kwargs in (("show-failed", dict(shown="false")), ("json-read", dict(missing=True))):
+            self.assertEqual(self.observe("{}", **kwargs), dict(exit_code=0,
+                classification="refused", resources=[], refusal_code=code))
+
+    def test_refusal_arguments_are_source_literals_not_provider_data(self):
+        import ast
+        code = SOURCE.split("<<'LEAK_GUARD_OBSERVE'", 1)[1].split("\nLEAK_GUARD_OBSERVE", 1)[0]
+        for node in ast.walk(ast.parse(code)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "refuse":
+                self.assertFalse(node.keywords)
+                self.assertLessEqual(len(node.args), 1)
+                if node.args:
+                    self.assertIsInstance(node.args[0], ast.Constant)
+                    self.assertRegex(node.args[0].value, r"^[a-z]+(?:-[a-z]+)*$")
+
+    def test_noop_and_bounded_drift_still_pass_without_refusal(self):
+        plan = self.noop()
+        result = self.observe(json.dumps(plan))
+        self.assertEqual(result["classification"], "empty")
+        self.assertNotIn("refusal_code", result)
+        change = plan["resource_changes"][0]["change"]
+        change.update(actions=["update"])
+        change["before"]["can_admins_bypass"] = True
+        result = self.observe(json.dumps(plan), rc="2")
+        self.assertEqual(result["classification"], "bounded-drift")
+        self.assertNotIn("refusal_code", result)
+
 class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -716,6 +831,20 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
                 receipt = json.loads(result.stdout)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(receipt["observation"]["resources"], [])
+                codes = {
+                    "malformed": "json-syntax", "duplicate": "json-duplicate",
+                    "unexpected": "unexpected-resource-action", "outputs": "output-changes",
+                    "drift": "resource-drift", "deferred": "plan-flags", "errored": "plan-flags",
+                    "extra-field": "resource-fields", "unknown": "unknown-values",
+                    "bad-metadata": "metadata-type", "sensitive": "sensitive-values",
+                    "numeric-policy": "wanted-mismatch", "delete": "resource-actions",
+                    "move": "resource-metadata", "missing": "missing-targets",
+                    "show-fail": "show-failed",
+                }
+                if case in codes:
+                    self.assertEqual(receipt["observation"]["refusal_code"], codes[case])
+                else:
+                    self.assertNotIn("refusal_code", receipt["observation"])
                 self.assertEqual(receipt["live_verified"], True)
                 self.assertNotIn("never-print", result.stdout + result.stderr)
                 self.assertEqual((saved / "status").read_text(), "applying\n")
