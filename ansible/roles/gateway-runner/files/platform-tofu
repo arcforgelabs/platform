@@ -1212,6 +1212,59 @@ def drift_facts(rows, specifications):
     except Exception:
         return fallback
 
+def no_delay_refresh(rows, specifications):
+    # github v6.13.0 Read sets absent wait_timer to nil; Create/Update GetOk
+    # treats integer zero as unset. This exact representation is not policy drift.
+    if type(rows) is not list or len(rows) != 1:
+        return False
+    row = rows[0]
+    address = "github_repository_environment.leak_guard"
+    row_fields = {"address", "mode", "type", "name", "provider_name", "change"}
+    if (type(row) is not dict or set(row) - row_fields
+            or row.get("address") != address):
+        return False
+    identity = dict(mode="managed", type="github_repository_environment",
+                    name="leak_guard", provider_name="registry.opentofu.org/integrations/github")
+    if any(key in row and not matches(row[key], value) for key, value in identity.items()):
+        return False
+    change = row.get("change")
+    change_fields = {"actions", "before", "after", "after_unknown",
+                     "before_sensitive", "after_sensitive"}
+    if (type(change) is not dict or set(change) - change_fields
+            or change.get("actions") != ["update"]):
+        return False
+    wanted, computed = specifications[address]
+    allowed = wanted.keys() | computed
+
+    def inactive_metadata(value, expected, depth=0):
+        # Bound metadata to the fixed resource's shape, not arbitrary keys.
+        if value is False:
+            return True
+        if depth > 3:
+            return False
+        if type(value) is dict and type(expected) is dict:
+            return (not (value.keys() - expected.keys())
+                    and all(inactive_metadata(v, expected[k], depth + 1) for k, v in value.items()))
+        if type(value) is list and type(expected) is list:
+            return (len(value) <= len(expected)
+                    and all(inactive_metadata(v, e, depth + 1) for v, e in zip(value, expected)))
+        return False
+
+    before, after = change.get("before"), change.get("after")
+    for state in (before, after):
+        if (type(state) is not dict or set(state) - allowed or not wanted.keys() <= state.keys()
+                or any(not matches(state[k], v) for k, v in wanted.items())):
+            return False
+    if not ((before["wait_timer"] is None and type(after["wait_timer"]) is int and after["wait_timer"] == 0)
+            or (after["wait_timer"] is None and type(before["wait_timer"]) is int and before["wait_timer"] == 0)):
+        return False
+    if not matches({k: v for k, v in before.items() if k != "wait_timer"},
+                   {k: v for k, v in after.items() if k != "wait_timer"}):
+        return False
+    metadata_shape = dict(after, **{key: None for key in computed})
+    return all(inactive_metadata(change.get(key, {}), metadata_shape)
+               for key in ("after_unknown", "before_sensitive", "after_sensitive"))
+
 rc, shown, path, log = sys.argv[1:]
 result = dict(exit_code=int(rc), classification="plan-error", resources=[])
 if rc not in ("0", "2"):
@@ -1251,7 +1304,11 @@ try:
     }
     if plan.get("resource_drift"):
         result["drift_facts"] = drift_facts(plan["resource_drift"], specifications)
-        refuse("resource-drift")
+        if not no_delay_refresh(plan["resource_drift"], specifications):
+            refuse("resource-drift")
+        result["recognized_refresh"] = dict(
+            code="wait-timer-null-zero", address="github_repository_environment.leak_guard",
+            field="wait_timer", canonical="no-delay")
     if "resource_changes" not in plan:
         refuse("missing-rows")
     rows = plan["resource_changes"]
@@ -1296,7 +1353,7 @@ try:
         if active(change.get("after_sensitive", {})) or active(change.get("before_sensitive", {})):
             refuse("sensitive-values")
         if ((actions == ["create"]) != (before is None)
-                or (actions == ["no-op"] and before != after)):
+                or (actions == ["no-op"] and not matches(before, after))):
             refuse("action-state-mismatch")
         fields = sorted(k for k in allowed if (before or {}).get(k) != after.get(k))
         changed |= actions != ["no-op"]

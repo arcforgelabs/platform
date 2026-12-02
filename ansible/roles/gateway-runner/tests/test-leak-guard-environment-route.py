@@ -278,6 +278,92 @@ class ObservationCodes(unittest.TestCase):
             with self.subTest(index=cases.index(rows)):
                 self.assertEqual(self.drift(rows), unavailable)
 
+    def refresh_plan(self, before=None, after=0):
+        plan = self.noop()
+        row = copy.deepcopy(plan["resource_changes"][0])
+        row.update(mode="managed", type="github_repository_environment", name="leak_guard",
+                   provider_name="registry.opentofu.org/integrations/github")
+        row["change"].update(actions=["update"], before_sensitive={}, after_sensitive={})
+        row["change"]["before"]["wait_timer"] = before
+        row["change"]["after"]["wait_timer"] = after
+        plan["resource_drift"] = [row]
+        return plan
+
+    def test_exact_no_delay_refresh_both_directions(self):
+        for before, after in ((None, 0), (0, None)):
+            plan = self.refresh_plan(before, after)
+            result = self.observe(json.dumps(plan))
+            self.assertEqual(result["classification"], "empty")
+            self.assertNotIn("refusal_code", result)
+            self.assertEqual(result["recognized_refresh"], dict(code="wait-timer-null-zero",
+                address=guard_test.ENV, field="wait_timer", canonical="no-delay"))
+            facts = result["drift_facts"]
+            self.assertEqual(facts["unrelated_count"], 0)
+            resource = facts["resources"][0]
+            self.assertEqual(resource["unknown_field_count"], 0)
+            self.assertEqual(resource["changed_fields"], [dict(field="wait_timer",
+                before_present=True, after_present=True, before_desired_match=True, after_desired_match=True)])
+            row = plan["resource_drift"][0]
+            row["change"]["after_unknown"] = dict(wait_timer=False, id=False,
+                deployment_branch_policy=[dict(custom_branch_policies=False)])
+            self.assertEqual(self.observe(json.dumps(plan))["classification"], "empty")
+
+    def test_no_delay_refresh_refuses_all_other_shapes(self):
+        cases = []
+        def add(mutate):
+            plan = self.refresh_plan()
+            mutate(plan, plan["resource_drift"][0], plan["resource_drift"][0]["change"])
+            cases.append(plan)
+        for key in ("before", "after"):
+            for value in (1, False, True, 0.0):
+                add(lambda p, r, c, k=key, v=value: c[k].update(wait_timer=v))
+            add(lambda p, r, c, k=key: c[k].pop("wait_timer"))
+            for field, value in (("id", "never-print"), ("repository_id", 1),
+                                 ("can_admins_bypass", 0), ("repository", "never-print"),
+                                 ("never-print", False)):
+                add(lambda p, r, c, k=key, f=field, v=value: c[k].update({f: v}))
+        for value in (None, 0):
+            add(lambda p, r, c, v=value: (c["before"].update(wait_timer=v), c["after"].update(wait_timer=v)))
+        for field in ("id", "repository_id"):
+            add(lambda p, r, c, f=field: (c["before"].update({f: 0}), c["after"].update({f: False})))
+        add(lambda p, r, c: p["resource_drift"].append(copy.deepcopy(r)))
+        add(lambda p, r, c: p["resource_drift"].append(dict(address="never-print", change={})))
+        add(lambda p, r, c: r.update(address=guard_test.BRANCH))
+        for field in ("previous_address", "deposed", "index", "never-print"):
+            add(lambda p, r, c, f=field: r.update({f: None}))
+        for field in ("importing", "generated_config", "replace_paths", "never-print"):
+            add(lambda p, r, c, f=field: c.update({f: None}))
+        for field in ("mode", "type", "name", "provider_name"):
+            add(lambda p, r, c, f=field: r.update({f: "never-print"}))
+        for field in ("after_unknown", "before_sensitive", "after_sensitive"):
+            for value in (True, 0, None, [], {"wait_timer": True}, {"wait_timer": 0},
+                          {"never-print": False}, {"id": {}}, {"reviewers": [False]},
+                          {"deployment_branch_policy": [{"never-print": False}]},
+                          {"deployment_branch_policy": [False, False]}):
+                add(lambda p, r, c, f=field, v=value: c.update({f: v}))
+        for actions in (["no-op"], ["create"], ["delete"], ["update", "update"]):
+            add(lambda p, r, c, a=actions: c.update(actions=a))
+        for index, plan in enumerate(cases):
+            with self.subTest(index=index):
+                result = self.observe(json.dumps(plan))
+                self.assertEqual(result["classification"], "refused")
+                self.assertEqual(result["refusal_code"], "resource-drift")
+                self.assertNotIn("recognized_refresh", result)
+
+    def test_recognized_refresh_never_replaces_noop_exit_and_policy_proof(self):
+        plan = self.refresh_plan()
+        plan.pop("resource_changes")
+        self.assertEqual(self.observe(json.dumps(plan))["refusal_code"], "missing-rows")
+        plan = self.refresh_plan()
+        self.assertEqual(self.observe(json.dumps(plan), rc="2")["classification"], "refused")
+        plan["resource_changes"][0]["change"]["actions"] = ["update"]
+        self.assertEqual(self.observe(json.dumps(plan), rc="2")["classification"], "bounded-drift")
+        self.assertEqual(self.observe(json.dumps(plan))["refusal_code"], "exit-mismatch")
+        for key in ("before", "after"):
+            plan = self.refresh_plan()
+            plan["resource_changes"][0]["change"][key]["can_admins_bypass"] = 0
+            self.assertEqual(self.observe(json.dumps(plan))["classification"], "refused")
+
     def test_refusal_arguments_are_source_literals_not_provider_data(self):
         import ast
         code = SOURCE.split("<<'LEAK_GUARD_OBSERVE'", 1)[1].split("\nLEAK_GUARD_OBSERVE", 1)[0]
