@@ -1,8 +1,8 @@
+import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
-import '@/styles/index.css'
 
 const claws: Claw[] = [
   {
@@ -59,7 +59,7 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('reveals each Open link when hovering its agent name in Cards and List', async () => {
+  it('reveals only the hovered card’s Open label in Cards and List', async () => {
     const agents: Claw[] = [
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
@@ -71,17 +71,38 @@ describe('Agents page', () => {
       for (const agent of agents) {
         const open = s.getByRole('link', { name: `Open ${agent.label}` })
         const label = open.getByText('Open', { exact: true })
-        const opacity = () => getComputedStyle(label.element()).opacity
-        const heading = s.getByRole('heading', { name: agent.label })
+        const other = agents.find((candidate) => candidate !== agent)!
+        const otherLabel = s
+          .getByRole('link', { name: `Open ${other.label}` })
+          .getByText('Open', { exact: true })
 
         await s.getByRole('searchbox').hover()
-        await expect.poll(opacity).toBe('0')
-        await heading.hover()
-        await expect.poll(opacity).toBe('1')
+        await expect.element(label).toHaveStyle({ opacity: '0' })
+        await s.getByText(new URL(agent.url).host, { exact: false }).hover()
+        await expect.element(label).toHaveStyle({ opacity: '1' })
+        await expect
+          .poll(() => {
+            const el = label.element()
+            return el.clientWidth > 0 && el.clientWidth >= el.scrollWidth
+          })
+          .toBe(true)
+        await expect.element(otherLabel).toHaveStyle({ opacity: '0' })
         await expect.element(open).toHaveAttribute('href', agent.url)
         await expect.element(open).toHaveAttribute('target', '_blank')
       }
     }
+  })
+
+  it('reveals Open when the link receives keyboard focus', async () => {
+    const s = await renderRoute('/agents', { claws })
+    const open = s.getByRole('link', { name: 'Open Acme assistant' })
+    const label = open.getByText('Open', { exact: true })
+    await s.getByRole('searchbox').click()
+    await expect.element(label).toHaveStyle({ opacity: '0' })
+    for (let i = 0; i < 20 && document.activeElement !== open.element(); i++)
+      await userEvent.tab()
+    await expect.element(open).toHaveFocus()
+    await expect.element(label).toHaveStyle({ opacity: '1' })
   })
 
   it('opens only from the Open button, and an Owner renames the agent in place', async () => {
