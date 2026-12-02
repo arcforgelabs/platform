@@ -51,8 +51,8 @@ keycloak_swap_size_mb: 2048
 # (scripts/keycloak/fetch-theme.py); the role copies it to the box and checks
 # it again. The SHA-256 is in the release's .sha256 file.
 keycloak_theme_repo: arcforgelabs/platform
-keycloak_theme_version: "0.5.2"
-keycloak_theme_sha256: e433088b40df30051d6fce0c8d53c298cced90df6471c7f1a186593d3134e6df
+keycloak_theme_version: "0.5.3"
+keycloak_theme_sha256: 0d50070b4c0d24475da5de5b00f7a0fb1e0d6ab178672eb650b4788190235859
 # The fetched JAR on the gateway, set by `platform-keycloak playbook`.
 keycloak_theme_jar: ""
 
