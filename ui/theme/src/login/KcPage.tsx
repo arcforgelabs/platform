@@ -103,8 +103,8 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
                 </PageFrame>
               )
             }
-            // Keep Keycloak's current handling for other errors.
           }
+          // Other errors fall through to Keycloak's default page.
           default:
             return (
               <DefaultPage

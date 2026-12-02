@@ -31,9 +31,10 @@ test('a lost restart returns to a fresh app entry without touching another tab',
 
   // A clean browser visiting an old bookmark has no restart state. Start
   // a separate normal sign-in in that browser after showing recovery.
-  const clean = await browser.newContext()
+  const clean = await browser.newContext(test.info().project.use)
   try {
     const recovery = await clean.newPage()
+    expect(recovery.viewportSize()).toEqual(page.viewportSize())
     const recoveryScripts: string[] = []
     recovery.on('request', (request) => {
       if (request.resourceType() === 'script') recoveryScripts.push(request.url())
@@ -57,9 +58,10 @@ test('a lost restart returns to a fresh app entry without touching another tab',
     const original = await context.newPage()
     await original.goto(signInUrl())
     const unrecognized = await restartUrl(original)
-    const fallback = await browser.newContext()
+    const fallback = await browser.newContext(test.info().project.use)
     try {
       const fallbackPage = await fallback.newPage()
+      expect(fallbackPage.viewportSize()).toEqual(page.viewportSize())
       await fallbackPage.goto(unrecognized)
       await expect(fallbackPage.getByRole('link', { name: 'Open Platform' }))
         .toHaveAttribute('href', 'https://platform.arcforge.au/')
