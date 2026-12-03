@@ -250,13 +250,17 @@ def require_owner_go(*a): pass # hardware boundary only
 def resolve(github, repo, token, sha, **kw): return sha
 def unpack(stream, dest, tops): shutil.copytree(TREE, dest, dirs_exist_ok=True)
 def installed_source(): return load("fixture_source", LIBEXEC + "/platform-approved-source")
-def operation_requires_go(*a): return False
+def operation_requires_go(tool, args):
+    return load("real_operation_classifier", LIBEXEC + "/canonical-claims").operation_requires_go(tool, args)
 def load(name, path):
     loader = importlib.machinery.SourceFileLoader(name, path)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     loader.exec_module(module)
     return module
 ''' + provider_source + "\n")
+        put(self.lib / "platform-operator-command", (FILES / "platform-operator-command").read_text())
+        canonical = (FILES / "platform-go-claim").read_text().replace('FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"', 'FORCED_COMMAND = ' + repr(str(self.lib / "platform-operator-command")))
+        put(self.lib / "canonical-claims", canonical)
         for name, mode, stack, plan in (("platform-retire-worker", "hooks", "retire", "import.tfplan"),
                                        ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
                                        ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan")):
@@ -266,7 +270,7 @@ def load(name, path):
                 source = (FILES / name).read_text()
                 source = source[:source.rindex('if __name__ == "__main__":')]
                 source = source.replace("if os.geteuid() != 0:", f"if os.geteuid() != {os.getuid()}:")
-                source = source.replace('work = "/var/lib/platform-order-setup"', f'work = {str(self.base / "setup-work")!r}')
+                source = source.replace('SOURCE_WORK = "/var/lib/platform-order-setup"', f'SOURCE_WORK = {str(self.base / "setup-work")!r}')
                 # A real provider call from actual main must fail if main does
                 # not bind _JOB, even though all installed paths are present.
                 dispatch = (f'tofu(dest, "tofu/{stack}", "init", "-input=false", "-lockfile=readonly", "-no-color")'
@@ -523,51 +527,73 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         self.assertIn('"window_refused"', out)
         return result
 
-    def test_retired_direct_apply_destroy_and_output_refuse_before_provider(self):
-        for args in (["apply", "tofu/console", SHA], ["destroy-target", "tofu/console", "thing.example", SHA], ["output", "tofu/console"]):
+    def test_unowned_direct_output_refuses_before_provider(self):
+        for args in (["output", "tofu/console"],):
             with self.subTest(args=args):
                 result = subprocess.run([str(self.tofu), *args], cwd=self.tree, input="yes\n", text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.rows(), [])
                 self.assertIn("parent", result.stderr)
 
-    def test_composed_local_vultr_owner_slot_claim_and_actual_atomic_placement(self, verb="place-key"):
-        self.composed_claims = True
-        secrets = self.base / "placement-secrets"
-        target = secrets / "apply/vultr-identities.env"
-        put(target, "AWS_ACCESS_KEY_ID=fixture\n" + ("VULTR_API_KEY=" + "O" * 36 + "\n" if verb == "replace-key" else ""))
+    def test_native_infrastructure_secret_gate_reaches_actual_atomic_local_writer(self):
+        script = FILES.parents[3] / "scripts/gateway/place-key"
+        loader = importlib.machinery.SourceFileLoader("native_local_placement", str(script))
+        placement = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(placement)
+        target = self.base / "native-secrets/apply/vultr-identities.env"
+        put(target, "AWS_ACCESS_KEY_ID=fixture\n")
         target.chmod(0o600)
-        script = (FILES.parents[3] / "scripts/gateway/place-key").read_text()
-        script = script.replace('OWNER = 0', 'OWNER = ' + str(os.getuid()))
-        script = script.replace('SECRETS = "/etc/arcforge/secrets/platform"', 'SECRETS = ' + repr(str(secrets)))
-        script = script.replace('SOURCES = "/etc/arcforge/platform/stack-key-sources.json"', 'SOURCES = ' + repr(str(self.base / "absent-map")))
-        place = self.shelf / "sbin/place-key"
-        put(place, script)
-        key = "V" * 36
-        # Direct low-level root-equivalent writes/copies cannot skip the owner.
-        before = target.read_bytes()
-        direct = subprocess.run([sys.executable, "-I", str(place), "apply/vultr-identities.env", "VULTR_API_KEY"], input=key + "\n", text=True, capture_output=True)
-        self.assertNotEqual(direct.returncode, 0)
-        self.assertEqual(target.read_bytes(), before)
-        # Real forced selector, actual installed owner/helper, mint Unix window,
-        # missing/wrong/exact/replay, then actual local atomic rename, no API.
-        result = self.actual_owner_main("platform-order-setup", [verb, "vultr-owner"], input=key + "\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(target.read_text(), "AWS_ACCESS_KEY_ID=fixture\nVULTR_API_KEY=" + key + "\n")
+        from unittest import mock
+        denied = mock.Mock(side_effect=ValueError("native hardware denied"))
+        with mock.patch.object(placement, "OWNER", os.getuid()), mock.patch.object(placement, "mint_module", return_value=type("Mint", (), {"master_from_openbao": denied})), self.assertRaises(ValueError):
+            placement.main(["apply/vultr-identities.env", "VULTR_API_KEY"], stdin="V" * 36, secrets=str(target.parents[1]))
+        self.assertEqual(target.read_text(), "AWS_ACCESS_KEY_ID=fixture\n")
+        allowed = mock.Mock(return_value=b"approval sentinel")
+        with mock.patch.object(placement, "OWNER", os.getuid()), mock.patch.object(placement, "mint_module", return_value=type("Mint", (), {"master_from_openbao": allowed})):
+            placement.main(["apply/vultr-identities.env", "VULTR_API_KEY"], stdin="V" * 36, secrets=str(target.parents[1]))
+        allowed.assert_called_once_with(path="kv-admin/data/platform/stack-write")
+        self.assertIn("VULTR_API_KEY=" + "V" * 36, target.read_text())
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
-        self.assertNotIn(key, result.stdout + result.stderr)
-        # No dispatcher is required for the negative: both a direct installed
-        # owner and a nested unrelated caller still need the native one-use key.
-        for nested in (False, True):
-            cmd = [sys.executable, "-I", str(self.owner), "replace-key", "vultr-owner"]
-            if nested:
-                cmd = [sys.executable, "-I", "-c", "import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)", *cmd]
-            refused = subprocess.run(cmd, input="W" * 36 + "\n", capture_output=True, text=True)
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertEqual(target.read_text(), "AWS_ACCESS_KEY_ID=fixture\nVULTR_API_KEY=" + key + "\n")
+        for target_name in ("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token"):
+            self.assertTrue(placement.infrastructure_slot(target_name))
+        for target_name in ("clawrouter/openai-boxes-key", "order-runner/stripe-restricted-key", "clawrouter/metronome-key"):
+            self.assertFalse(placement.infrastructure_slot(target_name))
 
-    def test_composed_local_vultr_owner_replace_requires_its_distinct_wire(self):
-        self.test_composed_local_vultr_owner_slot_claim_and_actual_atomic_placement(verb="replace-key")
+    def test_real_ordinary_owner_binds_exact_legacy_provider_operation(self):
+        # Direct root output remains refused; public apply/destroy now acquire
+        # an exact installed parent, not an environment bypass.
+        role = self.owner_role_fixture()
+        source = (FILES / "platform-ordinary-provider").read_text()
+        source = source.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
+        source = source.replace('WORK = "/var/lib/platform-ordinary-provider"', 'WORK = ' + repr(str(self.base / "ordinary")))
+        ordinary = self.shelf / "sbin/platform-ordinary-provider"
+        put(ordinary, source)
+        refused = subprocess.run([sys.executable, "-I", str(ordinary), "apply", "tofu/console", SHA], input="yes\n", text=True, capture_output=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("native sudo", refused.stderr)
+        self.assertEqual(self.rows(), [])
+        # Native sudo/SSH account is a separate privileged host boundary; no
+        # test environment variable grants it in production.
+        source = source.replace("    native_admission(argv)", "    pass # fixture native sudo admission only")
+        put(self.shelf / "sbin/platform-ordinary-provider", source)
+        # Invoke exact installed owner with a legitimate interactive form;
+        # real low-level shell/source helper/provider and plan/prompt run.
+        result = subprocess.run([str(self.tofu), "apply", "tofu/console", SHA], input="yes\n", text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("apply", [row["argv"][0] for row in self.rows()])
+        self.events.unlink()
+        provider = self.base / "bin/tofu"
+        original = provider.read_text()
+        # Wrong delete plan must stop before an applying child.
+        denied = subprocess.run([str(self.tofu), "destroy-target", "tofu/console", "thing.example", SHA], input="yes\n", text=True, capture_output=True)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertNotIn("apply", [row["argv"][0] for row in self.rows()])
+        self.events.unlink()
+        provider.write_text(original.replace('print(' + chr(39) + '{"resource_changes":[]}' + chr(39) + ')', 'print(' + repr('{"resource_changes":[{"address":"thing.example","change":{"actions":["delete"]}}]}') + ')'))
+        destroyed = subprocess.run([str(self.tofu), "destroy-target", "tofu/console", "thing.example", SHA], input="yes\n", text=True, capture_output=True)
+        self.assertEqual(destroyed.returncode, 0, destroyed.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "apply"])
+
 
     def test_composed_vultr_identity_owner_registered_output_and_real_placement(self):
         self.composed_claims = True
@@ -595,6 +621,20 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         for item in placement.values():
             self.assertIn(item["env_name"] + "=" + "K" * 36, (secrets / item["env_file"]).read_text())
         self.assertNotIn("K" * 36, result.stdout + result.stderr)
+        # The previous standalone --commit/--only/--to interface uses the
+        # same installed parent and fixed-state output, not direct helpers.
+        ordinary = (FILES / "platform-ordinary-provider").read_text()
+        ordinary = ordinary.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
+        ordinary = ordinary.replace('WORK = "/var/lib/platform-ordinary-provider"', 'WORK = ' + repr(str(self.base / "ordinary")))
+        ordinary = ordinary.replace("    native_admission(argv)", "    pass # fixture native sudo boundary")
+        put(self.shelf / "sbin/platform-ordinary-provider", ordinary)
+        borrowed = secrets / "apply/retire.env"
+        put(borrowed, "AWS_ACCESS_KEY_ID=fixture\n"); borrowed.chmod(0o600)
+        standalone = subprocess.run([sys.executable, "-I", str(self.shelf / "sbin/vultr-place-keys"), "--commit", SHA, "--only", "customers", "--to", "apply/retire.env"], text=True, capture_output=True)
+        self.assertEqual(standalone.returncode, 0, standalone.stderr)
+        self.assertIn("VULTR_API_KEY=" + "K" * 36, borrowed.read_text())
+        self.assertNotIn("K" * 36, standalone.stdout + standalone.stderr)
+
 
 
     def test_composed_warp_dispatch_owner_single_real_window_claim(self):
@@ -628,7 +668,7 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         for mode in ("drill-host-up", "drill-host-down"):
             with self.subTest(mode=mode):
                 self.events.unlink(missing_ok=True)
-                run = self.actual_owner_main("platform-openbao", [mode, SHA], extra="original_load = load_role_self\ndef load_role_self():\n    rs = original_load()\n    rs.operation_requires_go = lambda *a: False\n    return rs\n")
+                run = self.actual_owner_main("platform-openbao", [mode, SHA])
                 self.assertEqual(run.returncode, 0, run.stderr)
                 rows = self.rows()
                 self.assertEqual([r["argv"][0] for r in rows], ["init", "workspace", "workspace", "plan", "show", "apply"])
@@ -667,7 +707,7 @@ gateway_login() { echo fixture-session; }
 
     def test_keycloak_actual_main_registered_script_raw_profile(self):
         self.keycloak_script_fixture()
-        run = self.actual_owner_main("platform-keycloak", ["keys", SHA], extra="original_load = load_role_self\ndef load_role_self():\n    rs = original_load()\n    rs.operation_requires_go = lambda *a: False\n    return rs\n")
+        run = self.actual_owner_main("platform-keycloak", ["keys", SHA])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"], run.stderr)
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
@@ -731,18 +771,9 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         for answer in ("no", "yes"):
             with self.subTest(answer=answer):
                 self.events.unlink(missing_ok=True)
-                # realm is a legacy root-only step without a current wire.
-                # Substitute its admission ONLY to test the already installed
-                # shell's source verifier/prompt/saved apply; never claim that
-                # the absent production route is executable.
-                admission = """
-original_load = load_role_self
-def load_role_self():
-    rs = original_load()
-    rs.operation_requires_go = lambda *a: False
-    return rs
-"""
-                run = self.actual_owner_main("platform-keycloak", ["realm", SHA], extra=admission, input=answer + "\n")
+                # Ordinary hardware-key sudo is the native admission seam;
+                # use the REAL runtime classifier and installed source chain.
+                run = self.actual_owner_main("platform-keycloak", ["realm", SHA], input=answer + "\n")
                 rows = self.rows()
                 self.assertEqual([r["argv"][0] for r in rows], ["init", "plan"] + (["apply"] if answer == "yes" else []), run.stderr)
                 self.assertEqual(run.returncode == 0, answer == "yes", run.stderr)
@@ -767,7 +798,29 @@ def load_role_self():
         self.assertEqual(json.loads(run.stdout), [])
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
 
-    def test_actual_canonical_owner_routes_preserve_legacy_unsupported_calls(self):
+    def test_actual_c235hc_permission_owner_direct_and_nested_need_native_key(self):
+        role = self.owner_role_fixture()
+        original = (FILES / "platform-role-self").read_text()
+        function = next(n for n in ast.parse(original).body if isinstance(n, ast.FunctionDef) and n.name == "require_owner_go")
+        # Use the actual installed owner's claim implementation with no window.
+        with role.open("a") as stream: stream.write("\n" + ast.get_source_segment(original, function) + "\n")
+        claim = (FILES / "platform-go-claim").read_text().replace('FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"', 'FORCED_COMMAND = ' + repr(str(self.lib / "platform-operator-command")))
+        claim = claim.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
+        claim = claim.replace('WINDOW_DIR = "/run/platform-key-window"', 'WINDOW_DIR = ' + repr(str(self.base / "missing-key-window")))
+        put(self.shelf / "sbin/platform-go-claim", claim)
+        # A direct actual helper invocation cannot synthesize a turn from root,
+        # nesting, SUDO_USER or an installed code snapshot.
+        owner = self.shelf / "sbin/platform-customer-gateway"
+        put(owner, self.prelude + 'loader=importlib.machinery.SourceFileLoader("infra_role", '+repr(str(role))+')\nrs=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))\nloader.exec_module(rs)\nrs.require_owner_go("platform-customer-gateway", ["roboforge-install", "c235hc", SHA])\n')
+        for nested in (False, True):
+            cmd = [sys.executable, "-I", str(owner), "roboforge-install", "c235hc", SHA]
+            if nested: cmd = [sys.executable, "-I", "-c", "import subprocess,sys;sys.exit(subprocess.run(sys.argv[1:]).returncode)", *cmd]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("required YubiKey sitting did not grant", result.stderr)
+            self.assertEqual(self.rows(), [])
+
+    def test_actual_classifier_preserves_noncertificate_native_operations(self):
         loader = importlib.machinery.SourceFileLoader("real_claims", str(FILES / "platform-go-claim"))
         claims = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(claims)
@@ -783,6 +836,7 @@ def load_role_self():
                            ("platform-keycloak", ["realm", SHA])):
             with self.subTest(owner=name):
                 self.assertIsNone(claims.owner_wire(name, args))
+                self.assertFalse(claims.operation_requires_go(name, args))
 
     def test_roboforge_agent_inventory_stays_outside_bound_source_before_output(self):
         import base64
@@ -853,7 +907,7 @@ for name, installed in (("platform-reviewed-apply", __file__), ("platform-tofu",
         source = source.replace('dir="/run"', f'dir={str(self.base)!r}')
         source = source.replace('"/usr/bin/systemctl"', repr(str(self.base / "bin/systemctl")))
         # actual_owner_main constructs these identical installed owner bytes.
-        ending = f"\nWORK = {str(self.base / 'platform-reviewed-apply-work')!r}\nROLE_SELF = {str(self.shelf / 'sbin/platform-role-self')!r}\nAPPLIED_DIR = {str(self.base / 'applied')!r}\n"
+        ending = f"\nWORK = {str(self.base / 'platform-reviewed-apply-work')!r}\nSOURCE_WORK = {str(self.base / 'source-jobs')!r}\nROLE_SELF = {str(self.shelf / 'sbin/platform-role-self')!r}\nAPPLIED_DIR = {str(self.base / 'applied')!r}\n"
         put(self.owner, source + ending + extra + '\nsys.exit(main(sys.argv[1:]))\n')
         for name, installed in (("platform-reviewed-apply", self.owner), ("platform-tofu", self.tofu),
                                 ("platform-tofu-sandbox", self.lib / "platform-tofu-sandbox"),

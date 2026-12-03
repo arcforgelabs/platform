@@ -1142,9 +1142,6 @@ def key_slot(verb, slot, stdin=None):
 
     Only place-key's own "place-key: ..." lines go on: they name the file and
     the env name, never a value. Any other output is dropped."""
-    if slot == "vultr-owner" and verb in ("place-key", "replace-key"):
-        # The installed slot owner, before reading input or delegating a write.
-        RS.require_owner_go("platform-order-setup", [verb, slot])
     target = list(KEY_SLOTS[slot])
     if verb == "remove-key":
         owner_key_is_off(SECRETS / target[0], target[1])

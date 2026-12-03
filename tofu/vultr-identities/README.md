@@ -77,13 +77,11 @@ Between applies this stack has no key at all, so it has no plan keys.
 
 Any change (a new identity, a rotated key) repeats steps 2 to 6, and its pull
 request sets the stack's `EXACT` list in `platform-reviewed-apply` (and its
-gateway release) to the exact addresses and ACL changes it makes. A rotation
-must use its admitted reviewed owner and exact saved-plan address/ACL contract;
-direct raw Tofu and standalone placement are not operator routes. The existing
-order placement owners cover only customers and Chatwoot identities. A different
-identity, such as wazuh-host, needs a reviewed owner change before this recipe
-can run; there is no generic replacement wire. A new ACL needs Samuel's approval
-in the pull request.
+gateway release) to the exact addresses and ACL changes it makes. Ordinary
+hardware-key operators retain interactive apply and single-resource destroy,
+from already-installed source only. Standalone placement supports existing
+identity selection/borrowing after validation; no provider output is printed.
+A new ACL still requires review and native approval.
 
 ## Email addresses
 
@@ -103,8 +101,7 @@ tofu test
 python3 ../../scripts/vultr/test-place-keys
 ```
 
-Standalone vultr-place-keys (including --commit/--only/--to) is retired.
-The existing order-vultr-keys and order-vultr-keys-chatwoot-host owners cover
-only their fixed identity pairs, with exact hardware approval. Other placement
-combinations have no admitted replacement; prepare a reviewed owner change,
-not a root-shell/provider bypass.
+Standalone vultr-place-keys --commit SHA [--only ID] [--to apply/STACK.env]
+retains its existing ordinary hardware-key sudo admission. It acquires an
+installed source/operation-bound parent and fixed identity-state output child;
+there is no direct source-helper or arbitrary ancestor exception.

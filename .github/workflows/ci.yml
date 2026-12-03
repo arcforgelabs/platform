@@ -904,7 +904,11 @@ jobs:
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
       if: matrix.part == 'base'
-      run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
+        python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
       if: matrix.part == 'tool-shelf'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

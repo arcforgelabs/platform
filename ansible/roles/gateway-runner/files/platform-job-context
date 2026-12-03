@@ -55,7 +55,7 @@ UID = 0
 CHANNEL = "PLATFORM_JOB_CONTEXT"
 SHA = re.compile(r"[0-9a-f]{40}")
 SHELF = re.compile(r"/opt/platform-tools/releases/[0-9a-f]{40}/(?:sbin|libexec/platform-runner)/[^/]+")
-OWNERS = frozenset({"platform-order-runner", "platform-customer-gateway", "platform-reviewed-apply", "platform-clawrouter",
+OWNERS = frozenset({"platform-ordinary-provider", "platform-order-runner", "platform-customer-gateway", "platform-reviewed-apply", "platform-clawrouter",
                     "platform-retire-worker", "platform-order-setup", "platform-gateway-widgets",
                     "platform-workstation", "platform-keycloak", "platform-console", "platform-openbao",
                     "platform-island", "platform-octopool", "platform-wazuh", "platform-testbox",
@@ -351,6 +351,14 @@ class Job:
     def _policy(self, args, env):
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
+        if owner == "platform-ordinary-provider":
+            original = self.owner_args
+            if original[:1] == ["vultr-place-keys"]:
+                if args != ["output", "tofu/vultr-identities"]:
+                    raise ValueError("ordinary placement child differs from fixed state")
+            elif not original or original[0] not in ("apply", "destroy-target") or args != original:
+                raise ValueError("ordinary child differs from exact original operation")
+            return
         if owner == "platform-keycloak":
             self._keycloak_policy(args)
             return

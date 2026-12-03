@@ -1740,6 +1740,11 @@ shift || true
 # here, once, before any mode reads it: it becomes a lock file name and
 # TF_WORKSPACE. Nothing else names a workspace: a TF_WORKSPACE from the
 # caller is dropped, so the lock always is the lock of the state that runs.
+# Preserve existing ordinary sudo commands through an installed parent.
+if [[ "$mode" = apply || "$mode" = destroy-target ]] && [ -z "${PLATFORM_JOB_CONTEXT:-}" ]; then
+  trusted "$TOOLS/sbin/platform-ordinary-provider"
+  exec /usr/bin/python3 -I "$TOOLS/sbin/platform-ordinary-provider" "$mode" "$@"
+fi
 # >>> box-state-arg
 workspace=""
 unset TF_WORKSPACE

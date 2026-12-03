@@ -208,13 +208,22 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
 
+    def test_own_product_users_are_automatic_not_an_infrastructure_sitting(self):
+        wire = "customer-users c235hc " + "a" * 40
+        rows = forced.commands(wire)
+        self.assertTrue(forced.admitted(rows, "roboforge-operator"))
+        self.assertFalse(forced.needs_go(rows))
+        self.assertIsNone(forced.gate(wire, rows))
+        with self.assertRaises(ValueError):
+            forced.commands("sitting - - | " + wire)
+
     def test_roboforge_own_server_admission_preserves_unrelated_arc_targets(self):
         sha = "a" * 40
         config = {"machine_identity": "prod-gw-c235hc-01"}
         wires = ("customer-apply c235hc " + sha, "customer-bubblewrap-only c235hc " + sha,
                  "1585 roboforge-install " + sha, "1585 roboforge-repair-output-c235hc " + sha,
                  "1534 support-ssh-apply-c235hc " + sha, "customer-check c235hc " + sha,
-                 "customer-users c235hc " + sha, "1585 roboforge-groups-recover-drained " + sha)
+                 "1585 roboforge-groups-recover-drained " + sha)
         for wire in wires:
             rows = forced.commands(wire)
             self.assertTrue(forced.admitted(rows, "roboforge-operator"))

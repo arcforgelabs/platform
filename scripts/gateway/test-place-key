@@ -82,7 +82,7 @@ class PlaceKeyTests(unittest.TestCase):
 
     def run_main(self, argv, stdin):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        with redirect_stdout(out), redirect_stderr(err), unittest.mock.patch.object(pk, "require_local_owner_slot"):
             try:
                 pk.main(argv, stdin=stdin, secrets=self.dir)
                 code = 0

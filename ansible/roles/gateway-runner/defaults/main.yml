@@ -262,6 +262,8 @@ platform_mint_scripts:
   - src: scripts/twilio/twilio-box
     dest: twilio-box
   # Puts tofu/vultr-identities' keys into their env files.
+  - src: ansible/roles/gateway-runner/files/platform-ordinary-provider
+    dest: platform-ordinary-provider
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
   # Puts one console-made key (Tailscale client, Linode token, Vultr owner

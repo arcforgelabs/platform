@@ -743,18 +743,21 @@ def migrate_openbao(target, secrets, preflight=False):
     print(f"place-key: migrated {target}; old file PRESERVED; cutover requires empty plan")
 
 
+# Provider/trust/code authority versus ordinary product credentials. This is
+# destination policy, not a caller-set "privileged" bit. OpenBao keeps its
+# own staff gate. Product billing/model/mail tokens remain ordinary writes.
+INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token"))
+INFRA_ENV_NAMES = frozenset(("CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
+
+def infrastructure_slot(target, name=None):
+    return target in INFRA_KEY_FILES or name in INFRA_ENV_NAMES
+
+
 def require_local_owner_slot():
-    import importlib.machinery
-    import importlib.util
-    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    path = root + "/libexec/platform-runner/platform-job-context"
-    loader = importlib.machinery.SourceFileLoader("placement_parent", path)
-    helper = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(helper)
-    owner = helper.trusted(root + "/sbin/platform-order-setup")
-    args = helper.invocation(helper.process(os.getppid()), owner)
-    if args not in (["place-key", "vultr-owner"], ["replace-key", "vultr-owner"]):
-        die("local Vultr owner key requires its hardware-gated order slot")
+    # The existing native OpenBao staff approval sentinel is also used for a
+    # local permission-bearing credential installation. No certificate menu,
+    # candidate source, boolean environment grant, or provider key is returned.
+    mint_module().master_from_openbao(path="kv-admin/data/platform/stack-write")
 
 
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
@@ -789,8 +792,6 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
         action = remove_env(secrets, argv[1], argv[2])
         print(f"place-key: {argv[2]} {action} from {argv[1]}")
         return
-    if argv[:1] == ["--copy"] and len(argv) == 4 and argv[2:] == ["apply/vultr-identities.env", "VULTR_API_KEY"]:
-        die("copy cannot install the privileged Vultr owner key; use its order slot")
     if argv[:1] == ["--copy"]:
         if len(argv) != 4:
             die(__doc__.split("\n\n")[1])
@@ -799,6 +800,8 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
             die("a write key never goes into a plan file")
         if ENV_FILE_RE.match(source) and switched(source):
             die(f"{source} is a switched stack: its keys are in OpenBao, and its old file can be out of date")
+        if infrastructure_slot(target, name):
+            require_local_owner_slot()
         action = place_env(secrets, target, name, read_env_value(secrets, source, name), False)
         print(f"place-key: {name} {action} in {target}, copied from {source}")
         return
@@ -806,7 +809,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
         die(__doc__.split("\n\n")[1])
-    if args == ["apply/vultr-identities.env", "VULTR_API_KEY"]:
+    if infrastructure_slot(args[0], args[1] if len(args) == 2 else None):
         require_local_owner_slot()
     data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)
     if len(data) > MAX_INPUT:

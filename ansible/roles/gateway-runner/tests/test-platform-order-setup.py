@@ -50,15 +50,16 @@ class Job(unittest.TestCase):
                 m.main(["vultr-keys", SHA])
             load.assert_not_called()
 
-    def test_ordinary_sudo_retires_unregistered_provider_and_standalone_placement(self):
+    def test_ordinary_sudo_preserves_native_hardware_routes_without_new_parent_grant(self):
         import jinja2, yaml
         template = jinja2.Template((FILES.parent / "templates/sudoers-operators.j2").read_text())
         defaults = yaml.safe_load((FILES.parent / "defaults/main.yml").read_text())
         for key in ("verify-required sk-ssh-ed25519@openssh.com fixture", "ssh-ed25519 fixture"):
             text = template.render(ansible_managed="fixture", platform_operators=[dict(name="fixture", ssh_public_key=key)], platform_mint_scripts=defaults["platform_mint_scripts"])
-            self.assertNotIn("/sbin/platform-tofu apply ", text)
-            self.assertNotIn("/sbin/platform-tofu destroy-target ", text)
-            self.assertNotIn("/sbin/vultr-place-keys ", text)
+            self.assertEqual("/sbin/platform-tofu apply " in text, key.startswith("verify-required sk-"))
+            self.assertEqual("/sbin/platform-tofu destroy-target " in text, key.startswith("verify-required sk-"))
+            self.assertEqual("/sbin/vultr-place-keys " in text, key.startswith("verify-required sk-"))
+            self.assertNotIn("/sbin/platform-ordinary-provider ", text)
             self.assertIn("/sbin/platform-tofu list-outputs ", text)
             self.assertIn("/sbin/platform-tofu plan ", text)
 

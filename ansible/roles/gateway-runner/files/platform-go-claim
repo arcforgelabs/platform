@@ -52,9 +52,7 @@ def _owner_wire(tool, args):
             return "customer-" + mode + " c235hc " + source
         if box == "c235hc" and mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw", "roboforge-groups-recover-drained"):
             return "1585 " + mode + " " + source
-    if tool == "platform-maintenance-gateway" and len(args) == 2 and re.fullmatch(sha, args[1]):
-        return "maintenance-" + args[0] + " " + args[1]
-    if tool == "platform-team-gateway" and len(args) == 2 and re.fullmatch(sha, args[1]):
+    if tool == "platform-team-gateway" and len(args) == 2 and args[0] in ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup") and re.fullmatch(sha, args[1]):
         return "846 team-" + args[0] + " " + args[1]
     if tool == "platform-wazuh":
         suffix = "-check" if args[-1:] == ["--check"] else ""
@@ -65,10 +63,13 @@ def _owner_wire(tool, args):
                  **{"prod-forge-openbao" + part: "openbao" + part for part in ("", "-2", "-3", "-4", "-5", "-unseal")}}
         if len(raw) == 3 and raw[0] == "agents" and raw[1] in hosts and re.fullmatch(sha, raw[2]):
             return "wazuh-agent-" + hosts[raw[1]] + suffix + " " + raw[2]
-    if tool == "platform-keycloak" and len(args) == 2 and re.fullmatch(sha, args[1]):
+    if tool == "platform-keycloak" and len(args) == 2 and args[0] in ("playbook", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "staff-status", "staff-invite") and re.fullmatch(sha, args[1]):
         prefix = "1191 " if args[0] in ("mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff") else "1212 " if args[0] == "console-handoff" else "1166 " if args[0] == "staff-invite" else ""
         return prefix + "keycloak-" + args[0] + " " + args[1]
-    if tool in ("platform-openbao", "platform-staff-keycloak") and len(args) == 2 and re.fullmatch(sha, args[1]):
+    if (len(args) == 2 and re.fullmatch(sha, args[1])
+            and (tool == "platform-staff-keycloak" or tool == "platform-openbao" and args[0] in
+                 ("playbook-check", "raft-playbook-check", "unseal-playbook-check", "agent-check", "agent",
+                  "raft-check", "snapshot-check", "transit-check", "gate"))):
         return tool.removeprefix("platform-") + "-" + args[0] + " " + args[1]
     if tool == "platform-console" and len(args) == 2 and args[0] == "migrate" and re.fullmatch(sha, args[1]):
         return "1166 console-migrate " + args[1]

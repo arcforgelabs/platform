@@ -314,6 +314,9 @@ class RoleSelfTests(unittest.TestCase):
             with open(path) as f:
                 for n, line in enumerate(f, 1):
                     code = line.split("#", 1)[0]
+                    if (name == "platform-ordinary-provider" and 'tail[0] not in (public,' in code
+                            and 'tail[1:] != expected' in code):
+                        continue  # fixed sudo original-command identity, not a tool call
                     if "PATH" in code:
                         continue  # a search path, not a tool
                     with self.subTest(file=path, line=n):

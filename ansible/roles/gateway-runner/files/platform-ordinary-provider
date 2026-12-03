@@ -1,0 +1,85 @@
+#!/usr/bin/python3 -I
+"""Internal context parent for existing ordinary hardware-key sudo commands.
+Not a certificate menu, raw provider exemption or candidate code installer.
+"""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+def native_admission(argv):
+    # Kernel process identity, never SUDO_USER/TTY/environment. Only the real
+    # sudo supervisor of this original public command can start this owner.
+    # Existing sudoers still determines whether that account has a hardware key.
+    parent = os.getppid()
+    if os.path.realpath(f"/proc/{parent}/exe") != "/usr/bin/sudo":
+        raise ValueError("ordinary owner requires its native sudo admission")
+    status = Path(f"/proc/{parent}/status").read_text().splitlines()
+    uid = next(line for line in status if line.startswith("Uid:")).split()[1:]
+    if len(uid) != 4 or uid[1:] != ["0"] * 3: raise ValueError("sudo supervisor is not root")
+    raw = Path(f"/proc/{parent}/cmdline").read_bytes().split(bytes([0]))
+    command = [part.decode() for part in raw if part]
+    tail = command[1:]
+    while tail and tail[0] in ("-n", "--non-interactive", "--"): tail = tail[1:]
+    public = "vultr-place-keys" if argv[0] == "vultr-place-keys" else "platform-tofu"
+    expected = argv[1:] if public == "vultr-place-keys" else argv
+    if not tail or tail[0] not in (public, "/usr/local/sbin/" + public) or tail[1:] != expected:
+        raise ValueError("sudo original command differs from ordinary operation")
+
+
+def main(argv):
+    if os.geteuid() != 0: raise ValueError("ordinary provider requires root admission")
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if not argv or argv[0] not in ("apply", "destroy-target", "vultr-place-keys"):
+        raise ValueError("not an ordinary provider operation")
+    native_admission(argv)
+    rs = load("ordinary_role", root + "/sbin/platform-role-self")
+    approved = rs.installed_source()
+    if argv[0] == "vultr-place-keys":
+        args = list(argv[1:])
+        placement = load("ordinary_placement", root + "/sbin/vultr-place-keys")
+        parsed = placement.parse_args(args)
+        if parsed.commit:
+            sha = parsed.commit
+        else:
+            sha = Path(".platform-approved-source").read_text().strip()
+            approved.verify_job_copy(sha, os.getcwd())
+    else:
+        args = argv[1:]
+        if argv[0] == "apply" and len(args) in (2, 3): sha = args[1]
+        elif argv[0] == "destroy-target" and len(args) == 3: sha = args[2]
+        else: raise ValueError("invalid ordinary provider argv")
+        if not re.fullmatch(r"tofu/[a-z0-9][a-z0-9-]*(?:@box-[bc][0-9a-hjkmnp-tv-z]{5}|@drill)?", args[0]):
+            raise ValueError("not a stack")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha): raise ValueError("exact installed source SHA required")
+    approved.snapshot(sha)
+    context = load("ordinary_context", rs.LIBEXEC + "/platform-job-context")
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="job-", dir=WORK) as dest:
+        approved.checkout(sha, dest)
+        with context.start(__file__, sha, source=dest, authority="installed") as job:
+            env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
+            if argv[0] == "vultr-place-keys":
+                out = job.run([root + "/sbin/platform-tofu", "output", "tofu/vultr-identities"], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+                if out.returncode: return out.returncode
+                import json
+                placement.main(args, outputs=json.loads(out.stdout))
+                return 0
+            return job.run([root + "/sbin/platform-tofu", *argv], cwd=dest, env=env).returncode
+
+WORK = "/var/lib/platform-ordinary-provider"
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        print("ordinary provider refused: " + (str(error) if isinstance(error, ValueError) else type(error).__name__), file=sys.stderr)
+        sys.exit(1)

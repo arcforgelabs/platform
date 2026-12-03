@@ -69,7 +69,7 @@ class GoClaim(unittest.TestCase):
 
     def test_source_reuse_keeps_runtime_permission_and_credential_keys(self):
         sha = "a" * 40
-        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["users", "c235hc", sha]))
+        self.assertFalse(m.operation_requires_go("platform-customer-gateway", ["users", "c235hc", sha]))
         self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["restore-test", "c235hc", sha]))
         self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-groups-recover-drained", "c235hc", sha]))
         self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-install", "c235hc", sha]))
@@ -159,7 +159,7 @@ class GoClaim(unittest.TestCase):
             tool, *args = rows[0]
             with self.subTest(wire=wire):
                 self.assertEqual(m.owner_wire(os.path.basename(tool), args), wire)
-                self.assertEqual(forced.needs_go(rows), "c235hc" in wire or "roboforge" in wire or (rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED))
+                self.assertEqual(forced.needs_go(rows), (forced.lane_key(rows) != "customer-gateway.users" and ("c235hc" in wire or "roboforge" in wire or (rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED))))
                 self.assertTrue(forced.owner_go(rows))
                 self.assertIsNone(forced.gate(wire, rows))
                 if wire.startswith(("1118 warp-profile-apply ", "1646 leak-guard-environment-apply ")):

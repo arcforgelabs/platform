@@ -74,21 +74,20 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   role, tools and check invocations require an exact full-commit YubiKey sitting
   at the installed owner; resolve tags/channels to their commit first. Other
   host jobs use only their existing installed, target-bounded wrappers.
-- **OpenTofu:** direct platform-tofu apply and destroy-target are retired
-  from ordinary operator sudo. Output is an internal registered-child API,
-  not a root-shell command. Use an existing target owner with its exact
-  source/state/plan contract (for admitted count-bound changes,
-  1118 tofu-apply-<stack> SHA ADDS CHANGES through the operator route).
-  No generic destroy replacement is admitted: use only the existing narrow
-  retirement/reset owner for its documented target, or prepare a reviewed
-  owner change. This does not authorize a new target or permission.
-  Every write owner requires successfully installed source; monotonic state
-  floors, plan review, runtime gates and saved-plan checks still apply.
-- **Other modes (#1312):** plan and list-outputs retain the unprivileged
-  sandbox and plan-only keys. New-state-key retains its native key gate.
-  Standalone vultr-place-keys (including --commit) is retired. Use existing
-  1166 order-vultr-keys SHA or 1166 order-vultr-keys-chatwoot-host SHA;
-  they read the fixed identity state through a registered installed child.
+- **OpenTofu:** existing ordinary hardware-key operator sudo forms apply
+  and destroy-target are preserved. Their public installed command execs the
+  installed platform-ordinary-provider parent, which selects only an activated
+  exact source and starts the exact original provider child under live context.
+  The parent is not a new sudo or certificate menu. Plan prompts, one-resource
+  delete validation, locks and monotonic state floors remain in platform-tofu.
+  Raw output remains an internal registered-child API; list-outputs is the
+  ordinary redacted read. Ordinary non-hardware operators remain read-only.
+- **Other modes (#1312):** standalone vultr-place-keys --commit SHA, --only
+  and --to remain supported through the same installed parent, with fixed
+  identity-state output and existing placement validation. No-commit is only
+  for a verified approved private job cwd, never an operator checkout. Its
+  source helper cannot be invoked directly. Existing fixed order placement
+  owners retain their own runtime gates. New-state-key keeps its native gate.
 
 - **No runner route:** the GitHub Actions runner, its OIDC plan gate and
   `apply-merged` are removed. No workflow plans or applies on the gateway.
@@ -345,7 +344,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu plan\|list-outputs tofu/customers@box-<box id>` | The same read-only forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <journal> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n platform-island plan <main commit>` / `probe <journal> <main commit>` / `sweep <journal> <main commit>` / `show <run id>` | The staging island on Boat ([plan](plans/staging-island.md)): `plan` shows the Boat calls and cost and calls no provider; `probe` starts one small sandbox, reads what a box gets there and deletes it; `sweep` deletes every island sandbox that no run holds. Arc's wires: `1645 island-plan <sha>` (no stop), `1645 island-probe <journal> <sha>` and `1645 island-sweep <journal> <sha>` (YubiKey) |
-| `sudo -n <script> ...` for admitted `platform_mint_scripts` entries (not retired vultr-place-keys) | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for admitted `platform_mint_scripts` entries (the internal context parent is not a sudo entry) | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are internal registered-child interfaces, and **no operator can run them directly**:
@@ -1344,12 +1343,12 @@ A target hardware sitting grants its operation, not installation of its code.
 Already-installed approved source can run again without an independent source
 installation touch for each operation. Existing operation-specific permission,
 credential and runtime hardware gates still apply; source reuse never waives them.
-The local Vultr owner-key slot spends its own exact one-use hardware wire:
-1166 order-place-key-vultr-owner or 1166 order-replace-key-vultr-owner.
-The slot owner claims before reading the input. Low-level local placement
-accepts that privileged destination only from the real installed slot owner;
-local copy cannot install it. Ordinary product secret slots and native OpenBao
-staff approval are unchanged. Removal still proves the owner key is off first.
+Local infrastructure permission-bearing placement (GitHub App trust/code keys,
+Boat provisioning key, router administration, provider/trust credentials) uses
+place-key's existing native OpenBao staff-approval sentinel before local input
+or copying. Ordinary billing/model/mail product secrets are not newly gated;
+OpenBao placement retains its native staff approval, with no second source touch.
+
 
 Each job gets a new private mutable copy, never executes
 providers or Ansible in the retained snapshot, and overlays only validated

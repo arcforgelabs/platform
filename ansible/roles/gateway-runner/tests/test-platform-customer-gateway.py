@@ -39,6 +39,40 @@ OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
+    def test_real_classifier_keeps_team_users_and_c235hc_data_users_automatic(self):
+        claim = load("users_real_claim", os.path.join(FILES, "platform-go-claim"))
+        claim.FORCED_COMMAND = os.path.join(FILES, "platform-operator-command")
+        self.assertFalse(claim.operation_requires_go("platform-team-gateway", ["users", SHA]))
+        self.assertFalse(claim.operation_requires_go("platform-customer-gateway", ["users", "c235hc", SHA]))
+        self.assertTrue(claim.operation_requires_go("platform-customer-gateway", ["roboforge-install", "c235hc", SHA]))
+        for team in (False, True):
+            rs, work, secrets = self.fake(box="c235hc" if not team else "c0test", customer_file="id: c235hc\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n" if not team else "id: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n")
+            self.addCleanup(shutil.rmtree, work)
+            self.addCleanup(shutil.rmtree, secrets)
+            rs.operation_requires_go = claim.operation_requires_go
+            unpack = rs.unpack
+            def with_host(stream, dest, tops):
+                unpack(stream, dest, tops)
+                host = Path(dest, "hosts", pcg.TEAM_HOST if team else "prod-gw-c235hc-01")
+                host.mkdir(parents=True, exist_ok=True)
+                (host / "gateway.yml").write_text("openclaw_gateway_profile: team\n")
+                if tops and not team:
+                    roster = Path(dest, "customers/c235hc.yaml")
+                    roster.write_text(roster.read_text().replace("test@arcforge.example", "new@arcforge.example"))
+            rs.unpack = with_host
+            commands, data_seen = [], []
+            def effect(cmd, **kwargs):
+                commands.append(cmd)
+                if cmd[0] == "ansible-playbook" and not team:
+                    data_seen.append(Path(kwargs["cwd"]).parent.joinpath("customers/c235hc.yaml").read_text())
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS if not team else {"gateway_config": {"value": {"hostname":"team.arcforge.space", "widget_hostname":"widgets.arcforge.space", "box":{"account":pcg.STAFF_ACCOUNT,"id":pcg.TEAM_BOX}, "staff":{"emails":[]}, "support_email":"admin@arcforge.au"}}}).encode())
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=effect), mock.patch.object(pcg, "keycloak_box_users", return_value={"users":["admin@arcforge.au"],"administrators":[]}):
+                result = pcg.run_gateway("users", pcg.TEAM_HOST if team else "c235hc", SHA, team=team, data="b" * 40 if not team else "")
+            self.assertEqual(result, 0)
+            rs.require_owner_go.assert_not_called()
+            self.assertTrue(any("ansible-playbook" in cmd for cmd in commands))
+            if not team: self.assertIn("new@arcforge.example", data_seen[0])
+
     def test_installed_code_reaches_ansible_without_a_new_owner_key(self):
         rs, work, secrets = self.fake()
         self.addCleanup(shutil.rmtree, work)

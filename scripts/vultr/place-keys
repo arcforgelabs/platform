@@ -3,10 +3,9 @@
 
     Internal placement library for platform-order-setup.
 
-The standalone CLI (including --commit) is retired. Use the existing
-hardware-gated order-vultr-keys or order-vultr-keys-chatwoot-host owner with
-an installed source SHA. That installed owner reads the fixed state through
-its registered provider child, then calls this installed placement code.
+The standalone CLI keeps its ordinary hardware-key sudo admission. It execs
+an installed operation/source-bound parent, which reads the fixed identity
+state through a registered child, then calls this installed placement code.
 For each identity it sets one line,
 <env_name>=<key>, in /etc/arcforge/secrets/platform/<env_file>: the line with
 that name is replaced, or added after the file's R2 lines. The file must be a
@@ -15,8 +14,8 @@ keys first. The write is a new file renamed into place, so a reader sees the
 old file or the new one, never half.
 
 The pure placement API still validates selected identities and destination
-files. It is called only by installed owners; there is no standalone output
-or permission route.
+files. It is called only by installed owners; the standalone command has no direct low-level output
+or source-helper exemption.
 
 A key is never printed and never in argv. Output names identities, user ids,
 ACLs and files only.
@@ -114,7 +113,7 @@ def plan_writes(outputs: dict, only: str | None, to: str | None = None) -> list[
     return writes
 
 
-def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -> None:
+def parse_args(argv):
     a = argparse.ArgumentParser(prog="place-keys", description="Vultr service user keys into gateway env files.")
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--only")
@@ -128,8 +127,14 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
             die("--to needs --only: one identity's key goes to one file")
         if not ENV_FILE_RE.match(args.to) or not args.to.startswith("apply/"):
             die("--to must be apply/<stack>.env: a write key never goes into a plan file")
+    return args
+
+
+def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -> None:
+    args = parse_args(argv)
     if outputs is None:
-        die("standalone placement is retired; use 1166 order-vultr-keys SHA or 1166 order-vultr-keys-chatwoot-host SHA through the installed operator route")
+        root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", root + "/sbin/platform-ordinary-provider", "vultr-place-keys", *argv])
     done = []
     writes = plan_writes(outputs, args.only, args.to)
     refuse_switched([p["env_file"] for _, p, _ in writes])

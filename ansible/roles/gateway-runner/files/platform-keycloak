@@ -91,9 +91,6 @@ def fetch(rs, ref: str, step: str) -> tuple[str, str]:
     token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
     token = token_tool.installation_token({"contents": "read"})
     sha = rs.resolve(token_tool.github, repo, token, ref)
-    claims = rs.load("platform_owner_claim", f"{TOOLS}/sbin/platform-go-claim")
-    if claims.owner_wire("platform-keycloak", [step, sha]) is None:
-        raise rs.Refused("this legacy step has no admitted canonical owner wire; no candidate or provider ran")
     approved = rs.installed_source()
     approved.snapshot(sha)
     if rs.operation_requires_go("platform-keycloak", [step, sha]):

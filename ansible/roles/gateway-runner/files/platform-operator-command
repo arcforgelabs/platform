@@ -158,7 +158,7 @@ def owner_go(rows):
     if name == "platform-gateway-widgets":
         return args[0] not in ("reconcile", "clear-bootstrap-marker")
     if name == "platform-order-setup":
-        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host") or (len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner")
+        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host")
     if name == "platform-reviewed-apply":
         # These gated runtime owners spend the exact wire themselves. The
         # selector must not consume it before the owner sees the same window.
@@ -172,6 +172,8 @@ def needs_go(rows):
     # Own-server permission owners keep their exact hardware boundary even
     # when their generic customer lane is otherwise no-stop. Source reuse
     # changes neither those permissions nor credential/issuer operations.
+    if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "users":
+        return False  # account-only reconciler, not infrastructure permission
     if owner_go(rows) and any("c235hc" in part or part.startswith("roboforge-") for part in rows[0][1:]):
         return True
     if rows[0][:2] == (BACKUP_RUNNER, "support-receipt-1534"):
