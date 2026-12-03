@@ -26,6 +26,7 @@ import stat
 POLICY = "/etc/arcforge/platform/ordinary-operators.json"
 SSH_DROPIN = "/etc/ssh/sshd_config.d/05-platform-ordinary-operators.conf"
 SSHD = "/usr/sbin/sshd"
+SSH_SESSION = "/usr/lib/openssh/sshd-session"
 SUDO = "/usr/bin/sudo"
 NATIVE_PROBE_TIMEOUT = 1
 EXCLUDED = frozenset(("root", "arc-operator", "roboforge-operator", "aegis-operator"))
@@ -193,12 +194,21 @@ def native_admission(argv):
         root_file(shell)
         parent = observe(parent["parent"])
     ssh_user = parent
-    if (ssh_user["exe"] != SSHD or ssh_user["uid"] != (uid,) * 4
-            or len(ssh_user["argv"]) != 1 or not ssh_user["argv"][0].startswith("sshd: " + account.pw_name + "@")):
+    # Ubuntu 26.04 packages OpenSSH 10.2's post-auth child AND privileged
+    # monitor in this fixed libexec image. sshd-auth is pre-auth only, never an
+    # eligible parent. Keep the older monolithic shape for existing 24.04.
+    # Evidence/qualification limits: tests/fixtures/native-sshd-ubuntu2604.json.
+    if ssh_user["exe"] == SSH_SESSION:
+        root_file(SSH_SESSION)
+        session_image, title = SSH_SESSION, "sshd-session: "
+    else:
+        session_image, title = SSHD, "sshd: "
+    if (ssh_user["exe"] != session_image or ssh_user["uid"] != (uid,) * 4
+            or len(ssh_user["argv"]) != 1 or not ssh_user["argv"][0].startswith(title + account.pw_name + "@")):
         raise ValueError("not the bounded ordinary SSH session; su/nested/service/cert refused")
     privileged = observe(ssh_user["parent"])
-    if (privileged["exe"] != SSHD or privileged["uid"] != (0,) * 4
-            or privileged["argv"] != ["sshd: " + account.pw_name + " [priv]"]):
+    if (privileged["exe"] != session_image or privileged["uid"] != (0,) * 4
+            or privileged["argv"] != [title + account.pw_name + " [priv]"]):
         raise ValueError("unknown sshd monitor shape; native qualification required")
     listener = observe(privileged["parent"])
     if (listener["exe"] != SSHD or listener["uid"] != (0,) * 4 or len(listener["argv"]) != 1

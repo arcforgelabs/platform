@@ -363,6 +363,19 @@ before the root-controlled policy cannot bootstrap effects. Actual native
 sudo/SSHD/PAM/audit/connection qualification is a rollout prerequisite; a TTY,
 copied SUDO_* or an eligible name alone never substitutes.
 
+The Ubuntu 26.04 source adapter accepts only the stock root-custodied
+/usr/lib/openssh/sshd-session image for both the post-auth user child and its
+direct root monitor, with matching sshd-session: titles. The listener remains
+/usr/sbin/sshd and must be the managed ssh.service MainPID. Pre-auth sshd-auth,
+mixed images/titles, alternate paths/configs and arbitrary SSH ancestors are
+not admitted. The source-derived fixture in
+ansible/roles/gateway-runner/tests/fixtures/native-sshd-ubuntu2604.json records
+official Ubuntu 1:10.2p1-2ubuntu3.8 source/patch hashes and the post-auth fork
+and shared-socket contract. It is not live /proc or native-login acceptance;
+classic sudo, PAM/audit and hardware-key eligibility must still be qualified
+on the actual target. No version-string or process-basename fallback grants
+privilege. The existing Ubuntu 24.04 monolithic shape remains supported.
+
 Standalone vultr-place-keys without --commit selects the successfully
 installed snapshot, independent of caller cwd or marker. Explicit --commit,
 --only, --to and --dry-run keep their existing validated behavior.

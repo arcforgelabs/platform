@@ -107,7 +107,7 @@ class NativePolicy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'root custody'):
                 owner.root_file(selected)
 
-    def model(self):
+    def model(self, split=False):
         # Explicit model of the two known sudo shapes, NOT native login proof.
         boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         keys = ('\n'.join([self.operators[0]['ssh_public_key'],*self.operators[0]['ssh_backup_keys']])+'\n').encode()
@@ -125,12 +125,18 @@ class NativePolicy(unittest.TestCase):
         row(13,14,[1001]*4,owner.SSHD,['sshd: fixture@pts/0'])
         row(14,15,[0]*4,owner.SSHD,['sshd: fixture [priv]'])
         row(15,1,[0]*4,owner.SSHD,['sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups'])
+        if split:
+            fixture=json.loads((ROLE/'tests/fixtures/native-sshd-ubuntu2604.json').read_text())
+            for pid in (13,14):
+                rows[pid]['exe']=fixture['session_image']
+                rows[pid]['argv']=[rows[pid]['argv'][0].replace('sshd: ',fixture['title_prefix'],1)]
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None, probe_failure=None):
+    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None):
         context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
+            if path==custody_failure:raise ValueError("native policy path lost root custody")
             if path==owner.POLICY: return self.base/'policy'
             if path==owner.SSH_DROPIN: return self.base/'sshd.conf'
             return Path(path)
@@ -157,6 +163,58 @@ class NativePolicy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'eligible'):self.admission(rows,floor)
         rows,floor=self.model();floor['ticks']=10000000000
         with self.assertRaisesRegex(ValueError,'predates'):self.admission(rows,floor)
+
+    def test_ubuntu2604_split_source_fixture_positive_and_listener_counter(self):
+        # Source-qualified ABI model, not a real login/installed-root positive.
+        rows,floor=self.model(split=True);self.admission(rows,floor)
+        self.admission(rows,floor,during=lambda:rows[15].update(argv=['sshd: /usr/sbin/sshd -D [listener] 2 of 10-100 startups']))
+        rows,floor=self.model(split=True)
+        rows[11]['parent']=13;del rows[12] # no intermediate login shell
+        self.admission(rows,floor)
+        rows,floor=self.model(split=True)
+        rows[10]['parent']=12;del rows[11] # classic sudo without PTY monitor
+        self.admission(rows,floor)
+
+    def test_ubuntu2604_split_does_not_admit_preauth_mixed_or_arbitrary_images(self):
+        mutations=[('preauth-user',13,'exe','/usr/lib/openssh/sshd-auth','bounded'),
+                   ('arbitrary-session',13,'exe','/tmp/sshd-session','bounded'),
+                   ('other-distro-path',13,'exe','/usr/libexec/sshd-session','bounded'),
+                   ('wrong-title',13,'argv',['sshd: fixture@pts/0'],'bounded'),
+                   ('root-session',13,'uid',(0,)*4,'bounded'),
+                   ('preauth-monitor',14,'exe','/usr/lib/openssh/sshd-auth','monitor shape'),
+                   ('mixed-monitor',14,'exe',owner.SSHD,'monitor shape'),
+                   ('unprivileged-monitor',14,'uid',(1001,)*4,'monitor shape'),
+                   ('wrong-monitor-title',14,'argv',['sshd: fixture [priv]'],'monitor shape'),
+                   ('split-listener',15,'exe',owner.SSH_SESSION,'listener shape'),
+                   ('rogue-root-listener',15,'pid',16,'managed SSH service'),
+                   ('alternate-config',15,'argv',['sshd: /usr/sbin/sshd -D -f /tmp/rogue [listener]'],'listener shape'),
+                   ('root-invoker',12,'uid',(0,)*4,'root'),
+                   ('unset-audit',10,'login',4294967295,'audit lineage'),
+                   ('nested-root',11,'exe','/usr/bin/python3','root')]
+        for label,pid,key,value,diagnostic in mutations:
+            with self.subTest(label=label):
+                rows,floor=self.model(split=True);rows[pid][key]=value
+                with self.assertRaisesRegex(ValueError,diagnostic):self.admission(rows,floor)
+        for uid in (1002,1003):
+            rows,floor=self.model(split=True);rows[12]['uid']=(uid,)*4;rows[11]['uid']=(uid,0,0,0)
+            with self.assertRaisesRegex(ValueError,'eligible'):self.admission(rows,floor)
+        rows,floor=self.model(split=True)
+        p=self.base/'policy';policy=json.loads(p.read_text());policy['eligible']['1001']['account']='arc-operator';p.write_text(json.dumps(policy))
+        with self.assertRaisesRegex(ValueError,'eligible'):self.admission(rows,floor)
+        rows,floor=self.model(split=True);rows[11]['uid']=(1002,0,0,0)
+        with self.assertRaisesRegex(ValueError,'real UID'):self.admission(rows,floor)
+        rows,floor=self.model(split=True);floor['ticks']=10000000000
+        with self.assertRaisesRegex(ValueError,'predates'):self.admission(rows,floor)
+
+    def test_ubuntu2604_split_custody_and_lifetime_remain_required(self):
+        rows,floor=self.model(split=True)
+        with self.assertRaisesRegex(ValueError,'root custody'):
+            self.admission(rows,floor,custody_failure=owner.SSH_SESSION)
+        for pid in (13,14,15):
+            with self.subTest(pid=pid):
+                rows,floor=self.model(split=True)
+                with self.assertRaisesRegex(ValueError,'lineage changed'):
+                    self.admission(rows,floor,during=lambda:rows[pid].update(ticks='changed'))
 
     def test_service_and_parser_failure_are_bounded_refusals(self):
         for tool in ('/usr/bin/systemctl',owner.SSHD):
