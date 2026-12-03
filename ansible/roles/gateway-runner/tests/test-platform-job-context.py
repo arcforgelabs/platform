@@ -352,6 +352,7 @@ def load(name, path):
         source = source.replace('"/usr/bin/systemctl"', repr(str(self.base / "bin/systemctl")))
         put(self.owner, source + f'''
 WORK = {str(self.base / (name + "-work"))!r}
+SOURCE_WORK = {str(self.base / "source-jobs")!r}
 ROLE_SELF = {str(role)!r}
 APPLIED_DIR = {str(self.base / "applied")!r}
 ''' + extra + '\nsys.exit(main(sys.argv[1:]))\n')
@@ -474,32 +475,31 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
             denied = invoke(); self.assertNotEqual(denied.returncode, 0)
             self.assertEqual(self.rows(), before)
         finally: stop_window(wrong)
-        # Reproduce the reviewed composition defect with the exact former
-        # selector decision: it consumed this digest before owner main tried
-        # the identical digest. No provider can run after that second refusal.
-        old_decision = """        if args[0] in ("warp-profile", "leak-guard-environment-apply"):
-            return True
-"""
-        self.assertIn(old_decision, dispatch.read_text())
-        fixed_dispatch = dispatch.read_text()
-        dispatch.write_text(fixed_dispatch.replace(old_decision, "").replace(
-            'args[0] not in ("warp-session", "seat-expiry")',
-            'args[0] not in ("warp-profile", "warp-session", "seat-expiry")'))
-        old_window = start_window([wire, "role-run " + SHA])
-        old_requests = len(requests.read_text().splitlines())
-        try:
-            defect = invoke()
-            self.assertNotEqual(defect.returncode, 0)
-            self.assertEqual(self.rows(), before)
-        finally:
-            old_out, old_err = stop_window(old_window)
-            dispatch.write_text(fixed_dispatch)
-        self.assertEqual(old_out.count('"window_granted"'), 1, old_out + old_err)
-        self.assertIn('"window_refused"', old_out)
-        duplicate = [json.loads(line) for line in requests.read_text().splitlines()[old_requests:]]
-        self.assertEqual([row["body"] for row in duplicate], [{"go": forced.go_hash(wire)}] * 2)
-        self.assertEqual(duplicate[0]["argv"][-1:], [forced.go_hash(wire)])
-        self.assertEqual(duplicate[1]["argv"][-2:], ["--owner", forced.go_hash(wire)])
+        if args[0] in ("warp-profile", "leak-guard-environment-apply"):
+            # Reproduce the reviewed composition defect with the exact former
+            # selector decision: it consumed this digest before owner main tried
+            # the identical digest. No provider can run after that second refusal.
+            old_decision = '        if args[0] in ("warp-profile", "leak-guard-environment-apply"):\n            return True\n'
+            self.assertIn(old_decision, dispatch.read_text())
+            fixed_dispatch = dispatch.read_text()
+            dispatch.write_text(fixed_dispatch.replace(old_decision, "").replace(
+                'args[0] not in ("warp-session", "seat-expiry")',
+                'args[0] not in ("warp-profile", "warp-session", "seat-expiry")'))
+            old_window = start_window([wire, "role-run " + SHA])
+            old_requests = len(requests.read_text().splitlines())
+            try:
+                defect = invoke()
+                self.assertNotEqual(defect.returncode, 0)
+                self.assertEqual(self.rows(), before)
+            finally:
+                old_out, old_err = stop_window(old_window)
+                dispatch.write_text(fixed_dispatch)
+            self.assertEqual(old_out.count('"window_granted"'), 1, old_out + old_err)
+            self.assertIn('"window_refused"', old_out)
+            duplicate = [json.loads(line) for line in requests.read_text().splitlines()[old_requests:]]
+            self.assertEqual([row["body"] for row in duplicate], [{"go": forced.go_hash(wire)}] * 2)
+            self.assertEqual(duplicate[0]["argv"][-1:], [forced.go_hash(wire)])
+            self.assertEqual(duplicate[1]["argv"][-2:], ["--owner", forced.go_hash(wire)])
         # Keep another unused wire so replay hits a LIVE real window's used
         # digest handling, rather than merely finding a closed socket.
         window = start_window([wire, "role-run " + SHA])
@@ -522,6 +522,80 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         self.assertEqual(out.count('"window_granted"'), 1, out + err)
         self.assertIn('"window_refused"', out)
         return result
+
+    def test_retired_direct_apply_destroy_and_output_refuse_before_provider(self):
+        for args in (["apply", "tofu/console", SHA], ["destroy-target", "tofu/console", "thing.example", SHA], ["output", "tofu/console"]):
+            with self.subTest(args=args):
+                result = subprocess.run([str(self.tofu), *args], cwd=self.tree, input="yes\n", text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.rows(), [])
+                self.assertIn("parent", result.stderr)
+
+    def test_composed_local_vultr_owner_slot_claim_and_actual_atomic_placement(self, verb="place-key"):
+        self.composed_claims = True
+        secrets = self.base / "placement-secrets"
+        target = secrets / "apply/vultr-identities.env"
+        put(target, "AWS_ACCESS_KEY_ID=fixture\n" + ("VULTR_API_KEY=" + "O" * 36 + "\n" if verb == "replace-key" else ""))
+        target.chmod(0o600)
+        script = (FILES.parents[3] / "scripts/gateway/place-key").read_text()
+        script = script.replace('OWNER = 0', 'OWNER = ' + str(os.getuid()))
+        script = script.replace('SECRETS = "/etc/arcforge/secrets/platform"', 'SECRETS = ' + repr(str(secrets)))
+        script = script.replace('SOURCES = "/etc/arcforge/platform/stack-key-sources.json"', 'SOURCES = ' + repr(str(self.base / "absent-map")))
+        place = self.shelf / "sbin/place-key"
+        put(place, script)
+        key = "V" * 36
+        # Direct low-level root-equivalent writes/copies cannot skip the owner.
+        before = target.read_bytes()
+        direct = subprocess.run([sys.executable, "-I", str(place), "apply/vultr-identities.env", "VULTR_API_KEY"], input=key + "\n", text=True, capture_output=True)
+        self.assertNotEqual(direct.returncode, 0)
+        self.assertEqual(target.read_bytes(), before)
+        # Real forced selector, actual installed owner/helper, mint Unix window,
+        # missing/wrong/exact/replay, then actual local atomic rename, no API.
+        result = self.actual_owner_main("platform-order-setup", [verb, "vultr-owner"], input=key + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "AWS_ACCESS_KEY_ID=fixture\nVULTR_API_KEY=" + key + "\n")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(key, result.stdout + result.stderr)
+        # No dispatcher is required for the negative: both a direct installed
+        # owner and a nested unrelated caller still need the native one-use key.
+        for nested in (False, True):
+            cmd = [sys.executable, "-I", str(self.owner), "replace-key", "vultr-owner"]
+            if nested:
+                cmd = [sys.executable, "-I", "-c", "import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)", *cmd]
+            refused = subprocess.run(cmd, input="W" * 36 + "\n", capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(target.read_text(), "AWS_ACCESS_KEY_ID=fixture\nVULTR_API_KEY=" + key + "\n")
+
+    def test_composed_local_vultr_owner_replace_requires_its_distinct_wire(self):
+        self.test_composed_local_vultr_owner_slot_claim_and_actual_atomic_placement(verb="replace-key")
+
+    def test_composed_vultr_identity_owner_registered_output_and_real_placement(self):
+        self.composed_claims = True
+        put(self.tree / "tofu/vultr-identities/main.tf", "# synthetic installed identity stack\n")
+        self.refresh_installed_fixture_source()
+        secrets = self.base / "identity-secrets"
+        placement, keys = {}, {}
+        for identity, file, name in (("customers-read", "plan/customers.env", "TF_VAR_vultr_api_key"), ("customers", "apply/customers.env", "VULTR_API_KEY")):
+            target = secrets / file
+            put(target, "AWS_ACCESS_KEY_ID=fixture\n")
+            target.chmod(0o600)
+            placement[identity] = dict(env_file=file, env_name=name)
+            keys[identity] = "K" * 36
+        provider = self.base / "bin/tofu"
+        source = provider.read_text()
+        source = source.replace('"build_service_token":', '"placement": {"value": ' + repr(placement) + '}, "api_keys": {"value": ' + repr(keys) + '}, "build_service_token":')
+        provider.write_text(source)
+        helper = (FILES.parents[3] / "scripts/vultr/place-keys").read_text()
+        helper = helper.replace('SECRETS = "/etc/arcforge/secrets/platform"', 'SECRETS = ' + repr(str(secrets)))
+        helper = helper.replace('st.st_uid != 0', 'st.st_uid != ' + str(os.getuid())).replace('fst.st_uid != 0', 'fst.st_uid != ' + str(os.getuid()))
+        put(self.shelf / "sbin/vultr-place-keys", helper)
+        result = self.actual_owner_main("platform-order-setup", ["vultr-keys", SHA])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"])
+        for item in placement.values():
+            self.assertIn(item["env_name"] + "=" + "K" * 36, (secrets / item["env_file"]).read_text())
+        self.assertNotIn("K" * 36, result.stdout + result.stderr)
+
 
     def test_composed_warp_dispatch_owner_single_real_window_claim(self):
         self.composed_claims = True

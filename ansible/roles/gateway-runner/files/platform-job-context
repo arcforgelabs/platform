@@ -437,6 +437,9 @@ class Job:
         elif owner == "platform-clawrouter":
             if args != ["output", "tofu/clawrouter-access"]:
                 raise ValueError("router reader is fixed to its Access stack")
+        elif owner == "platform-order-setup" and self.owner_args[:1] in (["vultr-keys"], ["vultr-keys-chatwoot-host"]):
+            if self.owner_args[1:] != [self.sha] or args != ["output", "tofu/vultr-identities"]:
+                raise ValueError("Vultr placement reader differs from its fixed identity owner")
         elif owner == "platform-order-setup" and self.owner_args[:1] == ["backup-key"]:
             box = self.owner_args[1] if len(self.owner_args) == 3 else ""
             if args != ["output", "tofu/customers@box-" + box]:

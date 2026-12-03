@@ -743,6 +743,20 @@ def migrate_openbao(target, secrets, preflight=False):
     print(f"place-key: migrated {target}; old file PRESERVED; cutover requires empty plan")
 
 
+def require_local_owner_slot():
+    import importlib.machinery
+    import importlib.util
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    path = root + "/libexec/platform-runner/platform-job-context"
+    loader = importlib.machinery.SourceFileLoader("placement_parent", path)
+    helper = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(helper)
+    owner = helper.trusted(root + "/sbin/platform-order-setup")
+    args = helper.invocation(helper.process(os.getppid()), owner)
+    if args not in (["place-key", "vultr-owner"], ["replace-key", "vultr-owner"]):
+        die("local Vultr owner key requires its hardware-gated order slot")
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
     if "--preflight" in argv:
         args = [a for a in argv if a != "--preflight"]
@@ -775,6 +789,8 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
         action = remove_env(secrets, argv[1], argv[2])
         print(f"place-key: {argv[2]} {action} from {argv[1]}")
         return
+    if argv[:1] == ["--copy"] and len(argv) == 4 and argv[2:] == ["apply/vultr-identities.env", "VULTR_API_KEY"]:
+        die("copy cannot install the privileged Vultr owner key; use its order slot")
     if argv[:1] == ["--copy"]:
         if len(argv) != 4:
             die(__doc__.split("\n\n")[1])
@@ -790,6 +806,8 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
         die(__doc__.split("\n\n")[1])
+    if args == ["apply/vultr-identities.env", "VULTR_API_KEY"]:
+        require_local_owner_slot()
     data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)
     if len(data) > MAX_INPUT:
         die("stdin is too long")

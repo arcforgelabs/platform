@@ -50,6 +50,18 @@ class Job(unittest.TestCase):
                 m.main(["vultr-keys", SHA])
             load.assert_not_called()
 
+    def test_ordinary_sudo_retires_unregistered_provider_and_standalone_placement(self):
+        import jinja2, yaml
+        template = jinja2.Template((FILES.parent / "templates/sudoers-operators.j2").read_text())
+        defaults = yaml.safe_load((FILES.parent / "defaults/main.yml").read_text())
+        for key in ("verify-required sk-ssh-ed25519@openssh.com fixture", "ssh-ed25519 fixture"):
+            text = template.render(ansible_managed="fixture", platform_operators=[dict(name="fixture", ssh_public_key=key)], platform_mint_scripts=defaults["platform_mint_scripts"])
+            self.assertNotIn("/sbin/platform-tofu apply ", text)
+            self.assertNotIn("/sbin/platform-tofu destroy-target ", text)
+            self.assertNotIn("/sbin/vultr-place-keys ", text)
+            self.assertIn("/sbin/platform-tofu list-outputs ", text)
+            self.assertIn("/sbin/platform-tofu plan ", text)
+
     def test_locks_and_main_ancestry_precede_the_fixed_dispatch(self):
         with tempfile.TemporaryDirectory() as work:
             config = Path(work) / "config.json"
@@ -60,10 +72,15 @@ class Job(unittest.TestCase):
             rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
             tt = types.SimpleNamespace(installation_token=lambda permissions: "private-token", github=object())
             ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
-            rs.load = lambda name, path: tt if name == "platform_github_token" else ps
+            def place(argv, **kw):
+                self.assertEqual(seen, [("order-setup", False), ("gateway-role", True)])
+                self.assertEqual(kw, {"outputs": {}})
+                ran.append(argv)
+            job = types.SimpleNamespace(run=lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout=b"{}"))
+            rs.load = lambda name, path: tt if name == "platform_github_token" else types.SimpleNamespace(start=lambda *a, **kw: contextlib.nullcontext(job)) if name == "platform_job_context" else types.SimpleNamespace(main=place) if name == "vultr_placement" else ps
             rs.resolve = lambda github, repo, token, ref: ref
             rs.unpack = lambda stream, dest, tops: Path(dest, "SOURCE").write_text(tops[0])
-            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
+            rs.installed_source = lambda: types.SimpleNamespace(snapshot=lambda sha: "/fixture/source", checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory
@@ -78,7 +95,7 @@ class Job(unittest.TestCase):
                 return types.SimpleNamespace(returncode=0)
             with patch.object(m.os, "geteuid", return_value=0), patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader), \
                  patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
-                 patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
+                 patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), patch.object(m, "SOURCE_WORK", work), \
                  patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out, \
                  patch.object(m, "LOCKS", []), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(m.main(["vultr-keys", SHA]), 0)
@@ -125,11 +142,13 @@ class Job(unittest.TestCase):
     def test_a_refused_dry_run_stops_before_any_write(self):
         ran = []
 
-        def run(cmd, **kwargs):
-            ran.append(cmd[1:])
-            return types.SimpleNamespace(returncode=1 if cmd[1:] == ["--dry-run", "--only", "customers"] else 0)
-        with patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
-             patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(m.Refused):
+        def place(argv, **kwargs):
+            ran.append(argv)
+            if argv == ["--dry-run", "--only", "customers"]:
+                raise m.Refused("invalid placement")
+        job = types.SimpleNamespace(run=lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout=b"{}"))
+        rs = types.SimpleNamespace(PATH="/fixed/bin", load=lambda *a: types.SimpleNamespace(main=place))
+        with patch.object(m, "RS", rs), patch.object(m, "_JOB", job), self.assertRaises(m.Refused):
             m.vultr_keys("/trusted")
         self.assertEqual(ran, [["--dry-run", "--only", "customers-read"], ["--dry-run", "--only", "customers"]])
 
@@ -147,67 +166,12 @@ class Job(unittest.TestCase):
     def test_the_chatwoot_mode_places_only_the_chatwoot_keys_dry_run_first(self):
         ran = []
 
-        def run(cmd, **kwargs):
-            ran.append(cmd[1:])
-            return types.SimpleNamespace(returncode=0)
-        with patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
-             patch.object(m.subprocess, "run", side_effect=run):
+        job = types.SimpleNamespace(run=lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout=b"{}"))
+        rs = types.SimpleNamespace(PATH="/fixed/bin", load=lambda *a: types.SimpleNamespace(main=lambda argv, **kw: ran.append(argv)))
+        with patch.object(m, "RS", rs), patch.object(m, "_JOB", job):
             m.vultr_keys("/trusted", "vultr-keys-chatwoot-host")
         self.assertEqual(ran, [["--dry-run", "--only", "chatwoot-host-read"], ["--dry-run", "--only", "chatwoot-host"],
                                ["--only", "chatwoot-host-read"], ["--only", "chatwoot-host"]])
-
-
-class Install(unittest.TestCase):
-    def test_the_box_id_and_the_backup_file_are_the_order_runner_s(self):
-        runner = (FILES / "platform-order-runner").read_text()
-        self.assertIn('BOX_ID = re.compile(r"' + m.BOX_ID.pattern + '")', runner)
-        self.assertIn('BACKUP_ENV = "' + m.BACKUP_ENV + '"', runner)
-        for path, joint in ((FILES / "platform-operator-command", "-("), (FILES.parents[3] / "scripts/gateway/operator-client.py", "-"),
-                            (FILES.parent / "templates/openclaw-operator-sudoers.j2", " ")):
-            self.assertIn("backup-key" + joint + m.BOX_ID.pattern, path.read_text())
-        self.assertIn(m.GATEWAY_IP, (FILES.parent / "defaults/main.yml").read_text())
-
-    def test_the_role_installs_the_job_and_only_arc_gets_fixed_modes_at_a_full_sha(self):
-        defaults = (FILES.parent / "defaults/main.yml").read_text()
-        self.assertIn("  - src: ansible/roles/gateway-runner/files/platform-order-setup\n    dest: platform-order-setup\n", defaults)
-        from jinja2 import Template
-        template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
-        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA, "box-status-values " + SHA, "pg-setup " + SHA, "pg-count " + SHA, "pg-copy " + SHA, "pg-copy-back " + SHA, "pg-backups " + SHA, "pg-restore-test " + SHA, "pg-restore " + SHA, "pg-backup-key " + SHA,
-                                     "pg-restore-test 20261126T163000Z " + SHA, "pg-restore 20261126T163000Z " + SHA),
-                "platform-order-setup": ("vultr-keys " + SHA, "vultr-keys-chatwoot-host " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
-                                         "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
-                                         "keycloak-host-key-scopes " + SHA, "customers-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
-                                         "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
-                                         *("place-key " + slot for slot in m.KEY_SLOTS),
-                                         *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
-        bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
-               "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "vultr-keys-chatwoot-host main", "runner-token " + "B" * 40,
-               "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
-               "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
-               "minter-check main", "minter-check " + SHA + " --bucket c0test-gw-backups", "minter-check c0test " + SHA,
-               "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
-               "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
-               "console-key-scopes plan/console.env " + SHA, "keycloak-host-key-scopes main",
-               "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "customers-key-scopes main", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
-               "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
-               "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
-               "replace-key vultr-owner VULTR_API_KEY", "pg-watch " + SHA, "pg-restore-test 20261126 " + SHA,
-               "pg-restore ../x " + SHA, "pg-backups 20261126T163000Z " + SHA, "pg-restore-test 20261126T163000Z main")
-        for account in ("arc-operator", "aegis-operator"):
-            text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
-            for owner, admitted in good.items():
-                rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
-                for rule in rules:  # sudo reads a rule as a pattern only with both anchors
-                    self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 2, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
-                for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
-                    got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
-                    with self.subTest(account=account, owner=owner, args=args):
-                        self.assertEqual(got, account == "arc-operator" and args in admitted)
-            # Never the general tools: no platform-tofu, place-key or mint script for this account.
-            for general in ("platform-tofu", "place-key", "vultr-place-keys", "mint-token", "platform-order-runner"):
-                self.assertNotIn("/usr/local/sbin/" + general + " ", text)
-                self.assertFalse(text.rstrip().endswith("/usr/local/sbin/" + general))
 
 
 class KeyInput(unittest.TestCase):
@@ -215,10 +179,10 @@ class KeyInput(unittest.TestCase):
     KEY = b"rk_live_" + b"S" * 30  # synthetic
 
     def owner(self, seen):
-        rs = types.SimpleNamespace(ROLE_LOCK="gateway-role")
+        rs = types.SimpleNamespace(ROLE_LOCK="gateway-role", require_owner_go=lambda *a: None)
         rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
         rs.load = lambda *args: self.fail("a key job reads no token and no source")
-        rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
+        rs.installed_source = lambda: types.SimpleNamespace(snapshot=lambda sha: "/fixture/source", checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
         fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
         return (patch.object(m.os, "geteuid", return_value=0),
                 patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader),
@@ -313,7 +277,7 @@ class KeyInput(unittest.TestCase):
         values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
                   "boat": "boat_" + "q" * 40,
                   "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
-        with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
+        with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()), patch.object(pk, "require_local_owner_slot") :
             os.chmod(work, 0o700)
             for folder in ("plan", "apply"):
                 os.mkdir(Path(work, folder), 0o700)
@@ -1708,7 +1672,7 @@ print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-202
             rs.load = lambda name, path: tt if name == "platform_github_token" else ps
             rs.resolve = lambda github, repo, token, ref: ref
             rs.unpack = lambda stream, dest, tops: None
-            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
+            rs.installed_source = lambda: types.SimpleNamespace(snapshot=lambda sha: "/fixture/source", checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory

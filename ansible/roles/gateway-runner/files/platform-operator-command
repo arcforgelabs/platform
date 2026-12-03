@@ -158,7 +158,7 @@ def owner_go(rows):
     if name == "platform-gateway-widgets":
         return args[0] not in ("reconcile", "clear-bootstrap-marker")
     if name == "platform-order-setup":
-        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host")
+        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host") or (len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner")
     if name == "platform-reviewed-apply":
         # These gated runtime owners spend the exact wire themselves. The
         # selector must not consume it before the owner sees the same window.

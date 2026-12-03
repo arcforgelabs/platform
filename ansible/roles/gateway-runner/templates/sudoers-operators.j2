@@ -1,7 +1,8 @@
 # {{ ansible_managed }}
 # Gateway operators (platform#150): stack work through platform-tofu and the
 # key mint scripts, and nothing else, as root. platform-tofu checks each
-# form and its arguments itself. list-outputs reads a stack's outputs with
+# form and its arguments itself. Direct apply/destroy-target are retired;
+# provider writes require a reviewed installed target owner, not broad sudo. list-outputs reads a stack's outputs with
 # each sensitive one hidden; `output` (-json, every value) stays root only.
 #
 # The YubiKey gate is in the rule itself: an account writes (apply,
@@ -18,7 +19,7 @@ Defaults:{{ op.name }} env_reset, !requiretty
 {% if not key.startswith('verify-required sk-') %}{% set ns.yubikey = false %}{% endif -%}
 {% endfor -%}
 {% if ns.yubikey -%}
-{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest != "vultr-place-keys" %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% else -%}
 # {{ op.name }} signs in without a security key: plans and outputs only.

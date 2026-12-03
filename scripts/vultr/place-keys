@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
 """Put each Vultr service user's API key into its env file on the gateway.
 
-    sudo vultr-place-keys --commit <main commit> [--dry-run] [--only <identity>]
-    sudo vultr-place-keys --commit <main commit> [--dry-run] --only <identity> --to apply/<stack>.env
+    Internal placement library for platform-order-setup.
 
-Run on prod-forge-gateway, as root. --commit names the commit of main that
-applied tofu/vultr-identities: the tool fetches that commit into a new
-root-only folder (platform-tofu-source) and reads the outputs there. With no
---commit it reads in the current folder, which must be a root-only tree, such
-as a root job's tree of main (platform-order-setup vultr-keys): `platform-tofu
-output` refuses an operator's checkout (#1312). It reads the stack's outputs
-through `platform-tofu output tofu/vultr-identities`: `placement` (where
-each key goes) and `api_keys` (the keys). For each identity it sets one line,
+The standalone CLI (including --commit) is retired. Use the existing
+hardware-gated order-vultr-keys or order-vultr-keys-chatwoot-host owner with
+an installed source SHA. That installed owner reads the fixed state through
+its registered provider child, then calls this installed placement code.
+For each identity it sets one line,
 <env_name>=<key>, in /etc/arcforge/secrets/platform/<env_file>: the line with
 that name is replaced, or added after the file's R2 lines. The file must be a
 root-owned 0600 file in a root-owned folder closed to others; mint its R2
 keys first. The write is a new file renamed into place, so a reader sees the
 old file or the new one, never half.
 
---to lends one identity's key to another stack's apply file for one run,
-in place of its own file (tofu/retire deletes prod-forge-work with the
-svc-work-gateway key, #511, before tofu/work-gateway has an env file). Take
-the line out after the run (place-key --remove).
+The pure placement API still validates selected identities and destination
+files. It is called only by installed owners; there is no standalone output
+or permission route.
 
 A key is never printed and never in argv. Output names identities, user ids,
 ACLs and files only.
@@ -37,12 +32,6 @@ import tempfile
 
 SECRETS = "/etc/arcforge/secrets/platform"
 SOURCES = "/etc/arcforge/platform/stack-key-sources.json"
-# The new root-only folder for --commit, the one that platform-tofu apply uses.
-SOURCE_DIR = "/var/lib/platform-tofu-source"
-# platform-tofu-source of this tool's own shelf: <root>/sbin/vultr-place-keys
-# -> <root>/libexec/platform-runner/platform-tofu-source.
-SOURCE_TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
-                           "libexec", "platform-runner", "platform-tofu-source")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 STACK = "tofu/vultr-identities"
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
@@ -70,29 +59,6 @@ def refuse_switched(env_files: list[str]) -> None:
     if hit:
         die(f"{', '.join(hit)}: main switched this stack to OpenBao; its key file is no longer read. Nothing placed")
 
-
-def read_outputs(commit: str | None = None) -> dict:
-    if commit is None:
-        return _outputs(None)
-    os.makedirs(SOURCE_DIR, mode=0o700, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="place-keys.", dir=SOURCE_DIR) as top:
-        tree = os.path.join(top, "tree")
-        fetched = subprocess.run([SOURCE_TOOL, commit, tree], stdin=subprocess.DEVNULL,
-                                 env={"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"),
-                                      "HOME": "/root", "LANG": "C.UTF-8"}, check=False)
-        if fetched.returncode != 0:
-            die(f"no source for {commit}; nothing was read")
-        return _outputs(tree)
-
-
-def _outputs(cwd: str | None) -> dict:
-    run = subprocess.run(
-        ["platform-tofu", "output", STACK], cwd=cwd,
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
-    )
-    if run.returncode != 0:
-        die(f"platform-tofu could not read {STACK}'s outputs; give --commit <main commit>, as root")
-    return json.loads(run.stdout)
 
 
 def check_env_file(path: str) -> None:
@@ -163,9 +129,7 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
         if not ENV_FILE_RE.match(args.to) or not args.to.startswith("apply/"):
             die("--to must be apply/<stack>.env: a write key never goes into a plan file")
     if outputs is None:
-        if os.geteuid() != 0:
-            die("run as root (sudo vultr-place-keys)")
-        outputs = read_outputs(args.commit)
+        die("standalone placement is retired; use 1166 order-vultr-keys SHA or 1166 order-vultr-keys-chatwoot-host SHA through the installed operator route")
     done = []
     writes = plan_writes(outputs, args.only, args.to)
     refuse_switched([p["env_file"] for _, p, _ in writes])

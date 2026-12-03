@@ -6,7 +6,7 @@
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
-#                                             root or an operator, interactive:
+#                                             internal registered child only:
 #                                             plan, ask, apply, from that commit
 #                                             of main, never from the checkout
 #   platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only
@@ -18,8 +18,8 @@
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
 #                                             Arc-only fixed saved-plan route (#1646)
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu output tofu/<stack>         root, from a script too, in a
-#                                             root-only tree only: init, then
+#   platform-tofu output tofu/<stack>         internal registered child only:
+#                                             approved private tree, init, then
 #                                             `tofu output -json` (mint scripts)
 #   platform-tofu roboforge-binding-input    root job; read only gateways in box-c235hc
 #   platform-tofu c0test-health-inputs       root job, reviewed root-only tree;
@@ -29,10 +29,10 @@
 #                                             `tofu output`; a sensitive value
 #                                             shows as <sensitive>
 #   platform-tofu destroy-target tofu/<stack> <address> <main commit>
-#                                             root or an operator, interactive:
+#                                             internal registered child only:
 #                                             destroy one resource only, from
 #                                             that commit of main (the
-#                                             operators' delete)
+#                                             narrow owner's delete)
 #   platform-tofu new-state-key tofu/<stack>
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
@@ -47,13 +47,13 @@
 # too, but it puts older settings back and can plan deletes. apply and
 # destroy-target never run the caller's checkout (#1306 step 1b; the idea is
 # from PR #484). Before they read any credential they fetch that commit from
-# GitHub into a new root-only folder on disk (platform-tofu-source, under
+# its verified installed snapshot into a private folder (platform-tofu-source, under
 # /var/lib/platform-tofu-source), print the commit, and run OpenTofu there.
 # A file that is only in the checkout (an override file, a local .tfvars) is
 # not used. A branch name, "main", a short commit or a commit that is not on
 # main stops the run. A commit behind the last one applied to that state
-# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). Only a
-# root caller with PLATFORM_TOFU_OLDER_COMMIT=<that commit> may go back.
+# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). The
+# caller environment cannot waive the installed owner's state floor.
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway

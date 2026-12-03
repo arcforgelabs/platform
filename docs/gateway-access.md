@@ -74,41 +74,22 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   role, tools and check invocations require an exact full-commit YubiKey sitting
   at the installed owner; resolve tags/channels to their commit first. Other
   host jobs use only their existing installed, target-bounded wrappers.
-- **OpenTofu:** the ordinary operator form is
-  `sudo -n platform-tofu apply tofu/<stack> <main commit>`. `<main commit>`
-  is the full 40-character commit, and it must be on main. Give main's
-  newest commit (the one given to `queue-check --head`) unless the journal
-  names another. An older commit on main runs too, but it puts older
-  settings back and can plan the delete of what main added since (for
-  example a customer whose file that commit does not have yet); read the
-  plan before you type `yes`. Like
-  `platform-role-self`, `apply` and
-  `destroy-target` fetch that commit from GitHub into a new root-only folder
-  on disk (`/var/lib/platform-tofu-source`, removed when the run ends)
-  before they read any credential, print the commit, and run OpenTofu there
-  (#1306 step 1b; the idea is from
-  PR #484). They never
-  run the operator's checkout. A branch name, `main`, a short commit or a
-  commit that is not on main stops the run with nothing read. `apply` shows
-  the plan and asks for confirmation. Write the commit on the journal.
-  Known hold: a file that is only in the checkout is not used. So a recipe
-  with a hand-made override file or a local `.tfvars` file no longer works
-  through `apply`; today that is only the first apply of `tofu/bootstrap`
-  with a local backend (its README, First run). Each state has a floor:
-  `apply` and `destroy-target` refuse a commit behind the last commit applied
-  to that state (`/var/lib/platform-tofu-applied`), before any key is read.
-  The floor is written when you type `yes`, so a failed or partial apply
-  also sets it; fix forward with a newer commit. A state with no floor file
-  yet (first apply after install) accepts any commit on main.
-  Going back takes a root caller and `PLATFORM_TOFU_OLDER_COMMIT=<that
-  commit>`; sudo drops that name, so an operator cannot set it (#1312).
-- **Other modes (#1312):** `list-outputs` runs in the plan's throwaway unit,
-  with the plan keys only, like `plan`. The root mode `output` runs only in a
-  tree that only root can change (a root job's tree of main), never in an
-  operator's checkout. So `sudo -n vultr-place-keys` takes `--commit <main
-  commit>` and reads a fetched tree. `plan` and `new-state-key` still read
-  the checkout: `plan` in its sandbox, `new-state-key` only its
-  `.sops.yaml`.
+- **OpenTofu:** direct platform-tofu apply and destroy-target are retired
+  from ordinary operator sudo. Output is an internal registered-child API,
+  not a root-shell command. Use an existing target owner with its exact
+  source/state/plan contract (for admitted count-bound changes,
+  1118 tofu-apply-<stack> SHA ADDS CHANGES through the operator route).
+  No generic destroy replacement is admitted: use only the existing narrow
+  retirement/reset owner for its documented target, or prepare a reviewed
+  owner change. This does not authorize a new target or permission.
+  Every write owner requires successfully installed source; monotonic state
+  floors, plan review, runtime gates and saved-plan checks still apply.
+- **Other modes (#1312):** plan and list-outputs retain the unprivileged
+  sandbox and plan-only keys. New-state-key retains its native key gate.
+  Standalone vultr-place-keys (including --commit) is retired. Use existing
+  1166 order-vultr-keys SHA or 1166 order-vultr-keys-chatwoot-host SHA;
+  they read the fixed identity state through a registered installed child.
+
 - **No runner route:** the GitHub Actions runner, its OIDC plan gate and
   `apply-merged` are removed. No workflow plans or applies on the gateway.
 
@@ -359,21 +340,18 @@ At the time of writing (check the owner files above):
 | Form | Use |
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
-| `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
-| `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a journal and independent review of the saved plan shown by the command. |
-| `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
-| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
+| `sudo -n platform-tofu plan\|list-outputs tofu/customers@box-<box id>` | The same read-only forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <journal> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n platform-island plan <main commit>` / `probe <journal> <main commit>` / `sweep <journal> <main commit>` / `show <run id>` | The staging island on Boat ([plan](plans/staging-island.md)): `plan` shows the Boat calls and cost and calls no provider; `probe` starts one small sandbox, reads what a box gets there and deletes it; `sweep` deletes every island sandbox that no run holds. Arc's wires: `1645 island-plan <sha>` (no stop), `1645 island-probe <journal> <sha>` and `1645 island-sweep <journal> <sha>` (YubiKey) |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for admitted `platform_mint_scripts` entries (not retired vultr-place-keys) | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
-These forms are root only, and **no operator can run them**:
+These forms are internal registered-child interfaces, and **no operator can run them directly**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
-(`-json`, every value), a
+(`-json`, every value). Root alone does not grant these child interfaces. No operator can run a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
 
 ## Dedicated OpenClaw certificate operator (#781)
@@ -1366,6 +1344,13 @@ A target hardware sitting grants its operation, not installation of its code.
 Already-installed approved source can run again without an independent source
 installation touch for each operation. Existing operation-specific permission,
 credential and runtime hardware gates still apply; source reuse never waives them.
+The local Vultr owner-key slot spends its own exact one-use hardware wire:
+1166 order-place-key-vultr-owner or 1166 order-replace-key-vultr-owner.
+The slot owner claims before reading the input. Low-level local placement
+accepts that privileged destination only from the real installed slot owner;
+local copy cannot install it. Ordinary product secret slots and native OpenBao
+staff approval are unchanged. Removal still proves the owner key is off first.
+
 Each job gets a new private mutable copy, never executes
 providers or Ansible in the retained snapshot, and overlays only validated
 customer data from its separate exact main commit. The installed snapshot's

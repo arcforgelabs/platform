@@ -76,6 +76,8 @@ def _owner_wire(tool, args):
         return "1184 widgets-" + args[0] + " " + args[1]
     if tool == "platform-island" and args and re.fullmatch(sha, args[-1]):
         return "1645 island-" + " ".join(args)
+    if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner":
+        return "1166 order-" + args[0] + "-vultr-owner"
     if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("vultr-keys", "vultr-keys-chatwoot-host") and re.fullmatch(sha, args[1]):
         return "1166 order-" + " ".join(args)
     if tool == "platform-retire-worker" and len(args) == 2 and re.fullmatch(sha, args[1]):

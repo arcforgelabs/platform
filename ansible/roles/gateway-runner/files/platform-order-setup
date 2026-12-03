@@ -240,6 +240,7 @@ BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_I
 
 SECRETS = Path("/etc/arcforge/secrets/platform")
 JOB = SECRETS / "order-setup-job"
+SOURCE_WORK = "/var/lib/platform-order-setup"
 STATE_KEY = Path("/etc/arcforge/platform/tofu-state/stripe.sops.yaml")
 BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
 ACCOUNT = "fdc03af65091401927c0557d895df743"
@@ -451,12 +452,17 @@ def standing(*args, show=False):
 def vultr_keys(dest, mode="vultr-keys"):
     # vultr-place-keys reads tofu/vultr-identities through platform-tofu
     # output, which takes that stack's lock itself.
+    if _JOB is None:
+        raise Refused("Vultr placement requires its installed source job")
+    out = _JOB.run([f"{TOOLS}/sbin/platform-tofu", "output", "tofu/vultr-identities"],
+                   cwd=dest, env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("Vultr identity outputs unavailable; nothing placed")
+    outputs = json.loads(out.stdout)
+    placement = RS.load("vultr_placement", VULTR_PLACE_KEYS)
     for dry in (("--dry-run",), ()):
         for identity in VULTR_IDENTITIES[mode]:
-            done = subprocess.run([VULTR_PLACE_KEYS, *dry, "--only", identity], cwd=dest, env=env(),
-                                  stdin=subprocess.DEVNULL)
-            if done.returncode:
-                raise Refused("vultr-place-keys refused " + identity)
+            placement.main([*dry, "--only", identity], outputs=outputs)
     stack = VULTR_IDENTITIES[mode][1]
     print(f"platform-order-setup: the tofu/{stack} plan and apply keys are placed", flush=True)
 
@@ -1136,6 +1142,9 @@ def key_slot(verb, slot, stdin=None):
 
     Only place-key's own "place-key: ..." lines go on: they name the file and
     the env name, never a value. Any other output is dropped."""
+    if slot == "vultr-owner" and verb in ("place-key", "replace-key"):
+        # The installed slot owner, before reading input or delegating a write.
+        RS.require_owner_go("platform-order-setup", [verb, slot])
     target = list(KEY_SLOTS[slot])
     if verb == "remove-key":
         owner_key_is_off(SECRETS / target[0], target[1])
@@ -1222,13 +1231,12 @@ def main(argv):
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
-    if mode in ("backup-key", "state-buckets"):
+    if mode in ("backup-key", "state-buckets", *VULTR_IDENTITIES):
         approved = RS.installed_source()
         approved.snapshot(sha)
         context = RS.load("platform_job_context", RS.LIBEXEC + "/platform-job-context")
-        work = "/var/lib/platform-order-setup"
-        os.makedirs(work, mode=0o700, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="source-", dir=work) as dest:
+        os.makedirs(SOURCE_WORK, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="source-", dir=SOURCE_WORK) as dest:
             approved.checkout(sha, dest)
             with context.start(__file__, sha, source=dest, authority="installed") as job:
                 _JOB = job
