@@ -907,7 +907,566 @@ LEAK_GUARD_STATE
 # Private saved plans for #1646. Only fixed environment modes below call this.
 # The immutable manifest binds the binary plan, source, shelf, state and floor.
 # The separate durable status is claimed BEFORE any effect; unknown is never retried.
+# Unused preparatory variant: no dispatcher, install, reviewer or effect consumer.
+# Fixed owner slots only; this is custody, NEVER actual-plan approval.
+# Keep the older leak-guard format/ID/receipts unchanged. Its path-based IO and
+# digest-derived IDs cannot safely be shared with this fd-checked reset format.
+c0test_reset_saved_record() { # create|verify|claim|done|read-consumed sha shelf floor id
+  python3 -I - "$@" "$src/tree" "$SELF" "${PLATFORM_TOFU_STATE_LOCK:-}" "$LOCK_DIR" <<'C0TEST_RESET_RECORD'
+import fcntl, hashlib, ipaddress, json, os, re, stat, sys, time
+from decimal import Decimal
+
+ROOT = "/var/lib/platform-tofu-c0test-reset/plans"
+SLOTS = {"host.tfplan": 32 << 20, "host.json": 64 << 20,
+         "module.tfplan": 32 << 20, "module.json": 64 << 20,
+         "state.json": 64 << 20, "context.json": 64 << 10}
+OWNERS = ("sbin/platform-tofu", "sbin/platform-reviewed-apply",
+          "sbin/platform-customer-gateway", "sbin/platform-role-self",
+          "sbin/mint-token", "libexec/platform-runner/platform-c0test-check-proof",
+          "libexec/platform-runner/c0test-check-projection.json")
+CLOSURE = ("customers", "tofu/customers", "tofu/modules")
+EVALUATOR = "/opt/platform-tools/bin/tofu"
+MANIFEST_LIMIT = 2 << 20
+SOURCE_MANIFEST_BUDGET = 1 << 20
+SOURCE_BYTE_BUDGET = 1 << 30
+SOURCE_FILE_LIMIT = 4096
+SOURCE_DIRECTORY_LIMIT = 256
+SOURCE_ENTRY_LIMIT = 8192
+OWNER_OUTPUT = "tofu/customers/reviewed.tfplan"
+BINDING_FD_LIMIT = 512
+
+def refuse():
+    raise ValueError("reset custody refused")
+
+def require(value):
+    if not value:
+        refuse()
+
+def meta(fd, directory=False, private=True):
+    s = os.fstat(fd)
+    require(s.st_uid == 0 and s.st_gid == 0)
+    require(stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode))
+    require((stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600))
+            if private else not s.st_mode & 0o022)
+    require(directory or s.st_nlink == 1)
+    return s
+
+def directory(path, private=True, guards=None):
+    # Walk from / by openat; no lstat/check-then-open symlink race. Public
+    # ancestors are root-owned/non-writable; the private anchor is exactly 0700.
+    require(path.startswith("/") and ".." not in path.split("/"))
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        meta(fd, True, False)
+        for part in path.split("/")[1:]:
+            require(part not in ("", "."))
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+            meta(fd, True, False)
+        meta(fd, True, private)
+        if guards is not None:
+            key = retain_directory(fd, private, guards)
+            require(path not in guards["roots"] or guards["roots"][path] == (key, private))
+            guards["roots"][path] = (key, private)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def subdir(parent, name, private=True):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        meta(fd, True, private)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def snapshot(fd, directory=False, private=True):
+    st = meta(fd, directory, private)
+    return (st.st_dev, st.st_ino, st.st_uid, st.st_gid, st.st_mode,
+            st.st_nlink, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+def new_guards():
+    return dict(dirs={}, files={}, roots={}, evaluator=None)
+
+def guard_capacity(guards):
+    require(len(guards["dirs"]) + len(guards["files"]) < BINDING_FD_LIMIT)
+
+def retain_directory(fd, private, guards):
+    before = snapshot(fd, True, private)
+    key = before[:2]
+    if key not in guards["dirs"]:
+        guard_capacity(guards)
+        guards["dirs"][key] = [os.dup(fd), before, None, private]
+    else:
+        require(guards["dirs"][key][1] == before)
+    return key
+
+def close_guards(guards):
+    for fd, _, _, _ in guards["dirs"].values():
+        os.close(fd)
+    for fd, _, _, _ in guards["files"].values():
+        os.close(fd)
+    guards["dirs"].clear()
+    guards["files"].clear()
+    guards["roots"].clear()
+
+def check_evaluator(guards):
+    expected = guards["evaluator"]
+    if expected is None:
+        return  # Historical consumed reads assert no current evaluator readiness.
+    path, before = expected
+    require(os.path.realpath(EVALUATOR, strict=True) == path)
+    parent = directory(os.path.dirname(path), False)
+    try:
+        fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            require(snapshot(fd, private=False) == before)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+    require(os.path.realpath(EVALUATOR, strict=True) == path)
+
+def check_guards(guards):
+    check_evaluator(guards)
+    # Re-resolve canonical fixed roots from / with the original no-symlink
+    # ancestor checks. A still-open old child is not canonical-path evidence.
+    def namespaces():
+        for path, (key, private) in guards["roots"].items():
+            fd = directory(path, private)
+            try:
+                require(snapshot(fd, True, private) == guards["dirs"][key][1])
+            finally:
+                os.close(fd)
+        for fd, before, names, private in guards["dirs"].values():
+            require(snapshot(fd, True, private) == before)
+            if names is not None:
+                stable_directory(fd, before, names)
+    namespaces()
+    for (parent_key, name), (fd, before, private, _) in guards["files"].items():
+        require(snapshot(fd, private=private) == before)
+        parent = guards["dirs"][parent_key][0]
+        current = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            require(snapshot(current, private=private) == before)
+        finally:
+            os.close(current)
+        require(snapshot(fd, private=private) == before)
+    namespaces()
+    # Include files already checked before later namespace/path checks ran.
+    for fd, before, private, _ in guards["files"].values():
+        require(snapshot(fd, private=private) == before)
+    check_evaluator(guards)
+
+def read_at(parent, name, limit, private=True, digest_only=False, guards=None, budget=None):
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+    retained = False
+    try:
+        before = snapshot(fd, private=private)
+        actual_size = before[6]
+        remaining = limit if budget is None else min(limit, SOURCE_BYTE_BUDGET - budget["bytes"])
+        # The actual OPEN description's size, not any earlier path stat, admits
+        # the read. Never read a detection byte beyond the remaining allowance.
+        require(0 < actual_size <= remaining)
+        if guards is not None:
+            parent_key = retain_directory(parent, False, guards)
+            file_key = (parent_key, name)
+            if file_key not in guards["files"]:
+                guard_capacity(guards)
+        chunks, size = [], 0
+        hasher = hashlib.sha256()
+        while size < actual_size:
+            data = os.read(fd, min(65536, actual_size - size))
+            require(bool(data))
+            size += len(data)
+            require(size <= actual_size and size <= remaining)
+            if digest_only:
+                hasher.update(data)
+            else:
+                chunks.append(data)
+        require(snapshot(fd, private=private) == before and size == actual_size)
+        if budget is not None:
+            budget["bytes"] += size  # same opened/hashed bytes, after successful read
+        if guards is not None:
+            if file_key in guards["files"]:
+                require(guards["files"][file_key][1] == before)
+            else:
+                guards["files"][file_key] = (fd, before, private, size)
+                retained = True
+        return hasher.hexdigest() if digest_only else b"".join(chunks)
+    finally:
+        if not retained:
+            os.close(fd)
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result)
+        result[key] = value
+    return result
+
+def strict(raw):
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                      parse_float=Decimal, parse_constant=lambda _: refuse())
+
+def canonical(value):
+    # Typed, exact decimal representation. Never binary-float-round state or
+    # treat bool as int. All arrays remain ordered (conservative refusal).
+    if type(value) is dict:
+        return ["object", [[k, canonical(value[k])] for k in sorted(value)]]
+    if type(value) is list:
+        return ["array", [canonical(v) for v in value]]
+    if type(value) in (int, Decimal):
+        d = Decimal(value).as_tuple()
+        digits, exponent = list(d.digits), d.exponent
+        while len(digits) > 1 and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        return ["number", d.sign, digits, exponent]
+    require(value is None or type(value) in (str, bool))
+    return ["scalar", value]
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def fingerprint(raw):
+    return digest(encode(canonical(strict(raw))))
+
+def artifacts(fd, guards=None):
+    values = {name: read_at(fd, name, limit, guards=guards) for name, limit in SLOTS.items()}
+    for name in ("host.json", "module.json", "state.json", "context.json"):
+        require(type(strict(values[name])) is dict)
+    state, context = strict(values["state.json"]), strict(values["context.json"])
+    require(type(state.get("lineage")) is str and bool(state["lineage"]))
+    require(type(state.get("serial")) is int and state["serial"] >= 0)
+    require(set(context) == {"schema", "target", "scope", "stack", "workspace", "old_id",
+                             "old_ips", "old_pin", "proof_schema", "capabilities"})
+    require(type(context["schema"]) is int and context["schema"] == 1)
+    require(type(context["proof_schema"]) is int and context["proof_schema"] == 1)
+    require({k: context[k] for k in ("target", "scope", "stack", "workspace", "old_id")}
+            == dict(target="c0test", scope="reset+purge", stack="tofu/customers",
+                    workspace="default", old_id="110786270"))
+    require(type(context["old_ips"]) is list and 0 < len(context["old_ips"]) <= 2)
+    require(all(type(v) is str and str(ipaddress.ip_address(v)) == v for v in context["old_ips"]))
+    require(len(set(context["old_ips"])) == len(context["old_ips"]))
+    require(type(context["old_pin"]) is list and 0 < len(context["old_pin"]) <= 8
+            and all(type(v) is str and 0 < len(v) <= 4096 for v in context["old_pin"]))
+    # This describes custody format capabilities, not a review verdict/ticket.
+    require(context["capabilities"] == ["host-binary", "module-proof-binary", "private-json", "full-state"])
+    return values, {name: digest(raw) for name, raw in values.items()}, fingerprint(values["state.json"])
+
+def write_new(fd, name, data):
+    out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+    try:
+        meta(out)
+        with os.fdopen(out, "wb", closefd=False) as stream:
+            require(stream.write(data) == len(data))
+            stream.flush()
+            os.fsync(out)
+    finally:
+        os.close(out)
+
+def bounded_names(fd, limit):
+    names = []
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            require(len(names) < limit)
+            names.append(entry.name)
+    return sorted(names)
+
+def directory_snapshot(fd):
+    return snapshot(fd, True, False)
+
+def stable_directory(fd, snapshot, names):
+    require(directory_snapshot(fd) == snapshot)
+    require(bounded_names(fd, len(names)) == names)
+    require(directory_snapshot(fd) == snapshot)
+
+def closure_at(fd, prefix, result, guards, budget):
+    budget["directories"] += 1
+    require(budget["directories"] <= SOURCE_DIRECTORY_LIMIT)
+    snapshot = directory_snapshot(fd)
+    names = bounded_names(fd, SOURCE_ENTRY_LIMIT - budget["entries"])
+    budget["entries"] += len(names)
+    require(budget["entries"] <= SOURCE_ENTRY_LIMIT)
+    # Retain each actual directory description until the complete source/tool
+    # binding has been read. Recheck metadata AND inventory before returning it.
+    key = retain_directory(fd, False, guards)
+    require(guards["dirs"][key][1] == snapshot)
+    require(guards["dirs"][key][2] is None or guards["dirs"][key][2] == names)
+    guards["dirs"][key][2] = names
+    for name in names:
+        require(name not in (".", ".."))
+        key = prefix + name
+        require(len(key.encode("utf-8")) <= 4096)
+        if key == OWNER_OUTPUT:
+            # Exactly this owner-relative regular output only, never a basename
+            # exemption for a referenced module/template/provider directory.
+            read_at(fd, name, SLOTS["host.tfplan"], True, True, guards=guards)
+            continue
+        s = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(s.st_mode):
+            child = subdir(fd, name, False)
+            try:
+                closure_at(child, key + "/", result, guards, budget)
+            finally:
+                os.close(child)
+        else:
+            budget["files"] += 1
+            # Budget JSON-escaped path bytes before hashing. This conservative
+            # per-entry framing bound reserves half the manifest for other fields.
+            budget["manifest"] += len(encode({key: "0" * 64}))
+            require(budget["files"] <= SOURCE_FILE_LIMIT
+                    and 0 <= budget["bytes"] <= SOURCE_BYTE_BUDGET
+                    and budget["manifest"] <= SOURCE_MANIFEST_BUDGET)
+            result[key] = read_at(fd, name, 256 << 20, False, True, guards=guards, budget=budget)
+    stable_directory(fd, snapshot, names)
+
+def current_binding(source, shelf, tool, guards=None):
+    files = {}
+    own_guards = guards is None
+    if own_guards:
+        guards = new_guards()
+    budget = dict(directories=0, entries=0, files=0, bytes=0, manifest=0)
+    try:
+        source_anchor = directory(source, True, guards)
+        os.close(source_anchor)
+        for root in CLOSURE:
+            fd = directory(source + "/" + root, False, guards)
+            try:
+                subset = {}
+                closure_at(fd, root + "/", subset, guards, budget)
+                require(bool(subset))
+                files.update(subset)
+            finally:
+                os.close(fd)
+        owners = {}
+        selected = "ansible/roles/gateway-runner/files/"
+        for name in OWNERS:
+            path = shelf + "/" + name
+            fd = directory(os.path.dirname(path), False, guards)
+            try:
+                owners[name] = read_at(fd, os.path.basename(path), 4 << 20, False, True, guards=guards)
+                relative = ("scripts/cloudflare/mint-token" if name == "sbin/mint-token"
+                            else selected + os.path.basename(name))
+                selected_fd = directory(os.path.dirname(source + "/" + relative), False, guards)
+                try:
+                    require(owners[name] == read_at(selected_fd, os.path.basename(relative), 4 << 20, False, True, guards=guards))
+                finally:
+                    os.close(selected_fd)
+            finally:
+                os.close(fd)
+        # Trusted installed shelf, but require the running wrapper's exact bytes.
+        require(tool == shelf + "/sbin/platform-tofu")
+        alias = directory(os.path.dirname(EVALUATOR), False, guards)
+        os.close(alias)
+        evaluator = os.path.realpath(EVALUATOR, strict=True)
+        fd = directory(os.path.dirname(evaluator), False, guards)
+        try:
+            evaluator_hash = read_at(fd, os.path.basename(evaluator), 256 << 20, False, True, guards=guards)
+            parent_key = snapshot(fd, True, False)[:2]
+            expected = (evaluator, guards["files"][(parent_key, os.path.basename(evaluator))][1])
+            require(guards["evaluator"] is None or guards["evaluator"] == expected)
+            guards["evaluator"] = expected
+        finally:
+            os.close(fd)
+        check_guards(guards)
+        return dict(source_closure=files, owners=owners, evaluator=dict(path=evaluator, sha256=evaluator_hash))
+    finally:
+        if own_guards:
+            close_guards(guards)
+
+def held_customers_lock(lock_fd, lock_dir, lock_meta):
+    # Same inherited description only. Read path, inode and fdinfo. Never
+    # acquire, convert, or consult a global lock table. A later change after
+    # the last call returns is outside this check.
+    require(os.readlink("/proc/self/fd/" + str(lock_fd)) == lock_dir + "/customers.lock")
+    parent = directory(lock_dir, False)
+    probe = os.open("customers.lock", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        probe_meta = meta(probe)
+        require((probe_meta.st_dev, probe_meta.st_ino) == (lock_meta.st_dev, lock_meta.st_ino))
+    finally:
+        os.close(probe)
+        os.close(parent)
+    info = os.open("/proc/self/fdinfo/" + str(lock_fd), os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        raw_info = os.read(info, 16385)
+        require(len(raw_info) <= 16384 and os.read(info, 1) == b"")
+    finally:
+        os.close(info)
+    locks = [line.split()[1:] for line in raw_info.decode("ascii").splitlines()
+             if line.startswith("lock:")]
+    require(len(locks) == 1)
+    row = locks[0]
+    require(len(row) == 8 and re.fullmatch(r"[0-9]+:", row[0]) is not None
+            and row[1:4] == ["FLOCK", "ADVISORY", "WRITE"]
+            and re.fullmatch(r"-?[0-9]+", row[4]) is not None and row[6:] == ["0", "EOF"])
+    identity = row[5].split(":")
+    require(len(identity) == 3
+            and int(identity[0], 16) == os.major(lock_meta.st_dev)
+            and int(identity[1], 16) == os.minor(lock_meta.st_dev)
+            and int(identity[2]) == lock_meta.st_ino)
+
+def same_locked_root(root_fd):
+    # The path ROOT must still be the inode flock holds. Compare device and
+    # inode only: our own writes change directory mtime.
+    parent = directory(os.path.dirname(ROOT))
+    try:
+        current = subdir(parent, os.path.basename(ROOT))
+        try:
+            require((os.fstat(current).st_dev, os.fstat(current).st_ino)
+                    == (os.fstat(root_fd).st_dev, os.fstat(root_fd).st_ino))
+        finally:
+            os.close(current)
+    finally:
+        os.close(parent)
+
+def same_record(root_fd, name, folder_fd):
+    # The child name on this locked root must still be the held record.
+    # Device and inode only; do not walk ROOT by path again.
+    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+    try:
+        require((os.fstat(child).st_dev, os.fstat(child).st_ino)
+                == (os.fstat(folder_fd).st_dev, os.fstat(folder_fd).st_ino))
+    finally:
+        os.close(child)
+
+operation_guards = new_guards()
+try:
+    op, sha, shelf, floor, ident, source, tool, lock_fd, lock_dir = sys.argv[1:]
+    require(op in ("create", "verify", "claim", "done", "read-consumed"))
+    require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None)
+    require(re.fullmatch(r"(?:[0-9a-f]{40})?", floor) is not None)
+    require(re.fullmatch(r"/opt/platform-tools/releases/[0-9a-f]{40}", shelf) is not None)
+    require((ident == "" if op == "create" else re.fullmatch(r"[0-9a-f]{64}", ident) is not None))
+    # Linux /proc fdinfo reports flock locks attached to THIS open-file
+    # description, including an inherited description. Never probe/acquire/convert
+    # the inherited fd: an unlocked or shared description must simply refuse.
+    require(re.fullmatch(r"[0-9]+", lock_fd) is not None)
+    lock_fd = int(lock_fd)
+    lock_meta = meta(lock_fd)
+    held_customers_lock(lock_fd, lock_dir, lock_meta)
+    parent = directory(os.path.dirname(ROOT))
+    root = subdir(parent, os.path.basename(ROOT))
+    fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    same_locked_root(root)
+    if op != "read-consumed":
+        source_fd = directory(source)
+        os.close(source_fd)
+    now = int(time.time())
+    if op == "create":
+        # Never evict consumed/uncertain records, or even incomplete staging.
+        require(len(os.listdir(root)) < 32)
+        acquired = directory(source + "/.c0test-reset-custody", True, operation_guards)
+        values, hashes, state_hash = artifacts(acquired, operation_guards)
+        binding = current_binding(source, shelf, tool, operation_guards)
+        ident = os.urandom(32).hex()  # selector, not an artifact/secret-derived digest
+        pending = ".pending-" + ident
+        require(ident not in os.listdir(root))
+        body = dict(schema=1, id=ident, source=sha, shelf=shelf, floor=floor,
+                    created=now, expires=now + 3600, artifacts=hashes,
+                    state_fingerprint=state_hash, binding=binding)
+        manifest = encode(body)
+        require(0 < len(manifest) <= MANIFEST_LIMIT)
+        # Do not occupy a permanent no-eviction slot for an unreadable manifest.
+        os.mkdir(pending, 0o700, dir_fd=root)
+        os.fsync(root)
+        folder = subdir(root, pending)
+        for name, raw in values.items():
+            write_new(folder, name, raw)
+        write_new(folder, "manifest.json", manifest)
+        write_new(folder, "status", b"ready\n")
+        os.fsync(folder)
+        require(artifacts(folder, operation_guards)[1:] == (hashes, state_hash))
+        require(read_at(folder, "manifest.json", MANIFEST_LIMIT, guards=operation_guards) == manifest)
+        require(read_at(folder, "status", 16, guards=operation_guards) == b"ready\n")
+        # A failed copy/recheck is left pending and can never be claimed.
+        require(artifacts(acquired, operation_guards)[1:] == (hashes, state_hash))
+        require(current_binding(source, shelf, tool, operation_guards) == binding)
+        check_guards(operation_guards)
+        held_customers_lock(lock_fd, lock_dir, lock_meta)
+        same_locked_root(root)
+        same_record(root, pending, folder)
+        os.rename(pending, ident, src_dir_fd=root, dst_dir_fd=root)
+        os.fsync(root)
+        held_customers_lock(lock_fd, lock_dir, lock_meta)
+        same_locked_root(root)
+        check_evaluator(operation_guards)
+        same_record(root, ident, folder)
+        print(ident)
+    else:
+        same_locked_root(root)
+        folder = subdir(root, ident)
+        require(set(os.listdir(folder)) == set(SLOTS) | {"manifest.json", "status"})
+        body = strict(read_at(folder, "manifest.json", MANIFEST_LIMIT, guards=operation_guards))
+        require(type(body) is dict and set(body) == {"schema", "id", "source", "shelf", "floor",
+                "created", "expires", "artifacts", "state_fingerprint", "binding"})
+        require(type(body["schema"]) is int and body["schema"] == 1 and body["id"] == ident)
+        require(type(body["created"]) is int and type(body["expires"]) is int
+                and 0 <= body["created"] <= now and body["expires"] == body["created"] + 3600)
+        require(body["source"] == sha and body["shelf"] == shelf and body["floor"] == floor)
+        values, hashes, state_hash = artifacts(folder, operation_guards)
+        require(body["artifacts"] == hashes and body["state_fingerprint"] == state_hash)
+        require(type(body["binding"]) is dict and set(body["binding"]) == {"source_closure", "owners", "evaluator"})
+        binding = body["binding"]
+        for field in ("source_closure", "owners"):
+            require(type(binding[field]) is dict and 0 < len(binding[field]) <= 12288)
+            require(all(type(k) is str and k and not k.startswith("/") and ".." not in k.split("/")
+                        and type(v) is str and re.fullmatch(r"[0-9a-f]{64}", v) is not None
+                        for k, v in binding[field].items()))
+        require(set(binding["owners"]) == set(OWNERS))
+        evaluator = binding["evaluator"]
+        require(type(evaluator) is dict and set(evaluator) == {"path", "sha256"}
+                and type(evaluator["path"]) is str and evaluator["path"].startswith("/")
+                and type(evaluator["sha256"]) is str
+                and re.fullmatch(r"[0-9a-f]{64}", evaluator["sha256"]) is not None)
+        status = read_at(folder, "status", 16, guards=operation_guards)
+        if op == "read-consumed":
+            require(status in (b"applying\n", b"applied\n"))
+            # Old custody only; no current-state/shelf/evaluator readiness claim.
+            check_guards(operation_guards)
+            print(encode(dict(id=ident, status=status.decode().strip(), custody="consumed",
+                              approved=False)).decode())
+        else:
+            require(now < body["expires"])
+            acquired = directory(source + "/.c0test-reset-custody", True, operation_guards)
+            require(artifacts(acquired, operation_guards)[1:] == (hashes, state_hash))
+            require(current_binding(source, shelf, tool, operation_guards) == body["binding"])
+            require(status == (b"applying\n" if op == "done" else b"ready\n"))
+            check_guards(operation_guards)
+            if op in ("claim", "done"):
+                write_new(folder, "status.new", b"applying\n" if op == "claim" else b"applied\n")
+                os.fsync(folder)
+                # Same fixed-evaluator check as create's pre-export recheck.
+                # A retarget during status.new or this directory fsync must
+                # refuse before replace. Leave the record and status.new.
+                check_evaluator(operation_guards)
+                held_customers_lock(lock_fd, lock_dir, lock_meta)
+                same_locked_root(root)
+                same_record(root, ident, folder)
+                os.replace("status.new", "status", src_dir_fd=folder, dst_dir_fd=folder)
+                os.fsync(folder)
+except Exception:
+    sys.exit("platform-tofu: reset custody refused; no approval or retry granted")
+finally:
+    close_guards(operation_guards)
+C0TEST_RESET_RECORD
+}
+
 leak_guard_saved_record() { # create|verify|claim|done|reconcile dir sha shelf floor state mode id
+  # Private additive variant only; no admitted command calls this branch.
+  if [ "$1" = c0test-reset ]; then
+    shift
+    c0test_reset_saved_record "$@"
+    return
+  fi
   local state_hash=""
   if [ "$1" != reconcile ]; then
     state_hash="$(leak_guard_state_fingerprint "$6")" || return 1
