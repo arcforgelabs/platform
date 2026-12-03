@@ -63,6 +63,34 @@ OWNERS = frozenset({"platform-ordinary-provider", "platform-order-runner", "plat
 CHILDREN = frozenset({"platform-tofu", "platform-tofu-source"})
 LOCAL_ROOTS = ("/usr/local/sbin", "/usr/local/libexec/platform-runner")
 SELF = os.path.realpath(__file__)
+HAVEN_STEPS = ("operator-client-haven", "operator-client-haven-check")
+HAVEN_ANSIBLE = "/opt/platform-tools/bin/ansible-playbook"
+
+
+def haven_command(step):
+    if step not in HAVEN_STEPS:
+        raise ValueError("not a fixed Haven client step")
+    tool = os.path.realpath(HAVEN_ANSIBLE)
+    private_tree(os.path.dirname(tool))  # root-custodied pinned runtime, not PATH
+    info = os.stat(tool)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != UID or info.st_mode & 0o022:
+        raise ValueError("Haven Ansible runtime lost custody")
+    return [tool, "-i", "inventory/hosts.yml", "playbooks/openbao-operator-client-haven.yml",
+            "--limit", "prod-arc-haven", *(["--check", "--diff"] if step.endswith("-check") else [])]
+
+
+def haven_process(row, command):
+    args = row["argv"]
+    image = os.path.realpath(f"/proc/{row['pid']}/exe")
+    if args and image == command[0] and os.path.realpath(args[0]) == command[0]:
+        return args[1:] == command[1:]
+    index = 2 if len(args) > 1 and args[1] == "-I" else 1
+    if (len(args) <= index or image != os.path.realpath("/usr/bin/python3")
+            or os.path.realpath(args[0]) != image or os.path.realpath(args[index]) != command[0]):
+        return False
+    private_tree(os.path.dirname(image))
+    return args[index+1:] == command[1:]
+
 
 
 def trusted(path):
@@ -544,6 +572,17 @@ class Job:
         script = os.path.join(self.source, "scripts/keycloak/gateway-deploy.sh")
         return self.run(["/usr/bin/bash", script, step], cwd=self.source, env=env, _keycloak=True)
 
+    def run_haven_client(self, step):
+        """Only the installed OpenBao owner, one full installed tree and play."""
+        if (os.path.basename(self.owner) != "platform-openbao" or self.owner_args != [step, self.sha]
+                or self.source is None):
+            raise ValueError("not the fixed Haven client owner/source")
+        self._verify_source()
+        return self.run(haven_command(step), cwd=os.path.join(self.source, "ansible"),
+                        env={"PATH":"/opt/platform-tools/bin:/usr/bin:/bin", "HOME":"/root",
+                             "LANG":"C.UTF-8", "ANSIBLE_NOCOLOR":"1"},
+                        stdin=subprocess.DEVNULL, _haven=True)
+
     def __enter__(self):
         return self
 
@@ -705,16 +744,21 @@ class Job:
         if any(key in kwargs for key in ("shell", "executable", "preexec_fn", "start_new_session", "process_group")):
             raise ValueError("job child execution overrides are forbidden")
         keycloak = kwargs.pop("_keycloak", False)
+        haven = kwargs.pop("_haven", False)
         argv = list(argv)
         script = os.path.join(self.source, "scripts/keycloak/gateway-deploy.sh") if self.source else ""
         if keycloak and (os.path.basename(self.owner) != "platform-keycloak" or not self.owner_args or
                          argv != ["/usr/bin/bash", script, self.owner_args[0]] or
                          self.owner_args != [self.owner_args[0], self.sha]):
             raise ValueError("not the fixed registered Keycloak script")
-        tool = os.path.realpath(argv[0]) if keycloak else trusted(argv[0])
+        if haven and (keycloak or os.path.basename(self.owner) != "platform-openbao" or not self.owner_args
+                      or self.owner_args != [self.owner_args[0], self.sha] or self.source is None
+                      or argv != haven_command(self.owner_args[0])):
+            raise ValueError("not the fixed registered Haven Ansible command")
+        tool = os.path.realpath(argv[0]) if keycloak or haven else trusted(argv[0])
         # Pin the child to this immutable shelf before exec, not a moving link.
         argv[0] = tool
-        if not keycloak and os.path.basename(tool) not in CHILDREN:
+        if not (keycloak or haven) and os.path.basename(tool) not in CHILDREN:
             raise ValueError("job may start only installed tofu/source children")
         cwd = private_tree(cwd or os.getcwd())
         if keycloak and cwd != self.source:
@@ -726,8 +770,16 @@ class Job:
                                               "roboforge-build-transport", "c0test-health-inputs", "apply", "destroy-target",
                                               "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
                 raise ValueError("not a bounded provider child mode")
-        elif not keycloak and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):
+        elif not (keycloak or haven) and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):
             raise ValueError("source child differs from the job's source SHA")
+        if haven:
+            if (env != {"PATH":"/opt/platform-tools/bin:/usr/bin:/bin", "HOME":"/root",
+                        "LANG":"C.UTF-8", "ANSIBLE_NOCOLOR":"1"}
+                    or kwargs != {"stdin":subprocess.DEVNULL}):
+                raise ValueError("Haven Ansible execution overrides are forbidden")
+            if cwd != os.path.join(self.source, "ansible"):
+                raise ValueError("Haven Ansible cwd is not the bound approved tree")
+            self._verify_source()
         env = dict(os.environ if env is None else env)
         env[CHANNEL] = self.path
         pending_plan = None
@@ -829,7 +881,15 @@ def guard(owner, owner_ticks, child, child_ticks):
     script = (c["argv"] == ["/usr/bin/bash", os.path.join(c["cwd"], "scripts/keycloak/gateway-deploy.sh"),
                              invocation(p, sibling("platform-keycloak", "sbin"))[0]]
               if _is_invocation(p, "platform-keycloak") else False)
-    if not any(_is_invocation(p, name) for name in OWNERS) or not (script or any(_is_invocation(c, name) for name in CHILDREN)):
+    haven = False
+    if _is_invocation(p, "platform-openbao"):
+        args = invocation(p, sibling("platform-openbao", "sbin"))
+        if len(args) == 2 and args[0] in HAVEN_STEPS and SHA.fullmatch(args[1]):
+            source = private_tree(os.path.dirname(c["cwd"]))
+            marker = Path(source, ".platform-approved-source")
+            haven = (os.path.basename(c["cwd"]) == "ansible" and marker.read_text() == args[1] + "\n"
+                     and haven_process(c, haven_command(args[0])))
+    if not any(_is_invocation(p, name) for name in OWNERS) or not (script or haven or any(_is_invocation(c, name) for name in CHILDREN)):
         raise ValueError("guardian requires installed owner and bounded child")
     owner_fd, child_fd = os.pidfd_open(owner), os.pidfd_open(child)
     try:

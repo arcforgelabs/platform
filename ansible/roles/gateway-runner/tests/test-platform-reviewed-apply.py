@@ -1776,7 +1776,7 @@ class C0testRebuild(unittest.TestCase):
             rows = oc.route(f"{mode} {SHA}")
             self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", mode, SHA)])
             self.assertEqual(oc.lane_key(rows), "reviewed-apply." + mode)
-            self.assertTrue(oc.needs_go(rows))
+            self.assertEqual(oc.needs_go(rows), mode == "c0test-rebuild")
             self.assertTrue(oc.admitted(rows, "arc-operator"))
             for account in ("aegis-operator", "roboforge-operator"):
                 self.assertFalse(oc.admitted(rows, account))

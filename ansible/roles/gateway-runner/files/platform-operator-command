@@ -387,7 +387,7 @@ def route(original):
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
-    bao = re.fullmatch(r"openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
+    bao = re.fullmatch(r"openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
     if bao:
         return [("/usr/local/sbin/platform-openbao", *bao.groups())]
     if original == "wazuh-status":
@@ -444,6 +444,8 @@ def route(original):
 def own_box(rows):
     """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
+        if row[0] == "/usr/local/sbin/platform-openbao" and row[1] in ("operator-client-haven", "operator-client-haven-check"):
+            return True  # includes nested sittings: Arc only
         if row[0] == "/usr/local/sbin/platform-public-guard":
             return True
         if row[0] == "/usr/local/sbin/platform-reviewed-apply" and row[1].startswith("leak-guard-environment-"):
@@ -462,6 +464,8 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("operator-client-haven", "operator-client-haven-check"):
+        return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-public-guard":
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("leak-guard-environment-"):

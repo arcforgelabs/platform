@@ -68,7 +68,7 @@ def _owner_wire(tool, args):
         return prefix + "keycloak-" + args[0] + " " + args[1]
     if (len(args) == 2 and re.fullmatch(sha, args[1])
             and (tool == "platform-staff-keycloak" or tool == "platform-openbao" and args[0] in
-                 ("playbook-check", "raft-playbook-check", "unseal-playbook-check", "agent-check", "agent",
+                 ("operator-client-haven", "operator-client-haven-check", "playbook-check", "raft-playbook-check", "unseal-playbook-check", "agent-check", "agent",
                   "raft-check", "snapshot-check", "transit-check", "gate"))):
         return tool.removeprefix("platform-") + "-" + args[0] + " " + args[1]
     if tool == "platform-console" and len(args) == 2 and args[0] == "migrate" and re.fullmatch(sha, args[1]):

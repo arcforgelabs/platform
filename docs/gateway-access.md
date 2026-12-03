@@ -290,13 +290,22 @@ Treat the first cut as two recorded stages, not as successful source activation
 after the first Ansible exit.
 
 1. Name one reviewed full main SHA, the existing gateway target and Deploy
-   record. Through the existing admitted `role-run <SHA>` wire, run
-   `/usr/local/sbin/platform-role-self <SHA>` (the sudo form above where
-   applicable). In the prepatch selector this role-run wire is **ungated**;
-   it is rejected if included in a sitting. Do not invent a first-stage key
-   claim. This installs the new shelf, fixed owners and selector under the
-   existing role lock. Collect its terminal receipt before proceeding;
-   reconcile an unknown or failed installation rather than assuming it worked.
+   record. Samuel uses his existing FIDO SSH entry (for example gateway-samuel),
+   with a fresh connection, expected enrolled hardware-key fingerprint and
+   actual PIN/touch authentication, then the existing fixed sudo command:
+   sudo -n /usr/local/sbin/platform-role-self <SHA>. Verify this actual SSH
+   session's invoker/authentication; do not infer it from SUDO_USER, a TTY or
+   root-owned bytes alone. The baseline home-directory key-selection defect
+   does not erase a proved fresh FIDO authentication for THIS connection; it
+   does prevent treating all sessions of that UID as proved. The new role
+   publishes hardened root-selected trust for future native admission.
+   The prepatch certificate role-run wire is ungated and rejected in a
+   sitting: it is not the first-stage physical code-adoption proof. Do not
+   invent a window claim that its old owner does not consume, or use the
+   not-yet-installed Haven client-refresh wire to bootstrap this route.
+   This uses the same role installer and role lock, not a new installer,
+   sudo menu or root shell. Collect its terminal receipt before proceeding;
+   reconcile unknown/failed installation rather than assuming success.
 2. Start a **new process using the newly installed owner**, with the **same
    SHA and target**, through a **fresh exact `role-run <SHA>` sitting**. The
    newly installed selector now requires that exact sitting, unlike stage one.
@@ -327,8 +336,8 @@ preserves the old main without an activation hook;
 runs that main, then a failed and a successful new main at the same SHA,
 with an actual fixture installer and real snapshot/receipt verification.
 The historical selector admission fixture in test-platform-go-claim proves
-stage-one role-run is ungated and rejected in a sitting; it does not simulate
-or establish a physical key turn. Composed job-context tests run the actual
+old certificate role-run is ungated and rejected in a sitting; it does not
+authorize initial code adoption or establish a physical SSH/key turn. Composed job-context tests run the actual
 dispatcher, owner and mint-token Unix window for WARP profile/environment apply,
 including missing/wrong/replayed entries and no-stop plan/reconcile.
 Physical admission, root installation and production identity still require

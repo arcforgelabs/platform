@@ -48,8 +48,20 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(rs.locks, [])
         run.assert_not_called()
 
+    def test_client_owner_claim_is_mandatory_before_auth_even_stale_classifier(self):
+        for step in po.CLIENT_STEPS:
+            rs,work=self.fake_role_self()
+            rs.operation_requires_go.return_value=False
+            rs.require_owner_go.side_effect=rs.Refused("exact key denied")
+            with self.patched(rs,work),mock.patch.object(po.subprocess,"run") as run:
+                self.assertEqual(po.main([step,SHA]),1)
+            rs.require_owner_go.assert_called_once_with("platform-openbao",[step,SHA])
+            self.assertEqual(rs.locks,[])
+            run.assert_not_called()
+            with self.assertRaises(SystemExit):po.parse([step,"main"])
+
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
@@ -273,6 +285,153 @@ class PlatformOpenbaoTests(unittest.TestCase):
                 mock.patch.object(po.os, "geteuid", return_value=0):
             yield
 
+
+
+
+class HavenClientRouteTests(unittest.TestCase):
+    ROOT = os.path.abspath(os.path.join(FILES,"../../../.."))
+    CLIENT = "scripts/gateway/operator-client.py"
+    PLAY = "ansible/playbooks/openbao-operator-client-haven.yml"
+    def modules(self):
+        forced = load("client_only_forced", os.path.join(FILES, "platform-operator-command"))
+        claim = load("client_only_claim", os.path.join(FILES, "platform-go-claim"))
+        client = load("client_only_client", os.path.join(self.ROOT, self.CLIENT))
+        return forced, claim, client
+
+    def test_arc_only_selector_sudo_and_nested_sitting(self):
+        import re
+        import jinja2
+        import tomllib
+        forced, _, client = self.modules()
+        template = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(FILES, "../templates"))).get_template("openclaw-operator-sudoers.j2")
+        with open(os.path.join(self.ROOT, "scripts/gateway/lanes.toml"), "rb") as f:
+            lanes = tomllib.load(f)["job"]
+        for mode in po.CLIENT_STEPS:
+            wire = "openbao-" + mode + " " + SHA
+            rows = forced.commands(wire)
+            self.assertTrue(forced.needs_go(rows))
+            self.assertEqual(lanes[forced.lane_key(rows)]["lane"], "yubikey")
+            sitting = "sitting - - | " + wire
+            for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+                self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
+                self.assertEqual(forced.admitted(forced.commands(sitting), account), account == "arc-operator")
+                rendered = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
+                grants = [rule.strip().partition(" ")[::2] for line in rendered.splitlines()
+                          if "NOPASSWD:" in line for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+                allowed = lambda args: any(tool == rows[0][0] and re.fullmatch(regex.strip("^$"), args)
+                                           for tool, regex in grants)
+                self.assertEqual(allowed(mode + " " + SHA), account == "arc-operator")
+                for args in (mode + " main", mode + " " + SHA + " --limit other", mode + " " + SHA + " --tags client"):
+                    self.assertFalse(allowed(args))
+            for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                for command in (wire, "admit " + wire, sitting, "job-start " + wire):
+                    with (
+                        mock.patch.object(client, "trusted_file", side_effect=AssertionError("credential boundary reached")),
+                        self.assertRaises(client.Refused),
+                    ):
+                        client.request(command, {"machine_identity": identity})
+            # Haven is admitted to the normal existing trust check, never supplied a token here.
+            for command in (wire, "admit " + wire, sitting):
+                with (
+                    mock.patch.object(client, "trusted_file", side_effect=RuntimeError("trust boundary")),
+                    self.assertRaisesRegex(RuntimeError, "trust boundary"),
+                ):
+                    client.request(command, {"machine_identity": "prod-arc-haven", "gateway_host": "fixture.invalid",
+                                            "openbao_addr": "https://fixture.invalid", "known_hosts": "/synthetic/trust"})
+
+    def test_real_main_denies_other_accounts_and_extra_arguments_before_sudo(self):
+        import io
+        forced, _, _ = self.modules()
+        wire = "openbao-operator-client-haven " + SHA
+        for account, command in (("roboforge-operator", wire), ("aegis-operator", wire),
+                                 ("arc-operator", wire + " --limit other"),
+                                 ("arc-operator", wire + " --tags client"),
+                                 ("arc-operator", "openbao-operator-client-haven main")):
+            with (
+                mock.patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": command}, clear=True),
+                mock.patch.object(forced.sys, "argv", [forced.__file__]),
+                mock.patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)),
+                mock.patch.object(forced.subprocess, "run") as run,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(forced.main(), 2)
+            run.assert_not_called()
+
+    def test_actual_ansible_private_client_check_copy_and_idempotence(self):
+        """Actual modules, no SSH/live path: only uid, transport and path prefixes translated."""
+        import hashlib
+        from pathlib import Path
+        import shutil
+        import yaml
+        import sys
+        sibling=Path(sys.executable).with_name("ansible-playbook")
+        ansible=shutil.which("ansible-playbook") or (str(sibling) if sibling.is_file() else None)
+        if not ansible:self.skipTest("Ansible runtime unavailable; no module/copy acceptance claimed")
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp);playdir=base/"ansible/playbooks";playdir.mkdir(parents=True)
+            payload=base/"scripts/gateway/operator-client.py";payload.parent.mkdir(parents=True)
+            payload.write_bytes(Path(self.ROOT,self.CLIENT).read_bytes())
+            target=base/"managed-client.py";target.write_text("# prior fixture client\n");target.chmod(0o644)
+            original=target.read_bytes()
+            play=yaml.safe_load(Path(self.ROOT,self.PLAY).read_text())[0]
+            play['become']=False
+            play['vars'].update(ansible_connection='local',ansible_host='localhost',ansible_user=str(os.getuid()))
+            for task in play['tasks']:
+                for module in ('ansible.builtin.stat','ansible.builtin.copy'):
+                    if module in task:
+                        for field in ('path','dest'):
+                            if task[module].get(field)=='/usr/local/libexec/arc-operator-client.py':task[module][field]=str(target)
+                if 'ansible.builtin.copy' in task:
+                    task['ansible.builtin.copy'].update(owner=str(os.getuid()),group=str(os.getgid()))
+                if 'ansible.builtin.assert' in task:
+                    task['ansible.builtin.assert']['that']=[line.replace(' == 0',' == '+str(os.getuid())) if '.uid' in line else line.replace(' == 0',' == '+str(os.getgid())) if '.gid' in line else line for line in task['ansible.builtin.assert']['that']]
+            path=playdir/'haven.yml';path.write_text(yaml.safe_dump([play],sort_keys=False))
+            inventory=base/'inventory.yml';inventory.write_text('all:\n  hosts:\n    prod-arc-haven:\n')
+            cfg=base/'ansible.cfg';cfg.write_text('[defaults]\ninterpreter_python=/usr/bin/python3\nretry_files_enabled=False\n')
+            env={'PATH':os.environ['PATH'],'HOME':str(base/'home'),'LANG':'C.UTF-8','ANSIBLE_CONFIG':str(cfg),
+                 'ANSIBLE_LOCAL_TEMP':str(base/'local-temp'),'ANSIBLE_REMOTE_TEMP':str(base/'remote-temp'),'ANSIBLE_NOCOLOR':'1'}
+            for flags,changed in ((['--check','--diff'],1),([],1),([],0)):
+                run=subprocess.run([ansible,'-i',str(inventory),str(path),*flags],cwd=base,env=env,capture_output=True,text=True,timeout=60)
+                self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+                self.assertRegex(run.stdout,r'changed='+str(changed)+r'\b')
+                if flags:self.assertEqual(target.read_bytes(),original)
+                else:
+                    self.assertEqual(hashlib.sha256(target.read_bytes()).digest(),hashlib.sha256(payload.read_bytes()).digest())
+                    self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o644)
+
+    def test_playbook_has_exactly_one_mutator_and_hash_metadata_readback(self):
+        import yaml
+        with open(os.path.join(self.ROOT, self.PLAY)) as f:
+            plays = yaml.safe_load(f)
+        self.assertEqual(len(plays), 1)
+        play = plays[0]
+        self.assertEqual(set(play), {"name", "hosts", "gather_facts", "become", "vars", "tasks"})
+        self.assertEqual((play["hosts"], play["gather_facts"], play["become"]), ("prod-arc-haven", False, True))
+        self.assertEqual(play["vars"]["ansible_host"], "prod-arc-haven")
+        self.assertIn("StrictHostKeyChecking=yes", play["vars"]["ansible_ssh_args"])
+        self.assertIn("UpdateHostKeys=no", play["vars"]["ansible_ssh_args"])
+        self.assertIn("CheckHostIP=no", play["vars"]["ansible_ssh_args"])
+        modules = [next(key for key in task if key.startswith("ansible.builtin.")) for task in play["tasks"]]
+        self.assertEqual(modules, ["ansible.builtin.stat", "ansible.builtin.assert", "ansible.builtin.stat",
+                                   "ansible.builtin.assert", "ansible.builtin.copy", "ansible.builtin.stat",
+                                   "ansible.builtin.assert", "ansible.builtin.debug"])
+        for task in play["tasks"]:
+            self.assertFalse(set(task) & {"notify", "loop", "with_items", "include_tasks", "check_mode", "ignore_errors"})
+        copy = play["tasks"][4]["ansible.builtin.copy"]
+        self.assertEqual(copy, {"src": "{{ playbook_dir }}/../../scripts/gateway/operator-client.py",
+                                "dest": "/usr/local/libexec/arc-operator-client.py", "owner": "root", "group": "root",
+                                "mode": "0644", "follow": False, "backup": False})
+        after = play["tasks"][5]["ansible.builtin.stat"]
+        self.assertEqual(after["path"], copy["dest"])
+        self.assertEqual(after["checksum_algorithm"], "sha256")
+        self.assertFalse(after["follow"])
+        proof = play["tasks"][6]
+        self.assertEqual(proof["when"], "not ansible_check_mode")
+        assertions = proof["ansible.builtin.assert"]["that"]
+        self.assertIn("arc_operator_client_after.stat.mode == '0644'", assertions)
+        self.assertIn("arc_operator_client_after.stat.uid == 0", assertions)
+        self.assertIn("arc_operator_client_after.stat.gid == 0", assertions)
+        self.assertIn("arc_operator_client_after.stat.checksum == arc_operator_client_source.stat.checksum", assertions)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,101 @@
+---
+# platform-openbao operator-client-haven[-check] <full reviewed main SHA>.
+# Refresh exactly one existing file. No Agent role, config, front end, host pin,
+# credential, service or handler is part of this play. Route installation is a
+# separate key-protected permission-owner action, never a bootstrap shortcut.
+- name: Refresh only Haven's reviewed operator client file
+  hosts: prod-arc-haven
+  gather_facts: false
+  become: true
+  vars:
+    ansible_host: prod-arc-haven
+    ansible_user: deploy
+    ansible_port: 2222
+    ansible_connection: ssh
+    ansible_ssh_private_key_file: /root/.ssh/haven-deploy
+    # Reuse the existing gateway-side host trust; do not learn/update a key.
+    ansible_ssh_args: -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o CheckHostIP=no
+  tasks:
+    - name: Read only the existing client file metadata
+      ansible.builtin.stat:
+        path: /usr/local/libexec/arc-operator-client.py
+        follow: false
+        get_checksum: true
+        checksum_algorithm: sha256
+        get_mime: false
+        get_attributes: false
+      register: arc_operator_client_before
+
+    - name: Refuse bootstrap, symlinks and an unexpected host
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'prod-arc-haven'
+          - arc_operator_client_before.stat.exists
+          - arc_operator_client_before.stat.isreg | default(false)
+          - not (arc_operator_client_before.stat.islnk | default(true))
+          - arc_operator_client_before.stat.uid == 0
+          - arc_operator_client_before.stat.gid == 0
+        quiet: true
+
+    - name: Hash the client from the owner's verified main tree
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../scripts/gateway/operator-client.py"
+        follow: false
+        get_checksum: true
+        checksum_algorithm: sha256
+        get_mime: false
+        get_attributes: false
+      delegate_to: localhost
+      become: false
+      register: arc_operator_client_source
+
+    - name: Require a regular reviewed source file
+      ansible.builtin.assert:
+        that:
+          - arc_operator_client_source.stat.exists
+          - arc_operator_client_source.stat.isreg | default(false)
+          - not (arc_operator_client_source.stat.islnk | default(true))
+          - arc_operator_client_source.stat.checksum is match('^[0-9a-f]{64}$')
+        quiet: true
+
+    - name: Refresh only the reviewed operator client
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/gateway/operator-client.py"
+        dest: /usr/local/libexec/arc-operator-client.py
+        owner: root
+        group: root
+        mode: "0644"
+        follow: false
+        backup: false
+
+    - name: Read back only client metadata and SHA-256
+      ansible.builtin.stat:
+        path: /usr/local/libexec/arc-operator-client.py
+        follow: false
+        get_checksum: true
+        checksum_algorithm: sha256
+        get_mime: false
+        get_attributes: false
+      register: arc_operator_client_after
+
+    - name: Prove installed bytes and root-owned 0644 metadata
+      ansible.builtin.assert:
+        that:
+          - arc_operator_client_after.stat.isreg
+          - not arc_operator_client_after.stat.islnk
+          - arc_operator_client_after.stat.uid == 0
+          - arc_operator_client_after.stat.gid == 0
+          - arc_operator_client_after.stat.mode == '0644'
+          - arc_operator_client_after.stat.checksum == arc_operator_client_source.stat.checksum
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Report only the selected and observed file hashes and metadata
+      ansible.builtin.debug:
+        msg:
+          check_mode: "{{ ansible_check_mode }}"
+          source_sha256: "{{ arc_operator_client_source.stat.checksum }}"
+          observed_sha256: "{{ arc_operator_client_after.stat.checksum }}"
+          uid: "{{ arc_operator_client_after.stat.uid }}"
+          gid: "{{ arc_operator_client_after.stat.gid }}"
+          mode: "{{ arc_operator_client_after.stat.mode }}"

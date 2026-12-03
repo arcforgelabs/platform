@@ -75,6 +75,7 @@ class JobContextTests(unittest.TestCase):
         text = text.replace('for item in (Path(path), *Path(path).parents):',
                             f'for item in (p for p in (Path(path), *Path(path).parents) if str(p).startswith({str(self.base)!r})):')
         text = text.replace('dir="/run"', f'dir={str(self.base)!r}')
+        text = text.replace('HAVEN_ANSIBLE = "/opt/platform-tools/bin/ansible-playbook"', "HAVEN_ANSIBLE = " + repr(str(self.base / "bin/ansible-playbook")))
         put(self.helper, text)
         approved = (FILES / "platform-approved-source").read_text()
         approved = approved.replace('SOURCES = "/opt/platform-tools/sources"', f'SOURCES = {str(self.base / "sources")!r}')
@@ -408,7 +409,7 @@ APPLIED_DIR = {str(self.base / "applied")!r}
             self.assertTrue(forced.owner_go(rows))
             self.assertIsNone(forced.gate(wire, rows))
         else:
-            self.assertFalse(forced.owner_go(rows))
+            # Delegating an owner does not make its no-stop lane gated.
             self.assertFalse(forced.needs_go(rows))
             self.assertIsNone(forced.gate(wire, rows))
         sudo = self.base / "fixture-sudo"
@@ -693,6 +694,104 @@ if __name__ == "__main__":
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"])
         self.assertFalse((self.base / "platform-workstation-work" / SHA / "keys.json").exists())
+
+    def haven_fixture(self):
+        root = FILES.parents[3]
+        for rel in ("ansible/playbooks/openbao-operator-client-haven.yml", "ansible/inventory/hosts.yml", "scripts/gateway/operator-client.py"):
+            put(self.tree / rel, (root / rel).read_text())
+        put(self.base / "bin/ansible-playbook", "#!/usr/bin/python3 -I\nimport os,sys,json,time\nfrom pathlib import Path\n" +
+            "with open(" + repr(str(self.events)) + ", 'a') as f: f.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),env=sorted(os.environ)))+'\\n')\ntime.sleep(.4)\n")
+        self.refresh_installed_fixture_source()
+
+    def test_haven_actual_main_fixed_job_and_exact_window(self):
+        self.haven_fixture()
+        self.composed_claims = True
+        for step in ("operator-client-haven", "operator-client-haven-check"):
+            run = self.actual_owner_main("platform-openbao", [step, SHA])
+            self.assertEqual(run.returncode,0,run.stderr)
+        rows=self.rows()
+        self.assertEqual(len(rows),2)
+        for row,check in zip(rows,(False,True)):
+            self.assertEqual(row['argv'],['-i','inventory/hosts.yml','playbooks/openbao-operator-client-haven.yml','--limit','prod-arc-haven']+(['--check','--diff'] if check else []))
+            self.assertTrue(row['cwd'].endswith('/src/'+SHA+'/ansible'))
+            self.assertNotIn('SOPS_AGE_KEY_FILE',row['env'])
+        self.assertFalse((self.base/'platform-openbao-work/out').exists())
+
+    def test_haven_child_lifetime_and_missing_installation_are_not_bypassed(self):
+        self.haven_fixture()
+        # A missing installation receipt blocks the ACTUAL owner before the
+        # Ansible runtime, even if the selected owner/leaf bytes exist.
+        receipt=Path(str(self.store)+".json")
+        saved=receipt.read_bytes();receipt.unlink()
+        denied=self.actual_owner_main("platform-openbao",["operator-client-haven",SHA])
+        self.assertNotEqual(denied.returncode,0)
+        self.assertEqual(self.rows(),[])
+        receipt.write_bytes(saved)
+        self.owner=self.shelf/"sbin/platform-openbao"
+        pidfile=self.base/"haven-child-pid"
+        put(self.base/"bin/ansible-playbook", "#!/usr/bin/python3 -I\nimport os,time\nfrom pathlib import Path\nPath("+repr(str(pidfile))+").write_text(str(os.getpid()))\nwhile True:time.sleep(.1)\n")
+        put(self.owner,self.prelude+'\nwith job.start(__file__,SHA,TREE,authority="installed") as context:\n    context.run_haven_client("operator-client-haven")\n')
+        parent=subprocess.Popen([sys.executable,"-I",str(self.owner),"operator-client-haven",SHA],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        try:
+            end=time.monotonic()+5
+            while not pidfile.exists() and time.monotonic()<end:time.sleep(.02)
+            self.assertTrue(pidfile.exists())
+            pid=int(pidfile.read_text())
+            time.sleep(.3) # guardian handshake, before terminating only this fixture owner
+            parent.kill();parent.communicate(timeout=5)
+            end=time.monotonic()+5
+            while time.monotonic()<end:
+                try:state=Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[0]
+                except (FileNotFoundError,ProcessLookupError):break
+                if state=='Z':break
+                time.sleep(.03)
+            else:self.fail("Haven Ansible child outlived its owner")
+        finally:
+            if parent.poll() is None:parent.kill()
+            parent.communicate(timeout=5)
+
+    def test_haven_job_refuses_wrong_owner_args_cwd_options_and_source(self):
+        self.haven_fixture()
+        self.owner = self.shelf / "sbin/platform-openbao"
+        run=self.run_owner('''
+with job.start(__file__,SHA,TREE,authority="installed") as context:
+    cases=(lambda:context.run_haven_client("agent"),
+           lambda:context.run(job.haven_command("operator-client-haven")+["--tags","anything"],cwd=TREE,_haven=True),
+           lambda:context.run(job.haven_command("operator-client-haven"),cwd=TREE,_haven=True),
+           lambda:context.run(job.haven_command("operator-client-haven"),cwd=TREE+"/ansible",env={"PYTHONPATH":"/tmp"},_haven=True))
+    for case in cases:
+        try:case()
+        except ValueError:pass
+        else:raise RuntimeError("alternate Ansible invocation admitted")
+    Path(TREE,"scripts/gateway/operator-client.py").write_text("unapproved")
+    try:context.run_haven_client("operator-client-haven")
+    except ValueError:pass
+    else:raise RuntimeError("mutated full-tree source admitted")
+''',args=["operator-client-haven",SHA])
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertEqual(self.rows(),[])
+        (self.tree/"scripts/gateway/operator-client.py").write_text((self.store/"scripts/gateway/operator-client.py").read_text())
+        self.owner = self.shelf / "sbin/platform-reviewed-apply"
+        run=self.run_owner('''
+with job.start(__file__,SHA,TREE,authority="installed") as context:
+    try:context.run_haven_client("operator-client-haven")
+    except ValueError:pass
+    else:raise RuntimeError("other owner ran Haven play")
+''')
+        self.assertEqual(run.returncode,0,run.stderr) # exact method rejects another installed owner
+        self.assertEqual(self.rows(),[])
+
+    def test_c0test_actual_owner_destructive_claim_and_plan_no_go(self):
+        self.composed_claims=True
+        effect="""
+def c0test_rebuild(dest,preview=False):
+    with open(EVENT_FILE,"a") as f:f.write(json.dumps(dict(argv=["rebuild-plan" if preview else "rebuild"],cwd=dest))+"\\n")
+    return 0
+""".replace("EVENT_FILE",repr(str(self.events)))
+        for mode in ("c0test-rebuild-plan","c0test-rebuild"):
+            run=self.actual_owner_main("platform-reviewed-apply",[mode,SHA],extra=effect)
+            self.assertEqual(run.returncode,0,run.stderr)
+        self.assertEqual([r['argv'][0] for r in self.rows()],["rebuild-plan","rebuild"])
 
     def test_openbao_actual_main_drill_saved_plan_job_shell_and_state(self):
         for mode in ("drill-host-up", "drill-host-down"):

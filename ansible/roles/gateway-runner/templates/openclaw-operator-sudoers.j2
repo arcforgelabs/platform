@@ -22,6 +22,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^retire
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host|grafana) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.
 {% if platform_cert_operator.account == 'arc-operator' %}
+# Exact existing Haven client file only, both modes require owner-side hardware approval.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^operator-client-haven(-check)? [0-9a-f]{40}$
 # #1646: fixed custody modes; prepare and verify retain hardware approval.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-public-guard ^(prepare|list|verify) [0-9a-f]{40}$
 # #1646: only these fixed saved-plan modes, never generic platform-tofu.

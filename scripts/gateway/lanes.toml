@@ -871,3 +871,11 @@ lane = "no-stop"
 why = "returns only the validated digest artifact; never reads a key"
 owner = "Samuel"
 control = "Arc only; fixed artifact path, reviewed main and installed helper equality, digest-only output and bounded private custody"
+
+# Fixed client refresh, not Agent configuration or restart.
+[job."openbao.operator-client-haven"]
+lane = "yubikey"
+why = "refresh only Haven's existing operator client file from installed reviewed main"
+[job."openbao.operator-client-haven-check"]
+lane = "yubikey"
+why = "fixed Haven client-file check/diff; no managed client update"
