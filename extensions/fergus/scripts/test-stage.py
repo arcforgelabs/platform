@@ -21,6 +21,44 @@ denylist = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(denylist)
 _KEY = bytes.fromhex('00' * 32)
 DENY = denylist.Matcher(_KEY, frozenset(denylist.digest(_KEY, t) for t in ('Acme Dental', 'globex earthmovers')))
+VERSION = '2026.12.1'
+COMMIT = '0' * 40
+
+def fixture(root):
+    root.mkdir()
+    for name in ('README.md', 'LICENSE'):
+        (root / name).write_text('generic notes')
+    (root / 'package.json').write_text(json.dumps({
+        'name': '@example/plugin', 'version': '1.0.0',
+        'devDependencies': {'openclaw': VERSION},
+        'openclaw': {'build': {'openclawVersion': VERSION, 'pluginSdkVersion': VERSION}}}))
+    (root / 'openclaw.plugin.json').write_text(json.dumps({'version': '1.0.0'}))
+    (root / 'package-lock.json').write_text(json.dumps({'packages': {
+        '': {'devDependencies': {'openclaw': VERSION}},
+        'node_modules/openclaw': {'version': VERSION}}}))
+    for directory in ('src', 'skills', 'scripts', 'node_modules/openclaw/dist/plugin-sdk'):
+        (root / directory).mkdir(parents=True)
+    (root / 'src/index.ts').write_text('export {};')
+    (root / 'scripts/stage-release.py').write_text('# synthetic build owner')
+    (root / 'tsconfig.json').write_text('{}')
+    host = root / 'node_modules/openclaw'
+    (host / 'package.json').write_text(json.dumps({
+        'name': 'openclaw', 'version': VERSION,
+        'exports': {'./plugin-sdk/plugin-entry': {
+            'types': './dist/plugin-sdk/plugin-entry.d.ts'}}}))
+    (host / 'dist/plugin-sdk/plugin-entry.d.ts').write_text('export {};')
+
+def compile_fixture(*args, **kwargs):
+    lib = stage.ROOT / 'lib'
+    lib.mkdir()
+    (lib / 'cli.js').write_text('console.log("hello")')
+
+def receipt_fixture(root):
+    with patch.object(stage, 'ROOT', root), \
+         patch.object(stage, '_commit', return_value=COMMIT), \
+         patch.object(stage.subprocess, 'run', side_effect=compile_fixture), \
+         patch.dict(os.environ, {}, clear=True):
+        stage.build()
 
 class StageTests(unittest.TestCase):
     def test_private_profiles_and_customer_defaults_are_rejected(self):
@@ -129,21 +167,18 @@ class StageTests(unittest.TestCase):
         for unsafe in (False, True):
             with self.subTest(unsafe=unsafe), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / 'source'
-                root.mkdir()
-                for name in ('README.md', 'LICENSE'):
-                    (root / name).write_text('generic notes')
-                (root / 'package.json').write_text(json.dumps({'name': '@example/plugin', 'version': '1.0.0'}))
-                (root / 'openclaw.plugin.json').write_text('{}')
-                (root / 'lib').mkdir()
-                (root / 'lib/cli.js').write_text('console.log("hello")')
-                (root / 'skills').mkdir()
+                fixture(root)
+                receipt_fixture(root)
                 if unsafe:
                     (root / 'skills/acme-dental.md').write_text('generic notes')
                 output = Path(tmp) / 'stage'
                 with patch.object(stage, 'ROOT', root), \
                      patch.object(stage, '_deny_matcher', return_value=DENY), \
                      patch.object(stage, '_leak_guard', return_value=guard), \
-                     patch.object(stage.subprocess, 'check_output', side_effect=['', '0' * 40]), \
+                     patch.object(stage, '_commit', return_value=COMMIT), \
+                     patch.object(stage.subprocess, 'check_output', return_value=''), \
+                     patch.object(stage.subprocess, 'run') as compiler, \
+                     patch.dict(os.environ, {'PLATFORM_DENY_KEY': 'synthetic-not-a-real-key'}), \
                      redirect_stdout(io.StringIO()):
                     if unsafe:
                         with self.assertRaises(ValueError):
@@ -152,6 +187,192 @@ class StageTests(unittest.TestCase):
                     else:
                         stage.stage(output)
                         self.assertTrue((output / 'PROVENANCE.json').is_file())
+                        provenance = json.loads((output / 'PROVENANCE.json').read_text())
+                        self.assertEqual(provenance['buildReceipt'],
+                                         json.loads((root / stage.RECEIPT).read_text()))
+                        for name, digest in provenance['files'].items():
+                            self.assertEqual(stage.hashlib.sha256((output / name).read_bytes()).hexdigest(), digest)
+                    compiler.assert_not_called()
+
+    def test_stage_refuses_bad_metadata_before_output_or_key_access(self):
+        cases = [
+            ('openclaw.plugin.json', ['version'], '1.0.1'),
+            ('openclaw.plugin.json', ['version'], 'latest'),
+            ('package.json', ['version'], '^1.0.0'),
+            ('package.json', ['openclaw', 'build', 'openclawVersion'], '^2026.12.1'),
+            ('package.json', ['openclaw', 'build', 'openclawVersion'], 'latest'),
+            ('package.json', ['openclaw', 'build', 'openclawVersion'], '2026.012.1'),
+            ('package.json', ['openclaw', 'build', 'pluginSdkVersion'], '2026.9.4'),
+            ('package.json', ['openclaw', 'build', 'pluginSdkVersion'], None),
+            ('package.json', ['devDependencies', 'openclaw'], 'latest'),
+            ('package-lock.json', ['packages', 'node_modules/openclaw', 'version'], '2026.9.4'),
+        ]
+        for filename, keys, value in cases:
+            with self.subTest(keys=keys, value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'source'
+                fixture(root)
+                receipt_fixture(root)
+                document = json.loads((root / filename).read_text())
+                target = document
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = value
+                (root / filename).write_text(json.dumps(document))
+                output = Path(tmp) / 'output'
+                with patch.object(stage, 'ROOT', root), \
+                     patch.object(stage.subprocess, 'check_output', return_value=''), \
+                     patch.object(stage, '_deny_matcher') as deny:
+                    with self.assertRaises(ValueError):
+                        stage.stage(output)
+                    deny.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_stage_requires_receipt_bound_to_exact_source_sdk_and_output(self):
+        for tamper in ('missing', 'commit', 'sdk', 'sdk-hash', 'source', 'lock',
+                       'output', 'extra-output', 'receipt-symlink'):
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'source'
+                fixture(root)
+                receipt_fixture(root)
+                path = root / stage.RECEIPT
+                receipt = json.loads(path.read_text())
+                if tamper == 'missing':
+                    path.unlink()
+                elif tamper == 'receipt-symlink':
+                    copy = root / 'receipt-copy.json'
+                    copy.write_bytes(path.read_bytes())
+                    path.unlink()
+                    path.symlink_to(copy)
+                elif tamper in ('commit', 'sdk', 'sdk-hash'):
+                    if tamper == 'commit':
+                        receipt['sourceCommit'] = '1' * 40
+                    elif tamper == 'sdk':
+                        receipt['sdk']['version'] = '2026.9.4'
+                    else:
+                        receipt['sdk']['packageSha256'] = 'not-a-hash'
+                    path.write_text(json.dumps(receipt))
+                else:
+                    changed = {'source': 'src/index.ts', 'lock': 'package-lock.json',
+                               'output': 'lib/cli.js', 'extra-output': 'lib/stale.js'}[tamper]
+                    with (root / changed).open('a') as stream:
+                        stream.write(' ')
+                output = Path(tmp) / 'output'
+                with patch.object(stage, 'ROOT', root), \
+                     patch.object(stage, '_commit', return_value=COMMIT), \
+                     patch.object(stage.subprocess, 'check_output', return_value=''), \
+                     patch.object(stage, '_deny_matcher') as deny:
+                    with self.assertRaises(ValueError):
+                        stage.stage(output)
+                    deny.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_build_refuses_wrong_installed_sdk_before_compiler(self):
+        for value in ('2026.9.4', '^2026.12.1', None):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'source'
+                fixture(root)
+                metadata = root / 'node_modules/openclaw/package.json'
+                host = json.loads(metadata.read_text())
+                host['version'] = value
+                metadata.write_text(json.dumps(host))
+                with patch.object(stage, 'ROOT', root), \
+                     patch.object(stage.subprocess, 'run') as compiler, \
+                     patch.dict(os.environ, {}, clear=True):
+                    with self.assertRaises(ValueError):
+                        stage.build()
+                    compiler.assert_not_called()
+
+    def test_build_never_executes_compiler_with_deny_key(self):
+        with patch.dict(os.environ, {'PLATFORM_DENY_KEY': 'synthetic-not-a-real-key'}), \
+             patch.object(stage.subprocess, 'run') as compiler:
+            with self.assertRaisesRegex(ValueError, 'Never build'):
+                stage.build()
+            compiler.assert_not_called()
+
+    def test_failed_build_cannot_reuse_old_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'source'
+            fixture(root)
+            receipt_fixture(root)
+            with patch.object(stage, 'ROOT', root), \
+                 patch.object(stage, '_commit', return_value=COMMIT), \
+                 patch.object(stage.subprocess, 'run', side_effect=RuntimeError('synthetic failure')), \
+                 patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(RuntimeError):
+                    stage.build()
+            self.assertFalse((root / stage.RECEIPT).exists())
+
+    def test_build_rejects_source_or_sdk_changes_during_compilation(self):
+        for changed in ('src/index.ts', 'node_modules/openclaw/package.json',
+                        'node_modules/openclaw/dist/plugin-sdk/plugin-entry.d.ts'):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'source'
+                fixture(root)
+                def compile_and_change(*args, **kwargs):
+                    compile_fixture()
+                    with (root / changed).open('a') as stream:
+                        stream.write(' ')
+                with patch.object(stage, 'ROOT', root), \
+                     patch.object(stage, '_commit', return_value=COMMIT), \
+                     patch.object(stage.subprocess, 'run', side_effect=compile_and_change), \
+                     patch.dict(os.environ, {}, clear=True):
+                    with self.assertRaisesRegex(ValueError, 'changed during compilation'):
+                        stage.build()
+                self.assertFalse((root / stage.RECEIPT).exists())
+
+    def test_changed_copy_is_not_given_provenance(self):
+        guard = stage._leak_guard()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'source'
+            fixture(root)
+            receipt_fixture(root)
+            output = Path(tmp) / 'output'
+            copy = stage.shutil.copy2
+            def changed_copy(source, dest):
+                result = copy(source, dest)
+                if source.name == 'package.json':
+                    with dest.open('a') as stream:
+                        stream.write(' ')
+                return result
+            with patch.object(stage, 'ROOT', root), \
+                 patch.object(stage, '_commit', return_value=COMMIT), \
+                 patch.object(stage.subprocess, 'check_output', return_value=''), \
+                 patch.object(stage, '_deny_matcher', return_value=DENY), \
+                 patch.object(stage, '_leak_guard', return_value=guard), \
+                 patch.object(stage.shutil, 'copy2', side_effect=changed_copy):
+                with self.assertRaisesRegex(ValueError, 'Payload changed'):
+                    stage.stage(output)
+            self.assertFalse((output / 'PROVENANCE.json').exists())
+
+    def test_checkout_changes_during_copy_refuse_provenance(self):
+        guard = stage._leak_guard()
+        for race in ('head', 'dirty-non-build-input'):
+            with self.subTest(race=race), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'source'
+                fixture(root)
+                receipt_fixture(root)
+                output = Path(tmp) / 'output'
+                identity = {'head': COMMIT, 'dirty': ''}
+                copy = stage.shutil.copy2
+                def changed_copy(source, dest):
+                    result = copy(source, dest)
+                    if source.name == 'README.md':
+                        if race == 'head':
+                            identity['head'] = '1' * 40
+                        else:
+                            (root / 'README.md').write_text('changed generic notes')
+                            identity['dirty'] = ' M README.md'
+                    return result
+                with patch.object(stage, 'ROOT', root), \
+                     patch.object(stage, '_commit', side_effect=lambda: identity['head']), \
+                     patch.object(stage.subprocess, 'check_output',
+                                  side_effect=lambda *a, **k: identity['dirty']), \
+                     patch.object(stage, '_deny_matcher', return_value=DENY), \
+                     patch.object(stage, '_leak_guard', return_value=guard), \
+                     patch.object(stage.shutil, 'copy2', side_effect=changed_copy):
+                    with self.assertRaisesRegex(ValueError, 'Source identity or clean-tree'):
+                        stage.stage(output)
+                self.assertFalse((output / 'PROVENANCE.json').exists())
 
     def test_no_deny_key_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -591,7 +591,7 @@ why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the
 
 [job."reviewed-apply.apply-customers"]
 lane = "yubikey"
-why = "changes only permitted shared customers rows (#1439); the fixed warp-profile mode applies only the retired Include hostname repair and leaves the disclosed c0test rename unapplied; no own state, delete or replace; Samuel's order names each apply on its journal"
+why = "changes only permitted shared customers rows (#1439); the fixed warp-profile mode applies only the retired Include hostname repair OR the two exact #1997 description updates and leaves the disclosed c0test rename unapplied; no own state, delete or replace; Samuel's order names each apply on its journal"
 
 [job."reviewed-apply.roboforge-repair-output"]
 lane = "yubikey"
@@ -879,3 +879,11 @@ why = "refresh only Haven's existing operator client file from installed reviewe
 [job."openbao.operator-client-haven-check"]
 lane = "yubikey"
 why = "fixed Haven client-file check/diff; no managed client update"
+
+[job."public-guard.secret"]
+lane = "yubikey"
+why = "places only the protected environment deny key with a durable no-replay receipt; repeated calls observe only"
+
+[job."public-guard.activate"]
+lane = "yubikey"
+why = "requires placement-bound main workflow key proof and unchanged custody, list, environment and metadata; sets only LEAK_GUARD=on once"

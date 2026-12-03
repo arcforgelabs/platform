@@ -38,16 +38,18 @@ def sudo_rows(account):
 class IntegrationTests(unittest.TestCase):
     def test_public_guard_routes_are_fixed_arc_only_and_key_gated(self):
         sha = "a" * 40
-        for mode in ("prepare", "list", "verify"):
+        for mode in ("prepare", "list", "verify", "secret", "activate"):
             wire = f"1646 public-guard-{mode} {sha}"
             rows = forced.commands(wire)
             self.assertEqual(rows, [("/usr/local/sbin/platform-public-guard", mode, sha)])
             self.assertEqual(forced.lane_key(rows), "public-guard." + mode)
             self.assertEqual(forced.needs_go(rows), mode != "list")
+            self.assertEqual(forced.gate(wire, rows),
+                (forced.GO_CLAIM, forced.go_hash(wire)) if mode != "list" else None)
             for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
                 self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
                 rules = "\n".join(sudo_rows(account))
-                self.assertEqual("platform-public-guard ^(prepare|list|verify)" in rules, account == "arc-operator")
+                self.assertEqual("platform-public-guard ^(prepare|list|verify|secret|activate)" in rules, account == "arc-operator")
             for form in (wire, "admit " + wire, "job-start-as arc in guard-window " + wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(form, {"machine_identity": "prod-arc-haven"})
@@ -58,8 +60,16 @@ class IntegrationTests(unittest.TestCase):
                 nested = forced.commands("sitting - - | " + wire)
                 self.assertFalse(forced.admitted(nested, "roboforge-operator"))
                 self.assertFalse(forced.admitted(nested, "aegis-operator"))
+                with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                        patch.object(forced.sys, "argv", ["selector"]), \
+                        patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
+                    self.assertEqual(forced.main(), 7)
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.args[0],
+                        ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
+                    self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
             for invalid in (wire.replace(sha, "main"), wire + " /tmp/x", wire.replace(sha, sha[:7]),
-                            f"1646 public-guard-secret {sha}", f"1646 public-guard-activate {sha}"):
+                            f"1646 public-guard-rotate {sha}", wire + " --force"):
                 with self.assertRaises(ValueError):
                     forced.commands(invalid)
                 with self.assertRaises(client.Refused):
