@@ -439,18 +439,24 @@ def profile_unknown(value):
 
 
 def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
-    """One hostname repair, plus the disclosed, unapplied c0test residual.
+    """One hostname repair OR the two #1997 labels; c0test stays unapplied.
 
     policy_id is computed-only in Cloudflare provider 5.27.0. A plan that
     changes only that unknown value is not an Include change or a clean plan.
     No writable field receives an unknown-value exemption.
     """
-    if outputs_change(plan) or any(c.get("status") in ("fail", "error") for c in plan.get("checks") or []):
+    if (plan.get("errored") or plan.get("complete") is False
+            or plan.get("deferred_changes") or plan.get("action_invocations")):
+        raise Refused("profile plan is incomplete or has deferred actions")
+    if (outputs_change(plan) or any(
+            body.get("before") != body.get("after") or profile_unknown(body.get("after_unknown", False))
+            for body in (plan.get("output_changes") or {}).values())
+            or any(c.get("status") in ("fail", "error") for c in plan.get("checks") or [])):
         raise Refused("profile plan changes outputs or fails a check")
     count, deferred, seen = 0, [], set()
     for row in plan.get("resource_changes", []):
         address, change = row["address"], row["change"]
-        if address in seen or change.get("importing") is not None or row.get("previous_address"):
+        if address in seen or change.get("importing") is not None or row.get("previous_address") or row.get("deposed"):
             raise Refused("profile plan has a duplicate, import or move")
         seen.add(address)
         actions = change["actions"]
@@ -475,14 +481,40 @@ def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
             old_include, new_include = old.pop("include", None), new.pop("include", None)
             if old != new or not isinstance(old_include, list) or not isinstance(new_include, list):
                 raise Refused("profile plan changes another setting")
-            hosts = [entry.get("host") for entry in old_include if isinstance(entry, dict)]
+            if any(not isinstance(entry, dict) or not isinstance(entry.get("host"), str)
+                   for entry in old_include):
+                raise Refused("profile Include entries must name known hosts")
+            hosts = [entry["host"] for entry in old_include]
             if len(old_include) != 3 or sorted(hosts) not in (sorted(["*.arcforge.space", "accounts.arcforge.au", OLD_TEAM + ".cloudflareaccess.com"]),
                                                            sorted(["*.arcforge.space", "accounts.arcforge.au", NEW_TEAM + ".cloudflareaccess.com"])):
                 raise Refused("profile Include list is not the reviewed three hosts")
             expected = [dict(entry, host=NEW_TEAM + ".cloudflareaccess.com")
                         if entry.get("host") == OLD_TEAM + ".cloudflareaccess.com" else entry for entry in old_include]
             if new_include != expected:
-                raise Refused("profile plan may replace only the retired Include hostname")
+                # #1997 is a separate, label-only change on the current hosts.
+                # Preserve arbitrary unchanged labels in the historical hostname
+                # repair; never normalize an unknown label into an approved one.
+                labels = {
+                    "*.arcforge.space": ("Agent boxes", "Arc Forge gateway domains"),
+                    "accounts.arcforge.au": ("Arc Forge sign-in (tofu/keycloak issuer_host)", "Arc Forge sign-in"),
+                }
+                if OLD_TEAM + ".cloudflareaccess.com" in hosts:
+                    raise Refused("profile labels must not change hostnames")
+                expected = []
+                for entry in old_include:
+                    replacement = dict(entry)
+                    if entry["host"] in labels:
+                        old_label, new_label = labels[entry["host"]]
+                        if entry.get("description") not in (old_label, new_label):
+                            raise Refused("profile label is not a known #1997 description")
+                        replacement["description"] = new_label
+                    elif entry.get("description") != "Cloudflare Access team domain":
+                        raise Refused("profile team description is not the reviewed label")
+                    expected.append(replacement)
+                if new_include != expected:
+                    raise Refused("profile plan permits only the retired hostname OR the two #1997 labels")
+            if actions == ["no-op"] and old_include != new_include:
+                raise Refused("profile no-op changes Include values")
             count += int(old_include != new_include)
         elif full and address == DEFERRED_TUNNEL and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config":
             computed = {"created_at", "source", "version"}
@@ -1755,7 +1787,7 @@ def run_profile(dest: str) -> int:
         raise Refused("profile Include is already current, or the full and selected plans disagree; nothing to apply")
     for row in deferred:
         print(f"platform-reviewed-apply: deferred, not applied: {row[0]}", file=sys.stderr)
-    print("platform-reviewed-apply: selected profile plan: 0 add, 1 change, 0 destroy; only the retired Include hostname", file=sys.stderr)
+    print("platform-reviewed-apply: selected profile plan: 0 add, 1 change, 0 destroy; only the retired Include hostname OR the two #1997 labels", file=sys.stderr)
     RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers"))
     try:
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)

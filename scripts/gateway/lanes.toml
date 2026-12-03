@@ -589,7 +589,7 @@ why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the
 
 [job."reviewed-apply.apply-customers"]
 lane = "yubikey"
-why = "changes only permitted shared customers rows (#1439); the fixed warp-profile mode applies only the retired Include hostname repair and leaves the disclosed c0test rename unapplied; no own state, delete or replace; Samuel's order names each apply on its journal"
+why = "changes only permitted shared customers rows (#1439); the fixed warp-profile mode applies only the retired Include hostname repair OR the two exact #1997 description updates and leaves the disclosed c0test rename unapplied; no own state, delete or replace; Samuel's order names each apply on its journal"
 
 [job."reviewed-apply.roboforge-repair-output"]
 lane = "yubikey"

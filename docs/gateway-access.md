@@ -501,6 +501,17 @@ tofu/customers@box-<box id> SHA`: in the own state of one built box, exactly
 turned on. Any other row or field stops the run. The account-wide WARP rows
 (device profile, Gateway logging, enrol app and policy) are in the shared
 state, through `1118 tofu-apply-customers`.
+The fixed shared-profile route, `1118 warp-profile-plan SHA` and
+`1118 warp-profile-apply SHA`, checks full and selected saved plans and applies
+only the selected default profile. It permits the retired Access team Include
+hostname repair OR the two exact description updates from #1997 on the current
+hosts: `Agent boxes` to `Arc Forge gateway domains` and
+`Arc Forge sign-in (tofu/keycloak issuer_host)` to `Arc Forge sign-in`.
+Already-correct labels stay unchanged; unknown labels are not normalized.
+The third host description and all other writable fields stay unchanged.
+The c0test tunnel team rename remains disclosed and unapplied. The apply uses
+the existing Arc-only wire, YubiKey lane, reviewed-source equality and shared
+state lock; postapply drift stops the job without retrying the apply.
 `1842 warp-session SHA` runs `platform-reviewed-apply warp-session SHA`: the
 one account setting that a WARP sign-in on any Access app needs, the Cloudflare
 One Client Authentication session duration (24h). Cloudflare refuses

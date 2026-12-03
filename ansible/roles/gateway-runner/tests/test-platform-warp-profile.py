@@ -239,5 +239,154 @@ class SandboxProfileProof(unittest.TestCase):
                 self.assertNotEqual(run(*bad).returncode, 0)
             self.assertEqual(len(log.read_text().splitlines()), 3)
 
+
+# #1997 fixtures use the actual reviewed strings. The older profile() fixture
+# deliberately keeps synthetic, unchanged descriptions for hostname regression.
+def label_profile(current=False, first_current=False, second_current=False):
+    row = profile(True)
+    old = ("Agent boxes", "Arc Forge sign-in (tofu/keycloak issuer_host)", "Cloudflare Access team domain")
+    new = ("Arc Forge gateway domains", "Arc Forge sign-in", old[2])
+    for index, entry in enumerate(row["change"]["before"]["include"]):
+        entry["description"] = new[index] if current or (index == 0 and first_current) or (index == 1 and second_current) else old[index]
+    for index, entry in enumerate(row["change"]["after"]["include"]):
+        entry["description"] = new[index]
+    return row
+
+
+def label_refusals():
+    cases = []
+    def add(name, edit):
+        candidate = plan(label_profile())
+        edit(candidate, candidate["resource_changes"][0], candidate["resource_changes"][0]["change"])
+        cases.append((name, candidate))
+    for index in range(3):
+        for side in ("before", "after"):
+            for value in ("unexpected label", None, ""):
+                add("label-%s-%s-%s" % (index, side, value), lambda p, r, c, i=index, s=side, v=value: c[s]["include"][i].update(description=v))
+        add("unknown-label-%s" % index, lambda p, r, c, i=index: c.update(after_unknown={"include": [{"description": i == j} for j in range(3)]}))
+    add("reverse-label", lambda p, r, c: c["after"]["include"][0].update(description="Agent boxes"))
+    add("third-description", lambda p, r, c: c["after"]["include"][2].update(description="Other team label"))
+    add("team-label-unchanged-but-unknown", lambda p, r, c: [c[s]["include"][2].update(description="Other team label") for s in ("before", "after")])
+    for side in ("before", "after"):
+        add("extra-host-" + side, lambda p, r, c, s=side: c[s]["include"].append({"host": "extra.example", "description": "extra"}))
+        add("missing-host-" + side, lambda p, r, c, s=side: c[s]["include"].pop())
+        add("duplicate-host-" + side, lambda p, r, c, s=side: c[s]["include"][1].update(host="*.arcforge.space"))
+        add("changed-host-" + side, lambda p, r, c, s=side: c[s]["include"][2].update(host=ra.OLD_TEAM + ".cloudflareaccess.com"))
+        add("null-host-" + side, lambda p, r, c, s=side: c[s]["include"][0].update(host=None))
+        for field in ("account_id", "id"):
+            add(side + field, lambda p, r, c, s=side, f=field: c[s].update({f: "another-identity"}))
+    for field, value in (("allow_updates", False), ("allowed_to_leave", False), ("exclude", [{"address": "0.0.0.0/0"}]), ("unmanaged_setting", True)):
+        add(field, lambda p, r, c, f=field, v=value: c["after"].update({f: v}))
+    for field, value in (("address", "10.0.0.0/8"), ("other", "writable")):
+        add("include-" + field, lambda p, r, c, f=field, v=value: c["after"]["include"][0].update({f: v}))
+    add("unknown-setting", lambda p, r, c: c.update(after_unknown={"allow_updates": True}))
+    add("invalid-unknown", lambda p, r, c: c.update(after_unknown={"include": 1}))
+    for actions in (["create"], ["delete"], ["delete", "create"], ["forget"], ["read"], ["no-op"]):
+        add("action-" + str(actions), lambda p, r, c, a=actions: c.update(actions=a))
+    add("import", lambda p, r, c: c.update(importing={"id": "not-adopted"}))
+    add("move", lambda p, r, c: r.update(previous_address="old.profile"))
+    add("deposed", lambda p, r, c: r.update(deposed="old-instance"))
+    add("duplicate-profile", lambda p, r, c: p["resource_changes"].append(copy.deepcopy(r)))
+    add("unrelated-resource", lambda p, r, c: p["resource_changes"].append({"address": "other.resource", "change": {"actions": ["update"]}}))
+    add("output", lambda p, r, c: p.update(output_changes={"x": {"actions": ["update"]}}))
+    add("hidden-output", lambda p, r, c: p.update(output_changes={"x": {"actions": ["no-op"], "before": 1, "after": 2}}))
+    add("unknown-output", lambda p, r, c: p.update(output_changes={"x": {"actions": ["no-op"], "after_unknown": True}}))
+    for key, value in (("errored", True), ("complete", False), ("deferred_changes", [{}]), ("action_invocations", [{}]), ("checks", [{"status": "fail"}])):
+        add(key, lambda p, r, c, k=key, v=value: p.update({k: v}))
+    bad_tunnel = deferred()
+    bad_tunnel["change"]["after"]["config"]["ingress"][0]["service"] = "http://elsewhere"
+    cases.append(("unrelated-residual", plan(label_profile(), bad_tunnel)))
+    return cases
+
+
+class ProfileLabels(unittest.TestCase):
+    run_plans = ProfileTransaction.run_plans
+
+    def test_label_only_and_partially_current_labels(self):
+        for first in (False, True):
+            for second in (False, True):
+                row = label_profile(first_current=first, second_current=second)
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(ra.checked_profile_plan(plan(row)), (int(not (first and second)), []))
+                    count, residual = ra.checked_profile_plan(plan(row, deferred()), full=True)
+                    self.assertEqual(count, int(not (first and second)))
+                    self.assertEqual([r[0] for r in residual], [ra.DEFERRED_TUNNEL])
+        readback = label_profile(True)
+        readback["change"].update(actions=["no-op"], after=copy.deepcopy(readback["change"]["before"]), after_unknown={})
+        self.assertEqual(ra.checked_profile_plan(plan(readback)), (0, []))
+
+    def test_opentofu_1_13_1_metadata_keeps_full_and_target_plans_valid(self):
+        # v1.13.1 internal/command/jsonplan/plan.go emits errored but no
+        # complete field, including for a fixed-target saved plan.
+        metadata = {"format_version": "1.2", "terraform_version": "1.13.1", "errored": False}
+        for full in (False, True):
+            shown = {**plan(label_profile(), *([deferred()] if full else [])), **metadata}
+            count, residual = ra.checked_profile_plan(shown, full=full)
+            self.assertEqual(count, 1)
+            self.assertEqual(len(residual), int(full))
+        shown["errored"] = True
+        with self.assertRaises(ra.Refused):
+            ra.checked_profile_plan(shown, full=True)
+
+    def test_unknown_historical_labels_are_not_normalized(self):
+        row = profile(True)
+        for entry, approved in zip(row["change"]["after"]["include"], ("Arc Forge gateway domains", "Arc Forge sign-in", "Cloudflare Access team domain")):
+            entry["description"] = approved
+        with self.assertRaises(ra.Refused):
+            ra.checked_profile_plan(plan(row))
+        # Historical hostname-only repair still preserves synthetic labels.
+        self.assertEqual(ra.checked_profile_plan(plan(profile())), (1, []))
+
+    def test_all_label_host_and_setting_surprises_refuse_before_write(self):
+        for name, bad in label_refusals():
+            with self.subTest(case=name):
+                with self.assertRaises(ra.Refused):
+                    ra.checked_profile_plan(bad, full=True)
+                calls, boundary = self.run_plans([copy.deepcopy(bad)])
+                with patch.object(ra, "tofu", side_effect=boundary), patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: self.fail("record before validation"))), self.assertRaises(ra.Refused):
+                    ra.run_profile("/unused")
+                self.assertFalse(any(c[0] == "apply" for c in calls))
+
+    def test_label_plan_applies_once_then_reads_back_with_residual_unapplied(self):
+        for first, second in ((False, False), (True, False), (False, True)):
+            row = label_profile(first_current=first, second_current=second)
+            calls, boundary = self.run_plans([plan(row, deferred()), plan(row), plan(label_profile(True)), plan(label_profile(True), deferred())])
+            records = []
+            with patch.object(ra, "tofu", side_effect=boundary), patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: records.append(a))), patch.object(ra, "SOURCE_SHA", SHA, create=True):
+                self.assertEqual(ra.run_profile("/unused"), 0)
+            self.assertEqual([c for c in calls if c[0] == "apply"], [("apply", "-input=false", "-no-color", ra.PLAN)])
+            self.assertEqual([c[-1] == "-target=" + ra.PROFILE for c in calls if c[0] == "plan"], [False, True, True, False])
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0][0], SHA)
+
+    def test_already_current_never_writes_and_selected_drift_never_writes(self):
+        selected = label_profile()
+        for side in ("before", "after"):
+            selected["change"][side]["unmanaged_setting"] = "drift"
+        for sequence in ([plan(label_profile(True), deferred()), plan(label_profile(True))],
+                         [plan(label_profile(), deferred()), plan(selected)]):
+            calls, boundary = self.run_plans(sequence)
+            with patch.object(ra, "tofu", side_effect=boundary), patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: self.fail("unexpected record"))), self.assertRaises(ra.Refused):
+                ra.run_profile("/unused")
+            self.assertFalse(any(c[0] == "apply" for c in calls))
+
+    def test_postapply_drift_and_uncertain_apply_never_retry(self):
+        bad_readback = label_profile(True)
+        bad_readback["change"]["after"]["include"][0]["description"] = "unexpected"
+        calls, boundary = self.run_plans([plan(label_profile(), deferred()), plan(label_profile()), plan(bad_readback)])
+        with patch.object(ra, "tofu", side_effect=boundary), patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: None)), patch.object(ra, "SOURCE_SHA", SHA, create=True), self.assertRaises(ra.Applied):
+            ra.run_profile("/unused")
+        self.assertEqual(sum(c[0] == "apply" for c in calls), 1)
+        calls, boundary = self.run_plans([plan(label_profile(), deferred()), plan(label_profile())])
+        def uncertain(dest, stack, *args, **kwargs):
+            result = boundary(dest, stack, *args, **kwargs)
+            if args[0] == "apply":
+                raise ra.Refused("uncertain write")
+            return result
+        with patch.object(ra, "tofu", side_effect=uncertain), patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: None)), patch.object(ra, "SOURCE_SHA", SHA, create=True), self.assertRaises(ra.Applied):
+            ra.run_profile("/unused")
+        self.assertEqual(sum(c[0] == "apply" for c in calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
