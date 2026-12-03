@@ -78,6 +78,8 @@ class JobContextTests(unittest.TestCase):
         put(self.helper, text)
         approved = (FILES / "platform-approved-source").read_text()
         approved = approved.replace('SOURCES = "/opt/platform-tools/sources"', f'SOURCES = {str(self.base / "sources")!r}')
+        approved = approved.replace('CURRENT = "/opt/platform-tools/current"', f'CURRENT = {str(self.shelf)!r}')
+        put(self.shelf / "installed-tools.json", json.dumps({"source": SHA}))
         approved = approved.replace('info.st_uid != 0', f'info.st_uid != {os.getuid()}')
         approved = approved.replace('for part in [path, *list(_parents(path))]:',
                                     f'for part in (p for p in [path, *list(_parents(path))] if p.startswith({str(self.base)!r})):')
@@ -559,6 +561,26 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         for target_name in ("clawrouter/openai-boxes-key", "order-runner/stripe-restricted-key", "clawrouter/metronome-key"):
             self.assertFalse(placement.infrastructure_slot(target_name))
 
+    def test_ordinary_owner_rechecks_native_policy_at_child_boundary(self):
+        self.owner = self.shelf / "sbin/platform-ordinary-provider"
+        run = self.run_owner('''
+from pathlib import Path
+admitted = Path(TREE).parent / "fixture-native-session"
+def native_admission(argv):
+    if not admitted.exists(): raise ValueError("fixture native policy revoked")
+if __name__ == "__main__":
+    admitted.write_text("eligible")
+    with job.start(__file__, SHA, TREE, authority="installed") as context:
+        admitted.unlink()
+        try:
+            context.run([TOFU,"apply","tofu/console",SHA],cwd=TREE,env={"PATH":"/usr/bin:/bin"},input=b"yes\\n",capture_output=True)
+        except ValueError as reason:
+            if "native policy revoked" not in str(reason):raise
+        else:raise RuntimeError("revoked native owner registered a provider child")
+''', args=["apply","tofu/console",SHA])
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertEqual(self.rows(),[])
+
     def test_real_ordinary_owner_binds_exact_legacy_provider_operation(self):
         # Direct root output remains refused; public apply/destroy now acquire
         # an exact installed parent, not an environment bypass.
@@ -572,6 +594,7 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("native sudo", refused.stderr)
         self.assertEqual(self.rows(), [])
+        source = source.replace("def native_admission(argv):", "def native_admission(argv):\n    return # fixture native SSH/sudo boundary only")
         # Native sudo/SSH account is a separate privileged host boundary; no
         # test environment variable grants it in production.
         source = source.replace("    native_admission(argv)", "    pass # fixture native sudo admission only")
@@ -627,6 +650,7 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         ordinary = ordinary.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
         ordinary = ordinary.replace('WORK = "/var/lib/platform-ordinary-provider"', 'WORK = ' + repr(str(self.base / "ordinary")))
         ordinary = ordinary.replace("    native_admission(argv)", "    pass # fixture native sudo boundary")
+        ordinary = ordinary.replace("def native_admission(argv):", "def native_admission(argv):\n    return # fixture native SSH/sudo boundary only")
         put(self.shelf / "sbin/platform-ordinary-provider", ordinary)
         borrowed = secrets / "apply/retire.env"
         put(borrowed, "AWS_ACCESS_KEY_ID=fixture\n"); borrowed.chmod(0o600)
@@ -634,6 +658,12 @@ window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
         self.assertEqual(standalone.returncode, 0, standalone.stderr)
         self.assertIn("VULTR_API_KEY=" + "K" * 36, borrowed.read_text())
         self.assertNotIn("K" * 36, standalone.stdout + standalone.stderr)
+        before = borrowed.read_bytes()
+        selected = subprocess.run([sys.executable, "-I", str(self.shelf / "sbin/vultr-place-keys"), "--dry-run", "--only", "customers", "--to", "apply/retire.env"], cwd=self.base, text=True, capture_output=True)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(borrowed.read_bytes(), before)
+        self.assertNotIn("K" * 36, selected.stdout + selected.stderr)
+
 
 
 
@@ -1079,6 +1109,43 @@ with job.start(__file__, SHA, authority="installed") as context:
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue((dest / "tofu/console/main.tf").exists())
         self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+
+    def test_lock_directory_custody_is_checked_for_a_registered_child(self):
+        for kind, expected in (("mode", "must be root:root 0700"), ("symlink", "missing or not a directory")):
+            with self.subTest(kind=kind):
+                if kind == "mode": self.locks.chmod(0o777)
+                else:
+                    self.locks.rmdir()
+                    self.locks.symlink_to(self.base)
+                try:
+                    result = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r=context.run([TOFU,"tofu","tofu/console","init","-input=false","-lockfile=readonly","-no-color"],cwd=TREE,env={"PATH":"/usr/bin:/bin","PLATFORM_TOFU_JOB":"reviewed-apply"},capture_output=True)
+    print(r.stderr.decode(),file=sys.stderr)
+    if r.returncode == 0: raise RuntimeError("unsafe lock directory admitted")
+''')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stderr)
+                    self.assertEqual(self.rows(), [])
+                finally:
+                    if kind == "symlink": self.locks.unlink();self.locks.mkdir(mode=0o700)
+                    else:self.locks.chmod(0o700)
+
+    def test_running_unit_state_is_checked_for_a_registered_child(self):
+        for state in ("console", "console-extra", "other"):
+            with self.subTest(state=state):
+                self.events.unlink(missing_ok=True)
+                put(self.base / "bin/systemctl", '#!/bin/sh\necho "platform-apply-' + state + '-1-2.service loaded active running"\n')
+                result=self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r=context.run([TOFU,"tofu","tofu/console","init","-input=false","-lockfile=readonly","-no-color"],cwd=TREE,env={"PATH":"/usr/bin:/bin","PLATFORM_TOFU_JOB":"reviewed-apply"},capture_output=True)
+    print(r.returncode)
+    print(r.stderr.decode(),file=sys.stderr)
+''')
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(bool(self.rows()),state != "console",result.stderr)
+                if state == "console":self.assertIn("an apply unit for console is still running",result.stderr)
+                else:self.assertEqual([row["argv"][0] for row in self.rows()],["init"])
 
     def test_real_shell_source_verifier_link(self):
         # apply fetches through env -i -> installed source verifier, then runs

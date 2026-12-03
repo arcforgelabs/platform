@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+{% from "ordinary-operator-eligibility.j2" import hardware %}
+# User homes remain user owned; sshd never reads their selectable trust.
+{% for op in platform_operators %}
+Match User {{ op.name }}
+    AuthenticationMethods publickey
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    HostbasedAuthentication no
+    GSSAPIAuthentication no
+    AuthorizedKeysFile /etc/arcforge/platform/ordinary-{{ op.name }}.authorized_keys
+    AuthorizedKeysCommand none
+    TrustedUserCAKeys none
+    AuthorizedPrincipalsFile none
+    AuthorizedPrincipalsCommand none
+{% if hardware(op) == 'yes' %}
+    PubkeyAcceptedAlgorithms sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com
+    PubkeyAuthOptions verify-required
+{% endif %}
+Match all
+{% endfor %}

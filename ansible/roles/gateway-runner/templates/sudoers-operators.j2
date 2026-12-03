@@ -1,3 +1,4 @@
+{% from "ordinary-operator-eligibility.j2" import hardware %}
 # {{ ansible_managed }}
 # Gateway operators (platform#150): stack work through platform-tofu and the
 # key mint scripts, and nothing else, as root. platform-tofu checks each
@@ -14,11 +15,7 @@
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
-{% set ns = namespace(yubikey=true) -%}
-{% for key in [op.ssh_public_key | default('')] + (op.ssh_backup_keys | default([])) -%}
-{% if not key.startswith('verify-required sk-') %}{% set ns.yubikey = false %}{% endif -%}
-{% endfor -%}
-{% if ns.yubikey -%}
+{% if hardware(op) == "yes" -%}
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest != "platform-ordinary-provider" %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% else -%}

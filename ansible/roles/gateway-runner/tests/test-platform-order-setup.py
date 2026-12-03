@@ -52,7 +52,7 @@ class Job(unittest.TestCase):
 
     def test_ordinary_sudo_preserves_native_hardware_routes_without_new_parent_grant(self):
         import jinja2, yaml
-        template = jinja2.Template((FILES.parent / "templates/sudoers-operators.j2").read_text())
+        template = jinja2.Environment(loader=jinja2.FileSystemLoader(FILES.parent / "templates")).get_template("sudoers-operators.j2")
         defaults = yaml.safe_load((FILES.parent / "defaults/main.yml").read_text())
         for key in ("verify-required sk-ssh-ed25519@openssh.com fixture", "ssh-ed25519 fixture"):
             text = template.render(ansible_managed="fixture", platform_operators=[dict(name="fixture", ssh_public_key=key)], platform_mint_scripts=defaults["platform_mint_scripts"])

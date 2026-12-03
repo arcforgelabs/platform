@@ -105,3 +105,8 @@ Standalone vultr-place-keys --commit SHA [--only ID] [--to apply/STACK.env]
 retains its existing ordinary hardware-key sudo admission. It acquires an
 installed source/operation-bound parent and fixed identity-state output child;
 there is no direct source-helper or arbitrary ancestor exception.
+
+Without --commit, standalone placement selects the successfully installed
+snapshot. An operator checkout or .platform-approved-source marker does not
+choose code. Native admission requires a freshly qualified ordinary hardware
+SSH session; root automation uses its existing narrow order owner instead.

@@ -560,6 +560,10 @@ class Job:
         now = process(self.parent["pid"])
         if (now != self.parent or invocation(now, self.owner) != invocation(self.parent, self.owner)):
             raise ValueError("job owner ended or changed")
+        if os.path.basename(self.owner) == "platform-ordinary-provider":
+            # Native UID/trust revocation or SSH loss also invalidates a child
+            # that queued behind a state/role lock before credential admission.
+            load(self.owner, "native_live_owner").native_admission(self.owner_args)
 
     def _match(self, entry):
         if entry.get("script"):

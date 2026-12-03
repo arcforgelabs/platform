@@ -68,6 +68,20 @@
     group: root
     mode: "0644"
 
+- name: Validate ordinary account names and separate certificate identities
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - item.name not in ['root', 'arc-operator', 'roboforge-operator', 'aegis-operator']
+  loop: "{{ platform_operators }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Refuse duplicate ordinary account definitions
+  ansible.builtin.assert:
+    that:
+      - (platform_operators | map(attribute='name') | unique | list | length) == (platform_operators | length)
+
 - name: Make each operator account
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -76,6 +90,7 @@
     shell: /bin/bash
     password: "!"
     comment: "Gateway operator ({{ item.comment | default('platform#150') }})"
+  register: platform_ordinary_operator_accounts
   loop: "{{ platform_operators }}"
   loop_control:
     label: "{{ item.name }}"
@@ -91,19 +106,153 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Exactly one key, owned by root, so the operator cannot add another.
-# A person may add backup YubiKeys (ssh_backup_keys): each is one more
-# verify-required key line for the same account.
-- name: Set each operator's SSH keys
+# The directory entry, not merely the file, must be outside user control.
+# Every configured primary and backup key is retained unchanged.
+- name: Set each ordinary operator's root-selected SSH keys
   ansible.builtin.copy:
     content: "{{ ([item.ssh_public_key] + (item.ssh_backup_keys | default([]))) | join('\n') }}\n"
-    dest: "/home/{{ item.name }}/.ssh/authorized_keys"
+    dest: "/etc/arcforge/platform/ordinary-{{ item.name }}.authorized_keys"
     owner: root
     group: root
     mode: "0644"
   loop: "{{ platform_operators }}"
   loop_control:
     label: "{{ item.name }}"
+
+- name: Select only the root-owned ordinary SSH trust
+  ansible.builtin.template:
+    src: ordinary-operator-sshd.j2
+    dest: /etc/ssh/sshd_config.d/05-platform-ordinary-operators.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  register: platform_ordinary_sshd_dropin
+
+# Validate the composed configuration in check mode too, without live mutation.
+- name: Check pending ordinary SSH trust in a private configuration
+  when: ansible_check_mode and platform_ordinary_sshd_dropin is changed
+  block:
+    - name: Make a private pending ordinary SSH folder
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: platform-ordinary-ssh-
+      register: platform_ordinary_ssh_pending
+      check_mode: false
+      changed_when: false
+    - name: Render pending ordinary SSH trust
+      ansible.builtin.template:
+        src: ordinary-operator-sshd.j2
+        dest: "{{ platform_ordinary_ssh_pending.path }}/ordinary.conf"
+        mode: "0600"
+      check_mode: false
+      changed_when: false
+    - name: Compose pending ordinary trust with full SSH configuration
+      ansible.builtin.copy:
+        content: |
+          Include {{ platform_ordinary_ssh_pending.path }}/ordinary.conf
+          Include /etc/ssh/sshd_config
+        dest: "{{ platform_ordinary_ssh_pending.path }}/sshd_config"
+        mode: "0600"
+      check_mode: false
+      changed_when: false
+    - name: Hash the exact pending SSH bytes for compiled native policy
+      ansible.builtin.stat:
+        path: "{{ platform_ordinary_ssh_pending.path }}/ordinary.conf"
+        checksum_algorithm: sha256
+      register: platform_ordinary_sshd_pending_stat
+      check_mode: false
+      changed_when: false
+    - name: Validate each pending ordinary identity
+      ansible.builtin.include_tasks: ordinary-operator-effective.yml
+      vars:
+        platform_ordinary_sshd_config: "{{ platform_ordinary_ssh_pending.path }}/sshd_config"
+      loop: "{{ platform_operators }}"
+      loop_control:
+        loop_var: platform_ordinary_operator
+        label: "{{ platform_ordinary_operator.name }}"
+  always:
+    - name: Remove only the pending ordinary SSH proof folder
+      ansible.builtin.file:
+        path: "{{ platform_ordinary_ssh_pending.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: platform_ordinary_ssh_pending.path is defined
+
+- name: Validate each ordinary operator's effective trust
+  ansible.builtin.include_tasks: ordinary-operator-effective.yml
+  loop: "{{ platform_operators }}"
+  loop_control:
+    loop_var: platform_ordinary_operator
+    label: "{{ platform_ordinary_operator.name }}"
+  when: not (ansible_check_mode and platform_ordinary_sshd_dropin is changed)
+
+- name: Hash the exact installed ordinary SSH trust
+  ansible.builtin.stat:
+    path: /etc/ssh/sshd_config.d/05-platform-ordinary-operators.conf
+    checksum_algorithm: sha256
+  register: platform_ordinary_sshd_live_stat
+  when: not (ansible_check_mode and platform_ordinary_sshd_dropin is changed)
+
+- name: Bind compiled native eligibility to the exact selected SSH bytes
+  ansible.builtin.set_fact:
+    platform_ordinary_sshd_checksum: "{{ (platform_ordinary_sshd_pending_stat if (ansible_check_mode and platform_ordinary_sshd_dropin is changed) else platform_ordinary_sshd_live_stat).stat.checksum }}"
+
+- name: Activate ordinary trust before publishing native eligibility
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: platform_ordinary_sshd_dropin is changed and not ansible_check_mode
+
+- name: Publish the native UID policy from the same ordinary sudo eligibility
+  ansible.builtin.template:
+    src: ordinary-operators.json.j2
+    dest: /etc/arcforge/platform/ordinary-operators.json
+    owner: root
+    group: root
+    mode: "0644"
+  register: platform_ordinary_native_policy
+
+- name: Identify whether the compiled policy enables any native writer
+  ansible.builtin.set_fact:
+    platform_ordinary_has_native: "{{ (lookup('template', role_path ~ '/templates/ordinary-operators.json.j2') | from_json).eligible | length > 0 }}"
+
+- name: Inspect the ordinary authentication-floor metadata
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import json, os, re, sys
+        try:
+            floor = json.loads(os.getxattr('/etc/arcforge/platform/ordinary-operators.json', 'user.platform-native-floor'))
+            assert isinstance(floor['boot'], str) and re.fullmatch(r'[0-9a-f-]{36}', floor['boot'])
+            assert type(floor['ticks']) is int and floor['ticks'] >= 0
+        except (OSError, ValueError, KeyError, TypeError, AssertionError):
+            sys.exit(3)
+  register: platform_ordinary_native_floor
+  check_mode: false
+  changed_when: platform_ordinary_native_floor.rc == 3
+  failed_when: platform_ordinary_native_floor.rc not in [0, 3]
+  when: platform_ordinary_has_native
+
+# A session authenticated under the former user-selectable trust must reconnect.
+# Bind the floor to the policy inode; no reusable admission token or daemon.
+- name: Require a fresh SSH authentication after ordinary trust changes
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import json, os, pathlib, time
+        floor = {'boot': pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                 'ticks': int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf('SC_CLK_TCK'))}
+        os.setxattr('/etc/arcforge/platform/ordinary-operators.json',
+                    'user.platform-native-floor', json.dumps(floor).encode())
+  when: platform_ordinary_has_native and (platform_ordinary_native_policy is changed or platform_ordinary_native_floor.rc | default(0) == 3) and not ansible_check_mode
 
 - name: Allow the operators these commands, and nothing else, as root
   ansible.builtin.template:

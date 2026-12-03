@@ -78,14 +78,16 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   and destroy-target are preserved. Their public installed command execs the
   installed platform-ordinary-provider parent, which selects only an activated
   exact source and starts the exact original provider child under live context.
-  The parent is not a new sudo or certificate menu. Plan prompts, one-resource
+  The parent is not a new sudo or certificate menu. It verifies the ordinary
+  hardware SSH/sudo session, not ambient root (see Ordinary native admission
+  below). Plan prompts, one-resource
   delete validation, locks and monotonic state floors remain in platform-tofu.
   Raw output remains an internal registered-child API; list-outputs is the
   ordinary redacted read. Ordinary non-hardware operators remain read-only.
 - **Other modes (#1312):** standalone vultr-place-keys --commit SHA, --only
   and --to remain supported through the same installed parent, with fixed
-  identity-state output and existing placement validation. No-commit is only
-  for a verified approved private job cwd, never an operator checkout. Its
+  identity-state output and existing placement validation. Without --commit,
+  the standalone command selects the verified successfully installed snapshot; the caller cwd/marker is not authority. Its
   source helper cannot be invoked directly. Existing fixed order placement
   owners retain their own runtime gates. New-state-key keeps its native gate.
 
@@ -332,6 +334,30 @@ including missing/wrong/replayed entries and no-stop plan/reconcile.
 Physical admission, root installation and production identity still require
 the recorded rollout.
 
+### Ordinary native admission is not ambient root
+
+The ordinary sudo and native UID policy share one all-primary-and-backup
+hardware eligibility macro. SSH trust for these accounts is selected only
+from root-owned /etc/arcforge/platform/ordinary-ACCOUNT.authorized_keys;
+user home/.ssh contents are not an authentication source. Full per-user SSH
+configuration must be publickey-only, with no alternate CA, principals or key
+command. Eligible accounts additionally accept only verify-required hardware
+algorithms. Every configured primary and backup key is retained.
+
+The installed native parent verifies kernel UID/audit SSH lineage, the bounded
+classic sudo exec/monitor shape, exact argv/start ticks, real shared SSH socket,
+and the role-published trust bytes. Root sudo, certificate/plain/mixed accounts,
+su transitions and unknown process/PAM layouts fail closed. This admits a
+hardware-authenticated SESSION, not a new physical touch for every command.
+After trust/eligibility changes, reconnect over SSH: sessions authenticated
+before the root-controlled policy cannot bootstrap effects. Actual native
+sudo/SSHD/PAM/audit/connection qualification is a rollout prerequisite; a TTY,
+copied SUDO_* or an eligible name alone never substitutes.
+
+Standalone vultr-place-keys without --commit selects the successfully
+installed snapshot, independent of caller cwd or marker. Explicit --commit,
+--only, --to and --dry-run keep their existing validated behavior.
+
 ## What an operator can run
 
 At the time of writing (check the owner files above):
@@ -339,6 +365,8 @@ At the time of writing (check the owner files above):
 | Form | Use |
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
+| `sudo -n platform-tofu apply tofu/<stack> FULL_SHA` | Apply activated source after verified ordinary hardware SSH/native admission and the existing plan prompt |
+| `sudo -n platform-tofu destroy-target tofu/<stack> EXACT_ADDRESS FULL_SHA` | Same admission; the saved plan must delete exactly that one resource |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|list-outputs tofu/customers@box-<box id>` | The same read-only forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
@@ -350,8 +378,8 @@ At the time of writing (check the owner files above):
 These forms are internal registered-child interfaces, and **no operator can run them directly**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
-(`-json`, every value). Root alone does not grant these child interfaces. No operator can run a
-shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
+(`-json`, every value). Root alone does not grant these child interfaces. These sudo rules grant no ROOT shell (`sh -c`, `bash -c`) or execution of a
+script by its path in a checkout. Ordinary unprivileged SSH shells remain available.
 
 ## Dedicated OpenClaw certificate operator (#781)
 

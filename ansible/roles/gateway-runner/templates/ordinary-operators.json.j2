@@ -1,0 +1,10 @@
+{% from "ordinary-operator-eligibility.j2" import hardware %}
+{"version": 1, "ssh_policy_sha256": {{ platform_ordinary_sshd_checksum | to_json }}, "eligible": {
+{% set ns = namespace(comma=false) %}
+{% for account in platform_ordinary_operator_accounts.results | default([]) %}
+{% if hardware(account.item) == 'yes' and account.uid is defined and account.uid | int > 0 %}
+{% if ns.comma %},{% endif %}{% set ns.comma = true %}
+"{{ account.uid }}": {"account": {{ account.item.name | to_json }}, "keys_sha256": {{ ((([account.item.ssh_public_key] + (account.item.ssh_backup_keys | default([]))) | join('\n')) ~ '\n') | hash('sha256') | to_json }}}
+{% endif %}
+{% endfor %}
+}}
