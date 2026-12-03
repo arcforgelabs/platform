@@ -108,6 +108,7 @@ class EntryPoint(unittest.TestCase):
         self.rs.host_lock = mock.Mock(side_effect=[31, 32] * 20)
         self.rs.resolve = mock.Mock(side_effect=self.resolve)
         self.rs.unpack = mock.Mock(side_effect=self.unpack)
+        self.rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: self.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
         self.tokens = types.SimpleNamespace(
             repos=mock.Mock(return_value={"code": pg.REPO, "data": pg.REPO}),
             installation_token=mock.Mock(return_value="synthetic-token"),

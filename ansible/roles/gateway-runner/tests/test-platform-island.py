@@ -110,10 +110,15 @@ class PlatformIslandTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            # This dispatch fixture replaces hardware, never the child channel.
+            require_owner_go=lambda tool, args: None,
             load=lambda name, path: tools, resolve=resolve,
             unpack=lambda stream, dest, tops: os.makedirs(os.path.join(dest, "scripts", "island"), exist_ok=True),
             ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.operation_requires_go = lambda *a: False
+        rs.installed_source = lambda: types.SimpleNamespace(
+            checkout=lambda sha, dest: rs.unpack(None, dest, ("fixture-" + sha,)))
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 

@@ -299,7 +299,7 @@ class RoleSelfTests(unittest.TestCase):
         # A fixed /usr/local path would call the current shelf, not the one the job started on.
         files = os.path.join(HERE, "..", "files")
         root = os.path.join(HERE, "..", "..", "..", "..")
-        allowed = {"platform-operator-command"}  # sudo admits fixed paths only; it holds no lock
+        allowed = {"platform-operator-command", "platform-go-claim", "platform-job-context"}  # sudo admits fixed paths only; it holds no lock
         with open(os.path.join(HERE, "..", "defaults", "main.yml")) as f:
             defaults = f.read()
         mint = defaults[defaults.index("platform_mint_scripts:"):]
@@ -370,11 +370,11 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_a_tools_run_holds_its_own_lock_and_the_role_lock_shared(self):
         shared = [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)]
-        for argv, locks in ((["tools", SHA], shared), (["check", "stable"], shared),
-                            (["check", "v2026.11.1-beta.2"], shared), ([SHA], [mock.call(rs.ROLE_LOCK)]),
-                            (["beta"], [mock.call(rs.ROLE_LOCK)])):
+        for argv, locks in ((["tools", SHA], shared), (["check", SHA], shared),
+                            ([SHA], [mock.call(rs.ROLE_LOCK)])):
             with self.subTest(argv=argv), mock.patch.object(rs.os, "geteuid", return_value=0), \
                     mock.patch.object(rs, "host_lock") as lock, \
+                    mock.patch.object(rs, "require_owner_go"), \
                     mock.patch.object(rs, "TARGET", os.path.join(self.dest, "missing")):
                 self.assertEqual(rs.main(argv), 1)  # stops at the missing target file
                 self.assertEqual(lock.call_args_list, locks)
@@ -433,6 +433,7 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_a_check_writes_no_installed_commit(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0), mock.patch.object(rs, "host_lock"), \
+                mock.patch.object(rs, "require_owner_go"), \
                 mock.patch.object(rs, "record") as record, mock.patch.object(rs, "check_only", return_value=0) as check, \
                 mock.patch.object(rs, "TARGET", os.path.join(self.dest, "target")), \
                 mock.patch.object(rs, "CONFIG", os.path.join(self.dest, "runner.json")), \
@@ -444,7 +445,7 @@ class RoleSelfTests(unittest.TestCase):
             with open(rs.CONFIG, "w") as f:
                 f.write('{"repo": "o/r"}')
             load.return_value.tarball.return_value.__enter__.return_value = io.BytesIO()
-            self.assertEqual(rs.main(["check", "main"]), 0)
+            self.assertEqual(rs.main(["check", SHA]), 0)
             record.assert_not_called()
             self.assertEqual(check.call_args[0][:2], ("gw", os.path.join(self.dest, "check-" + SHA, "ansible")))
 
@@ -631,6 +632,71 @@ class RoleSelfTests(unittest.TestCase):
         os.symlink(os.path.join(self.dest, "elsewhere"), path)
         with self.assertRaises(OSError):
             rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
+
+    def test_installed_role_and_tools_owner_gate_precedes_locks_or_source(self):
+        for args in ([SHA], ["tools", SHA], ["check", SHA]):
+            with self.subTest(args=args), mock.patch.object(rs.os, "geteuid", return_value=0), \
+                    mock.patch.object(rs, "require_owner_go", side_effect=ValueError("required YubiKey denied")) as claim, \
+                    mock.patch.object(rs, "host_lock") as lock, mock.patch.object(rs, "load") as load:
+                self.assertEqual(rs.main(args), 1)
+                claim.assert_called_once_with("platform-role-self", args)
+                lock.assert_not_called()
+                load.assert_not_called()
+
+    def test_only_completed_full_role_writes_success_receipt_and_failure_clears_it(self):
+        path = os.path.join(self.dest, "success")
+        cwd = os.path.join(self.dest, "source", "ansible")
+        os.makedirs(cwd)
+        approved = mock.Mock()
+        with mock.patch.object(rs, "SUCCESS", path), mock.patch.object(rs, "installed_source", return_value=approved):
+            for code in (0, 7):
+                with open(path, "w") as previous:
+                    previous.write("b" * 40 + "\n")
+                def run(*a, **k):
+                    self.assertFalse(os.path.exists(path), "old success survived into execution")
+                    return subprocess.CompletedProcess(a[0], code)
+                with mock.patch.object(rs.subprocess, "run", side_effect=run):
+                    self.assertEqual(rs.full_role("gw", cwd, {}, SHA), code)
+                if code == 0:
+                    with open(path) as receipt:
+                        self.assertEqual(receipt.read(), SHA + "\n")
+                else:
+                    self.assertFalse(os.path.exists(path))
+
+    def test_failed_verification_never_writes_success(self):
+        path = os.path.join(self.dest, "success")
+        cwd = os.path.join(self.dest, "source", "ansible")
+        os.makedirs(cwd)
+        approved = mock.Mock()
+        approved.activate.side_effect = ValueError("installed bytes differ")
+        with mock.patch.object(rs, "SUCCESS", path), mock.patch.object(rs, "installed_source", return_value=approved), \
+                mock.patch.object(rs.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            self.assertEqual(rs.full_role("gw", cwd, {}, SHA), 1)
+            self.assertFalse(os.path.exists(path))
+
+    def test_check_observation_does_not_erase_prior_full_role_success(self):
+        path = os.path.join(self.dest, "success")
+        with open(path, "w") as stream:
+            stream.write(SHA + "\n")
+        with mock.patch.object(rs, "SUCCESS", path), mock.patch.object(rs, "run_counted", return_value=(7, [])):
+            self.assertEqual(rs.check_only("gw", self.dest, {}), 7)
+        with open(path) as stream:
+            self.assertEqual(stream.read(), SHA + "\n")
+
+    def test_source_substitution_during_install_prevents_activation(self):
+        path = os.path.join(self.dest, "success")
+        cwd = os.path.join(self.dest, "source", "ansible")
+        os.makedirs(cwd)
+        approved = mock.Mock()
+        def changed(*args, **kwargs):
+            with open(os.path.join(self.dest, "source", "substituted"), "w") as stream:
+                stream.write("not the downloaded source")
+            return subprocess.CompletedProcess([], 0)
+        with mock.patch.object(rs, "SUCCESS", path), mock.patch.object(rs, "installed_source", return_value=approved), \
+                mock.patch.object(rs.subprocess, "run", side_effect=changed):
+            self.assertEqual(rs.full_role("gw", cwd, {}, SHA), 1)
+        approved.activate.assert_not_called()
+        self.assertFalse(os.path.exists(path))
 
     def test_root_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=1000):

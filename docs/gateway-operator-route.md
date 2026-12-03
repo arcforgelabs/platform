@@ -149,7 +149,10 @@ acceptance remain activation gates owned by the delivery coordinator.
 See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
 CN/signer/account, activation order and the missing private route. Since
 26 Nov 2026 RoboForge is the deploy operator (Arc is the backup): the account
-has Arc's deploy menu, less every job on its own box c235hc. It works only after
+has the source-bound c235hc repair menu with required YubiKey approval at the
+installed privileged owners (2 December 2026), not a blanket own-server ban.
+The unrelated 846 team-* host and Arc-only custody targets remain excluded.
+It works only after
 the private route, the enrolment record and the staff signer step.
 
 ## Stage A activation order

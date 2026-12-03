@@ -199,8 +199,8 @@ def request(command, config, data=None):
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
     setup = setup or re.fullmatch(r"199 retire-read-key(?:-resend)? [0-9a-f]{40}", command_checked)
-    # role-run, tools-run and role-check take a main commit or a release tag (docs/releasing.md).
-    tools = re.fullmatch(r"(tools-run|role-check|role-run) (?:[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?)", command_checked)
+    # Resolve releases/channels first; the sitting always binds a full commit.
+    tools = re.fullmatch(r"(tools-run|role-check|role-run) [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
     setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test|probe-c0test)", command_checked)
     # The YubiKey gate (#1306 step 1): one approval for key entries and YubiKey wires, Haven only.
@@ -249,7 +249,7 @@ def request(command, config, data=None):
     # The staging island on Boat (docs/plans/staging-island.md): plan, probe, sweep; Arc or RoboForge.
     health = health or re.fullmatch(r"1645 island-(plan|(probe|sweep) " + JOURNAL_NAME + r") [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
-    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
+    check = re.fullmatch(r"customer-check c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
     order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key|pg-restore-test-[0-9]{8}T[0-9]{6}Z|pg-restore-[0-9]{8}T[0-9]{6}Z)|order-(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
@@ -288,11 +288,11 @@ def request(command, config, data=None):
         raise Refused("c0test rebuild is Arc/Haven only")
     if receipt and identity != "prod-gw-c235hc-01":
         raise Refused("support receipt route is RoboForge only")
-    # RoboForge runs Arc's deploy menu, but never a job on its own box (c235hc): Arc keeps those.
-    # A journal name is a label, not a job target: only job wires are checked (27 Nov 2026,
-    # "job-journal-open roboforge-first-check ..." was refused). job-start in <journal> checks only its wire.
-    if identity == "prod-gw-c235hc-01" and not (journal or reads) and (team or re.search(r"c235hc|roboforge", command_checked)):
-        raise Refused("RoboForge never runs a job on its own box; Arc does")
+    if identity == "prod-gw-c235hc-01" and re.fullmatch(r"1166 order-backup-key-c235hc [0-9a-f]{40}", command_checked):
+        raise Refused("backup-key custody route remains Arc only")
+    # 846 team-* is prod-arc-haven-02, not RoboForge's c235hc.
+    if identity == "prod-gw-c235hc-01" and team:
+        raise Refused("team gateway route is Arc/Aegis only")
     if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
         raise Refused("health route is Arc/RoboForge only")
     if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order or window) and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):

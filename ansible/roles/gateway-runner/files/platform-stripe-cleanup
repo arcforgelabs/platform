@@ -374,13 +374,10 @@ def main(argv):
             if json.load(stream)["repo"] != REPO:
                 raise Refused("unexpected source repository")
         tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
-        ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
         token = tt.installation_token({"contents": "read"})
         rs.resolve(tt.github, REPO, token, sha)
         with tempfile.TemporaryDirectory(prefix="stripe-cleanup-", dir=rs.LOCK_DIR) as dest:
-            with ps.tarball(REPO, token, sha) as stream:
-                base = REPO.replace("/", "-")
-                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            rs.installed_source().checkout(sha, dest)
             run(mode, sha, dest)
         return 0
     except Refused as error:

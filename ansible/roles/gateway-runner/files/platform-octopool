@@ -126,12 +126,16 @@ def main(argv):
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
+    if argv[0] == "migrate":
+        # Legacy root-only source owner: the current forced selector has no
+        # canonical wire for this invocation. Keep candidate execution refused;
+        # lane metadata is not admission and no environment grant substitutes.
+        rs.require_owner_go("platform-octopool", argv)
     # Hold handles for the complete provider job. Same stack lock as platform-tofu.
     locks = [rs.host_lock("octopool"), rs.host_lock(rs.ROLE_LOCK, shared=True)]  # target first
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
-    ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
     token = tt.installation_token({"contents": "read"})
     sha = rs.resolve(tt.github, repo, token, argv[1])
     # A crashed transient apply can outlive its parent/host lock (#527).
@@ -139,9 +143,7 @@ def main(argv):
     if units.stdout.strip():
         raise ValueError("an Octopool apply unit remains active")
     with tempfile.TemporaryDirectory(prefix="platform-octopool-", dir="/run") as dest:
-        with ps.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        rs.installed_source().checkout(sha, dest)
         env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
         print("platform-octopool: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
         if argv[0] == "state-key":

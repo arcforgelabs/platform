@@ -173,7 +173,7 @@ class EntryPoint(unittest.TestCase):
         token = SimpleNamespace(installation_token=mock.Mock(return_value='fixture'), github=mock.Mock())
         rs = SimpleNamespace(host_lock=mock.Mock(), CONFIG='/fixture/config', PATH='/fixture/bin',
                              LIBEXEC='/fixture/libexec', load=mock.Mock(return_value=token),
-                             resolve=mock.Mock(return_value=sha))
+                             resolve=mock.Mock(return_value=sha), installed_source=mock.Mock(return_value=mock.Mock()))
         pcg = SimpleNamespace(keycloak_box_users=mock.Mock(return_value=ANN))
         commands = []
         def sync(boxes, read_lists, run_job, now):
@@ -193,7 +193,7 @@ class EntryPoint(unittest.TestCase):
                 mock.patch.object(s, 'sync', side_effect=sync), \
                 mock.patch.object(s.subprocess, 'run', side_effect=lambda cmd, **kw: (commands.append(cmd) or SimpleNamespace(returncode=0))):
             self.assertEqual(s.main(['platform-box-users-sync']), 0)
-        self.assertEqual(commands, [[s.GATEWAY_JOB, 'users', 'b4x9tz', sha], ['/fixture/team', 'users', sha]])
+        self.assertEqual(commands, [[s.GATEWAY_JOB, 'users', 'b4x9tz', sha, '--data', sha], ['/fixture/team', 'users', sha]])
         rs.host_lock.assert_called_once_with(s.LOCK, wait=0)
         token.installation_token.assert_called_once_with({'contents': 'read'})
 

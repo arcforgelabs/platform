@@ -78,13 +78,13 @@ class Route(unittest.TestCase):
                 with self.assertRaises(ValueError): forced.commands(invalid)
                 with self.assertRaises(client.Refused): client.request(invalid, {})
 
-    def test_dispatcher_forwards_only_fixed_modes_with_clean_environment(self):
+    def test_dispatcher_selects_only_fixed_registered_environment_modes(self):
         for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID], ["leak-guard-environment-reconcile", SHA, ID]):
-            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed, "environment_dispatch", return_value=0) as dispatch:
                 self.assertEqual(reviewed.main(args), 0)
-                self.assertEqual(run.call_args.args[0], [reviewed.TOFU, *args])
-                self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "HOME", "LANG"})
-                self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                dispatch.assert_called_once_with(args)
+                # Actual context/clean env/saved-plan/source behavior is proved
+                # by test-platform-job-context's real main/process flow.
         for args in (["leak-guard-environment-plan", SHA, ID], ["leak-guard-environment-apply", SHA],
                      ["leak-guard-environment-apply", SHA, ID, "--other"], ["leak-guard-environment-plan", "main"]):
             with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run") as run:

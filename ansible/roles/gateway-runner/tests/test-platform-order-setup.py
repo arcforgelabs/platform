@@ -56,12 +56,14 @@ class Job(unittest.TestCase):
             config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
             seen, ran = [], []
             rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
+            rs.require_owner_go = lambda tool, args: None
             rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
             tt = types.SimpleNamespace(installation_token=lambda permissions: "private-token", github=object())
             ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
             rs.load = lambda name, path: tt if name == "platform_github_token" else ps
             rs.resolve = lambda github, repo, token, ref: ref
             rs.unpack = lambda stream, dest, tops: Path(dest, "SOURCE").write_text(tops[0])
+            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory
@@ -216,6 +218,7 @@ class KeyInput(unittest.TestCase):
         rs = types.SimpleNamespace(ROLE_LOCK="gateway-role")
         rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
         rs.load = lambda *args: self.fail("a key job reads no token and no source")
+        rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
         fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
         return (patch.object(m.os, "geteuid", return_value=0),
                 patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader),
@@ -407,7 +410,7 @@ class PlanGate(unittest.TestCase):
                         self.assertEqual(done.returncode == 0, stack == "tofu/bootstrap" and not workspace and args in good)
         # The job's own key file, and only for this job's bootstrap run.
         self.assertIn('[ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then\n    file="$SECRETS/order-setup-job/bootstrap.env"', text)
-        self.assertIn('[ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$(id -u)" = 0 ] && [ "$order_setup_ok" = 1 ]', text)
+        self.assertIn('[ "$job_context_ok" = 1 ] || die', text)
         # The flag is set in one place only, and only after the fixed command check passed.
         self.assertEqual(re.findall(r"order_setup_ok=\S+", text), ["order_setup_ok=0", "order_setup_ok=1"])
         gate = text[text.index('  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then\n'):text.index("order_setup_ok=1")]
@@ -1698,12 +1701,14 @@ print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-202
             config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
             seen, ran = [], []
             rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
+            rs.require_owner_go = lambda tool, args: None
             rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
             tt = types.SimpleNamespace(installation_token=lambda permissions: "private-token", github=object())
             ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
             rs.load = lambda name, path: tt if name == "platform_github_token" else ps
             rs.resolve = lambda github, repo, token, ref: ref
             rs.unpack = lambda stream, dest, tops: None
+            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory

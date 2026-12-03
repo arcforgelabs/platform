@@ -39,9 +39,77 @@ OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
+    def test_installed_code_reaches_ansible_without_a_new_owner_key(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        commands = []
+
+        def run(cmd, **kwargs):
+            commands.append(cmd)
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["check", "c0test", SHA]), 0)
+        rs.require_owner_go.assert_not_called()
+        self.assertEqual(commands[-1][:2], ["ansible-playbook", "playbooks/openclaw-gateway.yml"])
+        rs.installed_source().checkout.assert_called_once()
+
+    def test_installed_source_does_not_waive_existing_permission_operation_key(self):
+        rs, work, secrets = self.fake()
+        rs.operation_requires_go.return_value = True
+        rs.require_owner_go.side_effect = ValueError("operation hardware denied")
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+            self.assertEqual(pcg.main(["roboforge-groups-recover-drained", "c235hc", SHA]), 1)
+        self.assertEqual(rs.locks, [])
+        run.assert_not_called()
+
+    def test_candidate_python_cannot_replace_the_installed_form_reader(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        helper = rs.installed_source()
+        with tempfile.TemporaryDirectory() as dest:
+            helper.checkout(SHA, dest)
+            sentinel = Path(dest, "candidate-executed")
+            Path(dest, "scripts/customers/forms.py").write_text(
+                f"from pathlib import Path\nPath({str(sentinel)!r}).touch()\nraise RuntimeError('candidate')\n")
+            text = Path(dest, "customers/c0test.yaml").read_text()
+            with self.patched(rs, work, secrets):
+                self.assertEqual(pcg.check_form(dest, text), 0)
+                with self.assertRaisesRegex(ValueError, "unsupported code and data pair"):
+                    pcg.check_form(dest, text + "unknown_field: true\n")
+            self.assertFalse(sentinel.exists())
+
+    def test_sibling_candidate_check_and_users_fail_before_locks_or_code(self):
+        for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test"):
+            rs, work, secrets = self.fake(installed=False)
+            rs.require_owner_go.side_effect = ValueError("required YubiKey denied")
+            with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg, "check_form") as forms, mock.patch.object(pcg.subprocess, "run") as run:
+                self.assertEqual(pcg.main([mode, "c0test", SHA]), 1)
+                rs.require_owner_go.assert_not_called()
+                rs.installed_source().snapshot.assert_called_once_with(SHA)
+                rs.installed_source().checkout.assert_not_called()
+                self.assertEqual(rs.locks, [])
+                forms.assert_not_called()
+                run.assert_not_called()
+
+    def test_c235hc_root_and_nested_calls_cannot_skip_owner_hardware_gate(self):
+        for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test",
+                     "bubblewrap-only", "bubblewrap-audit", "roboforge-install", "roboforge-withdraw",
+                     "roboforge-groups-recover-drained"):
+            rs, work, secrets = self.fake()
+            rs.operation_requires_go.return_value = True
+            rs.require_owner_go.side_effect = ValueError("required YubiKey denied")
+            with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 1)
+                rs.require_owner_go.assert_called_once_with("platform-customer-gateway", [mode, "c235hc", SHA])
+                self.assertEqual(rs.locks, [])
+                run.assert_not_called()
+
     def test_groups_entry_holds_exclusive_target_and_shared_role_without_issuer_lock(self):
         for mode in pcg.GROUP_MODES:
-            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n", box="c235hc")
+            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
             self.addCleanup(shutil.rmtree, work)
             self.addCleanup(shutil.rmtree, secrets)
             rs.not_older = mock.Mock()
@@ -174,7 +242,7 @@ tofu() {
 
     def test_provider_observations_identify_only_their_own_private_receipts(self):
         server = "12345678-1234-1234-1234-123456789abc"
-        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         unpack = rs.unpack
@@ -218,7 +286,7 @@ tofu() {
                        {"server_id": "not-an-instance"}, {"server_id": None},
                        {"ssh_hostname": "other.example"}, {"linode_id": 100}):
             with self.subTest(change=change):
-                rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+                rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
                 self.addCleanup(shutil.rmtree, work)
                 self.addCleanup(shutil.rmtree, secrets)
                 unpack = rs.unpack
@@ -452,7 +520,7 @@ tofu() {
 
     def check_pinned_worker(self, mode, marker, payload):
         for matches in (False, True):
-            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
             unpack = rs.unpack
             reviewed_source = os.path.join(work, "reviewed-owner")
             with open(pcg.__file__) as source, open(reviewed_source, "w") as reviewed:
@@ -520,7 +588,7 @@ tofu() {
                         cache.commit.assert_not_called()
 
     def octopool_source(self, marker=b"octopool-only\n"):
-        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n", box="c235hc")
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         unpack = rs.unpack
@@ -649,11 +717,12 @@ tofu() {
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, customer_file)
             run.assert_not_called()
-        for customer_file in ("id: c0test\nlogin: email_code\n", "form: 1\nid: c0test\nlogin: email_code\n"):
+        for customer_file in ("id: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n", "form: 1\nid: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n"):
             with tempfile.TemporaryDirectory() as dest:
                 os.makedirs(os.path.join(dest, "scripts", "customers"))
                 shutil.copy(os.path.join(ROOT, "scripts", "customers", "forms.py"), os.path.join(dest, "scripts", "customers"))
-                self.assertIn(pcg.check_form(dest, customer_file), (0, 1))
+                with mock.patch.object(pcg, "approved_forms", return_value=os.path.join(ROOT, "scripts/customers/forms.py")):
+                    self.assertIn(pcg.check_form(dest, customer_file), (0, 1))
 
     def test_refused_without_the_backup_key_or_the_tunnel_token(self):
         for backup, outputs in ((None, OUTPUTS), ("r2_access_key_id=id-1\n", OUTPUTS),
@@ -875,7 +944,7 @@ tofu() {
                                 (["backup-off", "c0test", "main"], "off", "preflight,backup-jobs"),
                                 (["export", "c0test", "main"], "export", "preflight,backup-jobs"),
                                 (["backup-list", "c0test", "main"], "list", "preflight,backup-jobs"),
-                                (["restore", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"], "restore",
+                                (["restore", "c0test", SHA, "20261117T060000Z-a1b2c3d4.tar.gz"], "restore",
                                  "preflight,backup-jobs,config,checks")):
             rs, work, secrets = self.fake()
             seen = {}
@@ -1798,7 +1867,7 @@ tofu() {
                 self.assertIs(pcg.keycloak_named_owner("cqrs00"), want)
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
-             customer_file="id: c0test\nlogin: email_code\n", forms=True, box="c0test"):
+             customer_file="id: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n", forms=True, box="c0test", installed=True):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()
         if backup is not None:
@@ -1832,11 +1901,38 @@ tofu() {
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            require_owner_go=mock.Mock(), operation_requires_go=mock.Mock(return_value=False),
             load=lambda name, path: tools, on_main=on_main,
             resolve=lambda github, repo, token, ref, trains=True: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
+        # Separate installed shelf; specialized layouts finish before first use.
+        source = Path(work, "installed-source")
+
+        def snapshot(sha):
+            if not installed or sha != SHA:
+                raise ValueError("source is not successfully installed")
+            if not source.exists():
+                source.mkdir(mode=0o700)
+                rs.unpack(None, str(source), ())
+            return str(source)
+
+        def approved_checkout(sha, dest):
+            shutil.copytree(snapshot(sha), dest, dirs_exist_ok=True)
+            Path(dest, ".platform-approved-source").write_text(sha + "\n")
+            return dest
+
+        def approved_file(sha, relative):
+            return str(Path(snapshot(sha), relative))
+
+        def reader(root, relative):
+            return approved_file(Path(root, ".platform-approved-source").read_text().strip(), relative)
+
+        approved = types.SimpleNamespace(snapshot=mock.Mock(side_effect=snapshot),
+            checkout=mock.Mock(side_effect=approved_checkout), approved_file=approved_file,
+            reader=reader, selected=lambda: SHA)
+        rs.installed_source = lambda: approved
         return rs, work, secrets
 
     @contextlib.contextmanager
@@ -1864,6 +1960,7 @@ tofu() {
         mkstemp = tempfile.mkstemp
         with mock.patch.object(owner.tempfile, "mkstemp", side_effect=lambda **kw: mkstemp(prefix=kw["prefix"], suffix=kw["suffix"], dir=work if kw["dir"] == "/run" else kw["dir"])), \
                 mock.patch.object(owner, "load_role_self", return_value=rs), \
+                mock.patch.object(owner, "start_provider_job", return_value=None), \
                 mock.patch.object(owner, "WORK", work), \
                 mock.patch.object(owner, "SECRETS", secrets), \
                 mock.patch.object(owner.os, "geteuid", return_value=0), \
@@ -1884,16 +1981,29 @@ def load_tests(loader, tests, pattern):
     return tests
 
 
+class ProviderParentWiring(unittest.TestCase):
+    def test_installed_reader_uses_explicit_source_context_not_an_environment_grant(self):
+        context = mock.Mock()
+        rs = types.SimpleNamespace(LIBEXEC="/installed/libexec", load=mock.Mock(return_value=context))
+        job = pcg.start_provider_job(rs, SHA, "/private/tree", "platform-customer-gateway")
+        context.start.assert_called_once_with(f"{pcg.TOOLS}/sbin/platform-customer-gateway", SHA, source="/private/tree", authority="installed")
+        with mock.patch.dict(pcg._PROVIDER_JOBS, {"/private/tree": job}), mock.patch.object(pcg.subprocess, "run") as raw:
+            pcg.provider_run([pcg.PLATFORM_TOFU, "c0test-health-inputs"], cwd="/private/tree", env={"PATH": "fixed"})
+        job.run.assert_called_once_with([pcg.PLATFORM_TOFU, "c0test-health-inputs"], cwd="/private/tree", env={"PATH": "fixed"})
+        raw.assert_not_called()
+
+
 class DataCommit(unittest.TestCase):
     """The order runner's stage 8: code of the promoted cut, customer files of the merge commit."""
 
-    def test_only_apply_and_restore_test_take_a_data_commit(self):
+    def test_apply_restore_test_and_users_take_a_data_commit(self):
         code, data = "e" * 40, "c" * 40
         self.assertEqual(pcg.split_data(["apply", "bx4k9t", code, "--data", data]), (["apply", "bx4k9t", code], data))
+        self.assertEqual(pcg.split_data(["users", "bx4k9t", code, "--data", data]), (["users", "bx4k9t", code], data))
         # Customer files come from main only, never from a release branch.
         self.assertIn("rs.resolve(token_tool.github, repo, token, data, trains=False)", open(os.path.join(FILES, "platform-customer-gateway")).read())
         self.assertEqual(pcg.split_data(["restore-test", "bx4k9t", code]), (["restore-test", "bx4k9t", code], ""))
-        for bad in (["users", "bx4k9t", code, "--data", data], ["apply", "bx4k9t", "main", "--data", data],
+        for bad in (["check", "bx4k9t", code, "--data", data], ["apply", "bx4k9t", "main", "--data", data],
                     ["apply", "bx4k9t", code, "--data", "main"], ["apply", "nobox", code, "--data", data]):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 pcg.split_data(bad)

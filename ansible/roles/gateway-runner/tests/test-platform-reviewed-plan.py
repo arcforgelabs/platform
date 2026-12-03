@@ -305,7 +305,7 @@ class ReviewedPlanTests(unittest.TestCase):
         self.status = "ahead"
         self.source = lambda: archive()
         self.api = []
-        self.fetches = []
+        self.copies = []
         self.permissions = []
         self.token_repos = []
         self.rs = None
@@ -323,11 +323,13 @@ class ReviewedPlanTests(unittest.TestCase):
                     owner.permissions.append(permissions)
                     owner.token_repos.append(repo)
                     return "synthetic-actions-secret" if permissions == {"actions": "read"} else "synthetic-source-token"
-                def tarball(repo, token, sha):
-                    owner.fetches.append((repo, sha))
-                    return owner.source()
                 module.load = lambda name, path: (types.SimpleNamespace(github=github, installation_token=installation_token)
-                    if name == "platform_github_token" else types.SimpleNamespace(tarball=tarball))
+                    if name == "platform_github_token" else (_ for _ in ()).throw(AssertionError("unexpected candidate source load")))
+                def installed_copy(sha, dest):
+                    # Synthetic installed snapshot input, not an activation receipt.
+                    owner.copies.append((repo_name := REPO, sha))
+                    module.unpack(owner.source(), dest, (repo_name.replace("/", "-") + "-" + sha, repo_name.replace("/", "-") + "-" + sha[:7]))
+                module.installed_source = lambda: types.SimpleNamespace(checkout=installed_copy)
                 owner.rs = module
 
         for p in (patch.object(plan.importlib.machinery, "SourceFileLoader", side_effect=lambda name, path: InstalledRole(name, str(FILES / "platform-role-self"))),
@@ -362,7 +364,7 @@ class ReviewedPlanTests(unittest.TestCase):
             os.close(fd)
         self.assertEqual(len(set(seen)), 4)
         self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"] * 4)
-        self.assertEqual(self.fetches, [(REPO, SHA)] * 4)
+        self.assertEqual(self.copies, [(REPO, SHA)] * 4)
         self.assertEqual(self.permissions, [{"contents": "read"}] * 4)
 
     def retirement_source(self, changed=None):
@@ -532,7 +534,7 @@ class ReviewedPlanTests(unittest.TestCase):
                 plan.main(["tofu/console", SHA])
             run.assert_not_called()
         self.assertEqual(self.api, [])
-        self.assertEqual(self.fetches, [])
+        self.assertEqual(self.copies, [])
 
     def test_non_main_or_wrong_repo_never_fetches_or_plans(self):
         with patch.object(plan.subprocess, "run") as run:
@@ -542,7 +544,7 @@ class ReviewedPlanTests(unittest.TestCase):
             self.config.write_text(json.dumps({"repo": "other/platform"}))
             self.assertEqual(plan.main(["tofu/console", SHA]), 1)
             run.assert_not_called()
-        self.assertEqual(self.fetches, [])
+        self.assertEqual(self.copies, [])
         self.assertEqual(len(self.permissions), 3)  # wrong repo stops before token
 
     def test_wrong_source_top_path_escape_and_symlink_never_reach_plan(self):
@@ -565,7 +567,7 @@ class ReviewedPlanTests(unittest.TestCase):
             self.assertEqual(plan.main(["tofu/console", SHA]), 1)
             run.assert_not_called()
         self.assertNotIn("synthetic-secret", output.getvalue())
-        self.assertEqual(len(self.fetches), 1)
+        self.assertEqual(len(self.copies), 1)
 
     def test_unsafe_lock_source_parent_and_exclusive_role_lock_refuse(self):
         self.locks.chmod(0o755)

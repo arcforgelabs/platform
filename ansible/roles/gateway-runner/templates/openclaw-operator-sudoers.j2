@@ -5,14 +5,14 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-backup-runner ^support-receipt-1534( [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$
 {% endif %}
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
-{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^((tools|check) )?([0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(-beta\.[1-9][0-9]{0,2})?)$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
+{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^((tools|check) )?[0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
 # The YubiKey gate (#1306 step 1): a YubiKey job runs only after the open window gives its exact wire one turn.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-go-claim ^(--check )?[0-9a-f]{64}$
 # Piece E batch run: dry run, run at a full SHA under a journal name, status, timer switch.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [a-z0-9][a-z0-9-]{2,63}|plan [0-9a-f]{40}|run [a-z0-9][a-z0-9-]{2,63} [0-9a-f]{40})$
 {% if platform_cert_operator.account in ('arc-operator', 'roboforge-operator') %}
-{# RoboForge (#1585, Samuel 26 Nov 2026) gets Arc's deploy menu below, less the rows on its own box. #}
+{# RoboForge gets c235hc through installed hardware-gated owners, never the unrelated team host. #}
 {% filter replace('arc-operator ALL=', platform_cert_operator.account ~ ' ALL=') %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
@@ -32,9 +32,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^warp-
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^c0test-rebuild(-plan)? [0-9a-f]{40}$
 # Separate fresh reset: Arc only, exact wire and YubiKey lane.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^c0test-reset(-plan)? [0-9a-f]{40}$
+{% endif %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^roboforge-repair-output [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^support-plan tofu/customers@box-c235hc [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^tofu/customers@box-c235hc [0-9a-f]{40} 0 1$
-{% endif %}
 # #1722: the HubSpot hooks host of one built box in its own state, exact 1/1, rows checked before the apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^hooks tofu/customers@box-[bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}$
 # #1842: the WARP sign-in switch of one built box's gateway Access app, in its own state, exact 0/1.
@@ -59,15 +59,11 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-k
 arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|refresh-boxes|ensure-box c0test c0test personal|probe c0test)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
-{% if platform_cert_operator.account == 'arc-operator' %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained) c235hc [0-9a-f]{40}$
-{% endif %}
 # #1515: inspect service state only, without running the customer role.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
-{% if platform_cert_operator.account == 'arc-operator' %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-only c235hc [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-audit c235hc [0-9a-f]{40}$
-{% endif %}
 # Deploy gate step 4: the no-stop job types of scripts/gateway/lanes.toml, at a full reviewed main SHA.
 # One customer box by its box ID; never model-login (a person's sign-in).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}$
@@ -117,7 +113,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-island ^(plan|(probe|
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-team-gateway ^(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}$
 {% endif %}
 {% if platform_cert_operator.account == 'roboforge-operator' %}
-# Last, so it wins: RoboForge never runs a job on its own box c235hc, even where a
-# generic box row above would match it. The forced command refuses these first.
-roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc( .*)?$, !/usr/local/sbin/platform-reviewed-apply ^.*c235hc.*$, !/usr/local/sbin/platform-order-setup ^backup-key c235hc( .*)?$
+# Preserve the separate backup-key custody boundary; own-server role/config jobs
+# above are admitted only through their installed hardware-gated owners.
+roboforge-operator ALL=(root) !/usr/local/sbin/platform-order-setup ^backup-key c235hc( .*)?$
 {% endif %}

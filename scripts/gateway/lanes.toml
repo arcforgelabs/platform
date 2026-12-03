@@ -24,12 +24,14 @@
 # so it names its `owner` (the person who answers for it; the security team of
 # #1306 1h joins later) and its `control`, the separate check that bounds it.
 # queue-check refuses such a row with no owner or control.
+# Installed c235hc writing owners impose an additional exact-wire hardware
+# gate on their existing generic customer rows, regardless of candidate metadata.
 # Each row is a table, so a later field (for example `footprint`) does not
 # change the parser. Keys are "<script>.<mode>".
 
 [job."role-self.run"]
-lane = "no-stop"
-why = "installs reviewed gateway tools; holds the role lock alone"
+lane = "yubikey"
+why = "installs authority and permission owners; exact-wire YubiKey approval required at the installed owner"
 owner = "Samuel"
 control = "source is main only, fetched at a named commit; the gate floor (#1308) refuses gate code older than the installed gate; gate files need the security team's review (#1306 1h)"
 
@@ -46,10 +48,10 @@ owner = "Samuel"
 control = "plan only, in the throwaway sandbox unit with the plan keys; the commit is named"
 
 [job."role-self.check"]
-lane = "no-stop"
-why = "runs the whole gateway role in check mode with its diff; changes nothing"
+lane = "yubikey"
+why = "check mode executes selected Ansible as root; it cannot waive hardware approval for itself"
 owner = "Samuel"
-control = "as role-self.run, in check mode: no shelf, no installed commit; read its diff before a role run"
+control = "exact full-commit YubiKey wire at the installed owner; no shelf or installed commit write; read its diff before a role run"
 
 [job."reviewed-plan.retire-state"]
 lane = "no-stop"
@@ -58,8 +60,8 @@ owner = "Samuel"
 control = "fixed tofu/retire backend, reviewed main and installed-reader equality; sandbox receives only read-only backend keys; output contains numeric Linode IDs only"
 
 [job."role-self.tools"]
-lane = "no-stop"
-why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
+lane = "yubikey"
+why = "tools can widen authority too; exact-wire YubiKey approval required at the installed owner"
 owner = "Samuel"
 control = "as role-self.run, and it refuses when the rest of the role would change"
 

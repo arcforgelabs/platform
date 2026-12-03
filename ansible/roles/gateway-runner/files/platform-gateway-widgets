@@ -398,7 +398,7 @@ def tofu(dest, stack, *args, read_only=False):
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "gateway-widgets"}
     if read_only:
         env["PLATFORM_WIDGETS_PLAN"] = "1"
-    result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
+    result = provider_run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if result.returncode:
         raise Refused("tofu stopped; outcome may be partial; reconcile before retry")
@@ -692,8 +692,15 @@ def run(mode, dest):
     return 0
 
 
+def provider_run(argv, **kwargs):
+    return _JOB.run(argv, **kwargs) if _JOB is not None else subprocess.run(argv, **kwargs)
+
+
+_JOB = None
+
+
 def main(argv):
-    global RS
+    global RS, _JOB
     if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "remint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
@@ -704,6 +711,9 @@ def main(argv):
     loader.exec_module(RS)
     locks = []
     try:
+        if argv[0] not in ("reconcile", "clear-bootstrap-marker"):
+            if RS.operation_requires_go("platform-gateway-widgets", argv):
+                RS.require_owner_go("platform-gateway-widgets", argv)
         locks.append(RS.host_lock("gateway-widgets-job", lock_dir=RS.LOCK_DIR))
         locks.append(RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR))
         with open(RS.CONFIG) as source:
@@ -713,15 +723,17 @@ def main(argv):
             # No source checkout and no GitHub read: they must work when all else is stopped.
             return reconcile() if argv[0] == "reconcile" else clear_bootstrap_marker()
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
-        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = RS.resolve(token_tool.github, REPO, token, argv[1])
         with tempfile.TemporaryDirectory(prefix="gateway-widgets-", dir=RS.LOCK_DIR) as dest:
-            with plan_source.tarball(REPO, token, sha) as stream:
-                base = REPO.replace("/", "-")
-                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            RS.installed_source().checkout(sha, dest)
             print(f"platform-gateway-widgets: {argv[0]} from main {sha}", file=sys.stderr)
-            result = run(argv[0], dest)
+            with RS.provider_job(__file__, sha, dest, argv) as job:
+                _JOB = job
+                try:
+                    result = run(argv[0], dest)
+                finally:
+                    _JOB = None
             if argv[0] != "state-key":
                 print(json.dumps({"source": sha, "mode": argv[0], "status": "complete"}))
             return result

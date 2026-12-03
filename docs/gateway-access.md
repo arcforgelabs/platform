@@ -70,7 +70,9 @@ Record the actual source and result; verify the post-apply plan. A revert also r
 
 - **Host installation:** the existing admitted
   `sudo -n platform-role-self <full-reviewed-main-SHA>` fetches that main
-  commit and runs the fixed gateway role under its exclusive lock. Other
+  commit and runs the fixed gateway role under its exclusive lock. Gateway
+  role, tools and check invocations require an exact full-commit YubiKey sitting
+  at the installed owner; resolve tags/channels to their commit first. Other
   host jobs use only their existing installed, target-bounded wrappers.
 - **OpenTofu:** the ordinary operator form is
   `sudo -n platform-tofu apply tofu/<stack> <main commit>`. `<main commit>`
@@ -154,7 +156,10 @@ A merge deploys nothing by itself. An agent or a person starts the run.
   with no rule stops the run with nothing done. A file that deploys through
   its own record (a stack, a customer box, another host) is named in the
   receipt and runs nothing.
-- Each step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
+- Role-containing batches are held by installed code, regardless of candidate
+  lane metadata. Use the attended exact role wire instead; there is no reusable
+  batch approval token.
+- Each other step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
   that commit, and must not delete. If not, nothing runs.
 - One run at a time: a second run waits in line, then deploys only what is
   still new.
@@ -293,6 +298,59 @@ each order waits: the runner asks once on the order's journal for one
 attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
 on the closing comment of the record.
+
+
+### First rollout from a pre-snapshot role owner
+
+A pre-snapshot platform-role-self process cannot call the new finish_install
+hook: replacing its file does not replace the Python code already running.
+Treat the first cut as two recorded stages, not as successful source activation
+after the first Ansible exit.
+
+1. Name one reviewed full main SHA, the existing gateway target and Deploy
+   record. Through the existing admitted `role-run <SHA>` wire, run
+   `/usr/local/sbin/platform-role-self <SHA>` (the sudo form above where
+   applicable). In the prepatch selector this role-run wire is **ungated**;
+   it is rejected if included in a sitting. Do not invent a first-stage key
+   claim. This installs the new shelf, fixed owners and selector under the
+   existing role lock. Collect its terminal receipt before proceeding;
+   reconcile an unknown or failed installation rather than assuming it worked.
+2. Start a **new process using the newly installed owner**, with the **same
+   SHA and target**, through a **fresh exact `role-run <SHA>` sitting**. The
+   newly installed selector now requires that exact sitting, unlike stage one.
+   This is the normal full role run again, not a root shell or a new operator
+   target. The new owner must finish Ansible successfully and verify installed
+   bytes/modes against
+   that source and activate its immutable source snapshot. Collect this
+   terminal receipt too. Repeating the same SHA passes the monotonic floor;
+   it does not authorize an older cut.
+
+Between stages, current, the installed floor, a box-user pin and a successful
+old-owner Ansible exit are **not** source activation. Installed automation
+selecting the new SHA must refuse without its verified receipt. Do not forge
+that receipt, copy a marker, borrow an old SHA, relax custody or grant a shell
+to bridge the gap. Stage two failing or losing verification leaves the new
+source unapproved; preserve prior snapshots/shelves and reconcile through the
+same admitted owner. A check run does not activate source. Once stage two
+succeeds, use the existing target-bounded installed automation and its existing
+runtime gates; data-only reuse does not need another code-install touch.
+The existing 1646 environment plan/reconcile wires remain no-stop reads: their
+selected SHA must already have an activated snapshot. Missing activation goes
+through the role owner above, not a fabricated sitting for a read-only wire.
+The environment apply keeps its existing runtime gate and saved-plan ID.
+
+Offline proof: the [pre-snapshot main fixture](../ansible/roles/gateway-runner/tests/fixtures/pre-snapshot-role-self-main.py)
+preserves the old main without an activation hook;
+[test-approved-source.py](../ansible/roles/gateway-runner/tests/test-approved-source.py)
+runs that main, then a failed and a successful new main at the same SHA,
+with an actual fixture installer and real snapshot/receipt verification.
+The historical selector admission fixture in test-platform-go-claim proves
+stage-one role-run is ungated and rejected in a sitting; it does not simulate
+or establish a physical key turn. Composed job-context tests run the actual
+dispatcher, owner and mint-token Unix window for WARP profile/environment apply,
+including missing/wrong/replayed entries and no-stop plan/reconcile.
+Physical admission, root installation and production identity still require
+the recorded rollout.
 
 ## What an operator can run
 
@@ -460,9 +518,9 @@ key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`). `role-check SHA` runs the whole role in check
-mode with its diff and changes nothing (`platform-role-self check`); run it
-before `role-run SHA`. All three take a release tag in place of the commit
-(`v2026.12.1`, `v2026.12.1-beta.2`; see [release channels](releasing.md#release-channels)).
+mode with its diff; candidate code still executes and needs a hardware turn.
+Resolve release tags/channels first; all three require a full commit in both
+sitting and invocation (see release channels in releasing.md).
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
@@ -728,7 +786,7 @@ Put the change in code. Do not ask for a password.
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
-   `sudo -n platform-role-self main` (a live change, with a journal).
+   `sudo -n platform-role-self <full-reviewed-main-SHA>` (a live change, with a journal).
 3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
    for a value that is not sensitive. A sensitive value (a key) never comes to
    an operator: a mint script reads it with `platform-tofu output` as root.
@@ -1275,3 +1333,65 @@ The final saved binary remains the narrow host replacement plan. Post-apply
 checks require a fresh state context. The preserving rebuild and global
 all-pass guard remain separate. Source tests do not prove live provider
 acceptance or authorize device approval.
+
+### Privileged source installation and approved automation
+
+Installing new privileged repository code needs the exact full-SHA YubiKey
+wire at its installed owner, including role/tools/check: candidate Ansible
+can opt out of check mode. Root/nested callers, environment names and candidate
+lane metadata grant nothing. Existing review, CI, source floors, target and
+credential restrictions remain. Release channels/tags must be resolved before
+the sitting. The legacy 1066 check alias is retired; use customer-check c0test SHA.
+
+After an attended successful role/tools install, the role owner verifies every
+shelf tool and fixed selector/plain repair owner against the exact downloaded
+source, including modes and root custody. It also checks that source did not
+change during installation. Only then does it retain the entire source tree at
+`/opt/platform-tools/sources/<SHA>` with a private successful-install receipt.
+The source floor, `current` and `box-users-sync.ref` are selectors, not proof.
+Snapshot contents and custody are rechecked before use; retained source and old
+tool shelves are not deleted when current moves. `platform-go-claim` and the
+approved-source reader join the plain repair island, so broken current does
+not prevent an attended role repair. The forced selector remains the fixed
+`/usr/local/libexec/platform-runner/platform-operator-command`, including its
+active withdrawal decisions, not an sbin sibling.
+
+Every target wrapper requires successfully installed source before executing
+repository code, including check/read modes, migrations and nested jobs.
+Missing or corrupt activation is a source-install prerequisite, never an
+alternative attended candidate execution route. Only role/tools/check can
+execute new repository code under their exact source-bound hardware wire.
+A target hardware sitting grants its operation, not installation of its code.
+
+Already-installed approved source can run again without an independent source
+installation touch for each operation. Existing operation-specific permission,
+credential and runtime hardware gates still apply; source reuse never waives them.
+Each job gets a new private mutable copy, never executes
+providers or Ansible in the retained snapshot, and overlays only validated
+customer data from its separate exact main commit. The installed snapshot's
+form checker validates every customer file before Ansible: candidate Python,
+templates, YAML executable content and path/type substitutions are rejected.
+Order cuts and user-sync pins must name successfully installed snapshots.
+New main is data, never a fallback source of executable order/stage-8 code.
+
+Users sync selects dedicated customer/team users playbooks: access admission,
+identity scopes, roster and durable roles only, through the already-installed
+reconciler. It does not install plugins/config helpers, repair audits, provision
+backup/router/Twilio secrets or run the team whole apply. Maintenance remains
+excluded from automatic users sync; unrelated Arc-only hosts stay Arc-only.
+
+Batches cannot install candidate code unattended. Exact post-success attended
+receipts reconcile already completed steps; role reconciliation verifies current
+installed bytes as well as the full-role receipt. Check-only observations do not
+erase prior full-role success, and neither checks nor an early floor/pin creates
+a new full-role success. No reusable batch approval token or fabricated last-good
+file is part of recovery.
+
+**Scope and acceptance:** this repairs repository SOURCE custody and its installed
+owners, not every downloaded OS package, npm dependency, plugin or runtime byte.
+Those artifact/update owners retain their own verification and approval work.
+Local filesystem/process fixtures are not live gateway/YubiKey acceptance.
+Before rollout, independently review the complete source patch, require CI, and
+prove the installed route with real accounts, actual fixed paths/sudo rules,
+wrong/missing/replayed source wires, ordinary paid orders/users/health and
+unchanged unrelated host refusals. A source-only patch is not deployment proof.

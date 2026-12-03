@@ -1,0 +1,863 @@
+#!/usr/bin/python3 -I
+"""Private, live installed-owner -> installed-child admission (Linux only).
+
+Parent API (load this installed helper, never a checkout copy)::
+
+    with start(__file__, sha, source=private_tree, authority="installed") as job:
+        result = job.run([installed_tofu, "tofu", stack, *args],
+                         cwd=private_tree, env=env, capture_output=True)
+
+Every job needs a private copy of a successfully installed snapshot.
+Runtime permission/credential operations still consume their exact owner wire
+before this API; a sitting never grants candidate source execution. If source
+has not been copied, run installed platform-tofu-source through job.run(), then
+job.bind_source(dest) before any provider child. No CLI start, registration,
+reusable token, sudo rule, or general-root command is provided.
+
+run registers the actual Popen pid/start time, canonical installed tool, full
+argv, cwd, state/workspace and saved-plan arguments. A Unix SO_PEERCRED exchange
+checks the real asker, not an environment assertion. The environment only
+locates the private job socket. The parent remains the server; pidfds and a
+small installed guardian pin and revoke the child group on parent OR shell death.
+Raw profiles are derived from the authenticated owner, with its named state.
+Keycloak alone may register its bound source's fixed gateway-deploy.sh step;
+only that live exact bash invocation (and up to two identical pipeline links)
+may start its step-specific installed provider calls. Other scripts, -c shells
+and arbitrary descendants remain refused. The same lifetime guardian owns it.
+Saved apply needs a plan produced and shown unchanged in this live job; its
+hash/source/state proof is consumed before effects. Protected source is checked
+again at admission; only registered binary plans and Tofu cache directories
+are mutable runtime artifacts. The installed-source API validates customer
+data before binding, and providers never run in the immutable snapshot.
+An installed tofu shell's exact source-verifier child is checked separately,
+including every intermediate shell link, rather than trusting its environment.
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import hashlib
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+UID = 0
+CHANNEL = "PLATFORM_JOB_CONTEXT"
+SHA = re.compile(r"[0-9a-f]{40}")
+SHELF = re.compile(r"/opt/platform-tools/releases/[0-9a-f]{40}/(?:sbin|libexec/platform-runner)/[^/]+")
+OWNERS = frozenset({"platform-order-runner", "platform-customer-gateway", "platform-reviewed-apply", "platform-clawrouter",
+                    "platform-retire-worker", "platform-order-setup", "platform-gateway-widgets",
+                    "platform-workstation", "platform-keycloak", "platform-console", "platform-openbao",
+                    "platform-island", "platform-octopool", "platform-wazuh", "platform-testbox",
+                    "platform-staff-keycloak", "platform-role-self", "platform-maintenance-gateway", "platform-team-gateway"})
+CHILDREN = frozenset({"platform-tofu", "platform-tofu-source"})
+LOCAL_ROOTS = ("/usr/local/sbin", "/usr/local/libexec/platform-runner")
+SELF = os.path.realpath(__file__)
+
+
+def trusted(path):
+    path = os.path.realpath(path)
+    if not (SHELF.fullmatch(path) or os.path.dirname(path) in LOCAL_ROOTS):
+        raise ValueError("not an installed job tool")
+    for item in (Path(path), *Path(path).parents):
+        info = item.stat()
+        if info.st_uid != UID or info.st_mode & 0o022:
+            raise ValueError("installed job tool lost custody")
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise ValueError("job tool is not a regular file")
+    return path
+
+
+def private_tree(path):
+    path = os.path.realpath(path)
+    for item in (Path(path), *Path(path).parents):
+        info = item.stat()
+        if info.st_uid != UID or info.st_mode & 0o022:
+            raise ValueError("job cwd lost root custody")
+    if not os.path.isdir(path):
+        raise ValueError("job cwd is not a directory")
+    return path
+
+
+def ticks(pid):
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return None if fields[0] in ("Z", "X") else fields[19]
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def process(pid):
+    fields = Path(f"/proc/{pid}/status").read_text().splitlines()
+    ids = next(row.split()[1:] for row in fields if row.startswith("Uid:"))
+    if ids != [str(UID)] * 4 or ticks(pid) is None:
+        raise ValueError("job process is not live root")
+    parent = int(next(row.split()[1] for row in fields if row.startswith("PPid:")))
+    argv = [part.decode("utf-8", "strict") for part in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if part]
+    return dict(pid=pid, ticks=ticks(pid), parent=parent, argv=argv,
+                cwd=os.path.realpath(f"/proc/{pid}/cwd"))
+
+
+def invocation(row, path):
+    """Only a direct script or an actual Python/bash script position, not -c text."""
+    args = row["argv"]
+    path = trusted(path)
+    # Kernel shebangs may preserve the invoked symlink in argv; resolve that
+    # one position but require the entire remaining argument vector exactly.
+    if (args and os.path.isabs(args[0]) and os.path.realpath(args[0]) == path
+            and os.path.realpath(f"/proc/{row['pid']}/exe") == path):
+        return args[1:]
+    if not args:
+        raise ValueError("empty process argv")
+    exe = os.path.basename(args[0])
+    if exe in ("python3", "python3.11", "python3.12", "python3.13", "python3.14", "bash"):
+        index = 2 if len(args) > 1 and args[1] == "-I" and exe != "bash" else 1
+        if len(args) > index and os.path.isabs(args[index]) and os.path.realpath(args[index]) == path:
+            # Verify the interpreter image as well as the script argument.
+            image = os.path.realpath(f"/proc/{row['pid']}/exe")
+            if (os.path.isabs(args[0]) and image != os.path.realpath(args[0])) or (
+                    not os.path.isabs(args[0]) and os.path.basename(image) != exe):
+                raise ValueError("interpreter image differs from argv")
+            expected_image = os.path.realpath("/usr/bin/bash" if exe == "bash" else "/usr/bin/python3")
+            if image != expected_image:
+                raise ValueError("job tool uses an unadmitted interpreter")
+            for item in (Path(image), *Path(image).parents):
+                info = item.stat()
+                if info.st_uid != 0 or info.st_mode & 0o022:
+                    raise ValueError("interpreter image lost custody")
+            return args[index + 1:]
+    raise ValueError("process is not the installed tool invocation")
+
+
+def load(path, name):
+    path = trusted(path)
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def sibling(name, directory="libexec/platform-runner"):
+    # The loaded helper's canonical shelf, never current or an env override.
+    root = SELF.split("/libexec/platform-runner/")[0]
+    return f"{root}/{directory}/{name}"
+
+
+def recv(conn):
+    conn.settimeout(5)
+    data = bytearray()
+    while b"\n" not in data and len(data) < 16384:
+        part = conn.recv(16384 - len(data))
+        if not part:
+            break
+        data.extend(part)
+    if not data.endswith(b"\n") or data.count(b"\n") != 1:
+        raise ValueError("invalid job handshake")
+    return json.loads(data)
+
+
+def peer(conn):
+    pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if uid != UID:
+        raise ValueError("job peer is not root")
+    return pid
+
+
+class Job:
+    def __init__(self, owner, sha, source=None, *, authority, approval=None):
+        if os.geteuid() != UID or not SHA.fullmatch(sha):
+            raise ValueError("job needs root and an exact source SHA")
+        self.owner = trusted(owner)
+        if os.path.basename(self.owner) not in OWNERS:
+            raise ValueError("not an installed job owner")
+        self.parent = process(os.getpid())
+        args = invocation(self.parent, self.owner)
+        self.owner_args = args
+        self.sha, self.source = sha, None
+        self._baseline = None
+        self._artifacts = set()
+        self._plans = {}
+        if authority != "installed" or approval is not None:
+            raise ValueError("provider jobs require successfully installed source")
+        approved = load(sibling("platform-approved-source"), "job_approved_source")
+        self.authority = dict(kind="installed", snapshot=approved.snapshot(sha))
+        self._approved = approved
+        if source is not None:
+            self.bind_source(source)
+        self._children = {}
+        self._condition = threading.Condition()
+        self._closed = threading.Event()
+        self._dir = tempfile.TemporaryDirectory(prefix="platform-job-", dir="/run")
+        os.chmod(self._dir.name, 0o700)
+        self.path = self._dir.name + "/peer"
+        self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._socket.bind(self.path)
+        os.chmod(self.path, 0o600)
+        self._socket.listen(8)
+        self._socket.settimeout(0.2)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def bind_source(self, source):
+        source = private_tree(source)
+        if os.stat(source).st_mode & 0o077:
+            raise ValueError("job source must be a private copy")
+        root = self._approved.snapshot(self.sha)
+        if os.path.commonpath([root, source]) == root:
+            raise ValueError("providers must never run in the immutable source snapshot")
+        self._approved.verify_job_copy(self.sha, source)
+        self._marker(source)
+        self.source = source
+        self._baseline = self._manifest(source)
+        return source
+
+    def _marker(self, source):
+        path = Path(source, ".platform-approved-source")
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != UID or info.st_mode & 0o077
+                or path.read_text() != self.sha + "\n"):
+            raise ValueError("job copy source selector differs from installed authority")
+
+    def _manifest(self, root):
+        """All protected source, allowing only Tofu's specific runtime artifacts."""
+        result = {}
+        for folder, dirs, files in os.walk(root, followlinks=False):
+            for name in sorted(dirs + files):
+                path = Path(folder, name)
+                rel = path.relative_to(root).as_posix()
+                info = path.lstat()
+                if info.st_uid != UID or (not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
+                    raise ValueError("job source lost custody")
+                parts = rel.split("/")
+                tofu_cache = name == ".terraform" and parts[0] == "tofu" and len(parts) in (3, 4)
+                if tofu_cache:
+                    if not stat.S_ISDIR(info.st_mode):
+                        raise ValueError("provider scratch is not a real directory")
+                    dirs.remove(name)
+                    continue
+                if rel == ".platform-approved-source" and self._approved is not None:
+                    continue
+                if str(path) in self._artifacts:
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError("saved plan is not a regular private job artifact")
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    result[rel] = ["directory"]
+                elif stat.S_ISLNK(info.st_mode):
+                    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+                        raise ValueError("job source link escapes its source")
+                    result[rel] = ["link", os.readlink(path)]
+                elif stat.S_ISREG(info.st_mode):
+                    with path.open("rb") as stream:
+                        result[rel] = ["file", bool(info.st_mode & 0o111), hashlib.file_digest(stream, "sha256").hexdigest()]
+                else:
+                    raise ValueError("job source contains a special path")
+        return result
+
+    def _verify_source(self):
+        if self.source is not None:
+            private_tree(self.source)
+            if self._approved is not None:
+                self._marker(self.source)
+            if self._manifest(self.source) != self._baseline:
+                raise ValueError("protected approved source changed after job binding")
+
+    def _allow_plan(self, args):
+        if args[:1] != ["tofu"] or len(args) < 4:
+            return
+        state, command = args[1], args[2:]
+        if command[0] == "plan":
+            for arg in command:
+                if arg.startswith("-out="):
+                    if not arg[5:].endswith(".tfplan"):
+                        raise ValueError("job plan output is not a binary .tfplan artifact")
+                    path = os.path.abspath(os.path.join(self.source, state.split("@", 1)[0], arg[5:]))
+                    if os.path.commonpath([self.source, path]) == self.source:
+                        if path not in self._artifacts and os.path.lexists(path):
+                            raise ValueError("saved plan would replace preexisting source")
+                        self._artifacts.add(path)
+
+    def _fingerprint(self, path):
+        info = os.lstat(path)
+        private_tree(os.path.dirname(path))
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != UID or info.st_mode & 0o077
+                or info.st_nlink != 1 or info.st_size > 64 * 1024 * 1024):
+            raise ValueError("saved plan lost private job custody")
+        with open(path, "rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def _plan_start(self, args):
+        if args[:1] != ["tofu"] or len(args) < 4 or args[2] not in ("plan", "show", "apply"):
+            return None
+        state, command = args[1], args[2:]
+        if command[0] == "plan":
+            paths = [part[5:] for part in command if part.startswith("-out=")]
+            if len(paths) != 1:
+                raise ValueError("job plans must save exactly one binary plan")
+            name = paths[0]
+        else:
+            name = command[-1]
+        path = os.path.abspath(os.path.join(self.source, state.split("@", 1)[0], name))
+        key = (state, path)
+        if command[0] == "plan":
+            self._plans.pop(key, None)
+            return dict(op="plan", key=key, path=path)
+        current = self._fingerprint(path)
+        proof = self._plans.get(key)
+        if proof is None or proof["hash"] != current:
+            raise ValueError("saved plan was not produced unchanged by this live source/state job")
+        if command[0] == "apply":
+            if proof.get("shown") != current or proof.get("consumed"):
+                raise ValueError("apply requires the unchanged shown plan; unknown/used plans cannot replay")
+            # Consume before the child can have an effect, not on successful exit.
+            proof["consumed"] = True
+        return dict(op=command[0], key=key, path=path, hash=current)
+
+    def _plan_done(self, pending, returncode):
+        if pending is None or returncode:
+            return
+        current = self._fingerprint(pending["path"])
+        if pending["op"] == "plan":
+            self._plans[pending["key"]] = dict(hash=current)
+        elif pending["op"] == "show":
+            if current != pending["hash"]:
+                raise ValueError("saved plan changed while the owner read its JSON")
+            self._plans[pending["key"]]["shown"] = current
+
+    def _reviewed_stack(self):
+        args = self.owner_args
+        if args and args[0].startswith("tofu/"):
+            return args[0]
+        if len(args) > 1 and args[0] in ("count", "support-plan", "hooks", "warp"):
+            return args[1]
+        if args and (args[0].startswith("c0test-") or args[0] == "warp-profile"):
+            return "tofu/customers"
+        if args and args[0] == "roboforge-repair-output":
+            return "tofu/customers@box-c235hc"
+        if args and args[0].startswith("leak-guard-environment-"):
+            return "tofu/github"
+        raise ValueError("reviewed parent has no exact source/state invocation")
+
+    def _policy(self, args, env):
+        """Installed owner identity selects policy; an env selector never does."""
+        owner, mode = os.path.basename(self.owner), args[0]
+        if owner == "platform-keycloak":
+            self._keycloak_policy(args)
+            return
+        if owner == "platform-openbao":
+            self._drill_policy(args, env)
+            return
+        if owner == "platform-reviewed-apply" and self.owner_args and self.owner_args[0].startswith("leak-guard-environment-"):
+            if args != self.owner_args or mode not in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
+                raise ValueError("environment child differs from its exact mode/source/saved-plan wire")
+            return
+        profiles = {"platform-order-runner": "order-runner", "platform-reviewed-apply": "reviewed-apply",
+                    "platform-gateway-widgets": "gateway-widgets", "platform-order-setup": "order-setup",
+                    "platform-retire-worker": "retire-worker"}
+        if mode == "tofu":
+            if owner not in profiles or env.get("PLATFORM_TOFU_JOB") != profiles[owner]:
+                raise ValueError("raw child lacks its authenticated owner's narrow command profile")
+            if len(args) < 3:
+                raise ValueError("raw child has no state/command")
+            if owner == "platform-reviewed-apply":
+                if args[1] != self._reviewed_stack():
+                    raise ValueError("reviewed child state/workspace differs from its owner wire")
+                if self.owner_args[0] == "warp-profile":
+                    commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan",
+                                 "-target=cloudflare_zero_trust_device_default_profile.warp[0]"],
+                                ["show", "-json", "reviewed.tfplan"],
+                                ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+                    if env.get("PLATFORM_TOFU_PROFILE") != "warp-include" or args[2:] not in commands:
+                        raise ValueError("profile child differs from its fixed selected-plan flow")
+                elif env.get("PLATFORM_TOFU_PROFILE"):
+                    raise ValueError("another reviewed owner cannot borrow the profile selector")
+                preview = self.owner_args[0] in ("count", "support-plan") or self.owner_args[0].endswith("-plan")
+                if preview and args[2] in ("apply", "state"):
+                    raise ValueError("preview owner cannot start an applying child")
+            if owner == "platform-order-setup":
+                if self.owner_args[:1] != ["state-buckets"] or args[1] != "tofu/bootstrap":
+                    raise ValueError("setup provider child differs from its bucket owner")
+            if owner == "platform-gateway-widgets":
+                mode = self.owner_args[0] if self.owner_args else ""
+                stack = "tofu/bootstrap" if mode in ("bootstrap-plan", "bootstrap", "setup") else "tofu/gateway-widgets"
+                if args[1] != stack or (mode in ("plan", "bootstrap-plan") and args[2] == "apply"):
+                    raise ValueError("widgets provider child differs from its owner mode/stack")
+            if owner == "platform-retire-worker":
+                command = args[2:]
+                if args[1] != "tofu/retire" or not self.owner_args or self.owner_args[0] not in ("hooks", "connect"):
+                    raise ValueError("retirement child differs from its owner target")
+                fixed = (["init", "-input=false", "-lockfile=readonly"], ["plan", "-input=false", "-out=import.tfplan"])
+                if command not in fixed:
+                    saved = command in (["show", "-json", "import.tfplan"], ["show", "-json", "delete.tfplan"],
+                                        ["apply", "-input=false", "import.tfplan"], ["apply", "-input=false", "delete.tfplan"])
+                    target = "hooks" if self.owner_args[0] == "hooks" else "xero_connect"
+                    destroy = (len(command) == 5 and command[:3] == ["plan", "-input=false", "-destroy"]
+                               and command[4] == "-out=delete.tfplan" and re.fullmatch(
+                                   r'-target=cloudflare_workers_(?:custom_domain|script)\.' + target + r'\["[A-Za-z0-9-]{16,64}"\]', command[3]))
+                    if not saved and not destroy:
+                        raise ValueError("retirement command is not its exact saved/targeted plan flow")
+        elif owner == "platform-console":
+            stack = {"stripe-values": "tofu/stripe", "runner-token": "tofu/console",
+                     "pg-backup-key": "tofu/console", "box-status-values": "tofu/grafana",
+                     "account-values": "tofu/keycloak-host"}.get(self.owner_args[0] if self.owner_args else "")
+            if stack is None or args != ["output", stack]:
+                raise ValueError("console reader differs from its fixed output owner")
+        elif owner == "platform-workstation":
+            if (len(self.owner_args) < 3 or self.owner_args[0] not in ("check", "apply")
+                    or args != ["output", "tofu/crabbox-coordinator"]):
+                raise ValueError("workstation reader differs from its fixed job stack")
+        elif owner == "platform-order-runner":
+            if mode != "output" or len(args) != 2 or not (args[1] in ("tofu/console", "tofu/grafana")
+                    or re.fullmatch(r"tofu/customers@box-[bc][0-9abcdefghjkmnpqrstvwxyz]{5}", args[1])):
+                raise ValueError("order output is not an admitted own-state reader")
+        elif owner == "platform-reviewed-apply":
+            stack = self._reviewed_stack()
+            if mode in ("output", "apply", "destroy-target") and (len(args) < 2 or args[1] != stack):
+                raise ValueError("reviewed reader/apply differs from its owner state")
+            if mode == "c0test-health-inputs" and not self.owner_args[0].startswith("c0test-"):
+                raise ValueError("health input requires its exact c0test owner")
+            if mode.startswith("roboforge-") and stack != "tofu/customers@box-c235hc":
+                raise ValueError("RoboForge input requires its exact c235hc owner")
+        elif owner in ("platform-maintenance-gateway", "platform-team-gateway"):
+            stack = "tofu/maintenance-gateway" if owner == "platform-maintenance-gateway" else "tofu/work-gateway"
+            if mode != "output" or args[1:] != [stack]:
+                raise ValueError("internal gateway child differs from its fixed owner stack")
+        elif owner == "platform-clawrouter":
+            if args != ["output", "tofu/clawrouter-access"]:
+                raise ValueError("router reader is fixed to its Access stack")
+        elif owner == "platform-order-setup" and self.owner_args[:1] == ["backup-key"]:
+            box = self.owner_args[1] if len(self.owner_args) == 3 else ""
+            if args != ["output", "tofu/customers@box-" + box]:
+                raise ValueError("backup-key reader differs from its exact box state")
+        elif owner == "platform-customer-gateway":
+            if mode not in ("output", "roboforge-binding-input", "roboforge-provider-id", "roboforge-build-transport", "c0test-health-inputs"):
+                raise ValueError("customer reader cannot start provider writes")
+            if len(self.owner_args) < 3:
+                raise ValueError("customer owner has no exact target")
+            box = self.owner_args[1]
+            if mode == "output" and (len(args) != 2 or args[1] not in ("tofu/customers", "tofu/customers@box-" + box)):
+                raise ValueError("customer output differs from its owner box")
+            if mode.startswith("roboforge-") and box != "c235hc":
+                raise ValueError("RoboForge input differs from its owner box")
+            if mode == "c0test-health-inputs" and box != "c0test":
+                raise ValueError("health input differs from its owner box")
+
+    def _keycloak_policy(self, args):
+        step = self.owner_args[0] if self.owner_args else ""
+        outputs = {"keys": ("tofu/keycloak-host",), "management-handoff": ("tofu/keycloak",),
+                   "console-handoff": ("tofu/keycloak", "tofu/keycloak-host"),
+                   "staff-status": ("tofu/keycloak",), "staff-invite": ("tofu/keycloak",)}
+        if args[:1] == ["output"] and len(args) == 2 and args[1] in outputs.get(step, ()):
+            return
+        if args == ["apply", "tofu/keycloak", self.sha] and step in ("realm", "migrate-management"):
+            return  # the installed apply owner still validates its plan/prompt
+        raw = {
+            "keys": (["tofu", "tofu/keycloak-host", "init", "-input=false", "-lockfile=readonly"],
+                     ["tofu", "tofu/keycloak-host", "output", "-json", "host_secrets"]),
+            "check-management": (["tofu", "tofu/keycloak", "init", "-input=false", "-lockfile=readonly"],
+                                 ["tofu", "tofu/keycloak", "plan", "-input=false"]),
+            "migrate-management": (["tofu", "tofu/keycloak", "init", "-input=false", "-lockfile=readonly"],
+                                   ["tofu", "tofu/keycloak", "output", "-raw", "management_client_secret"]),
+        }
+        if args in raw.get(step, ()):
+            return
+        raise ValueError("Keycloak child differs from its fixed step/source/state/argv")
+
+    def _drill_policy(self, args, env):
+        step = self.owner_args[0] if self.owner_args else ""
+        if (step not in ("drill-host-up", "drill-host-down") or args[:2] != ["tofu", "tofu/prod-forge-openbao@drill"]
+                or env.get("PLATFORM_TOFU_JOB") != "openbao-drill"):
+            raise ValueError("OpenBao child is not its fixed drill state")
+        commands = (["init", "-input=false", "-lockfile=readonly"],
+                    ["workspace", "select", *(["-or-create"] if step == "drill-host-up" else []), "drill"],
+                    ["workspace", "show"], ["show", "-json", "drill.tfplan"],
+                    ["apply", "-input=false", "drill.tfplan"],
+                    ["plan", "-input=false", *(["-destroy"] if step == "drill-host-down" else []),
+                     "-var", "label=prod-forge-openbao-drill", "-out=drill.tfplan"])
+        if args[2:] not in commands:
+            raise ValueError("OpenBao drill command is not its saved plan flow")
+
+    def _script_match(self, entry):
+        row = process(entry["pid"])
+        if (row["ticks"] != entry["ticks"] or row["parent"] != self.parent["pid"]
+                or row["cwd"] != self.source or row["argv"] != entry["argv"]
+                or os.path.realpath(f"/proc/{row['pid']}/exe") != os.path.realpath("/usr/bin/bash")):
+            raise ValueError("registered Keycloak script changed process/argv/cwd")
+        return row
+
+    def _provider_link(self, pid):
+        # No generic descendants: exactly the registered protected script and
+        # at most two bash pipeline/substitution links retaining its full argv.
+        if os.path.basename(self.owner) != "platform-keycloak":
+            return None
+        row = process(pid)
+        tool = sibling("platform-tofu", "sbin")
+        args = invocation(row, tool)
+        self._keycloak_policy(args)
+        for entry in list(self._children.values()):
+            if not entry.get("script") or not entry.get("ready"):
+                continue
+            self._script_match(entry)
+            ancestor = process(row["parent"])
+            for _ in range(3):
+                if (ancestor["argv"] != entry["argv"] or ancestor["cwd"] != self.source
+                        or os.path.realpath(f"/proc/{ancestor['pid']}/exe") != os.path.realpath("/usr/bin/bash")):
+                    break
+                if ancestor["pid"] == entry["pid"]:
+                    if row["cwd"] != self.source:
+                        raise ValueError("Keycloak provider cwd differs from source")
+                    nested = dict(pid=pid, ticks=row["ticks"], parent=row["parent"], tool=tool,
+                                  args=args, cwd=row["cwd"], provider=True, nested=True, ready=True)
+                    self._children[pid] = nested
+                    return nested
+                ancestor = process(ancestor["parent"])
+        raise ValueError("provider lost its exact registered Keycloak script")
+
+    def run_keycloak(self, step, *, env):
+        if (os.path.basename(self.owner) != "platform-keycloak" or self.owner_args != [step, self.sha]
+                or self.source is None):
+            raise ValueError("not the fixed source-bound Keycloak script owner")
+        self._verify_source()
+        script = os.path.join(self.source, "scripts/keycloak/gateway-deploy.sh")
+        return self.run(["/usr/bin/bash", script, step], cwd=self.source, env=env, _keycloak=True)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        self._closed.set()
+        self._socket.close()
+        self._thread.join(timeout=6)
+        self._dir.cleanup()
+
+    def _live(self):
+        now = process(self.parent["pid"])
+        if (now != self.parent or invocation(now, self.owner) != invocation(self.parent, self.owner)):
+            raise ValueError("job owner ended or changed")
+
+    def _match(self, entry):
+        if entry.get("script"):
+            return self._script_match(entry)
+        now = process(entry["pid"])
+        if (now["ticks"] != entry["ticks"] or now["parent"] != self.parent["pid"]
+                or now["cwd"] != entry["cwd"] or invocation(now, entry["tool"]) != entry["args"]):
+            raise ValueError("registered child changed pid, argv, cwd or parent")
+        if entry.get("plan_hash") and self._fingerprint(entry["plan_path"]) != entry["plan_hash"]:
+            raise ValueError("registered saved plan changed before child admission")
+        return now
+
+    def _admit(self, asker, body):
+        self._live()
+        if not isinstance(body, dict):
+            raise ValueError("invalid job request")
+        subject = body.get("pid")
+        if type(subject) is not int:
+            raise ValueError("no real asking process")
+        asking = process(asker)
+        # Bash uses the installed helper only as its immediate checking child.
+        if asker != subject:
+            if (asking["parent"] != subject or invocation(asking, SELF) != ["check", str(subject)]):
+                raise ValueError("not an immediate installed shell checker")
+        until = time.monotonic() + 3
+        with self._condition:
+            while (subject not in self._children or not self._children[subject]["ready"]) and time.monotonic() < until:
+                # Source verifiers below a registered tofu shell are enrolled
+                # separately, with their actual PID and start time.
+                row = process(subject)
+                if subject not in self._children:
+                    if os.path.basename(self.owner) == "platform-keycloak":
+                        try:
+                            invocation(row, sibling("platform-tofu", "sbin"))
+                            if any(e.get("script") and e.get("ready") for e in self._children.values()):
+                                break
+                        except (OSError, ValueError):
+                            pass
+                    try:
+                        invocation(row, sibling("platform-tofu-source"))
+                        break
+                    except (OSError, ValueError):
+                        pass
+                self._condition.wait(0.02)
+            entry = self._children.get(subject)
+        if entry is None:
+            try:
+                entry = self._provider_link(subject)
+            except (OSError, ValueError):
+                entry = None
+        if entry is None and asker == subject:
+            entry = self._source_link(subject)
+        if entry is None or not entry["ready"]:
+            raise ValueError("child was not started by this job")
+        self._match(entry) if not entry.get("nested") else self._nested_match(entry)
+        self._verify_source()
+        if body.get("sha", self.sha) != self.sha:
+            raise ValueError("child source differs from owner source")
+        return dict(sha=self.sha, authority=self.authority, parent=self.parent["pid"],
+                    parent_ticks=self.parent["ticks"], child_ticks=entry["ticks"])
+
+    def _nested_match(self, entry):
+        if entry.get("provider"):
+            fresh = self._provider_link(entry["pid"])
+            if fresh is None or fresh["ticks"] != entry["ticks"]:
+                raise ValueError("nested provider identity changed")
+            return
+        row = process(entry["pid"])
+        if (row["ticks"] != entry["ticks"] or row["cwd"] != entry["cwd"]
+                or row["parent"] != entry["parent"] or invocation(row, entry["tool"]) != entry["args"]):
+            raise ValueError("source verifier link changed")
+        parent = process(row["parent"])
+        # At most two real bash links: the registered shell and its command
+        # substitution shell. Every link keeps the exact registered argv/cwd.
+        for _ in range(2):
+            ancestor = self._children.get(parent["pid"])
+            if ancestor and (not ancestor.get("nested") or ancestor.get("provider")):
+                self._nested_match(ancestor) if ancestor.get("provider") else self._match(ancestor)
+                return
+            if (parent["cwd"] != entry["cwd"] or invocation(parent, entry["shell_tool"]) != entry["shell_args"]):
+                break
+            parent = process(parent["parent"])
+        raise ValueError("source verifier lost its registered tofu shell")
+
+    def _source_link(self, pid):
+        row = process(pid)
+        tool = sibling("platform-tofu-source")
+        args = invocation(row, tool)
+        if (len(args) not in (2, 3, 4) or args[0] != self.sha or not os.path.isabs(args[1])):
+            raise ValueError("nested source differs from job")
+        rest = args[2:]
+        if rest and rest[-1] == "--strict-main":
+            rest = rest[:-1]
+        if len(rest) > 1 or any(not SHA.fullmatch(arg) for arg in rest):
+            raise ValueError("invalid source floor")
+        private_tree(os.path.dirname(args[1]))
+        parent = process(row["parent"])
+        for _ in range(2):
+            entry = self._children.get(parent["pid"])
+            if entry and (not entry.get("nested") or entry.get("provider")):
+                self._nested_match(entry) if entry.get("provider") else self._match(entry)
+                # Only an admitted SHA-bearing top-level mode fetches source.
+                if (entry["tool"] != sibling("platform-tofu", "sbin")
+                        or entry["args"][0] not in ("apply", "destroy-target", "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile")
+                        or self.sha not in entry["args"] or row["cwd"] != entry["cwd"]):
+                    raise ValueError("tofu shell did not own this fetch")
+                nested = dict(pid=pid, ticks=row["ticks"], parent=row["parent"], tool=tool,
+                              args=args, cwd=row["cwd"], nested=True, ready=True,
+                              shell_tool=entry["tool"], shell_args=entry["args"])
+                self._nested_match(nested)
+                self._children[pid] = nested
+                return nested
+            parent = process(parent["parent"])
+        raise ValueError("no installed registered source parent")
+
+    def _serve(self):
+        while not self._closed.is_set():
+            try:
+                conn, _ = self._socket.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            with conn:
+                try:
+                    reply = self._admit(peer(conn), recv(conn))
+                    conn.sendall(json.dumps(reply).encode() + b"\n")
+                except (OSError, ValueError, KeyError, IndexError, TypeError):
+                    with contextlib.suppress(OSError):
+                        conn.sendall(b'{"refused":true}\n')
+
+    def run(self, argv, *, cwd=None, env=None, **kwargs):
+        """subprocess.run-compatible bounded child, no shell/executable/preexec escape.
+
+        stdout/stderr/stdin, input, timeout, text, check and pass_fds retain
+        subprocess semantics; state locks inherited via pass_fds stay intact.
+        """
+        self._live()
+        if any(key in kwargs for key in ("shell", "executable", "preexec_fn", "start_new_session", "process_group")):
+            raise ValueError("job child execution overrides are forbidden")
+        keycloak = kwargs.pop("_keycloak", False)
+        argv = list(argv)
+        script = os.path.join(self.source, "scripts/keycloak/gateway-deploy.sh") if self.source else ""
+        if keycloak and (os.path.basename(self.owner) != "platform-keycloak" or not self.owner_args or
+                         argv != ["/usr/bin/bash", script, self.owner_args[0]] or
+                         self.owner_args != [self.owner_args[0], self.sha]):
+            raise ValueError("not the fixed registered Keycloak script")
+        tool = os.path.realpath(argv[0]) if keycloak else trusted(argv[0])
+        # Pin the child to this immutable shelf before exec, not a moving link.
+        argv[0] = tool
+        if not keycloak and os.path.basename(tool) not in CHILDREN:
+            raise ValueError("job may start only installed tofu/source children")
+        cwd = private_tree(cwd or os.getcwd())
+        if keycloak and cwd != self.source:
+            raise ValueError("Keycloak script cwd is not the protected source")
+        if os.path.basename(tool) == "platform-tofu":
+            if self.source is None or cwd != self.source:
+                raise ValueError("tofu cwd is not the job's bound source")
+            if not argv[1:] or argv[1] not in ("tofu", "output", "roboforge-binding-input", "roboforge-provider-id",
+                                              "roboforge-build-transport", "c0test-health-inputs", "apply", "destroy-target",
+                                              "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
+                raise ValueError("not a bounded provider child mode")
+        elif not keycloak and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):
+            raise ValueError("source child differs from the job's source SHA")
+        env = dict(os.environ if env is None else env)
+        env[CHANNEL] = self.path
+        pending_plan = None
+        if os.path.basename(tool) == "platform-tofu":
+            self._policy(argv[1:], env)
+            self._allow_plan(argv[1:])
+            self._verify_source()
+            pending_plan = self._plan_start(argv[1:])
+        capture = kwargs.pop("capture_output", False)
+        check = kwargs.pop("check", False)
+        data = kwargs.pop("input", None)
+        timeout = kwargs.pop("timeout", None)
+        if capture:
+            if "stdout" in kwargs or "stderr" in kwargs:
+                raise ValueError("capture_output conflicts with streams")
+            kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if data is not None:
+            if "stdin" in kwargs:
+                raise ValueError("input conflicts with stdin")
+            kwargs["stdin"] = subprocess.PIPE
+        parent = self.parent["pid"]
+        with subprocess.Popen(argv, cwd=cwd, env=env, process_group=0, **kwargs) as child:
+            entry = dict(pid=child.pid, ticks=ticks(child.pid), tool=tool, args=argv[1:], cwd=cwd, ready=False)
+            if pending_plan is not None and "hash" in pending_plan:
+                entry.update(plan_hash=pending_plan["hash"], plan_path=pending_plan["path"])
+            if keycloak:
+                entry.update(script=True, argv=argv)
+            guard = None
+            try:
+                with self._condition:
+                    self._children[child.pid] = entry
+                guard = subprocess.Popen([sys.executable, "-I", SELF, "guard", str(parent), self.parent["ticks"],
+                                          str(child.pid), entry["ticks"]], stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True,
+                                         process_group=child.pid)
+                if guard.stdout.readline(16) != b"ready\n":
+                    raise ValueError("child lifetime guardian refused")
+                with self._condition:
+                    entry["ready"] = True
+                    self._condition.notify_all()
+                out, err = child.communicate(data, timeout=timeout)
+            except BaseException:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+                raise
+            finally:
+                with self._condition:
+                    self._children.pop(child.pid, None)
+                if guard is not None:
+                    guard.wait(timeout=5)
+                    guard.stdout.close()
+        self._plan_done(pending_plan, child.returncode)
+        result = subprocess.CompletedProcess(argv, child.returncode, out, err)
+        if check and result.returncode:
+            raise subprocess.CalledProcessError(result.returncode, argv, output=out, stderr=err)
+        return result
+
+
+def start(owner, sha, source=None, *, authority, approval=None):
+    return Job(owner, sha, source, authority=authority, approval=approval)
+
+
+def authorize(*, pid=None, sha=None):
+    """For the installed child itself, or CLI check of its immediate bash parent."""
+    pid = os.getpid() if pid is None else pid
+    path = os.environ.get(CHANNEL, "")
+    folder = os.path.dirname(path)
+    info = os.lstat(folder)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != UID or info.st_mode & 0o077
+            or os.path.realpath(folder) != folder):
+        raise ValueError("no private job channel")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(5)
+        conn.connect(path)
+        owner = peer(conn)
+        before = process(owner)
+        if not any(_is_invocation(before, name) for name in OWNERS):
+            raise ValueError("channel server is not an installed owner")
+        request = dict(pid=pid)
+        if sha is not None:
+            request["sha"] = sha
+        conn.sendall(json.dumps(request).encode() + b"\n")
+        reply = recv(conn)
+        if (reply.get("parent") != owner or reply.get("parent_ticks") != before["ticks"]
+                or reply.get("child_ticks") != ticks(pid) or process(owner) != before):
+            raise ValueError("job owner refused or ended")
+        return reply
+
+
+def guard(owner, owner_ticks, child, child_ticks):
+    """No grant: only watch the invoking owner's own installed child group."""
+    if os.getppid() != owner or ticks(owner) != owner_ticks:
+        raise ValueError("guardian lost parent")
+    p, c = process(owner), process(child)
+    if (c["parent"] != owner or c["ticks"] != child_ticks or os.getpgid(child) != child
+            or os.getpgrp() != child):
+        raise ValueError("guardian target is not the owner's child group")
+    script = (c["argv"] == ["/usr/bin/bash", os.path.join(c["cwd"], "scripts/keycloak/gateway-deploy.sh"),
+                             invocation(p, sibling("platform-keycloak", "sbin"))[0]]
+              if _is_invocation(p, "platform-keycloak") else False)
+    if not any(_is_invocation(p, name) for name in OWNERS) or not (script or any(_is_invocation(c, name) for name in CHILDREN)):
+        raise ValueError("guardian requires installed owner and bounded child")
+    owner_fd, child_fd = os.pidfd_open(owner), os.pidfd_open(child)
+    try:
+        if ticks(owner) != owner_ticks or ticks(child) != child_ticks:
+            raise ValueError("guardian pid identity changed")
+        print("ready", flush=True)
+        poll = select.poll()
+        poll.register(owner_fd, select.POLLIN)
+        poll.register(child_fd, select.POLLIN)
+        poll.poll()
+        # The guardian pins this process group even after its leader dies,
+        # preventing PGID reuse. End all remaining provider descendants on
+        # EITHER owner death or shell exit, then end the guardian itself.
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+    finally:
+        os.close(owner_fd)
+        os.close(child_fd)
+
+
+def _is_invocation(row, name):
+    directory = "sbin" if name not in ("platform-tofu-source", "platform-order-runner", "platform-retire-worker") else "libexec/platform-runner"
+    for folder in (directory, "sbin", "libexec/platform-runner"):
+        try:
+            invocation(row, sibling(name, folder))
+            return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def main(argv):
+    try:
+        if len(argv) == 2 and argv[0] == "check":
+            authorize(pid=int(argv[1]))
+        elif len(argv) == 5 and argv[0] == "guard":
+            guard(int(argv[1]), argv[2], int(argv[3]), argv[4])
+        else:
+            raise ValueError("no public job start or registration command")
+        return 0
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        print("platform-job-context: installed live parent/child contract refused", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

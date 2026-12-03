@@ -445,13 +445,10 @@ def main(argv):
     if mode in RETIRE_MODES and repo != "arcforgelabs/platform":
         raise Refused("unexpected retirement key source repository")
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
-    ps = RS.load("platform_plan_source", RS.LIBEXEC + "/platform-plan-source")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES else RS.resolve(tt.github, repo, token, commit)
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
-        with ps.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        RS.installed_source().checkout(sha, dest)
         print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
         if mode in RETIRE_MODES:
             selected = Path(dest) / "ansible/roles/gateway-runner/files/platform-stack-setup"

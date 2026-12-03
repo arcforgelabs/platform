@@ -96,22 +96,23 @@ def main(argv: list[str]) -> int:
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
+        # Legacy root-only source owner: the current forced selector has no
+        # canonical wire for this invocation. Keep candidate execution refused;
+        # lane metadata is not admission and no environment grant substitutes.
+        rs.require_owner_go("platform-testbox", argv)
         # A role run alone; one sweep at a time.
         rs.host_lock("testbox")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, ref)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        rs.installed_source().checkout(sha, dest)
         # The sweep names its commit in every manifest; the tarball has no .git.
         with open(os.path.join(dest, "COMMIT"), "w") as f:
             f.write(sha + "\n")

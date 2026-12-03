@@ -39,6 +39,15 @@ pwd > ran-in
 
 
 class PlatformOpenbaoTests(unittest.TestCase):
+    def test_denied_source_owner_never_reaches_locks_or_candidate(self):
+        rs, work = self.fake_role_self()
+        rs.operation_requires_go.return_value = True
+        rs.require_owner_go.side_effect = rs.Refused("exact source key denied")
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            self.assertEqual(po.main(["bootstrap", SHA]), 1)
+        self.assertEqual(rs.locks, [])
+        run.assert_not_called()
+
     def test_step_table_is_fixed(self):
         self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
@@ -107,12 +116,12 @@ class PlatformOpenbaoTests(unittest.TestCase):
                     self.assertEqual(po.main([step, "b" * 40]), 1)
                     run.assert_not_called()
 
-    def drill_host_calls(self, step, workspace):
+    def drill_host_calls(self, step, workspace, changes=None):
         calls = []
 
         def run(cmd, **kw):
             calls.append(cmd[3:])
-            out = workspace + "\n" if cmd[3:] == ["workspace", "show"] else ""
+            out = workspace + "\n" if cmd[3:] == ["workspace", "show"] else json.dumps({"resource_changes": changes or []}) if cmd[3:4] == ["show"] else ""
             return subprocess.CompletedProcess(cmd, 0, stdout=out)
         with mock.patch.object(po.subprocess, "run", side_effect=run):
             rc = po.drill_host(step, "/tree", {})
@@ -122,9 +131,16 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rc, calls = self.drill_host_calls("drill-host-up", "drill")
         self.assertEqual(rc, 0)
         self.assertEqual(calls[1], ["workspace", "select", "-or-create", "drill"])
-        self.assertEqual(calls[-1], ["apply", "-input=false", "-var", "label=prod-forge-openbao-drill"])
+        self.assertEqual(calls[-1], ["apply", "-input=false", "drill.tfplan"])
         rc, calls = self.drill_host_calls("drill-host-down", "drill")
-        self.assertEqual((rc, calls[1], calls[-1][0]), (0, ["workspace", "select", "drill"], "destroy"))
+        self.assertEqual((rc, calls[1], calls[-1][0]), (0, ["workspace", "select", "drill"], "apply"))
+
+    def test_drill_plan_refuses_other_hosts_and_replacements_before_apply(self):
+        for address, actions in (("linode_instance.raft_node[\"prod-forge-openbao-2\"]", ["create"]),
+                                 ("linode_instance.openbao", ["delete", "create"]),
+                                 ("linode_firewall.unseal", ["create"])):
+            with self.subTest(address=address), self.assertRaisesRegex(ValueError, "other than the drill host"):
+                self.drill_host_calls("drill-host-up", "drill", [{"address":address,"change":{"actions":actions}}])
 
     def test_the_drill_host_step_never_changes_the_default_workspace(self):
         for step in po.DRILL_HOST:
@@ -242,8 +258,11 @@ class PlatformOpenbaoTests(unittest.TestCase):
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main,
             resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
-            ROLE_LOCK="gateway-role", locks=[],
+            ROLE_LOCK="gateway-role", locks=[], require_owner_go=mock.Mock(),
         )
+        rs.operation_requires_go = mock.Mock(return_value=False)
+        rs.installed_source = lambda: types.SimpleNamespace(
+            checkout=lambda sha, dest: rs.unpack(None, dest, ("fixture-" + sha,)))
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 

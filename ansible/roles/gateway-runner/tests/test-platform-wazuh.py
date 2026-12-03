@@ -40,6 +40,17 @@ FAKE_SOPS = "cat >/dev/null; printf 'admin: ENC[x]\\nwazuh_wui: ENC[y]\\nsops:\\
 
 
 class PlatformWazuhTests(unittest.TestCase):
+    def test_gateway_candidate_check_and_apply_cannot_skip_hardware(self):
+        rs, work = self.fake_role_self()
+        rs.operation_requires_go.return_value = True
+        rs.require_owner_go.side_effect = rs.Refused("required YubiKey denied")
+        for tail in ([], ["--check"]):
+            with mock.patch.object(pw, "load_role_self", return_value=rs), mock.patch.object(pw, "fetch") as fetch, mock.patch.object(pw.subprocess, "run") as run, mock.patch.object(pw.os, "geteuid", return_value=0):
+                self.assertEqual(pw.main(["agents", "prod-forge-gateway", SHA, *tail]), 1)
+                fetch.assert_not_called()
+                run.assert_not_called()
+                self.assertEqual(rs.locks, [])
+
     def test_argv_takes_only_the_fixed_steps(self):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
             for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
@@ -425,11 +436,14 @@ class PlatformWazuhTests(unittest.TestCase):
             tarball=lambda repo, token, sha: contextlib.nullcontext(None),
         )
         rs = types.SimpleNamespace(
+            require_owner_go=mock.Mock(), record=mock.Mock(), operation_requires_go=mock.Mock(return_value=False),
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main,
             resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.installed_source = lambda: types.SimpleNamespace(
+            checkout=lambda sha, dest: rs.unpack(None, dest, ("fixture-" + sha,)))
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 

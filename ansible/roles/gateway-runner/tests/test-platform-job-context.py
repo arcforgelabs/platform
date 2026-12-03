@@ -1,0 +1,1220 @@
+#!/usr/bin/env python3
+"""Real Unix peers, /proc identities, shell/source children and parent death.
+
+Unprivileged local fixture substitutes ONLY root installation/custody, the
+immutable-source store, backend credentials and the provider executable. The
+actual helper, tofu dispatch/argument checks, source entry point, sockets,
+SO_PEERCRED, pidfds, guardian, processes and state flocks are exercised. No
+network, sudo, live credentials or providers. Root installation remains live
+acceptance proof, not a claim made by this fixture.
+"""
+import importlib.machinery
+import importlib.util
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+SHA = "a" * 40
+
+
+def put(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    path.chmod(0o700)
+
+
+def function(text, name, replacement):
+    start = text.index(name + "() {")
+    end = text.index("\n}\n", start) + 2
+    return text[:start] + replacement + text[end:]
+
+
+class JobContextTests(unittest.TestCase):
+    def setUp(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        self.work = tempfile.TemporaryDirectory(prefix="pj-")
+        self.addCleanup(self.work.cleanup)
+        self.base = Path(self.work.name)
+        self.shelf = self.base / "shelf"
+        self.lib = self.shelf / "libexec/platform-runner"
+        self.owner = self.shelf / "sbin/platform-reviewed-apply"
+        self.tofu = self.shelf / "sbin/platform-tofu"
+        self.tree = self.base / "tree"
+        self.tree.mkdir()
+        for stack in ("console", "customers", "grafana", "bootstrap", "retire", "gateway-widgets", "stripe", "keycloak", "keycloak-host", "crabbox-coordinator", "prod-forge-openbao", "github"):
+            folder = self.tree / "tofu" / stack
+            folder.mkdir(parents=True)
+            (folder / "main.tf").write_text("# approved fixture\n")
+        (self.tree / "customers").mkdir()
+        put(self.tree / "scripts/customers/forms.py", "def check(text): return {}\n")
+        self.store = self.base / "sources" / SHA
+        self.store.parent.mkdir()
+        shutil.copytree(self.tree, self.store)
+        self.locks = self.base / "locks"
+        self.locks.mkdir(mode=0o700)
+        (self.base / "order").mkdir(mode=0o700)
+        self.events = self.base / "events"
+        self.helper = self.lib / "platform-job-context"
+        text = (FILES / "platform-job-context").read_text()
+        # Substitute installed path/custody at one fixture boundary, without
+        # weakening any socket, proc, argv, PID, lifetime or authority logic.
+        text = text.replace("UID = 0", f"UID = {os.getuid()}")
+        text = text.replace('LOCAL_ROOTS = ("/usr/local/sbin", "/usr/local/libexec/platform-runner")',
+                            f"LOCAL_ROOTS = ({str(self.shelf / 'sbin')!r}, {str(self.lib)!r})")
+        text = text.replace('for item in (Path(path), *Path(path).parents):',
+                            f'for item in (p for p in (Path(path), *Path(path).parents) if str(p).startswith({str(self.base)!r})):')
+        text = text.replace('dir="/run"', f'dir={str(self.base)!r}')
+        put(self.helper, text)
+        approved = (FILES / "platform-approved-source").read_text()
+        approved = approved.replace('SOURCES = "/opt/platform-tools/sources"', f'SOURCES = {str(self.base / "sources")!r}')
+        approved = approved.replace('info.st_uid != 0', f'info.st_uid != {os.getuid()}')
+        approved = approved.replace('for part in [path, *list(_parents(path))]:',
+                                    f'for part in (p for p in [path, *list(_parents(path))] if p.startswith({str(self.base)!r})):')
+        put(self.lib / "platform-approved-source", approved)
+        loader = importlib.machinery.SourceFileLoader("fixture_approved", str(self.lib / "platform-approved-source"))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        for path in sorted(self.store.rglob("*"), reverse=True):
+            path.chmod(0o500 if path.is_dir() or path.stat().st_mode & 0o111 else 0o400)
+        self.store.chmod(0o500)
+        Path(str(self.store) + ".json").write_text(json.dumps({"source": SHA, "verified_install": True,
+                                                              "tree": module.manifest(str(self.store), immutable=True)}))
+        (self.tree / ".platform-approved-source").write_text(SHA + "\n")
+        put(self.shelf / "sbin/platform-go-claim", f'''
+def owner_wire(tool, args):
+    return "reviewed fixture " + {SHA!r} if {SHA!r} in args else None
+''')
+        put(self.shelf / "sbin/platform-role-self", f'''
+import importlib.machinery, importlib.util
+LIBEXEC = {str(self.lib)!r}
+CONFIG = {str(self.base / "config.json")!r}
+class Refused(Exception): pass
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+''')
+        (self.base / "config.json").write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+        src = (FILES / "platform-tofu-source").read_text()
+        src = src.replace("TOOLS = tools_root(__file__)", f"TOOLS = {str(self.shelf)!r}")
+        src = src.replace("os.geteuid() != 0", f"os.geteuid() != {os.getuid()}")
+        put(self.lib / "platform-tofu-source", src)
+        # Run the real shell contract and real flock code; only privileged
+        # installation/credential boundaries and provider effects are replaced.
+        tofu = (FILES / "platform-tofu").read_text()
+        tofu = tofu.replace("TOOLS=/usr/local", f"TOOLS={self.shelf}")
+        tofu = tofu.replace("/var/lib/platform-order-runner/", f"{self.base}/order/")
+        tofu = tofu.replace('export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                            f'export PATH={self.base}/bin:/usr/bin:/bin')
+        tofu = tofu.replace('[ "$(id -u)" = 0 ]', f'[ "$(id -u)" = {os.getuid()} ]')
+        tofu = tofu.replace("LOCK_DIR=/run/platform-tofu", f"LOCK_DIR={self.locks}")
+        tofu = tofu.replace("SOURCE_DIR=/var/lib/platform-tofu-source", f"SOURCE_DIR={self.base}/sources")
+        tofu = tofu.replace("APPLIED_DIR=/var/lib/platform-tofu-applied", f"APPLIED_DIR={self.base}/applied")
+        tofu = tofu.replace('/run/platform-tofu.XXXXXX', str(self.base / 'scratch.XXXXXX'))
+        tofu = function(tofu, "trusted", 'trusted() {\n  [ -e "$1" ] || die "fixture installed path missing"\n}')
+        tofu = function(tofu, "check_path", 'check_path() {\n  : # fixture installation boundary\n}')
+        tofu = function(tofu, "root_tree", 'root_tree() {\n  : # fixture custody boundary (job helper checks exact cwd)\n}')
+        tofu = function(tofu, "load_env", 'load_env() {\n  : # no provider/backend credentials in fixture\n}')
+        tofu = tofu.replace('[ "$owner" != 0 ]', f'[ "$owner" != {os.getuid()} ]')
+        put(self.tofu, tofu)
+        put(self.base / "bin/systemctl", "#!/bin/sh\nexit 0\n")
+        put(self.base / "bin/tofu", f'''#!/usr/bin/python3
+import json, os, sys, time
+from pathlib import Path
+with open({str(self.events)!r}, "a") as stream:
+    stream.write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), workspace=os.environ.get("TF_WORKSPACE"))) + "\\n")
+if os.environ.get("WAIT_PROVIDER"):
+    Path({str(self.base / "provider-pid")!r}).write_text(str(os.getpid()))
+    while True: time.sleep(1)
+if sys.argv[1:2] == ["plan"]:
+    out = next(a[5:] for a in sys.argv if a.startswith("-out="))
+    Path(out).write_text("saved-plan")
+if sys.argv[1:2] == ["apply"] and not Path(sys.argv[-1]).exists(): sys.exit(9)
+if sys.argv[1:2] == ["show"]: print('{{"resource_changes":[]}}')
+if sys.argv[1:3] == ["workspace", "show"]: print("drill")
+if sys.argv[1:2] == ["output"]:
+    print(json.dumps({{
+        "build_service_token": {{"value": {{"client_id":"fixture.access","client_secret":"fixture-secret"}}}},
+        "order_runner_api_token": {{"value": {{"client_id": "fixture.access", "client_secret": "fixture-secret"}}}},
+        "url": {{"value": "https://fixture.invalid"}}, "shared_token": {{"value": "fixture-token"}},
+        "access_client_id": {{"value": "fixture.access"}}, "access_client_secret": {{"value": "fixture-secret"}},
+        "console_accounts_client": {{"value": {{"client_id": "fixture", "client_secret": "fixture-secret"}}}},
+        "application_staff_subjects": {{"value": {{}}}},
+        "admin_api_service_token": {{"value": {{"client_id": "fixture", "client_secret": "fixture-secret"}}}},
+        "tunnel_token": "fixture-token", "c0test": {{"account":"fixture","ssh_hostname":"fixture"}},
+        "client_id": "fixture", "client_secret": "fixture"
+    }}))
+if False:
+    print('{{"c0test":{{"account":"fixture","ssh_hostname":"fixture"}},"client_id":"fixture","client_secret":"fixture"}}')
+''')
+        self.prelude = f'''
+import importlib.machinery, importlib.util, json, os, subprocess, sys, time
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("job", {str(self.helper)!r})
+job = importlib.util.module_from_spec(importlib.util.spec_from_loader("job", loader))
+loader.exec_module(job)
+TREE = {str(self.tree)!r}
+TOFU = {str(self.tofu)!r}
+SOURCE = {str(self.lib / "platform-tofu-source")!r}
+SHA = {SHA!r}
+'''
+
+    def run_owner(self, body, *, args=None, timeout=20):
+        put(self.owner, "#!/usr/bin/python3 -I\n" + self.prelude + body)
+        args = args or ["tofu/console", SHA, "0", "0"]
+        return subprocess.run([sys.executable, "-I", str(self.owner), *args], capture_output=True, text=True, timeout=timeout)
+
+    def rows(self):
+        return [json.loads(row) for row in self.events.read_text().splitlines()] if self.events.exists() else []
+
+    def test_real_sibling_wrappers_use_registered_provider_children(self):
+        # Load each actual wrapper's provider function, not a mocked Job.run.
+        # Removing its provider_run integration makes the real tofu shell fail
+        # admission because copying an environment selector does not enroll it.
+        cases = (("platform-retire-worker", "hooks", "retire", "import.tfplan"),
+                 ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
+                 ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan"))
+        for name, mode, stack, plan in cases:
+            with self.subTest(owner=name):
+                self.events.unlink(missing_ok=True)
+                self.owner = (self.lib if name == "platform-retire-worker" else self.shelf / "sbin") / name
+                wrapper = self.base / (name + "-actual.py")
+                shutil.copyfile(FILES / name, wrapper)
+                flags = (["-exclude=cloudflare_r2_bucket.state[\"gateway-widgets\"]"]
+                         if name == "platform-order-setup" else [])
+                commands = [["init", "-input=false", "-lockfile=readonly"],
+                            ["plan", "-input=false", *flags, "-out=" + plan],
+                            ["show", "-json", plan], ["apply", "-input=false", plan]]
+                if name != "platform-retire-worker":
+                    commands[0].append("-no-color")
+                    commands[1].insert(2, "-no-color")
+                    commands[3].insert(2, "-no-color")
+                body = f'''
+import types
+loader = importlib.machinery.SourceFileLoader("actual_wrapper", {str(wrapper)!r})
+actual = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(actual)
+actual.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+actual.TOFU = TOFU
+actual.PLATFORM_TOFU = TOFU
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    actual._JOB = context
+    for args in {commands!r}:
+        if {name!r} == "platform-gateway-widgets":
+            actual.tofu(TREE, "tofu/{stack}", *args)
+        else:
+            actual.tofu(TREE, *args)
+'''
+                run = self.run_owner(body, args=[mode, SHA])
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "plan", "show", "apply"])
+                # Each flow must use its own source/plan contract, not leave a
+                # previous sibling's artifacts in the next installed copy.
+                (self.tree / "tofu" / stack / plan).unlink()
+
+    def test_sibling_mains_start_the_real_context(self):
+        # Replace only fetch/hardware and final effect work. The actual main,
+        # shared provider_job, wrapper tofu function, helper and shell run.
+        role_source = (FILES / "platform-role-self").read_text()
+        provider = next(n for n in ast.parse(role_source).body
+                        if isinstance(n, ast.FunctionDef) and n.name == "provider_job")
+        provider_source = ast.get_source_segment(role_source, provider)
+        config = self.base / "runner.json"
+        config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+        put(self.lib / "platform-github-token", "#!/usr/bin/python3\nimport sys\ndef installation_token(p): return 'fixture'\ndef github(*a): return {}\nif __name__ == '__main__': print('ghs_' + 'A' * 40)\n")
+        put(self.lib / "platform-plan-source", "import contextlib\n@contextlib.contextmanager\ndef tarball(*a): yield None\n")
+        role = self.shelf / "sbin/platform-role-self"
+        put(role, self.prelude + f'''
+import shutil
+TOOLS = {str(self.shelf)!r}
+LIBEXEC = {str(self.lib)!r}
+PATH = "/usr/bin:/bin"
+LOCK_DIR = {str(self.base)!r}
+ROLE_LOCK = "gateway-role"
+CONFIG = {str(config)!r}
+class Refused(Exception): pass
+def host_lock(*a, **kw): return os.open({str(self.base / 'owner-lock')!r}, os.O_CREAT | os.O_RDWR, 0o600)
+def require_owner_go(*a): pass # hardware boundary only
+def resolve(github, repo, token, sha, **kw): return sha
+def unpack(stream, dest, tops): shutil.copytree(TREE, dest, dirs_exist_ok=True)
+def installed_source(): return load("fixture_source", LIBEXEC + "/platform-approved-source")
+def operation_requires_go(*a): return False
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+''' + provider_source + "\n")
+        for name, mode, stack, plan in (("platform-retire-worker", "hooks", "retire", "import.tfplan"),
+                                       ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
+                                       ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan")):
+            with self.subTest(owner=name):
+                self.events.unlink(missing_ok=True)
+                self.owner = (self.lib if name == "platform-retire-worker" else self.shelf / "sbin") / name
+                source = (FILES / name).read_text()
+                source = source[:source.rindex('if __name__ == "__main__":')]
+                source = source.replace("if os.geteuid() != 0:", f"if os.geteuid() != {os.getuid()}:")
+                source = source.replace('work = "/var/lib/platform-order-setup"', f'work = {str(self.base / "setup-work")!r}')
+                # A real provider call from actual main must fail if main does
+                # not bind _JOB, even though all installed paths are present.
+                dispatch = (f'tofu(dest, "tofu/{stack}", "init", "-input=false", "-lockfile=readonly", "-no-color")'
+                            if name == "platform-gateway-widgets" else
+                            'tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color")'
+                            if name == "platform-order-setup" else
+                            'tofu(dest, "init", "-input=false", "-lockfile=readonly")')
+                ending = f'''
+ROLE_SELF = {str(role)!r}
+TOFU = {str(self.tofu)!r}
+PLATFORM_TOFU = TOFU
+TOOLS = {str(self.shelf)!r}
+def run(*args):
+    dest = args[-1]
+    {dispatch}
+    return 0
+sys.exit(main(sys.argv[1:]))
+'''
+                put(self.owner, source + ending)
+                run = subprocess.run([sys.executable, "-I", str(self.owner), mode, SHA],
+                                     capture_output=True, text=True, timeout=20)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual([r["argv"][0] for r in self.rows()], ["init"])
+
+    def owner_role_fixture(self):
+        """Installed owner fixture: ONLY fetch/hardware/installation boundaries."""
+        role_source = (FILES / "platform-role-self").read_text()
+        provider = next(n for n in ast.parse(role_source).body if isinstance(n, ast.FunctionDef) and n.name == "provider_job")
+        put(self.lib / "platform-operator-command", (FILES / "platform-operator-command").read_text())
+        canonical = (FILES / "platform-go-claim").read_text()
+        canonical = canonical.replace('FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"',
+                                      "FORCED_COMMAND = " + repr(str(self.lib / "platform-operator-command")))
+        put(self.lib / "canonical-claims", canonical)
+        config = self.base / "runner.json"
+        config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+        put(self.lib / "platform-github-token", "#!/usr/bin/python3\nimport sys\ndef installation_token(p): return 'fixture'\ndef github(*a): return {}\nif __name__ == '__main__': print('ghs_' + 'A' * 40)\n")
+        put(self.lib / "platform-plan-source", "import contextlib\n@contextlib.contextmanager\ndef tarball(*a): yield None\n")
+        role = self.shelf / "sbin/platform-role-self"
+        put(role, self.prelude + f'''
+import shutil
+TOOLS = {str(self.shelf)!r}
+LIBEXEC = {str(self.lib)!r}
+PATH = {str(self.base / "bin") + ":/usr/bin:/bin"!r}
+ROLE_LOCK = "gateway-role"
+CONFIG = {str(config)!r}
+class Refused(Exception): pass
+LOCK_DIR = {str(self.locks)!r}
+def host_lock(name, shared=False, **kw):
+    import fcntl
+    fd = os.open(os.path.join(LOCK_DIR, name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+    return fd
+def not_older(*a, **kw): pass # external ancestry/floor boundary
+def record(sha, path):
+    Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    Path(path).write_text(sha)
+def require_owner_go(tool, args):
+    with open({str(self.base / "source-touches")!r}, "a") as stream: stream.write(json.dumps([tool, args]) + "\\n")
+    # physical hardware boundary only; never child admission
+def resolve(github, repo, token, sha, **kw): return sha
+def unpack(stream, dest, tops): shutil.copytree(TREE, dest, dirs_exist_ok=True)
+def installed_source(): return load("fixture_source", LIBEXEC + "/platform-approved-source")
+def operation_requires_go(tool, args):
+    return load("canonical_runtime", LIBEXEC + "/canonical-claims").operation_requires_go(tool, args)
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+''' + ast.get_source_segment(role_source, provider) + "\n")
+        return role
+
+    def actual_owner_main(self, name, args, extra="", input=None):
+        role = self.owner_role_fixture()
+        self.owner = self.shelf / "sbin" / name
+        source = (FILES / name).read_text()
+        source = source[:source.rindex('if __name__ == "__main__":')]
+        source = source.replace('if os.geteuid() != 0:', f'if os.geteuid() != {os.getuid()}:')
+        source = source.replace('TOOLS = tools_root(__file__)', f'TOOLS = {str(self.shelf)!r}')
+        source = source.replace('st.st_uid != 0', f'st.st_uid != {os.getuid()}')
+        source = source.replace('info.st_uid != 0', f'info.st_uid != {os.getuid()}')
+        source = source.replace('dir="/run"', f'dir={str(self.base)!r}')
+        source = source.replace('"/usr/bin/systemctl"', repr(str(self.base / "bin/systemctl")))
+        put(self.owner, source + f'''
+WORK = {str(self.base / (name + "-work"))!r}
+ROLE_SELF = {str(role)!r}
+APPLIED_DIR = {str(self.base / "applied")!r}
+''' + extra + '\nsys.exit(main(sys.argv[1:]))\n')
+        if getattr(self, "composed_claims", False):
+            return self.composed_dispatch(role, name, args, input)
+        return subprocess.run([sys.executable, "-I", str(self.owner), *args], capture_output=True, text=True, input=input, timeout=30)
+
+    def composed_dispatch(self, role, name, args, input):
+        """Real dispatcher, owner, claim and mint window; only uid/path/sudo
+        installation and physical opening approval are offline boundaries.
+
+        No request/reply, claim, runtime owner gate, /proc argv/parent lookup,
+        SO_PEERCRED, single-use set or run_rows implementation is mocked.
+        """
+        import select
+        selector = self.lib / "platform-operator-command"
+        put(selector, (FILES / "platform-operator-command").read_text())
+        window_dir = self.base / "claim-window"; window_dir.mkdir(exist_ok=True, mode=0o700)
+        audit = self.base / "claim-audit.jsonl"
+        claim_path = self.shelf / "sbin/platform-go-claim"
+        claim = (FILES / "platform-go-claim").read_text()
+        claim = claim.replace('FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"',
+                              "FORCED_COMMAND = " + repr(str(selector)))
+        claim = claim.replace('WINDOW_DIR = "/run/platform-key-window"', "WINDOW_DIR = " + repr(str(window_dir)))
+        claim = claim.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
+        requests = self.base / "claim-requests.jsonl"
+        # Observation only: preserve the real socket request and response.
+        claim = claim.replace('        folder = os.lstat(os.path.dirname(path))',
+            '        with open(' + repr(str(requests)) + ', "a") as stream: stream.write(json.dumps(dict(argv=sys.argv, body=body)) + chr(10))' + chr(10)
+            + '        folder = os.lstat(os.path.dirname(path))')
+        put(claim_path, claim)
+        # Real installed role helper's claim call, with the existing fixture
+        # retaining only its fetch/install/root boundaries.
+        source = (FILES / "platform-role-self").read_text()
+        functions = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "require_owner_go"]
+        with role.open("a") as stream: stream.write("\n" + ast.get_source_segment(source, functions[0]) + "\n")
+        loader = importlib.machinery.SourceFileLoader("composed_selector", str(selector))
+        forced = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(forced)
+        loader = importlib.machinery.SourceFileLoader("composed_claim", str(claim_path))
+        claims = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(claims)
+        wire = claims.owner_wire(name, args)
+        self.assertIsNotNone(wire)
+        rows = forced.route(wire)
+        gated = forced.operation_requires_go(rows) if hasattr(forced, "operation_requires_go") else (
+            rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED)
+        if gated:
+            self.assertTrue(forced.owner_go(rows))
+            self.assertIsNone(forced.gate(wire, rows))
+        else:
+            self.assertFalse(forced.owner_go(rows))
+            self.assertFalse(forced.needs_go(rows))
+            self.assertIsNone(forced.gate(wire, rows))
+        sudo = self.base / "fixture-sudo"
+        put(sudo, '#!/usr/bin/python3\nimport os,sys\nargs=sys.argv[1:]\nassert args.pop(0)=="-n"\n'
+            + 'args[0]=args[0].replace("/usr/local",'+repr(str(self.shelf))+',1)\n'
+            + 'os.environ["SUDO_USER"]="arc-operator"\n'
+            + 'os.execv("/usr/bin/python3",["/usr/bin/python3","-I",*args])\n')
+        dispatch = self.base / "dispatch.py"
+        dispatch_source = selector.read_text().replace('"/usr/bin/sudo"', repr(str(sudo)))
+        dispatch_source = dispatch_source[:dispatch_source.rindex('if __name__ == "__main__":')]
+        put(dispatch, dispatch_source + f'\nrows=route({wire!r})\nassert admitted(rows,"arc-operator")\nsys.exit(run_rows(rows,claim=gate({wire!r},rows)))\n')
+        command = ["/usr/bin/python3", "-I", str(dispatch)]
+        def invoke():
+            return subprocess.run(command, capture_output=True, text=True, input=input, timeout=30)
+        if not gated:
+            self.assertFalse((window_dir / "socket").exists())
+            before = audit.read_text() if audit.exists() else ""
+            result = invoke()
+            self.assertEqual(audit.read_text() if audit.exists() else "", before)
+            return result
+        # The real mint-token window and caller walk use fixture-only host
+        # prefix/UID translation, NOT synthetic argv/parent or an allow-all.
+        mint = FILES.parents[3] / "scripts/cloudflare/mint-token"
+        mt_source = mint.read_text()
+        mt_source = mt_source.replace('WINDOW_PEER_UID = 0', 'WINDOW_PEER_UID = ' + str(os.getuid()))
+        mt_source = mt_source.replace('["0", "0", "0", "0"]', repr([str(os.getuid())] * 4))
+        mt_source = mt_source.replace('info.st_uid == 0', 'info.st_uid == ' + str(os.getuid()))
+        mt_source = mt_source.replace('real.startswith(WINDOW_TOOL_ROOTS)', 'real.startswith(' + repr(str(self.shelf) + '/') + ')')
+        mt_source = mt_source.replace('r"(?:/usr/local|/opt/platform-tools/releases/[0-9a-f]{40})/sbin/"',
+                                       repr(re.escape(str(self.shelf)) + '/sbin/'))
+        window_tool = self.base / "mint-token-fixture.py"
+        mt_source = mt_source[:mt_source.rindex('if __name__ == "__main__":')]
+        put(window_tool, mt_source + f'''
+import time
+original_caller = window_go_caller
+def audited_caller(pid, wanted):
+    result = original_caller(pid, wanted)
+    with open({str(audit)!r}, "a") as stream:
+        stream.write(json.dumps(dict(pid=pid, argv=cmdline(pid), parent_argv=cmdline(parent_of(pid)), wanted=wanted, admitted=result)) + "\\n")
+    return result
+window_held([], datetime.now(timezone.utc), 1, {str(window_dir / 'socket')!r},
+            window_caller, None, time.monotonic, gos=json.loads(sys.argv[1]),
+            go_caller=audited_caller, approve=lambda:None)
+''')
+        def start_window(wires):
+            child = subprocess.Popen(["/usr/bin/python3", "-I", str(window_tool), json.dumps(wires)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(lambda: stop_window(child))
+            ready, _, _ = select.select([child.stdout], [], [], 5)
+            self.assertTrue(ready, "window failed to report ready")
+            line = child.stdout.readline()
+            self.assertIn('"window_ready"', line, line + (child.stderr.read() if child.poll() is not None else ""))
+            return child
+        def stop_window(child):
+            if child.poll() is None: child.terminate()
+            out, err = child.communicate(timeout=5)
+            if child.stdout: child.stdout.close()
+            if child.stderr: child.stderr.close()
+            # SIGTERM fixture stop need not run mint's full cmd_window signal
+            # setup; remove only this reaped test window's stale Unix socket.
+            (window_dir / "socket").unlink(missing_ok=True)
+            return out, err
+        # Both modes must stop BEFORE provider work with no window or only
+        # another wire. Real refusal code arrives via owner main, not a stub.
+        before = list(self.rows())
+        missing = invoke(); self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(self.rows(), before)
+        wrong = start_window(["role-run " + SHA])
+        try:
+            denied = invoke(); self.assertNotEqual(denied.returncode, 0)
+            self.assertEqual(self.rows(), before)
+        finally: stop_window(wrong)
+        # Reproduce the reviewed composition defect with the exact former
+        # selector decision: it consumed this digest before owner main tried
+        # the identical digest. No provider can run after that second refusal.
+        old_decision = """        if args[0] in ("warp-profile", "leak-guard-environment-apply"):
+            return True
+"""
+        self.assertIn(old_decision, dispatch.read_text())
+        fixed_dispatch = dispatch.read_text()
+        dispatch.write_text(fixed_dispatch.replace(old_decision, "").replace(
+            'args[0] not in ("warp-session", "seat-expiry")',
+            'args[0] not in ("warp-profile", "warp-session", "seat-expiry")'))
+        old_window = start_window([wire, "role-run " + SHA])
+        old_requests = len(requests.read_text().splitlines())
+        try:
+            defect = invoke()
+            self.assertNotEqual(defect.returncode, 0)
+            self.assertEqual(self.rows(), before)
+        finally:
+            old_out, old_err = stop_window(old_window)
+            dispatch.write_text(fixed_dispatch)
+        self.assertEqual(old_out.count('"window_granted"'), 1, old_out + old_err)
+        self.assertIn('"window_refused"', old_out)
+        duplicate = [json.loads(line) for line in requests.read_text().splitlines()[old_requests:]]
+        self.assertEqual([row["body"] for row in duplicate], [{"go": forced.go_hash(wire)}] * 2)
+        self.assertEqual(duplicate[0]["argv"][-1:], [forced.go_hash(wire)])
+        self.assertEqual(duplicate[1]["argv"][-2:], ["--owner", forced.go_hash(wire)])
+        # Keep another unused wire so replay hits a LIVE real window's used
+        # digest handling, rather than merely finding a closed socket.
+        window = start_window([wire, "role-run " + SHA])
+        try:
+            start = len(audit.read_text().splitlines()) if audit.exists() else 0
+            first_request = len(requests.read_text().splitlines())
+            result = invoke()
+            actual = [json.loads(line) for line in requests.read_text().splitlines()[first_request:]]
+            self.assertEqual([row["body"] for row in actual], [{"go": forced.go_hash(wire)}])
+            attempts = [json.loads(line) for line in audit.read_text().splitlines()[start:]]
+            self.assertEqual(len(attempts), 1, attempts)
+            self.assertTrue(attempts[0]["admitted"], attempts)
+            self.assertEqual(attempts[0]["argv"][-2:], ["--owner", forced.go_hash(wire)])
+            self.assertEqual(attempts[0]["parent_argv"], ["/usr/bin/python3", "-I", str(self.owner), *args])
+            after = list(self.rows())
+            replay = invoke(); self.assertNotEqual(replay.returncode, 0)
+            self.assertEqual(self.rows(), after)
+        finally:
+            out, err = stop_window(window)
+        self.assertEqual(out.count('"window_granted"'), 1, out + err)
+        self.assertIn('"window_refused"', out)
+        return result
+
+    def test_composed_warp_dispatch_owner_single_real_window_claim(self):
+        self.composed_claims = True
+        self.test_warp_profile_actual_main_uses_registered_selected_saved_plan()
+
+    def test_composed_environment_dispatch_owner_single_real_window_claim(self):
+        self.composed_claims = True
+        self.test_environment_actual_main_registered_plan_apply_and_reconcile()
+
+    def test_console_actual_main_output_helper_job_shell_and_credential_stdin(self):
+        placed = self.base / "placed"
+        put(self.shelf / "sbin/place-key", f'#!/usr/bin/python3\nimport sys\nfrom pathlib import Path\nPath({str(placed)!r}).write_bytes(sys.stdin.buffer.read())\n')
+        run = self.actual_owner_main("platform-console", ["runner-token", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(placed.read_text()), {"client_id": "fixture.access", "client_secret": "fixture-secret"})
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"])
+        self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_workstation_actual_main_stack_keys_job_shell_and_private_cleanup(self):
+        put(self.tree / "tofu/tailscale/devices.yaml", 'devices:\n  ws-1:\n    joined: true\n    jobs: [crabbox-serve]\n')
+        (self.tree / "ansible").mkdir()
+        put(self.base / "bin/ansible-playbook", '#!/bin/sh\nexit 0\n')
+        self.refresh_installed_fixture_source()
+        run = self.actual_owner_main("platform-workstation", ["apply", "ws-1", SHA, "crabbox-serve"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"])
+        self.assertFalse((self.base / "platform-workstation-work" / SHA / "keys.json").exists())
+
+    def test_openbao_actual_main_drill_saved_plan_job_shell_and_state(self):
+        for mode in ("drill-host-up", "drill-host-down"):
+            with self.subTest(mode=mode):
+                self.events.unlink(missing_ok=True)
+                run = self.actual_owner_main("platform-openbao", [mode, SHA], extra="original_load = load_role_self\ndef load_role_self():\n    rs = original_load()\n    rs.operation_requires_go = lambda *a: False\n    return rs\n")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                rows = self.rows()
+                self.assertEqual([r["argv"][0] for r in rows], ["init", "workspace", "workspace", "plan", "show", "apply"])
+                self.assertTrue(all(r["workspace"] == "drill" for r in rows[3:]))
+                self.assertTrue((self.locks / "prod-forge-openbao@drill.lock").exists())
+                self.assertFalse((self.locks / "prod-forge-openbao.lock").exists())
+
+    def keycloak_script_fixture(self):
+        root = FILES.parents[3]
+        put(self.tree / "scripts/keycloak/gateway-deploy.sh", (root / "scripts/keycloak/gateway-deploy.sh").read_text())
+        # Substitute only the credential/API helper boundary; the actual step
+        # functions, shell pipelines/subshells and provider calls are unchanged.
+        put(self.tree / "scripts/openbao/lib.sh", '''set -euo pipefail
+umask 077
+REPO="$(cd "$(dirname "DOLLAR{BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO"
+need_root() { :; }
+need_tools() { for t in "$@"; do command -v "$t" >/dev/null; done; }
+say() { printf '%s\\n' "$*"; }
+die() { printf '%s\\n' "$*" >&2; exit 1; }
+bao_any_addr() { echo https://fixture.invalid; }
+bao_state() { echo unsealed; }
+gateway_login() { echo fixture-session; }
+'''.replace('DOLLAR', '$'))
+        lib = self.tree / "scripts/openbao/lib.sh"
+        lib.write_text(lib.read_text() + "\nexport KEYCLOAK_RUN_DIR=" + str(self.base) + "\n")
+        put(self.base / "bin/bao", '#!/bin/sh\nif [ "$1 $2" = "kv get" ]; then\n for last; do :; done\n case "$last" in */admin-client|*/r2-backup) exit 0;; *) exit 1;; esac\nfi\ncat >/dev/null\n')
+        self.refresh_installed_fixture_source()
+
+    def test_keycloak_actual_main_registered_script_output_pipelines(self):
+        self.keycloak_script_fixture()
+        run = self.actual_owner_main("platform-keycloak", ["console-handoff", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output", "init", "output"])
+        self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_keycloak_actual_main_registered_script_raw_profile(self):
+        self.keycloak_script_fixture()
+        run = self.actual_owner_main("platform-keycloak", ["keys", SHA], extra="original_load = load_role_self\ndef load_role_self():\n    rs = original_load()\n    rs.operation_requires_go = lambda *a: False\n    return rs\n")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"], run.stderr)
+        self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_keycloak_script_cannot_change_state_argv_or_delegate_arbitrary_script(self):
+        self.owner = self.shelf / "sbin/platform-keycloak"
+        script = self.tree / "scripts/keycloak/gateway-deploy.sh"
+        for bad in ('output tofu/console', 'tofu tofu/keycloak state list', 'apply tofu/keycloak ' + SHA):
+            with self.subTest(bad=bad):
+                put(script, '#!/bin/bash\n"$PLATFORM_TOFU" ' + bad + '\n')
+                self.refresh_installed_fixture_source()
+                run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run_keycloak("console-handoff", env={"PATH":"/usr/bin:/bin", "PLATFORM_TOFU":TOFU})
+    assert r.returncode != 0
+''', args=["console-handoff", SHA])
+                self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+        # Keep -c alive after the provider; bash may otherwise exec-replace
+        # itself, leaving an exact direct provider child, not a shell link.
+        put(script, '#!/bin/bash\n/bin/bash -c \'"$PLATFORM_TOFU" output tofu/keycloak; rc=$?; exit "$rc"\'\n')
+        self.refresh_installed_fixture_source()
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run_keycloak("console-handoff", env={"PATH":"/usr/bin:/bin", "PLATFORM_TOFU":TOFU})
+    assert r.returncode != 0
+''', args=["console-handoff", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    try:
+        context.run(["/usr/bin/bash", "/tmp/arbitrary", "console-handoff"], cwd=TREE, _keycloak=True)
+    except ValueError: pass
+    else: raise AssertionError("arbitrary script admitted")
+''', args=["console-handoff", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def refresh_installed_fixture_source(self):
+        # Fixture installation boundary only; this is not activate() or a live install.
+        for path in [self.store, *self.store.rglob("*")]:
+            if not path.is_symlink(): path.chmod(0o700 if path.is_dir() else 0o600)
+        shutil.rmtree(self.store)
+        shutil.copytree(self.tree, self.store)
+        (self.store / ".platform-approved-source").unlink(missing_ok=True)
+        for path in sorted(self.store.rglob("*"), reverse=True):
+            path.chmod(0o500 if path.is_dir() or path.stat().st_mode & 0o111 else 0o400)
+        self.store.chmod(0o500)
+        loader = importlib.machinery.SourceFileLoader("refresh_source", str(self.lib / "platform-approved-source"))
+        approved = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(approved)
+        Path(str(self.store) + ".json").write_text(json.dumps({"source":SHA,"verified_install":True,
+                                                              "tree":approved.manifest(str(self.store), immutable=True)}))
+
+    def test_keycloak_installed_main_nested_apply_keeps_source_verifier_and_prompt(self):
+        self.keycloak_script_fixture()
+        # Credential/API boundary supplies already held durable credentials;
+        # it does not grant a source installation or provider admission.
+        put(self.base / "bin/bao", '#!/bin/sh\nif [ "$1 $2" = "kv get" ]; then echo fixture-secret; fi\n')
+        self.refresh_installed_fixture_source()
+        for answer in ("no", "yes"):
+            with self.subTest(answer=answer):
+                self.events.unlink(missing_ok=True)
+                # realm is a legacy root-only step without a current wire.
+                # Substitute its admission ONLY to test the already installed
+                # shell's source verifier/prompt/saved apply; never claim that
+                # the absent production route is executable.
+                admission = """
+original_load = load_role_self
+def load_role_self():
+    rs = original_load()
+    rs.operation_requires_go = lambda *a: False
+    return rs
+"""
+                run = self.actual_owner_main("platform-keycloak", ["realm", SHA], extra=admission, input=answer + "\n")
+                rows = self.rows()
+                self.assertEqual([r["argv"][0] for r in rows], ["init", "plan"] + (["apply"] if answer == "yes" else []), run.stderr)
+                self.assertEqual(run.returncode == 0, answer == "yes", run.stderr)
+                self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_keycloak_installed_read_main_needs_no_new_source_touch(self):
+        self.keycloak_script_fixture()
+        put(self.base / "bin/bao", '#!/bin/sh\nif [ "$1 $2" = "kv get" ]; then echo fixture-secret; fi\n')
+        put(self.base / "bin/curl", '#!/bin/sh\nprintf \'{"access_token":"fixture-token"}\\n\'\n')
+        self.refresh_installed_fixture_source()
+        extra = '''
+original_load = load_role_self
+def load_role_self():
+    rs = original_load()
+    def no_touch(*a): raise AssertionError("installed read requested a source installation touch")
+    rs.require_owner_go = no_touch
+    return rs
+'''
+        run = self.actual_owner_main("platform-keycloak", ["staff-status", SHA], extra=extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"])
+        self.assertEqual(json.loads(run.stdout), [])
+        self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_actual_canonical_owner_routes_preserve_legacy_unsupported_calls(self):
+        loader = importlib.machinery.SourceFileLoader("real_claims", str(FILES / "platform-go-claim"))
+        claims = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(claims)
+        claims.FORCED_COMMAND = str(FILES / "platform-operator-command")
+        self.assertEqual(claims.owner_wire("platform-keycloak", ["console-handoff", SHA]),
+                         "1212 keycloak-console-handoff " + SHA)
+        self.assertFalse(claims.operation_requires_go("platform-keycloak", ["staff-status", SHA]))
+        self.assertTrue(claims.operation_requires_go("platform-keycloak", ["console-handoff", SHA]))
+        for name, args in (("platform-workstation", ["apply", "ws-1", SHA]),
+                           ("platform-testbox", ["plan", SHA]),
+                           ("platform-octopool", ["migrate", SHA]),
+                           ("platform-openbao", ["drill-host-up", SHA]),
+                           ("platform-keycloak", ["realm", SHA])):
+            with self.subTest(owner=name):
+                self.assertIsNone(claims.owner_wire(name, args))
+
+    def test_roboforge_agent_inventory_stays_outside_bound_source_before_output(self):
+        import base64
+        host = "prod-gw-c235hc-01"
+        binding = dict(host=host, server_id="12345678-1234-1234-1234-123456789abc")
+        key = "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"\xa9" * 32).decode()
+        put(self.tree / f"hosts/{host}/operator-enrollment.json", json.dumps(dict(server_id=binding["server_id"], gateway_host_key=key)))
+        (self.tree / "ansible").mkdir()
+        receipt = self.base / "inventory-receipt"
+        put(self.base / "bin/ansible-playbook", f'''#!/usr/bin/python3
+import json,os,sys
+from pathlib import Path
+inventory=Path(sys.argv[sys.argv.index("-i")+1])
+assert inventory.stat().st_mode & 0o777 == 0o600
+assert not inventory.is_relative_to({str(self.tree)!r})
+Path({str(receipt)!r}).write_text(str(inventory))
+assert os.environ["TUNNEL_SERVICE_TOKEN_SECRET"] == "fixture-secret"
+assert json.loads(inventory.read_text())["all"]["hosts"][{host!r}]["roboforge_server_id"] == {binding["server_id"]!r}
+''')
+        extra = f'''
+loader = importlib.machinery.SourceFileLoader("real_context", {str(self.helper)!r})
+context_module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(context_module)
+with context_module.start(__file__, {SHA!r}, {str(self.tree)!r}, authority="installed") as context:
+    _PROVIDER_JOBS[{str(self.tree)!r}] = context
+    for withdraw in (False, True):
+        assert run_roboforge_agent({str(self.tree)!r}, {{"PATH":{str(self.base / "bin") + ":/usr/bin:/bin"!r}}}, {binding!r}, withdraw=withdraw) == 0
+        context._verify_source()
+    _PROVIDER_JOBS.clear()
+assert not os.path.exists(open({str(receipt)!r}).read())
+sys.exit(0)
+'''
+        self.refresh_installed_fixture_source()
+        run = self.actual_owner_main("platform-customer-gateway", ["roboforge-install", "c235hc", SHA], extra=extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output", "init", "output"])
+        self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+
+    def test_warp_profile_actual_main_uses_registered_selected_saved_plan(self):
+        loader = importlib.machinery.SourceFileLoader("profile_fixtures", str(FILES.parent / "tests/test-platform-warp-profile.py"))
+        fixture = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(fixture)
+        sequence = [fixture.plan(fixture.profile(), fixture.deferred()), fixture.plan(fixture.profile()),
+                    fixture.plan(fixture.profile(True)), fixture.plan(fixture.profile(True), fixture.deferred())]
+        plans = self.base / "profile-plans.json"; plans.write_text(json.dumps(sequence))
+        provider = self.base / "bin/tofu"; code = provider.read_text()
+        code = code.replace("if sys.argv[1:2] == [\"show\"]: print('{\"resource_changes\":[]}')", f'''if sys.argv[1:2] == ["show"]:
+    path=Path({str(plans)!r}); plans=json.loads(path.read_text()); print(json.dumps(plans.pop(0))); path.write_text(json.dumps(plans))''')
+        put(provider, code)
+        for name in ("platform-tofu-sandbox", "platform-reviewed-plan"):
+            put(self.lib / name if name.endswith("sandbox") else self.shelf / "sbin" / name, "# installed fixture\n")
+        extra = f'''
+import shutil
+from pathlib import Path
+for name, installed in (("platform-reviewed-apply", __file__), ("platform-tofu", TOFU),
+                        ("platform-tofu-sandbox", TOOLS + "/libexec/platform-runner/platform-tofu-sandbox"),
+                        ("platform-reviewed-plan", TOOLS + "/sbin/platform-reviewed-plan")):
+    path = Path({str(self.tree)!r}, "ansible/roles/gateway-runner/files", name)
+    path.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(installed, path)
+'''
+        self.owner_role_fixture()
+        self.owner = self.shelf / "sbin/platform-reviewed-apply"
+        source = (FILES / "platform-reviewed-apply").read_text()
+        source = source[:source.rindex('if __name__ == "__main__":')]
+        source = source.replace('if os.geteuid() != 0:', f'if os.geteuid() != {os.getuid()}:')
+        source = source.replace('TOOLS = tools_root(__file__)', f'TOOLS = {str(self.shelf)!r}')
+        source = source.replace('st.st_uid != 0', f'st.st_uid != {os.getuid()}')
+        source = source.replace('info.st_uid != 0', f'info.st_uid != {os.getuid()}')
+        source = source.replace('dir="/run"', f'dir={str(self.base)!r}')
+        source = source.replace('"/usr/bin/systemctl"', repr(str(self.base / "bin/systemctl")))
+        # actual_owner_main constructs these identical installed owner bytes.
+        ending = f"\nWORK = {str(self.base / 'platform-reviewed-apply-work')!r}\nROLE_SELF = {str(self.shelf / 'sbin/platform-role-self')!r}\nAPPLIED_DIR = {str(self.base / 'applied')!r}\n"
+        put(self.owner, source + ending + extra + '\nsys.exit(main(sys.argv[1:]))\n')
+        for name, installed in (("platform-reviewed-apply", self.owner), ("platform-tofu", self.tofu),
+                                ("platform-tofu-sandbox", self.lib / "platform-tofu-sandbox"),
+                                ("platform-reviewed-plan", self.shelf / "sbin/platform-reviewed-plan")):
+            put(self.tree / "ansible/roles/gateway-runner/files" / name, installed.read_text())
+        self.refresh_installed_fixture_source()
+        run = self.actual_owner_main("platform-reviewed-apply", ["warp-profile", SHA], extra=extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        rows = self.rows()
+        self.assertEqual([r["argv"][0] for r in rows], ["init", "plan", "show", "plan", "show", "apply", "plan", "show", "plan", "show"])
+        self.assertIn("-target=" + fixture.ra.PROFILE, rows[3]["argv"])
+        self.assertEqual(rows[5]["argv"], ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+        self.assertEqual(json.loads(plans.read_text()), [])
+
+    def test_environment_actual_main_registered_plan_apply_and_reconcile(self):
+        # Reuse the existing external provider/uid fixture, NOT its dispatch or
+        # source/admission harness. Actual main -> Job.run -> complete installed
+        # shell -> source verifier, guard, custody records and provider run here.
+        loader = importlib.machinery.SourceFileLoader("environment_fixture", str(FILES.parent / "tests/test-leak-guard-environment-route.py"))
+        fixture = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(fixture)
+        life = fixture.Lifecycle(); life.setUp(); self.addCleanup(life.doCleanups)
+        shell = self.tofu.read_text().replace("LEAK_GUARD_SAVED_DIR=/var/lib/platform-tofu-leak-guard", "LEAK_GUARD_SAVED_DIR=" + str(life.base / "saved"))
+        shell = shell.replace('python3 -I - "$@" "$SELF" "$state_hash"', 'python3 -I "' + str(life.base / "record-driver.py") + '" "$@" "$SELF" "$state_hash"')
+        shell = shell.replace('r"/opt/platform-tools/releases/[0-9a-f]{40}"', repr(re.escape(str(self.shelf))))
+        shell = function(shell, "leak_guard_preflight", 'leak_guard_preflight() {\n  : # external actual-App API fixture only\n}')
+        put(self.tofu, shell)
+        source = self.tree / "ansible/roles/gateway-runner/files/platform-tofu"; put(source, shell)
+        code = (life.base / "provider.py").read_text().replace("(base/'floor')", "Path(" + repr(str(self.base / "applied/github")) + ")")
+        put(life.base / "provider.py", code)
+        put(self.base / "bin/tofu", f'''#!/usr/bin/python3
+import json,os,runpy,sys
+with open({str(self.events)!r}, "a") as stream:
+    stream.write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), workspace=os.environ.get("TF_WORKSPACE"))) + "\\n")
+sys.argv = [{str(life.base / "provider.py")!r}, {str(life.base)!r}, *sys.argv[1:]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+''')
+        put(self.lib / 'platform-github-token', '#!/usr/bin/python3\nimport sys\ndef installation_token(p): return \'fixture\'\ndef github(*a): return {}\nif __name__ == \'__main__\': print(\'ghs_\' + \'A\' * 40)\n')
+        self.refresh_installed_fixture_source()
+        plan = self.actual_owner_main("platform-reviewed-apply", ["leak-guard-environment-plan", SHA])
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        ident = json.loads(plan.stdout)["plan_id"]
+        apply = self.actual_owner_main("platform-reviewed-apply", ["leak-guard-environment-apply", SHA, ident])
+        self.assertEqual(apply.returncode, 0, apply.stderr)
+        self.assertEqual((life.base / "saved" / ident / "status").read_text(), "applied\n")
+        before = self.rows()
+        reconciliation = self.actual_owner_main("platform-reviewed-apply", ["leak-guard-environment-reconcile", SHA, ident])
+        self.assertEqual(reconciliation.returncode, 0, reconciliation.stderr)
+        self.assertEqual(json.loads(reconciliation.stdout)["result"], "verified-read-only")
+        self.assertEqual(sum(r["argv"][0] == "apply" for r in self.rows()), 1)
+        self.assertFalse(any(r["argv"][0] == "apply" for r in self.rows()[len(before):]))
+        replay = self.actual_owner_main("platform-reviewed-apply", ["leak-guard-environment-apply", SHA, ident])
+        self.assertNotEqual(replay.returncode, 0)
+        self.assertEqual(sum(r["argv"][0] == "apply" for r in self.rows()), 1)
+        self.assertNotIn("never-print", plan.stdout + apply.stdout + reconciliation.stdout + replay.stdout)
+        if not getattr(self, "composed_claims", False):
+            touches = [json.loads(line)[1][0] for line in (self.base / "source-touches").read_text().splitlines()]
+            self.assertEqual(touches, ["leak-guard-environment-apply", "leak-guard-environment-apply"])
+        # No-stop reads cannot install candidate code or borrow an apply grant.
+        Path(str(self.store) + ".json").unlink()
+        before_missing = len(self.rows())
+        missing = self.actual_owner_main("platform-reviewed-apply", ["leak-guard-environment-plan", SHA])
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(len(self.rows()), before_missing)
+
+
+    def test_environment_owner_cannot_switch_mode_plan_id_or_raw_profile(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    for wrong in (["leak-guard-environment-apply", SHA, "c"*64],
+                  ["leak-guard-environment-reconcile", SHA, "b"*64],
+                  ["tofu", "tofu/github", "init", "-input=false", "-lockfile=readonly", "-no-color"],
+                  ["output", "tofu/github"]):
+        try: context.run([TOFU, *wrong], cwd=TREE, env={"PATH":"/usr/bin:/bin", "PLATFORM_TOFU_JOB":"reviewed-apply"})
+        except ValueError: pass
+        else: raise AssertionError("environment owner borrowed another mode or plan ID")
+''', args=["leak-guard-environment-apply", SHA, "b"*64])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_positive_reviewed_init_plan_show_saved_apply_and_output(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {"PLATFORM_TOFU_JOB": "reviewed-apply", "PATH": "/usr/bin:/bin"}
+    for args in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                 ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                 ["show", "-json", "reviewed.tfplan"],
+                 ["apply", "-input=false", "-no-color", "reviewed.tfplan"]):
+        r = context.run([TOFU, "tofu", "tofu/console", *args], cwd=TREE, env=env, capture_output=True)
+        if r.returncode: raise RuntimeError(r.stderr)
+    for mode, extra in (("output", ["tofu/console"]),):
+        r = context.run([TOFU, mode, *extra], cwd=TREE, env=env, capture_output=True)
+        if r.returncode: raise RuntimeError(r.stderr)
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        rows = self.rows()
+        self.assertEqual([row["argv"][0] for row in rows],
+                         ["init", "plan", "show", "apply", "init", "output"])
+        self.assertTrue((self.locks / "console.lock").exists())
+        self.assertTrue((self.locks / "gateway-role.lock").exists())
+
+    def test_box_workspace_and_parent_state_lock_fd_preserved(self):
+        lock = self.locks / "customers@box-c235hc.lock"
+        wrong = self.locks / "customers@box-b12345.lock"
+        run = self.run_owner(f'''
+import fcntl
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    with open({str(lock)!r}, "w") as state:
+        fcntl.flock(state, fcntl.LOCK_EX)
+        env = {{"PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(state.fileno())}}
+        for args in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                     ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"]):
+            r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", *args], cwd=TREE,
+                            env=env, pass_fds=(state.fileno(),), capture_output=True)
+            assert r.returncode == 0, r.stderr
+    with open({str(wrong)!r}, "w") as state:
+        fcntl.flock(state, fcntl.LOCK_EX)
+        env = {{"PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(state.fileno())}}
+        r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", "init", "-input=false", "-lockfile=readonly", "-no-color"],
+                        cwd=TREE, env=env, pass_fds=(state.fileno(),), capture_output=True)
+        assert r.returncode != 0
+''', args=["tofu/customers@box-c235hc", SHA, "0", "1"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        rows = self.rows()
+        self.assertEqual([r["argv"][0] for r in rows], ["init", "plan"])
+        self.assertEqual(rows[0]["workspace"], None)
+        self.assertEqual(rows[1]["workspace"], "box-c235hc")
+
+    def test_order_and_customer_installed_parents(self):
+        for name, directory in (("platform-order-runner", self.lib), ("platform-customer-gateway", self.shelf / "sbin")):
+            self.owner = directory / name
+            run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "output", "tofu/customers@box-c235hc"], cwd=TREE, capture_output=True)
+    assert r.returncode == 0, r.stderr
+''', args=["apply", "c235hc", SHA] if name == "platform-customer-gateway" else ["run"])
+            self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([r["workspace"] for r in self.rows()], [None, "box-c235hc", None, "box-c235hc"])
+
+    def test_order_saved_plan_flow_and_grafana_target_guard(self):
+        self.owner = self.lib / "platform-order-runner"
+        plan = str(self.base / "order" / "fixture.tfplan")
+        run = self.run_owner(f'''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {{"PLATFORM_TOFU_JOB": "order-runner"}}
+    for args in (["init", "-input=false", "-lockfile=readonly"],
+                 ["plan", "-input=false", "-out=" + {plan!r}],
+                 ["show", "-json", {plan!r}],
+                 ["apply", "-input=false", {plan!r}]):
+        r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", *args], cwd=TREE, env=env, capture_output=True)
+        assert r.returncode == 0, r.stderr
+    r = context.run([TOFU, "tofu", "tofu/grafana", "plan", "-input=false", "-out=" + {plan!r}],
+                    cwd=TREE, env=env, capture_output=True)
+    assert r.returncode != 0
+''', args=["run"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "apply"])
+        self.assertEqual([row["workspace"] for row in self.rows()], [None, "box-c235hc", "box-c235hc", "box-c235hc"])
+
+    def test_installed_source_actual_process_and_private_copy(self):
+        dest = self.base / "copy"
+        run = self.run_owner(f'''
+with job.start(__file__, SHA, authority="installed") as context:
+    r = context.run([SOURCE, SHA, {str(dest)!r}], cwd=TREE, capture_output=True)
+    if r.returncode: raise RuntimeError(r.stderr)
+    context.bind_source({str(dest)!r})
+    r = context.run([TOFU, "output", "tofu/console"], cwd={str(dest)!r}, capture_output=True)
+    if r.returncode: raise RuntimeError(r.stderr)
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue((dest / "tofu/console/main.tf").exists())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+
+    def test_real_shell_source_verifier_link(self):
+        # apply fetches through env -i -> installed source verifier, then runs
+        # init/plan/show. Decline the final interactive apply in this fixture.
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "apply", "tofu/console", SHA], cwd=TREE,
+                    env={"PATH": "/usr/bin:/bin"}, input=b"no\\n", capture_output=True)
+    print(r.stderr.decode(), file=sys.stderr)
+    if b"no source" in r.stderr or b"parent" in r.stderr: raise RuntimeError(r.stderr)
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan"], run.stderr)
+
+    def test_shell_command_substitution_source_link(self):
+        text = self.tofu.read_text()
+        text = text.replace('  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 PLATFORM_JOB_CONTEXT=',
+                            '  verifier_output="$(env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 PLATFORM_JOB_CONTEXT=')
+        text = text.replace('"${admission[@]}" </dev/null ||',
+                            '"${admission[@]}" </dev/null; rc=$?; :; exit "$rc")" ||')
+        self.tofu.write_text(text)
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "apply", "tofu/console", SHA], cwd=TREE,
+                    input=b"no\\n", capture_output=True)
+    print(r.stderr.decode(), file=sys.stderr)
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan"], run.stderr)
+
+    def test_copied_environment_does_not_enroll_a_sibling(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {job.CHANNEL: context.path, "PLATFORM_TOFU_JOB": "reviewed-apply"}
+    r = subprocess.run([TOFU, "output", "tofu/console"], cwd=TREE, env=env, capture_output=True)
+    assert r.returncode != 0
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_source_stack_cwd_and_command_substitution_refused(self):
+        run = self.run_owner(f'''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    for argv, cwd in (([SOURCE, "b" * 40, {str(self.base / "wrong")!r}], TREE),
+                      ([TOFU, "output", "tofu/console"], {str(self.base)!r})):
+        try: context.run(argv, cwd=cwd, capture_output=True)
+        except ValueError: pass
+        else: raise AssertionError("unbound source/cwd ran")
+    env = {{"PLATFORM_TOFU_JOB": "order-runner"}}
+    for stack, args in (("tofu/customers", ["init", "-input=false", "-lockfile=readonly"]),
+                        ("tofu/console", ["apply", "-auto-approve"]),
+                        ("tofu/grafana", ["plan", "-input=false", "-out=/var/lib/platform-order-runner/x.tfplan"])):
+        try: r = context.run([TOFU, "tofu", stack, *args], cwd=TREE, env=env, capture_output=True)
+        except ValueError: continue
+        assert r.returncode != 0, (stack, args)
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_candidate_authority_and_snapshot_copy_drift(self):
+        run = self.run_owner('''
+for approval in ("different wire", "reviewed fixture " + "b" * 40, "reviewed fixture " + SHA):
+    try: job.start(__file__, SHA, TREE, authority="attended", approval=approval)
+    except ValueError: pass
+    else: raise AssertionError("wire substitution admitted")
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "output", "tofu/console"], cwd=TREE, capture_output=True)
+    assert r.returncode == 0, r.stderr
+Path(TREE, "injected.tf").write_text("hostile")
+try: job.start(__file__, SHA, TREE, authority="installed")
+except ValueError: pass
+else: raise AssertionError("source drift admitted")
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_missing_activation_never_falls_back_to_attended_source(self):
+        Path(str(self.store) + ".json").unlink()
+        run = self.run_owner('''
+for kind, approval in (("installed", None), ("attended", "reviewed fixture " + SHA)):
+    try: job.start(__file__, SHA, TREE, authority=kind, approval=approval)
+    except (ValueError, OSError): pass
+    else: raise AssertionError("uninstalled source admitted")
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_pid_start_ticks_and_live_argv_cwd_bound_at_socket(self):
+        # Corrupt only the stored expected identity, never proc/socket replies.
+        # Actual children must fail for every mismatched part of registration.
+        run = self.run_owner('''
+for field, value in (("ticks", "0"), ("args", ["output", "tofu/customers"]), ("cwd", "/")):
+    with job.start(__file__, SHA, TREE, authority="installed") as context:
+        original = context._match
+        def changed(entry):
+            expected = dict(entry)
+            expected[field] = value
+            return original(expected)
+        context._match = changed
+        r = context.run([TOFU, "output", "tofu/console"], cwd=TREE, capture_output=True)
+        assert r.returncode != 0
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_owner_profile_state_and_post_bind_source_drift_refused(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    for env, state, command in (({}, "tofu/console", ["destroy", "-auto-approve"]),
+                                ({"PLATFORM_TOFU_JOB": "retire-worker"}, "tofu/console", ["init"]),
+                                ({"PLATFORM_TOFU_JOB": "reviewed-apply"}, "tofu/customers@box-b12345", ["init"])):
+        try: context.run([TOFU, "tofu", state, *command], cwd=TREE, env=env, capture_output=True)
+        except ValueError: pass
+        else: raise AssertionError("owner authority substitution admitted")
+    env = {"PLATFORM_TOFU_JOB": "reviewed-apply"}
+    r = context.run([TOFU, "tofu", "tofu/console", "destroy", "-auto-approve"], cwd=TREE, env=env, capture_output=True)
+    assert r.returncode != 0
+    Path(TREE, "tofu/console/main.tf").write_text("changed after binding")
+    try: context.run([TOFU, "output", "tofu/console"], cwd=TREE, capture_output=True)
+    except ValueError: pass
+    else: raise AssertionError("post-bind source substitution admitted")
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_saved_plan_must_be_shown_unchanged_and_cannot_replay(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {"PLATFORM_TOFU_JOB": "reviewed-apply"}
+    def call(*args):
+        r = context.run([TOFU, "tofu", "tofu/console", *args], cwd=TREE, env=env, capture_output=True)
+        assert r.returncode == 0, r.stderr
+    call("plan", "-input=false", "-no-color", "-out=reviewed.tfplan")
+    try: call("apply", "-input=false", "-no-color", "reviewed.tfplan")
+    except ValueError: pass
+    else: raise AssertionError("unshown plan applied")
+    call("show", "-json", "reviewed.tfplan")
+    plan = Path(TREE, "tofu/console/reviewed.tfplan")
+    before = plan.read_bytes()
+    plan.write_bytes(b"substitution")
+    try: call("apply", "-input=false", "-no-color", "reviewed.tfplan")
+    except ValueError: pass
+    else: raise AssertionError("substituted shown plan applied")
+    plan.write_bytes(before)
+    call("apply", "-input=false", "-no-color", "reviewed.tfplan")
+    try: call("apply", "-input=false", "-no-color", "reviewed.tfplan")
+    except ValueError: pass
+    else: raise AssertionError("used plan replayed")
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["plan", "show", "apply"])
+
+    def test_c0test_health_owner_positive_and_wrong_target_negative(self):
+        self.owner = self.shelf / "sbin/platform-customer-gateway"
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "c0test-health-inputs"], cwd=TREE, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    try: context.run([TOFU, "roboforge-binding-input"], cwd=TREE, capture_output=True)
+    except ValueError: pass
+    else: raise AssertionError("wrong health target admitted")
+''', args=["health", "c0test", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "output", "output"])
+
+    def test_unrelated_intermediate_source_shell_is_rejected(self):
+        text = self.tofu.read_text().replace('  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 PLATFORM_JOB_CONTEXT=',
+                '  /bin/bash -c \'"$@"; rc=$?; :; exit "$rc"\' bridge env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 PLATFORM_JOB_CONTEXT=')
+        self.tofu.write_text(text)
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    r = context.run([TOFU, "apply", "tofu/console", SHA], cwd=TREE, input=b"no\\n", capture_output=True)
+    assert r.returncode != 0
+    assert b"no source" in r.stderr, r.stderr
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_parent_death_revokes_running_provider_group(self):
+        put(self.owner, "#!/usr/bin/python3 -I\n" + self.prelude + '''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    context.run([TOFU, "output", "tofu/console"], cwd=TREE,
+                env={"WAIT_PROVIDER": "1"}, capture_output=True)
+''')
+        owner = subprocess.Popen([sys.executable, "-I", str(self.owner), "tofu/console", SHA, "0", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            marker = self.base / "provider-pid"
+            while not marker.exists() and owner.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), owner.stderr.read() if owner.poll() is not None else "provider did not start")
+            provider = int(marker.read_text())
+            owner.kill()
+            owner.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                path = Path(f"/proc/{provider}/stat")
+                if not path.exists() or path.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("provider survived owner death")
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+                owner.wait()
+            owner.stderr.close()
+
+    def test_shell_exit_also_revokes_surviving_provider(self):
+        put(self.owner, "#!/usr/bin/python3 -I\n" + self.prelude + '''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    context.run([TOFU, "output", "tofu/console"], cwd=TREE,
+                env={"WAIT_PROVIDER": "1"}, capture_output=True)
+''')
+        owner = subprocess.Popen([sys.executable, "-I", str(self.owner), "tofu/console", SHA, "0", "0"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        shell = None
+        try:
+            deadline = time.monotonic() + 10
+            marker = self.base / "provider-pid"
+            while not marker.exists() and owner.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), owner.stderr.read() if owner.poll() is not None else "provider did not start")
+            provider = int(marker.read_text())
+            shell = int(next(row.split()[1] for row in Path(f"/proc/{provider}/status").read_text().splitlines()
+                             if row.startswith("PPid:")))
+            os.kill(shell, signal.SIGKILL)
+            owner.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                path = Path(f"/proc/{provider}/stat")
+                if not path.exists() or path.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("provider survived its registered shell")
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+                owner.wait()
+            owner.stderr.close()
+
+    def test_copied_tools_and_fake_owner_argv_do_not_grant(self):
+        outside = self.base / "copied-tofu"
+        shutil.copyfile(self.tofu, outside)
+        run = self.run_owner(f'''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    try: context.run([{str(outside)!r}, "output", "tofu/console"], cwd=TREE)
+    except ValueError: pass
+    else: raise AssertionError("copied tool admitted")
+''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        # A real Python -c process with the installed owner path as data is
+        # not an execution of that owner, even with an exact SHA and socket.
+        payload = self.prelude + 'job.start(sys.argv[1], SHA, TREE, authority="installed")'
+        fake = subprocess.run([sys.executable, "-I", "-c", payload, str(self.owner), SHA], capture_output=True)
+        self.assertNotEqual(fake.returncode, 0)
+        self.assertEqual(self.rows(), [])
+
+    def test_no_public_start_registration_or_sudo_grant(self):
+        run = subprocess.run([sys.executable, "-I", str(self.helper), "start", SHA], capture_output=True)
+        self.assertNotEqual(run.returncode, 0)
+        for path in (FILES.parent / "templates").glob("*sudoers*"):
+            self.assertNotIn("platform-job-context", path.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

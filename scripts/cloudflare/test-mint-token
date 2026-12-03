@@ -1531,7 +1531,8 @@ class KeyWindowTest(unittest.TestCase):
             return mt.window_go_caller(10, name, cmdline=lambda pid: argv, trusted=lambda path: trusted,
                                        root=lambda pid: root, user=lambda pid: user)
         self.assertTrue(check(["/usr/bin/python3", "-I", claim, name]))
-        # Only Arc opens a sitting, so only Arc uses its turns.
+        self.assertTrue(check(["/usr/bin/python3", "-I", claim, name], user="roboforge-operator"))
+        # Aegis does not share either operator's turns.
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user="aegis-operator"))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, "0" * 64]))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, "--check", name]))
@@ -1540,6 +1541,38 @@ class KeyWindowTest(unittest.TestCase):
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user=None))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], trusted=False))
         self.assertFalse(check(["/usr/bin/python3", "x.py", claim, name], trusted=False))
+
+    def test_owner_go_claim_validates_installed_immediate_parent_and_exact_source(self):
+        from pathlib import Path
+        claim = str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files/platform-go-claim")
+        sha = "a" * 40
+        def check(owner, args, wire, root=True, trusted=True, prefix=None):
+            wanted = mt.go_hash(wire)
+            child = ["/usr/bin/python3", "-I", claim, "--owner", wanted]
+            command = (prefix if prefix is not None else ["/usr/bin/python3", "-I"]) + [owner, *args]
+            original = importlib.machinery.SourceFileLoader.exec_module
+            def installed_fixture(loader, module):
+                original(loader, module)
+                if loader.name == "installed_go_claim":
+                    module.FORCED_COMMAND = str(Path(claim).with_name("platform-operator-command"))
+            with unittest.mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", new=installed_fixture):
+                return mt.window_go_caller(10, wanted, cmdline=lambda pid: child if pid == 10 else command,
+                    parent=lambda pid: 20, trusted=lambda path: trusted, root=lambda pid: root,
+                    user=lambda pid: "roboforge-operator")
+        for tool, args, wire in (("platform-role-self", [sha], "role-run " + sha),
+                                 ("platform-role-self", ["tools", sha], "tools-run " + sha),
+                                 ("platform-customer-gateway", ["apply", "c235hc", sha], "customer-apply c235hc " + sha),
+                                 ("platform-reviewed-apply", ["roboforge-repair-output", sha], "1585 roboforge-repair-output-c235hc " + sha)):
+            owner = "/usr/local/sbin/" + tool
+            self.assertTrue(check(owner, args, wire))
+            self.assertFalse(check(owner, args, wire, root=False))
+            self.assertFalse(check(owner, args, wire, trusted=False))
+            self.assertFalse(check(owner, args, wire, prefix=["/usr/bin/python3", "-c"]))
+            self.assertFalse(check(owner, [*args, "--extra"], wire))
+            self.assertFalse(check("/tmp/" + tool, args, wire))
+            self.assertFalse(check(owner, args, wire.replace(sha, "b" * 40)))
+        self.assertFalse(check("/usr/local/sbin/platform-batch", ["run", "journal", sha], "role-run " + sha))
+        self.assertFalse(check("/usr/local/sbin/platform-role-self", ["main"], "role-run " + sha))
 
     def test_go_wires_are_checked_text(self):
         import base64
