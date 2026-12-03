@@ -49,6 +49,16 @@ def alias_read(fd, size):
     return raw
 os.read = alias_read
 '''
+        elif trigger == "status-new":
+            hook += '''
+_real_fsync = os.fsync
+def fsync_record(fd):
+    result = _real_fsync(fd)
+    if os.readlink('/proc/self/fd/' + str(fd)).endswith('/status.new'):
+        switch_alias()
+    return result
+os.fsync = fsync_record
+'''
         else:
             hook += '''
 _real_rename = os.rename
@@ -139,6 +149,58 @@ os.fsync = fsync_record
                     continue
                 t.run_op("claim", ident, ok=False)
                 self.assertEqual((t.store / ident / "status").read_bytes(), b"ready\n")
+
+    def test_status_new_fsync_retarget_refuses_before_phase_replace(self):
+        # Claim and done must refuse a mapping change during the status.new
+        # fsync, including the installer's direct one-hop link. The durable
+        # record stays, the phase file is not replaced, and status.new may remain.
+        slots = {"host.tfplan", "host.json", "module.tfplan", "module.json",
+                 "state.json", "context.json"}
+        for op, direct in (("claim", False), ("claim", True), ("done", False), ("done", True)):
+            with self.subTest(op=op, direct=direct):
+                t, old, new, link = self.fixture(direct=direct)
+                ident = t.create()
+                if op == "done":
+                    t.run_op("claim", ident)
+                record = t.store / ident
+                phase = b"applying\n" if op == "done" else b"ready\n"
+                self.assertEqual((record / "status").read_bytes(), phase)
+                body = json.loads((record / "manifest.json").read_bytes())
+                self.assertEqual(body["binding"]["evaluator"]["path"], str(old / "tofu"))
+                t.run_op(op, ident, code=self.switched_code(
+                    t, old, new, link, trigger="status-new", direct=direct), ok=False)
+                self.assertEqual(t.evaluator.resolve(), new / "tofu")
+                self.assertEqual([p.name for p in t.store.iterdir()], [ident])
+                self.assertEqual((record / "status").read_bytes(), phase)
+                self.assertEqual((record / "status.new").read_bytes(),
+                                 b"applied\n" if op == "done" else b"applying\n")
+                self.assertEqual(set(p.name for p in record.iterdir()),
+                                 slots | {"manifest.json", "status", "status.new"})
+                kept = json.loads((record / "manifest.json").read_bytes())
+                self.assertEqual(kept["binding"]["evaluator"]["path"], str(old / "tofu"))
+                t.run_op(op, ident, ok=False)
+                self.assertEqual((record / "status").read_bytes(), phase)
+
+    def test_unexported_ready_record_is_not_approval_and_context_drift_blocks_claim(self):
+        # Late publication refusal keeps the durable record. That is the closed
+        # no-rewind contract, not a ready approval. Empty stdout exports no
+        # selector. Restoring the evaluator and drifting source context still
+        # refuses claim, and the phase stays ready.
+        t, old, new, link = self.fixture()
+        result = t.run_op("create", code=self.switched_code(t, old, new, link, trigger="published"), ok=False)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("approved", result.stdout + result.stderr)
+        records = [p for p in t.store.iterdir() if p.is_dir()]
+        self.assertEqual(len(records), 1)
+        self.assertEqual((records[0] / "status").read_bytes(), b"ready\n")
+        link.unlink()
+        link.symlink_to(old, target_is_directory=True)
+        context = json.loads((t.slots / "context.json").read_bytes())
+        context["old_id"] = "110786271"
+        (t.slots / "context.json").write_bytes(json.dumps(context).encode())
+        t.run_op("claim", records[0].name, ok=False)
+        self.assertEqual((records[0] / "status").read_bytes(), b"ready\n")
+        self.assertFalse((records[0] / "status.new").exists())
 
 
 if __name__ == "__main__":

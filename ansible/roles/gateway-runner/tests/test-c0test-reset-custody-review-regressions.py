@@ -197,6 +197,178 @@ fcntl.flock = handoff_flock
         t.run_op("claim", ident, code=missing, ok=False)
         self.assertIn("WRITE", Path('/proc/self/fdinfo/' + str(t.lock)).read_text())
 
+    def swapped_root(self, t, when):
+        hook = '''
+_real_flock = fcntl.flock
+_real_fsync = os.fsync
+_root_swapped = False
+def swap_root():
+    global _root_swapped
+    if not _root_swapped:
+        _root_swapped = True
+        os.rename(ROOT, ROOT + ".held")
+        os.mkdir(ROOT, 0o700)
+def flock_then_swap(fd, operation):
+    result = _real_flock(fd, operation)
+    if operation & fcntl.LOCK_EX:
+        swap_root()
+    return result
+def fsync_then_swap(fd):
+    result = _real_fsync(fd)
+    if os.readlink("/proc/self/fd/" + str(fd)).endswith("/status.new"):
+        swap_root()
+    return result
+'''
+        if when == "after-lock":
+            hook += "fcntl.flock = flock_then_swap\n"
+        else:
+            hook += "os.fsync = fsync_then_swap\n"
+        return t.code.replace("try:\n    op, sha, shelf", hook + "\ntry:\n    op, sha, shelf")
+
+    def test_replaced_custody_root_refuses_before_record_open_and_commit(self):
+        for when, op in (("after-lock", "claim"), ("status-new", "claim"), ("status-new", "done")):
+            with self.subTest(when=when, op=op):
+                t = self.setup_fixture()
+                ident = t.create()
+                phase = b"ready\n"
+                if op == "done":
+                    t.run_op("claim", ident)
+                    phase = b"applying\n"
+                decoy = t.store / "decoy-record"
+                t.run_op(op, ident, code=self.swapped_root(t, when), ok=False)
+                held = Path(str(t.store) + ".held")
+                self.assertEqual((held / ident / "status").read_bytes(), phase)
+                self.assertFalse((t.store / ident).exists())
+                self.assertFalse(decoy.exists())
+
+    def test_shared_lock_unlock_or_rebind_before_replace_refuses(self):
+        for kind in ("unlock", "rebind"):
+            with self.subTest(kind=kind):
+                t = self.setup_fixture()
+                ident = t.create()
+                hook = '''
+_real_fsync = os.fsync
+def fsync_then_drop(fd):
+    result = _real_fsync(fd)
+    if os.readlink("/proc/self/fd/" + str(fd)).endswith("/status.new"):
+        if KIND == "unlock":
+            fcntl.flock(LOCK_FD, fcntl.LOCK_UN)
+        else:
+            os.rename(LOCK_PATH, LOCK_PATH + ".old")
+            fdnew = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fdnew)
+    return result
+os.fsync = fsync_then_drop
+'''
+                code = t.code.replace(
+                    "try:\n    op, sha, shelf",
+                    "KIND = " + repr(kind) + "\nLOCK_FD = " + str(t.lock) + "\nLOCK_PATH = "
+                    + repr(str(t.lock_path)) + "\n" + hook + "\ntry:\n    op, sha, shelf")
+                t.run_op("claim", ident, code=code, ok=False)
+                self.assertEqual((t.store / ident / "status").read_bytes(), b"ready\n")
+
+    def name_swap(self, t, prefix, schedule, call):
+        swap = '''
+def swap_record_name(root_fd):
+    names = os.listdir(root_fd)
+    chosen = [name for name in names if name.startswith(PREFIX) and not name.endswith(".held")]
+    if len(chosen) != 1:
+        return
+    name = chosen[0]
+    os.rename(name, name + ".held", src_dir_fd=root_fd, dst_dir_fd=root_fd)
+    os.mkdir(name, 0o700, dir_fd=root_fd)
+    directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+    try:
+        marker = os.open("DECOY", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
+        try:
+            os.write(marker, b"decoy")
+        finally:
+            os.close(marker)
+    finally:
+        os.close(directory)
+'''
+        if schedule == "root":
+            hook = swap + '''
+_same_calls = 0
+_real_same = same_locked_root
+def same_locked_root(root_fd):
+    global _same_calls
+    _same_calls += 1
+    if _same_calls == TARGET:
+        swap_record_name(root_fd)
+    return _real_same(root_fd)
+'''
+        elif schedule == "lock":
+            hook = swap + '''
+_lock_calls = 0
+_real_held = held_customers_lock
+def held_customers_lock(lock_fd, lock_dir, lock_meta):
+    global _lock_calls
+    _lock_calls += 1
+    if _lock_calls == TARGET:
+        root_fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            swap_record_name(root_fd)
+        finally:
+            os.close(root_fd)
+    return _real_held(lock_fd, lock_dir, lock_meta)
+'''
+        else:
+            raise ValueError(schedule)
+        header = "PREFIX = " + repr(prefix) + "\nTARGET = " + str(call) + "\n" + hook
+        return t.code.replace("try:\n    op, sha, shelf", header + "try:\n    op, sha, shelf", 1)
+
+    def test_record_name_swap_after_guards_refuses_before_commit(self):
+        # After check_guards, the pre-commit root or lock recheck still sees a
+        # swapped pending/id name. Do not rename, replace, export, or evict.
+        cases = (
+            ("create", "root", 2, b"ready\n"),
+            ("claim", "root", 3, b"ready\n"),
+            ("done", "root", 3, b"applying\n"),
+            ("create", "lock", 2, b"ready\n"),
+            ("claim", "lock", 2, b"ready\n"),
+            ("done", "lock", 2, b"applying\n"),
+        )
+        for op, schedule, call, phase in cases:
+            with self.subTest(op=op, schedule=schedule):
+                t = self.setup_fixture()
+                ident = ""
+                prefix = ".pending-"
+                if op != "create":
+                    ident = t.create()
+                    prefix = ident
+                    if op == "done":
+                        t.run_op("claim", ident)
+                t.run_op(op, ident, code=self.name_swap(t, prefix, schedule, call), ok=False)
+                held_dirs = [p for p in t.store.iterdir() if p.is_dir() and p.name.endswith(".held")]
+                decoys = [p for p in t.store.iterdir() if p.is_dir() and not p.name.endswith(".held")]
+                self.assertEqual(len(held_dirs), 1)
+                self.assertEqual(len(decoys), 1)
+                self.assertEqual(decoys[0].name + ".held", held_dirs[0].name)
+                self.assertEqual((held_dirs[0] / "status").read_bytes(), phase)
+                self.assertTrue((held_dirs[0] / "manifest.json").is_file())
+                self.assertEqual(sorted(p.name for p in decoys[0].iterdir()), ["DECOY"])
+                if op == "create":
+                    self.assertTrue(decoys[0].name.startswith(".pending-"))
+                    published = decoys[0].name[len(".pending-"):]
+                    self.assertRegex(published, r"^[0-9a-f]{64}$")
+                    self.assertFalse((t.store / published).exists())
+                else:
+                    self.assertEqual(decoys[0].name, ident)
+                    self.assertEqual(held_dirs[0].name, ident + ".held")
+
+    def test_stable_record_name_still_publishes_and_advances(self):
+        t = self.setup_fixture()
+        ident = t.create(code=self.name_swap(t, ".pending-", "root", 0))
+        self.assertFalse((t.store / (ident + ".held")).exists())
+        self.assertFalse((t.store / ident / "DECOY").exists())
+        self.assertEqual((t.store / ident / "status").read_bytes(), b"ready\n")
+        t.run_op("claim", ident, code=self.name_swap(t, ident, "root", 0))
+        self.assertEqual((t.store / ident / "status").read_bytes(), b"applying\n")
+        t.run_op("done", ident, code=self.name_swap(t, ident, "lock", 0))
+        self.assertEqual((t.store / ident / "status").read_bytes(), b"applied\n")
+        self.assertEqual([p.name for p in t.store.iterdir()], [ident])
+
 
 if __name__ == "__main__":
     unittest.main()
