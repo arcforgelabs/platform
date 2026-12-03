@@ -488,13 +488,16 @@ class Job:
             return
         if args == ["apply", "tofu/keycloak", self.sha] and step in ("realm", "migrate-management"):
             return  # the installed apply owner still validates its plan/prompt
+        # Both composite steps call the same installed check_management
+        # function without changing their outer owner identity.
+        if step in ("check-management", "migrate-management", "retire-bootstrap") and args in (
+                ["tofu", "tofu/keycloak", "init", "-input=false", "-lockfile=readonly"],
+                ["tofu", "tofu/keycloak", "plan", "-input=false"]):
+            return
         raw = {
             "keys": (["tofu", "tofu/keycloak-host", "init", "-input=false", "-lockfile=readonly"],
                      ["tofu", "tofu/keycloak-host", "output", "-json", "host_secrets"]),
-            "check-management": (["tofu", "tofu/keycloak", "init", "-input=false", "-lockfile=readonly"],
-                                 ["tofu", "tofu/keycloak", "plan", "-input=false"]),
-            "migrate-management": (["tofu", "tofu/keycloak", "init", "-input=false", "-lockfile=readonly"],
-                                   ["tofu", "tofu/keycloak", "output", "-raw", "management_client_secret"]),
+            "migrate-management": (["tofu", "tofu/keycloak", "output", "-raw", "management_client_secret"],),
         }
         if args in raw.get(step, ()):
             return

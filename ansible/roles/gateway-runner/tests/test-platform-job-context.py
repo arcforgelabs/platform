@@ -1326,6 +1326,65 @@ gateway_login() { echo fixture-session; }
         self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output"], run.stderr)
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
 
+    def keycloak_management_check_fixture(self):
+        self.keycloak_script_fixture()
+        source = (FILES.parents[3] / "scripts/keycloak/gateway-deploy.sh").read_text()
+        start = source.index("check_management() {")
+        end = source.index("\n}\n", start) + 2
+        helper = source[start:end]
+        self.assertIn('  management_access\n', helper)
+        # Keep the actual common function and both provider argv unchanged.
+        # Only its external credential/API boundary is replaced. No migration,
+        # delivery or bootstrap-disable effect is performed by this proof.
+        helper = helper.replace('  management_access\n', '  : # credential/API boundary\n')
+        script = '\n'.join(['#!/usr/bin/bash', 'set -euo pipefail',
+                            'say() { :; }', helper, 'check_management', ''])
+        put(self.tree / "scripts/keycloak/gateway-deploy.sh", script)
+        put(self.base / "bin/tofu", '#!/usr/bin/python3\nimport json,sys\n'
+            + 'with open(' + repr(str(self.events)) + ',"a") as f:'
+            + 'f.write(json.dumps(dict(argv=sys.argv[1:]))+chr(10))\n')
+        self.refresh_installed_fixture_source()
+
+    def test_keycloak_composite_management_validation_actual_outer_owners(self):
+        self.keycloak_management_check_fixture()
+        for step in ("check-management", "migrate-management", "retire-bootstrap"):
+            with self.subTest(step=step):
+                self.events.unlink(missing_ok=True)
+                run = self.actual_owner_main("platform-keycloak", [step, SHA])
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual([r["argv"] for r in self.rows()], [
+                    ["init", "-input=false", "-lockfile=readonly"],
+                    ["plan", "-input=false"]])
+
+    def test_keycloak_composite_checks_keep_exact_state_argv_and_script(self):
+        self.keycloak_management_check_fixture()
+        self.owner = self.shelf / "sbin/platform-keycloak"
+        script = self.tree / "scripts/keycloak/gateway-deploy.sh"
+        for step in ("check-management", "migrate-management", "retire-bootstrap"):
+            for bad in ('tofu tofu/console plan -input=false',
+                        'tofu tofu/keycloak plan -input=false -destroy',
+                        'tofu tofu/keycloak init -input=false -lockfile=readonly -upgrade',
+                        'tofu tofu/keycloak state list'):
+                with self.subTest(step=step, bad=bad):
+                    put(script, '#!/usr/bin/bash\nset -e\n"$PLATFORM_TOFU" ' + bad + '\n')
+                    self.refresh_installed_fixture_source()
+                    run = self.actual_owner_main("platform-keycloak", [step, SHA])
+                    self.assertNotEqual(run.returncode, 0, run.stderr)
+                    self.assertIn("no live installed parent", run.stderr)
+                    self.assertEqual(self.rows(), [])
+            # A bash -c grandchild is not the exact registered installed script.
+            put(script, '#!/usr/bin/bash\n/bin/bash -c '
+                + "'\"$PLATFORM_TOFU\" tofu tofu/keycloak plan -input=false; rc=$?; exit \"$rc\"'\n")
+            self.refresh_installed_fixture_source()
+            run = self.actual_owner_main("platform-keycloak", [step, SHA])
+            self.assertNotEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(self.rows(), [])
+        # The same fixed function cannot be borrowed by an unrelated step.
+        self.keycloak_management_check_fixture()
+        run = self.actual_owner_main("platform-keycloak", ["staff-status", SHA])
+        self.assertNotEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
     def test_keycloak_script_cannot_change_state_argv_or_delegate_arbitrary_script(self):
         self.owner = self.shelf / "sbin/platform-keycloak"
         script = self.tree / "scripts/keycloak/gateway-deploy.sh"
