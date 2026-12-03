@@ -48,9 +48,16 @@ paths, extra flags or caller input):
   and require the committed `scripts/public-guard/deny-hashes.txt` to match
   **all** digests and its key-check exactly. Output metadata only. A wrong
   key, incomplete list, changed terms or missing list is a refusal.
-- `secret SHA` and `activate SHA`: **blocked, no writes and no key reads**
-  under the approved existing App permission contract; see below. They are
-  explicit refusals, not implemented placement or activation.
+- `secret SHA`: verify custody and every merged digest. Recheck the live
+  environment. Seal the existing key with system libsodium in memory. PUT only
+  the environment secret. Reserve a durable receipt before the request.
+  Do not initialize custody, overwrite a secret, retry a PUT or rotate a key.
+  Return metadata and a placement ID. This is not stored-key proof.
+- `activate SHA`: repeat the custody, list and environment checks. Require
+  a successful main-only key-proof job for that placement and exact source.
+  Recheck secret metadata. Reserve another durable receipt. Set only the
+  repository variable `LEAK_GUARD=on`. Read it back. Never retry a write.
+
 
 `prepare` and `verify` output only source/repository/shelf, digest artifact
 SHA-256, byte count and result. Output is withheld until the certificate
@@ -66,17 +73,20 @@ be the same private `arcforgelabs/platform` with default branch `main`; a
 future split needs its existing data-source owner, not a guessed fallback.
 It refuses a source whose helper differs from the installed bytes.
 
-The source defines three exact Arc-only wires:
+The source defines five exact Arc-only wires:
 
 - `1646 public-guard-prepare SHA`: hardware approval.
 - `1646 public-guard-verify SHA`: hardware approval.
 - `1646 public-guard-list SHA`: no-stop, digest-only output.
+- `1646 public-guard-secret SHA`: separate hardware approval.
+- `1646 public-guard-activate SHA`: separate hardware approval.
 
 Selector, client, sudo and lane rules permit only these fixed modes.
 The shelf list includes the helper. New sudo rules need a full role run.
 Independent review and normal job admission remain necessary.
 This source neither installs nor admits a live job.
-No wire permits `secret` or `activate`.
+Each write needs fresh job admission. Earlier hardware approval does not carry
+forward. These wires grant no other target, repository, secret or variable.
 
 After preparation, retrieve `list SHA` through the fixed admitted result
 route, compare its SHA-256 and byte count with the preparation receipt, and
@@ -85,34 +95,125 @@ After merge, use `verify NEW_SHA` to bind the committed list to custody and
 merged terms. A new customer file or term requires a rebuild and another PR.
 The source PR owner handles this publication separately.
 
-### Exact no-new-grants limitation
+### Placement and activation contract
 
-The existing installation metadata observed on 2 December 2026 grants
-`actions:read`, `administration:write`, `checks:read`, `contents:write`,
-`issues:write`, `metadata:read`, `pull_requests:write`, `secrets:write`; it
-has neither `environments` nor `variables`. GitHub
-[documents the endpoint permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps):
+Samuel authorized the existing App's **Environments: write** and
+**Variables: write** grants. The REST permission key is `actions_variables`,
+not `variables`. This source requests no wider grant. Source reads retain
+one contents-read token. The release owner uses another repository-limited
+App token. It asks for `actions:read`, `environments:write` and
+`actions_variables:read` for placement. Activation asks for
+`actions:read`, `environments:read` and `actions_variables:write`.
 
-- `PUT /repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}`
-  requires **Environments: write**, not repository Secrets: write. Even its
-  public-key and secret-metadata reads require Environments: read.
-- `POST /repos/{owner}/{repo}/actions/variables` and
-  `PATCH /repos/{owner}/{repo}/actions/variables/{name}` require
-  **Variables: write**. The workflow reads the repository `LEAK_GUARD` variable;
-  an environment variable is not a substitute for its job-level condition.
+The installed environment reader must equal the selected source bytes.
+It must report `main-only-protected`, with one exact branch policy for
+`main`, no tags and no admin bypass. The immutable environment ID must
+stay the same. No environment or protection setting is written here.
+The gateway role installs `libsodium23` for sealed-box encryption.
+The key stays in gateway process memory during placement. It never enters
+an argument, environment, disk file, exception label, receipt or log.
+The repository ID comes only from the verified private Platform API object,
+not caller input. GitHub environment-secret endpoints use that numeric ID.
+The only secret PUT path is:
 
-No new grants are authorized. The helper therefore requests neither
-permission and performs neither write. Repository-secret fallback, PAT
-input, raw-key output and speculative success are forbidden. Main-only
-environment protection alone does not solve this separate permission gap.
+`PUT /repositories/{fixed-platform-id}/environments/leak-guard/secrets/PLATFORM_DENY_KEY`
 
-Any later authorized placement owner must first reverify the protected
-main-only environment and the committed list against custody, refuse an
-unexpected existing secret or uncertain prior effect until reconciled,
-place only environment `PLATFORM_DENY_KEY`, and retain a verifiable binding
-before setting only `LEAK_GUARD=on`. This helper supplies no such placement
-or activation receipt; readiness stays blocked, not silently downgraded.
-Fergus publication and plugin installation are not part of these commands.
+The helper uses complete bounded inventories. A 403, 404, timeout, malformed
+reply or incomplete page is not absence. An existing secret without this
+owner's intent is a refusal. The switch must be absent or exactly `off`.
+Any other prior value is a refusal. There is no repository-secret fallback.
+
+#### Durable no-replay receipts
+
+The fixed root-only directory `/var/lib/platform-public-guard` holds:
+
+- `placement-intent.json`: source, environment ID, custody version,
+  list hash, public key-check and a fresh non-secret nonce. Fsync the file
+  and directory before PUT. The helper never removes this reservation.
+- `placement-observed.json`: the placement ID and exact secret metadata.
+  A successful HTTP reply and a matching GET still do not prove the key.
+- `activation-intent.json`: placement ID, metadata, proof run, source and
+  prior switch. Fsync before POST or PATCH.
+- `activation-verified.json`: intent and the switch readback.
+
+The files are immutable. Changed bindings stop the job. A second `secret`
+call only observes an existing placement intent. It never sends another PUT.
+If the first reply was lost but the secret is present, it can record metadata.
+That result remains key-unverified. If the secret is absent, stop for operator
+reconciliation. Do not clear the intent, rotate custody or recreate the key.
+A stopped activation can succeed on readback only when its reserved switch
+is already `on` and all proof still holds. Otherwise stop. Never send
+another POST or PATCH. Preserve the original job and its receipts.
+
+GitHub has no conditional create for this secret or compare-and-set for the
+variable. The owner rechecks before writing. An independent concurrent admin
+write can still race those checks. Keep other writers out during this cut.
+The helper never treats metadata as cryptographic proof.
+
+#### Stored-key proof before activation
+
+GitHub does not return secret plaintext or a secret-value digest. Therefore
+secret metadata alone cannot prove that its stored value matches custody.
+Activation requires a separate supported GitHub Actions proof, before the
+repository switch is turned on. The existing leak-guard job cannot supply
+this proof: its condition already requires that switch.
+
+Reuse the existing `plugin-clawhub-release.yml` workflow. Run **Fergus**
+with **dry_run=true** from main. This is validation, not publication.
+The helper never dispatches a workflow or runs a publisher. An authorized
+workflow operator starts the existing validation run after placement.
+No new workflow, Actions-write grant or public release is added here.
+
+The trusted `pack` job gives the actual environment key only to its
+`Stage the self-contained payload (leak and symlink checks)` step.
+That step calls `Matcher.ready()` through the existing Fergus stage owner.
+It rejects a missing or wrong key, an empty list and unsafe payload content.
+The earlier test job runs npm without the key. The pack step itself runs no
+npm or PR code with the key. The existing workflow supplies the secret to
+that isolated step through GitHub's normal step environment. The gateway
+placement process never puts the key in its own environment.
+
+Start one validation run after the secret's update second. Do not use a
+rerun. Keep the returned placement ID with the original job. Use the proof
+run's full main source for `activate SHA`. A moving main can select a new
+source; that source must still pass helper, list, custody and proof checks.
+The release owner has Actions read only, so it cannot start or rerun jobs.
+
+Activation requires all of the following:
+
+- Exact reviewed workflow, Fergus stage owner and denylist owner bytes.
+  Their SHA-256 contracts are pinned in the helper. A changed contract needs
+  fresh review, not a silent fallback.
+- Exactly one fresh successful run at the selected full main source, from
+  this repository. Its title must be
+  `plugin-clawhub-release.yml [fergus] validation`. The pinned workflow
+  derives that title from the Fergus and dry-run inputs.
+- Event `workflow_dispatch`, branch `main`, first attempt, completed
+  success and a start time strictly after the stored secret update time.
+- One successful `pack` job with the completed successful stage step.
+  A skipped job or step is not proof. The bounded job list must be complete.
+- Unchanged secret metadata and exact environment protection after proof
+  and after the switch write.
+- The current merged list rebuilt from the current custody and private terms.
+
+The proof binds to the placement through the exact source, immutable
+placement receipt, fresh secret update time and unchanged secret metadata.
+Its run ID is fixed in the activation receipt before the switch write.
+A validation run from before placement is never proof for this placement.
+
+The secret's key-check must match that verified list. The proof does not export
+the key. A changed secret, list, environment or custody stops activation.
+Fergus publication and plugin installation remain separate work.
+
+### Acceptance still pending
+
+Offline fixtures prove the local contract only. They do not prove actual App
+permission acceptance, GitHub response shapes, environment-secret resolution,
+workflow identity, branch denial, hardware admission or installed bytes.
+Review and merge the source. Install it through the admitted role route.
+Run new hardware-admitted placement and activation jobs, with the existing
+Fergus dry-run proof between them, and record the actual results. Do not repeat the completed
+custody preparation or rotate its key. No earlier approval carries forward.
 
 ## Check
 

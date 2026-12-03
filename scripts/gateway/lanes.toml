@@ -869,3 +869,11 @@ lane = "no-stop"
 why = "returns only the validated digest artifact; never reads a key"
 owner = "Samuel"
 control = "Arc only; fixed artifact path, reviewed main and installed helper equality, digest-only output and bounded private custody"
+
+[job."public-guard.secret"]
+lane = "yubikey"
+why = "places only the protected environment deny key with a durable no-replay receipt; repeated calls observe only"
+
+[job."public-guard.activate"]
+lane = "yubikey"
+why = "requires placement-bound main workflow key proof and unchanged custody, list, environment and metadata; sets only LEAK_GUARD=on once"
