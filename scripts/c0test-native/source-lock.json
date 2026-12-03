@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "base_commit": "0b02648d7b22899d150bdf2542ea1baaf8101f68",
+  "core_version": "1.13.1",
+  "core_archive_url": "https://github.com/opentofu/opentofu/archive/refs/tags/v1.13.1.tar.gz",
+  "core_archive_sha256": "54c534f3d1df253430cc02220d94b91c1d563e95f040bc24d29a4c45bc197838",
+  "go_version": "go1.27.4",
+  "go_mod_sha256": "a4a3713790f9f2771b9a73ac96a168088b5222de65e04ea678b00fae56cc4f2e",
+  "go_sum_sha256": "160625c0047c0bfae384883d898cba4f6cd544bc6a44f8d7d9fd5e47fe90e7f3",
+  "customers_versions_sha256": "8cda0c487c02dbda71a2684d0f73661e4e7c6dee87b1cd37176b0df55195ba52",
+  "platform": "linux/amd64",
+  "CGO_ENABLED": "0",
+  "GOAMD64": "v1",
+  "go_archive_url": "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.4.linux-amd64.zip",
+  "go_archive_sha256": "7ecd542f86ccbbb5017de33ac529872bc48c71f4edb658d63a18d2206f482b9b",
+  "go_archive_prefix": "golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64",
+  "go_binary_sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "customers_lock_sha256": "d0c6040ae9147295836b64aa50a056cb0c19f28a48ade28b4815824bdf39697d",
+  "component_revision": "u1-r2",
+  "predecessor_patch_sha256": "c379dbd60a34417fabbb79428bb3762ab0488612f90fba32aa088b2c76147486"
+}
