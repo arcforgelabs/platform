@@ -185,7 +185,7 @@ def metadata(mode, sha, data):
 # workflow and both key-check owners; a changed contract needs fresh review.
 PROOF_SOURCES = {
     PROOF_PATH: "79cb3eed3b05fc08cc89faf9386906de16246a7639128c09b9b78867f6a757f1",
-    "extensions/fergus/scripts/stage-release.py": "21d28228a6a5dc7e9ceaab407f71fe8c5d37a4822b132c3b1c8f1146ecc7067c",
+    "extensions/fergus/scripts/stage-release.py": "a431b8c6ef013f2c38b0dfe170df96dc2f249fa17af5210f46fb46f603428ae9",
     "scripts/public-guard/denylist.py": "724214a03a40e55526211d20b325de459413cf3ee77675f591d38fdf9cd22873",
 }
 

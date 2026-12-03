@@ -91,6 +91,21 @@ Run `npm ci`, `npm test`, and `npm run build`. Use the shared Platform
 ClawHub release workflow. Keep the package ID and tool names stable; prove live
 authentication with `fergus_status`, never a customer write.
 
+The development host/SDK is pinned to the tested OpenClaw `2026.12.1`; this
+is build provenance, not a compatibility ceiling. `npm run build` reads the
+installed host's package metadata and SDK types export, checks the exact pin
+and declared build versions, then compiles without `PLATFORM_DENY_KEY`. It
+writes `lib/build-receipt.json` with the source commit, input/output SHA-256s,
+and installed SDK version/metadata hashes. The existing release workflow
+carries that receipt with `lib/` from its secretless test job to its pack job;
+no install, host import, plugin execution or build runs with the deny key.
+Direct `scripts/stage-release.py --output <new-directory>` refuses before
+creating output unless package/manifest versions match, provenance fields
+are exact release versions, and the receipt matches the current source and
+compiled bytes. Commit source changes and rebuild before staging. The receipt
+and payload hashes are retained in `PROVENANCE.json`; they bind the trusted
+build-job artifact, not a live Gateway test or an independent attestation.
+
 ## Scope
 
 Full official OpenAPI surface except `POST /disconnect` (omitted from tools).
