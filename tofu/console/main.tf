@@ -42,7 +42,7 @@ locals {
             email_domains = try(c.staff.email_domain, "") == "" ? [] : [c.staff.email_domain]
           }
         }[try(c.login, "") == "arcforge" ? "arcforge" : "other"]
-      )
+      ) if try(box.console_listed, true)
     ]
   ])
 }

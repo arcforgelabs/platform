@@ -91,6 +91,11 @@ boxes:
   tunnel `<box id>-gw`, bucket `<box id>-gw-backups`, host
   `prod-gw-<box id>-<instance>`. Linode tags keep `client:<client id>` (the
   account) and add `box:<box id>` for a `b` box.
+- `console_listed: false` excludes a staged box from the Console inventory
+  and its dependent APIs. The default is `true`. Infrastructure, billing
+  configuration and underlying access grants stay unchanged. This field needs
+  a reviewed file; the order runner does not preserve it in canonical files.
+  A reviewed change can include the box when its release is ready.
 - `agent_name`, `instance`, `backup_prefix` and `support_access` go in each
   box, never at the top of a version 2 file. A grant opens one box only.
 - With `login: arcforge` the file has **no** `staff` block, and
