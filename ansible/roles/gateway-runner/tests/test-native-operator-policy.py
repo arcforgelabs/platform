@@ -107,7 +107,7 @@ class NativePolicy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'root custody'):
                 owner.root_file(selected)
 
-    def model(self, split=False):
+    def model(self, split=False, sudo_image="/usr/bin/sudo"):
         # Explicit model of the two known sudo shapes, NOT native login proof.
         boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         keys = ('\n'.join([self.operators[0]['ssh_public_key'],*self.operators[0]['ssh_backup_keys']])+'\n').encode()
@@ -119,8 +119,8 @@ class NativePolicy(unittest.TestCase):
         def row(pid,parent,uid,exe,argv):
             rows[pid]=dict(pid=pid,parent=parent,ticks=str(pid+1000),uid=tuple(uid),exe=exe,argv=argv,login=1001,session=20,namespace='user:[fixture]')
         row(os.getpid(),10,[0]*4,'/usr/bin/python3',['python3','-I',str(ROLE/'files/platform-ordinary-provider'),'apply','tofu/console',SHA])
-        row(10,11,[0]*4,owner.SUDO,['sudo','-n','platform-tofu','apply','tofu/console',SHA])
-        row(11,12,[1001,0,0,0],owner.SUDO,['sudo','-n','platform-tofu','apply','tofu/console',SHA])
+        row(10,11,[0]*4,sudo_image,['sudo','-n','platform-tofu','apply','tofu/console',SHA])
+        row(11,12,[1001,0,0,0],sudo_image,['sudo','-n','platform-tofu','apply','tofu/console',SHA])
         row(12,13,[1001]*4,'/usr/bin/bash',['-bash'])
         row(13,14,[1001]*4,owner.SSHD,['sshd: fixture@pts/0'])
         row(14,15,[0]*4,owner.SSHD,['sshd: fixture [priv]'])
@@ -132,7 +132,7 @@ class NativePolicy(unittest.TestCase):
                 rows[pid]['argv']=[rows[pid]['argv'][0].replace('sshd: ',fixture['title_prefix'],1)]
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None):
+    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo"):
         context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
@@ -147,7 +147,10 @@ class NativePolicy(unittest.TestCase):
             if a[0][0] == "/usr/bin/systemctl": return types.SimpleNamespace(stdout="15\n")
             if during: during()
             return types.SimpleNamespace(stdout=self.settings.replace('/etc/arcforge/platform/ordinary-fixture.authorized_keys',str(self.base/'ordinary-fixture.authorized_keys')))
-        with mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
+        # Synthetic process rows use an explicit classic image, independent of
+        # this test host's installed alternatives. Real chain validation is
+        # covered separately, never replaced in actual-proc negatives.
+        with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
             owner.native_admission(['apply','tofu/console',SHA])
 
     def test_model_positive_and_root_plain_mixed_cert_nested_su_negative(self):
@@ -242,6 +245,70 @@ class NativePolicy(unittest.TestCase):
             with self.subTest(what=what),self.assertRaisesRegex(ValueError,'changed'):
                 self.admission(rows,floor,during=drift)
 
+    def test_classic_sudo_model_images_are_explicit_not_host_alternatives(self):
+        for image in ('/usr/bin/sudo', '/usr/bin/sudo.ws'):
+            for split in (False, True):
+                with self.subTest(image=image, split=split):
+                    rows,floor=self.model(split=split,sudo_image=image)
+                    self.admission(rows,floor,sudo_image=image)
+                    rows[10]['exe']='/usr/bin/sudo-rs'
+                    with self.assertRaisesRegex(ValueError,'native sudo'):
+                        self.admission(rows,floor,sudo_image=image)
+
+    def test_system_sudo_exact_classic_alternative_and_unsupported_chain(self):
+        import stat
+        # Exercise production system_sudo with synthetic filesystem metadata;
+        # no host alternatives/sudo installation or command is changed/run.
+        for target, first, real, failure in (
+                (None,None,'/usr/bin/sudo',None),
+                ('/usr/bin/sudo.ws','/etc/alternatives/sudo','/usr/bin/sudo.ws',None),
+                ('/usr/bin/sudo-rs','/etc/alternatives/sudo','/usr/bin/sudo-rs','alternative chain'),
+                ('/tmp/sudo.ws','/etc/alternatives/sudo','/tmp/sudo.ws','alternative chain'),
+                ('/usr/bin/sudo.ws','/tmp/sudo','/usr/bin/sudo.ws','alternative chain'),
+                (None,None,'/usr/bin/unknown-sudo','unknown sudo executable')):
+            with self.subTest(target=target,first=first,real=real):
+                links={} if target is None else {owner.SUDO:first,'/etc/alternatives/sudo':target}
+                def info(path):
+                    return types.SimpleNamespace(st_uid=0,st_mode=(stat.S_IFLNK|0o777) if str(path) in links else (stat.S_IFDIR|0o755))
+                with mock.patch.object(Path,'is_symlink',lambda p:str(p) in links), \
+                     mock.patch.object(Path,'lstat',info), \
+                     mock.patch.object(owner.os,'readlink',side_effect=lambda p:links[str(p)]), \
+                     mock.patch.object(owner.os.path,'realpath',return_value=real), \
+                     mock.patch.object(owner,'root_file') as custody:
+                    if failure:
+                        with self.assertRaisesRegex(ValueError,failure):owner.system_sudo()
+                        custody.assert_not_called()
+                    else:
+                        self.assertEqual(owner.system_sudo(),real)
+                        custody.assert_called_once_with(real)
+        with mock.patch.object(Path,'is_symlink',return_value=True), \
+             mock.patch.object(Path,'lstat',return_value=types.SimpleNamespace(st_uid=1001,st_mode=stat.S_IFLNK|0o777)):
+            with self.assertRaisesRegex(ValueError,'root custody'):owner.system_sudo()
+
+    def test_missing_malformed_or_unreadable_kernel_metadata_is_refused(self):
+        original=Path.read_text
+        for field,error in (('loginuid',FileNotFoundError('private proc detail')),
+                            ('sessionid',PermissionError('private proc detail')),
+                            ('status',FileNotFoundError('private proc detail'))):
+            def read(path,*a,**kw):
+                if str(path)==f'/proc/{os.getpid()}/{field}':raise error
+                return original(path,*a,**kw)
+            with self.subTest(field=field),mock.patch.object(Path,'read_text',read):
+                with self.assertRaisesRegex(ValueError,'observation unavailable or changed') as refusal:
+                    owner.native_process(os.getpid(),lambda pid:'fixed-start')
+                self.assertNotIn('private',str(refusal.exception))
+        def malformed(path,*a,**kw):
+            if str(path)==f'/proc/{os.getpid()}/loginuid':return 'not-an-audit-id'
+            return original(path,*a,**kw)
+        with mock.patch.object(Path,'read_text',malformed):
+            with self.assertRaisesRegex(ValueError,'observation unavailable or changed'):
+                owner.native_process(os.getpid(),lambda pid:'fixed-start')
+        with mock.patch.object(owner.os,'readlink',side_effect=FileNotFoundError('missing namespace')):
+            with self.assertRaisesRegex(ValueError,'observation unavailable or changed'):
+                owner.native_process(os.getpid(),lambda pid:'fixed-start')
+        with self.assertRaisesRegex(ValueError,'observation unavailable or changed'):
+            owner.native_process(os.getpid(),lambda pid:None)
+
     def test_actual_proc_shared_tcp_socket_is_not_a_claimed_ssh_environment(self):
         listener=socket.socket(); listener.bind(("127.0.0.1",0)); listener.listen(2)
         client=socket.create_connection(listener.getsockname()); accepted,_=listener.accept()
@@ -277,7 +344,12 @@ sys.exit(99)
             if nested:cmd=[sys.executable,'-I','-c','import subprocess,sys;sys.exit(subprocess.run(sys.argv[1:]).returncode)',*cmd]
             result=subprocess.run(cmd,capture_output=True,text=True,env=env)
             self.assertEqual(result.returncode,5,result.stderr)
-            self.assertIn('native sudo',result.stdout)
+            # Kernels without audit proc files still fail closed at observation,
+            # rather than claiming that a sudo lineage was inspected.
+            self.assertIn(result.stdout.strip(), (
+                'ordinary owner requires its native sudo admission',
+                'native process observation unavailable or changed'))
+            self.assertNotIn('Traceback', result.stderr)
 
 
 if __name__=='__main__':unittest.main()
