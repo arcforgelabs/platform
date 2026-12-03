@@ -17,8 +17,9 @@
 # python3-yaml.
 - name: Install the packages the tools need
   ansible.builtin.apt:
+    # libsodium23 seals the fixed GitHub environment secret in memory.
     # rsync and ssh-keygen: Crabbox syncs and signs in to test boxes with them.
-    name: [unzip, libpcsclite1, python3-yaml, rsync, openssh-client]
+    name: [unzip, libpcsclite1, python3-yaml, rsync, openssh-client, libsodium23]
     state: present
 
 # Ubuntu 26.04 makes sudo-rs the sudo. It refuses this role's rules: it has

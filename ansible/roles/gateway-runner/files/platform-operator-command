@@ -170,7 +170,7 @@ def sitting_rows(original):
 
 
 def route(original):
-    custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify) ([0-9a-f]{40})", original)
+    custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) ([0-9a-f]{40})", original)
     if custody:
         return [("/usr/local/sbin/platform-public-guard", custody[1], custody[2])]
     environment = re.fullmatch(r"1646 leak-guard-environment-(plan|apply|reconcile) ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)

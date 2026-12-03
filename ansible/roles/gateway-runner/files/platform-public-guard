@@ -6,9 +6,12 @@
 prepare creates custody once (CAS=0), builds a digest-only artifact from
 private merged customer terms and prints metadata. list returns only that
 artifact. verify binds the committed list to custody and the current terms.
-secret and activate fail closed: the existing App has neither Environments
-nor Variables permission. No repository-secret fallback or new grant.
+secret places only the protected environment secret, once. activate requires
+a main-only workflow key proof before setting the repository switch.
 """
+import base64
+import ctypes
+from datetime import datetime, timezone
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -20,6 +23,7 @@ import secrets
 import stat
 import sys
 import tempfile
+import urllib.request
 
 
 if __name__ == "__main__" and os.path.realpath(__file__) != os.path.abspath(__file__):
@@ -40,6 +44,12 @@ CUSTODY = "secret/data/platform/public-guard/deny-key"
 WORK = Path("/var/lib/platform-public-guard")
 SHA = re.compile(r"[0-9a-f]{40}")
 RELATIVE = "ansible/roles/gateway-runner/files/platform-public-guard"
+API = "https://api.github.com"
+ENV_PATH = f"/repos/{REPO}/environments/leak-guard"
+VARIABLE_PATH = f"/repos/{REPO}/actions/variables/LEAK_GUARD"
+PROOF_PATH = ".github/workflows/plugin-clawhub-release.yml"
+PROOF_TITLE = "plugin-clawhub-release.yml [fergus] validation"
+PROOF_STEP = "Stage the self-contained payload (leak and symlink checks)"
 MAX_FILE = 4 * 1024 * 1024
 MODES = ("prepare", "list", "verify", "secret", "activate")
 
@@ -170,15 +180,326 @@ def metadata(mode, sha, data):
             "artifact_bytes": len(data), "result": "passed"}
 
 
+# Reuse the existing maintained dry-run. It runs npm without the key, then
+# verifies the actual environment key in the trusted pack step. Pin the
+# workflow and both key-check owners; a changed contract needs fresh review.
+PROOF_SOURCES = {
+    PROOF_PATH: "79cb3eed3b05fc08cc89faf9386906de16246a7639128c09b9b78867f6a757f1",
+    "extensions/fergus/scripts/stage-release.py": "21d28228a6a5dc7e9ceaab407f71fe8c5d37a4822b132c3b1c8f1146ecc7067c",
+    "scripts/public-guard/denylist.py": "724214a03a40e55526211d20b325de459413cf3ee77675f591d38fdf9cd22873",
+}
+
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise Refused("duplicate response or receipt key")
+    return result
+
+
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def reject_constant(_):
+    raise Refused("non-JSON response or receipt value")
+
+
+def receipt(name, value=None):
+    """Immutable, fsynced, private non-secret journal. Never clear a latch."""
+    private_directory(WORK)
+    target = WORK / (name + ".json")
+    if os.path.lexists(target):
+        info = target.lstat()
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused("release receipt custody is unsafe")
+        current = json.loads(plain(target, 65536), object_pairs_hook=unique_keys, parse_constant=reject_constant)
+        if value is not None and current != value:
+            raise Refused("release receipt differs; reconcile without replay")
+        return current
+    if value is None:
+        return None
+    with tempfile.NamedTemporaryFile(dir=WORK, prefix=".receipt-", delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(canonical(value))
+            output.flush()
+            os.fsync(output.fileno())
+            os.link(temporary, target)
+            for path in (WORK, WORK.parent):
+                directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            temporary.unlink()
+    return value
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def api(token, repository_id):
+    """No proxies, redirects, retries or response text in receipts."""
+    if type(repository_id) is not int or repository_id <= 0:
+        raise Refused("invalid fixed repository identity")
+    secrets_path = f"/repositories/{repository_id}/environments/leak-guard/secrets"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+    def request(method, path, body=None):
+        # Endpoints come only from this owner, not input or API links.
+        if (not (path.startswith(f"/repos/{REPO}/") or path == secrets_path
+                 or path.startswith(secrets_path + "/") or path.startswith(secrets_path + "?"))
+                or ".." in path):
+            raise Refused("unexpected release endpoint")
+        if method != "GET" and (method, path) not in {
+                ("PUT", secrets_path + "/PLATFORM_DENY_KEY"), ("POST", f"/repos/{REPO}/actions/variables"),
+                ("PATCH", VARIABLE_PATH)}:
+            raise Refused("unexpected release write endpoint")
+        req = urllib.request.Request(API + path, method=method,
+            data=canonical(body) if body is not None else None, headers={
+                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "arcforge-platform-public-guard"})
+        with opener.open(req, timeout=30) as response:
+            expected = 200 if method == "GET" else 201 if method in ("PUT", "POST") else 204
+            if response.status != expected:
+                raise Refused("unexpected release HTTP status; reconcile without replay")
+            data = response.read(MAX_FILE + 1)
+            if len(data) > MAX_FILE:
+                raise Refused("release response exceeds bound")
+            if method != "GET":
+                return None
+            return json.loads(data, object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    request.secrets_path = secrets_path
+    return request
+
+
+def sealed_key(public, key):
+    """Use maintained system libsodium sealed boxes. No custom crypto."""
+    if (set(public) != {"key_id", "key"} or not isinstance(public["key_id"], str)
+            or not public["key_id"] or len(public["key_id"]) > 255):
+        raise Refused("invalid environment public key")
+    pk = base64.b64decode(public["key"], validate=True)
+    if len(pk) != 32:
+        raise Refused("invalid environment public key")
+    sodium = ctypes.CDLL("libsodium.so.23")
+    sodium.sodium_init.restype = ctypes.c_int
+    sodium.crypto_box_seal.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                      ctypes.c_ulonglong, ctypes.c_void_p]
+    sodium.crypto_box_seal.restype = ctypes.c_int
+    if sodium.sodium_init() < 0:
+        raise Refused("sealed-box library is unavailable")
+    # The consumer expects 64 hex characters, not the raw 32 bytes.
+    message = key.hex().encode("ascii")
+    encrypted = ctypes.create_string_buffer(len(message) + 48)
+    if sodium.crypto_box_seal(encrypted, message, len(message), pk) != 0:
+        raise Refused("environment secret encryption failed")
+    return {"key_id": public["key_id"],
+            "encrypted_value": base64.b64encode(encrypted.raw).decode("ascii")}
+
+
+def protected_environment(request, reader):
+    get = lambda url: request("GET", url.removeprefix(API))
+    env = get(reader.ENV)
+    if reader.leak_guard_inventory(get) != "main-only-protected":
+        raise Refused("exact main-only environment is required")
+    if reader.environment_state(env) != "main-only-protected" or get(reader.ENV) != env:
+        raise Refused("environment changed during release")
+    return env["id"]
+
+
+def inventory_item(request, reader, path, field, name):
+    rows = {}
+    def identify(row):
+        identity = row["name"]
+        if not isinstance(identity, str) or not identity:
+            raise Refused("invalid release inventory name")
+        rows[identity] = row
+        return identity
+    reader.inventory(lambda url: request("GET", url), path, field, identify)
+    return rows.get(name)
+
+
+def secret_metadata(request, reader):
+    found = inventory_item(request, reader, request.secrets_path, "secrets", "PLATFORM_DENY_KEY")
+    if found is None:
+        return None
+    current = request("GET", request.secrets_path + "/PLATFORM_DENY_KEY")
+    if current != found or set(current) != {"name", "created_at", "updated_at"}:
+        raise Refused("secret metadata changed or is malformed")
+    for field in ("created_at", "updated_at"):
+        timestamp(current[field])
+    if (current["name"] != "PLATFORM_DENY_KEY"
+            or timestamp(current["created_at"]) > timestamp(current["updated_at"])):
+        raise Refused("unexpected environment secret")
+    return current
+
+
+def timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z", value):
+        raise Refused("invalid release timestamp")
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def variable(request, reader):
+    found = inventory_item(request, reader, f"/repos/{REPO}/actions/variables", "variables", "LEAK_GUARD")
+    if found is None:
+        return None
+    current = request("GET", VARIABLE_PATH)
+    if (current != found or set(current) != {"name", "value", "created_at", "updated_at"}
+            or current.get("name") != "LEAK_GUARD" or current.get("value") not in ("off", "on")
+            or timestamp(current["created_at"]) > timestamp(current["updated_at"])):
+        raise Refused("repository switch is unexpected or changed")
+    return current
+
+
+def workflow_proof(request, sha, observed, dest):
+    # Metadata cannot prove plaintext. A separate main-only job must consume
+    # the actual environment secret through the reviewed key-check owner.
+    for relative, digest in PROOF_SOURCES.items():
+        path = dest / relative
+        if not path.exists() or hashlib.sha256(plain(path)).hexdigest() != digest:
+            raise Refused("activation needs the reviewed dry-run key-proof source; metadata cannot verify the stored key")
+    runs = request("GET", f"/repos/{REPO}/actions/workflows/plugin-clawhub-release.yml/runs"
+                   f"?event=workflow_dispatch&head_sha={sha}&per_page=100&page=1")
+    count, rows = runs["total_count"], runs["workflow_runs"]
+    if type(count) is not int or not 0 <= count <= 100 or not isinstance(rows, list) or len(rows) != count:
+        raise Refused("key-proof run inventory is incomplete")
+    # The existing dry-run has no placement input. Bind by exact main source,
+    # a run strictly after this placement's update, and unchanged metadata.
+    candidates = [row for row in rows if row.get("display_title") == PROOF_TITLE
+                  and timestamp(row["created_at"]) > timestamp(observed["secret"]["updated_at"])]
+    if len(candidates) != 1:
+        raise Refused("one fresh Fergus validation run is required")
+    run_id = candidates[0]["id"]
+    if type(run_id) is not int or run_id <= 0:
+        raise Refused("invalid key-proof run identity")
+    path = f"/repos/{REPO}/actions/runs/{run_id}"
+    run = request("GET", path)
+    fields = ("id", "display_title", "head_sha", "head_branch", "path", "event", "status",
+              "conclusion", "run_attempt", "repository", "head_repository", "created_at", "workflow_id")
+    if (any(run.get(k) != candidates[0].get(k) for k in fields)
+            or run.get("head_sha") != sha or run.get("head_branch") != "main"
+            or run.get("path") != PROOF_PATH or run.get("event") != "workflow_dispatch"
+            or run.get("status") != "completed" or run.get("conclusion") != "success"
+            or type(run.get("run_attempt")) is not int or run["run_attempt"] != 1
+            or type(run.get("workflow_id")) is not int or run["workflow_id"] <= 0
+            or run.get("repository", {}).get("full_name") != REPO
+            or run.get("head_repository", {}).get("full_name") != REPO
+            or timestamp(run["created_at"]) <= timestamp(observed["secret"]["updated_at"])):
+        raise Refused("key-proof run is not a fresh successful main proof")
+    jobs = request("GET", path + "/jobs?filter=all&per_page=100&page=1")
+    count, rows = jobs["total_count"], jobs["jobs"]
+    if type(count) is not int or not 1 <= count <= 20 or not isinstance(rows, list) or len(rows) != count:
+        raise Refused("incomplete dry-run job inventory")
+    ids = [job.get("id") for job in rows]
+    if any(type(identity) is not int or identity <= 0 for identity in ids) or len(set(ids)) != count:
+        raise Refused("invalid or duplicate dry-run job identity")
+    pack = [job for job in rows if job.get("name") == "pack"]
+    if len(pack) != 1:
+        raise Refused("one pack key-proof job is required")
+    job = pack[0]
+    checks = [step for step in job.get("steps", []) if step.get("name") == PROOF_STEP]
+    if (job.get("head_sha") != sha or job.get("run_id") != run_id
+            or job.get("conclusion") != "success" or job.get("status") != "completed"
+            or len(checks) != 1 or checks[0].get("conclusion") != "success"
+            or checks[0].get("status") != "completed"):
+        raise Refused("environment key-check step did not pass")
+    if request("GET", path) != run:
+        raise Refused("key-proof run changed during verification")
+    return run_id
+
+
+def release(mode, sha, data, key, dest, rs, token_tool, repository_id):
+    reader_path = "ansible/roles/gateway-runner/files/platform-reviewed-plan"
+    if plain(dest / reader_path) != plain(Path(f"{TOOLS}/sbin/platform-reviewed-plan")):
+        raise Refused("installed environment reader differs from selected main source")
+    reader = rs.load("platform_public_environment", f"{TOOLS}/sbin/platform-reviewed-plan")
+    permissions = {"actions": "read", "environments": "write" if mode == "secret" else "read",
+                   "actions_variables": "read" if mode == "secret" else "write"}
+    request = api(token_tool.installation_token(permissions, repo="platform"), repository_id)
+    env_id = protected_environment(request, reader)
+    binding = {"version": 1, "repository": REPO, "repository_id": repository_id, "environment": "leak-guard", "environment_id": env_id,
+               "artifact_sha256": hashlib.sha256(data).hexdigest(), "custody_version": 1,
+               "key_check": data.decode().splitlines()[2]}
+    placement = receipt("placement-intent")
+    current = secret_metadata(request, reader)
+    if placement is None:
+        if any(receipt(name) is not None for name in
+               ("placement-observed", "activation-intent", "activation-verified")):
+            raise Refused("orphan release receipt; reconcile without replay")
+        if mode != "secret":
+            raise Refused("secret placement has no durable intent")
+        if current is not None:
+            raise Refused("unexpected existing environment secret; do not replace")
+        before = variable(request, reader)
+        if before is not None and before["value"] != "off":
+            raise Refused("repository switch is already active without placement")
+        public = request("GET", request.secrets_path + "/public-key")
+        encrypted = sealed_key(public, key)
+        if protected_environment(request, reader) != env_id or secret_metadata(request, reader) is not None:
+            raise Refused("environment or secret changed before placement")
+        placement = dict(binding, source=sha, nonce=secrets.token_hex(16))
+        # Reserve and fsync BEFORE PUT. Later secret invocations only observe.
+        receipt("placement-intent", placement)
+        if variable(request, reader) != before:
+            raise Refused("repository switch changed before placement; never replay")
+        request("PUT", request.secrets_path + "/PLATFORM_DENY_KEY", encrypted)
+        current = secret_metadata(request, reader)
+        if current is None:
+            raise Refused("secret write has no metadata; reconcile without replay")
+    else:
+        if (not isinstance(placement, dict) or set(placement) != set(binding) | {"source", "nonce"}
+                or any(placement.get(k) != v for k, v in binding.items())
+                or not isinstance(placement["nonce"], str) or not re.fullmatch(r"[0-9a-f]{32}", placement["nonce"])
+                or not isinstance(placement["source"], str) or not SHA.fullmatch(placement["source"])):
+            raise Refused("placement does not bind current environment, custody and merged list")
+        if current is None:
+            raise Refused("placement effect is absent or uncertain; never retry PUT")
+    if protected_environment(request, reader) != env_id:
+        raise Refused("environment identity changed after placement")
+    observed = {"placement": hashlib.sha256(canonical(placement)).hexdigest(), "secret": current}
+    receipt("placement-observed", observed)
+    if mode == "secret":
+        return {"placement": observed["placement"], "placement_state": "metadata-observed-key-unverified"}
+    proof = workflow_proof(request, sha, observed, dest)
+    if secret_metadata(request, reader) != current or protected_environment(request, reader) != env_id:
+        raise Refused("environment secret changed after key proof")
+    before = variable(request, reader)
+    activation = receipt("activation-intent")
+    if activation is None:
+        if receipt("activation-verified") is not None:
+            raise Refused("orphan activation receipt; reconcile without replay")
+        if before is not None and before["value"] != "off":
+            raise Refused("unexpected existing active switch; do not adopt")
+        activation = {"placement": observed["placement"], "source": sha, "proof_run": proof,
+                      "secret": current, "before": before}
+        receipt("activation-intent", activation)
+        if variable(request, reader) != before:
+            raise Refused("repository switch changed before activation; never replay")
+        if before is None:
+            request("POST", f"/repos/{REPO}/actions/variables", {"name": "LEAK_GUARD", "value": "on"})
+        else:
+            request("PATCH", VARIABLE_PATH, {"name": "LEAK_GUARD", "value": "on"})
+    elif (activation.get("placement") != observed["placement"] or activation.get("secret") != current
+          or activation.get("proof_run") != proof or activation.get("source") != sha):
+        raise Refused("activation receipt differs; reconcile without replay")
+    after = variable(request, reader)
+    if after is None or after["value"] != "on":
+        raise Refused("activation effect is absent or uncertain; never retry variable write")
+    if secret_metadata(request, reader) != current or protected_environment(request, reader) != env_id:
+        raise Refused("environment secret changed during activation; reconcile without replay")
+    receipt("activation-verified", {"intent": activation, "variable": after})
+    return {"placement": observed["placement"], "proof_run": proof, "activation_state": "verified-on"}
+
+
 def run(mode, sha, rs):
     if mode not in MODES or not SHA.fullmatch(sha):
         raise Refused("usage: platform-public-guard prepare|list|verify|secret|activate <full-main-SHA>")
-    # These endpoints require permissions absent from the approved App.
-    # Do not request them, substitute repo secrets, read keys or attempt writes.
-    if mode == "secret":
-        raise Refused("blocked: environment secret PUT requires Environments:write; existing App lacks it; nothing written")
-    if mode == "activate":
-        raise Refused("blocked: LEAK_GUARD repository variable requires Variables:write and verified environment-secret custody; existing App lacks it; nothing written")
     fds = []
     try:
         fds.append(rs.host_lock("public-guard"))
@@ -193,7 +514,8 @@ def run(mode, sha, rs):
         rs.resolve(token_tool.github, REPO, token, sha, trains=False)
         repository = token_tool.github("GET", f"/repos/{REPO}", token)
         if (repository.get("private") is not True or repository.get("default_branch") != "main"
-                or repository.get("full_name") != REPO):
+                or repository.get("full_name") != REPO
+                or type(repository.get("id")) is not int or repository["id"] <= 0):
             raise Refused("private Platform main source required; do not fetch public customer inputs")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         with tempfile.TemporaryDirectory(prefix="public-guard-", dir=rs.LOCK_DIR) as temporary:
@@ -207,17 +529,20 @@ def run(mode, sha, rs):
                 data = valid_artifact(plain(artifact_path(sha)))
                 sys.stdout.buffer.write(data)
                 return
+            extra = {}
             # Installed cert-session owner; never a credential supplied by caller.
             gateway = rs.load("platform_customer_gateway", f"{TOOLS}/sbin/platform-customer-gateway")
             with gateway.openbao() as request:
                 key = custody(request, initialize=mode == "prepare")
                 data = valid_artifact(build(dest, key, rs))
-                if mode == "verify" and plain(dest / "scripts/public-guard/deny-hashes.txt") != data:
+                if mode in ("verify", "secret", "activate") and plain(dest / "scripts/public-guard/deny-hashes.txt") != data:
                     raise Refused("committed deny list does not match custody and merged private terms")
+                if mode in ("secret", "activate"):
+                    extra = release(mode, sha, data, key, dest, rs, token_tool, repository["id"])
             # Only expose output after the cert owner successfully revokes its token.
             if mode == "prepare":
                 save_artifact(sha, data)
-            print(json.dumps(metadata(mode, sha, data), sort_keys=True))
+            print(json.dumps(dict(metadata(mode, sha, data), **extra), sort_keys=True))
     finally:
         for fd in reversed(fds):
             os.close(fd)
