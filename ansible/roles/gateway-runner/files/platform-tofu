@@ -1282,29 +1282,19 @@ def current_binding(source, shelf, tool, guards=None):
         if own_guards:
             close_guards(guards)
 
-operation_guards = new_guards()
-try:
-    op, sha, shelf, floor, ident, source, tool, lock_fd, lock_dir = sys.argv[1:]
-    require(op in ("create", "verify", "claim", "done", "read-consumed"))
-    require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None)
-    require(re.fullmatch(r"(?:[0-9a-f]{40})?", floor) is not None)
-    require(re.fullmatch(r"/opt/platform-tools/releases/[0-9a-f]{40}", shelf) is not None)
-    require((ident == "" if op == "create" else re.fullmatch(r"[0-9a-f]{64}", ident) is not None))
-    # Linux /proc fdinfo reports flock locks attached to THIS open-file
-    # description, including an inherited description. Never probe/acquire/convert
-    # the inherited fd: an unlocked or shared description must simply refuse.
-    require(re.fullmatch(r"[0-9]+", lock_fd) is not None)
-    lock_fd = int(lock_fd)
+def held_customers_lock(lock_fd, lock_dir, lock_meta):
+    # Same inherited description only. Read path, inode and fdinfo. Never
+    # acquire, convert, or consult a global lock table. A later change after
+    # the last call returns is outside this check.
     require(os.readlink("/proc/self/fd/" + str(lock_fd)) == lock_dir + "/customers.lock")
-    lock_meta = meta(lock_fd)
-    lock_parent = directory(lock_dir, False)
-    probe = os.open("customers.lock", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=lock_parent)
+    parent = directory(lock_dir, False)
+    probe = os.open("customers.lock", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
     try:
         probe_meta = meta(probe)
         require((probe_meta.st_dev, probe_meta.st_ino) == (lock_meta.st_dev, lock_meta.st_ino))
     finally:
         os.close(probe)
-        os.close(lock_parent)
+        os.close(parent)
     info = os.open("/proc/self/fdinfo/" + str(lock_fd), os.O_RDONLY | os.O_NOFOLLOW)
     try:
         raw_info = os.read(info, 16385)
@@ -1323,9 +1313,50 @@ try:
             and int(identity[0], 16) == os.major(lock_meta.st_dev)
             and int(identity[1], 16) == os.minor(lock_meta.st_dev)
             and int(identity[2]) == lock_meta.st_ino)
+
+def same_locked_root(root_fd):
+    # The path ROOT must still be the inode flock holds. Compare device and
+    # inode only: our own writes change directory mtime.
+    parent = directory(os.path.dirname(ROOT))
+    try:
+        current = subdir(parent, os.path.basename(ROOT))
+        try:
+            require((os.fstat(current).st_dev, os.fstat(current).st_ino)
+                    == (os.fstat(root_fd).st_dev, os.fstat(root_fd).st_ino))
+        finally:
+            os.close(current)
+    finally:
+        os.close(parent)
+
+def same_record(root_fd, name, folder_fd):
+    # The child name on this locked root must still be the held record.
+    # Device and inode only; do not walk ROOT by path again.
+    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+    try:
+        require((os.fstat(child).st_dev, os.fstat(child).st_ino)
+                == (os.fstat(folder_fd).st_dev, os.fstat(folder_fd).st_ino))
+    finally:
+        os.close(child)
+
+operation_guards = new_guards()
+try:
+    op, sha, shelf, floor, ident, source, tool, lock_fd, lock_dir = sys.argv[1:]
+    require(op in ("create", "verify", "claim", "done", "read-consumed"))
+    require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None)
+    require(re.fullmatch(r"(?:[0-9a-f]{40})?", floor) is not None)
+    require(re.fullmatch(r"/opt/platform-tools/releases/[0-9a-f]{40}", shelf) is not None)
+    require((ident == "" if op == "create" else re.fullmatch(r"[0-9a-f]{64}", ident) is not None))
+    # Linux /proc fdinfo reports flock locks attached to THIS open-file
+    # description, including an inherited description. Never probe/acquire/convert
+    # the inherited fd: an unlocked or shared description must simply refuse.
+    require(re.fullmatch(r"[0-9]+", lock_fd) is not None)
+    lock_fd = int(lock_fd)
+    lock_meta = meta(lock_fd)
+    held_customers_lock(lock_fd, lock_dir, lock_meta)
     parent = directory(os.path.dirname(ROOT))
     root = subdir(parent, os.path.basename(ROOT))
     fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    same_locked_root(root)
     if op != "read-consumed":
         source_fd = directory(source)
         os.close(source_fd)
@@ -1353,8 +1384,6 @@ try:
         write_new(folder, "manifest.json", manifest)
         write_new(folder, "status", b"ready\n")
         os.fsync(folder)
-        pending_anchor = directory(ROOT + "/" + pending, True, operation_guards)
-        os.close(pending_anchor)
         require(artifacts(folder, operation_guards)[1:] == (hashes, state_hash))
         require(read_at(folder, "manifest.json", MANIFEST_LIMIT, guards=operation_guards) == manifest)
         require(read_at(folder, "status", 16, guards=operation_guards) == b"ready\n")
@@ -1362,12 +1391,19 @@ try:
         require(artifacts(acquired, operation_guards)[1:] == (hashes, state_hash))
         require(current_binding(source, shelf, tool, operation_guards) == binding)
         check_guards(operation_guards)
+        held_customers_lock(lock_fd, lock_dir, lock_meta)
+        same_locked_root(root)
+        same_record(root, pending, folder)
         os.rename(pending, ident, src_dir_fd=root, dst_dir_fd=root)
         os.fsync(root)
+        held_customers_lock(lock_fd, lock_dir, lock_meta)
+        same_locked_root(root)
         check_evaluator(operation_guards)
+        same_record(root, ident, folder)
         print(ident)
     else:
-        folder = directory(ROOT + "/" + ident, True, operation_guards)
+        same_locked_root(root)
+        folder = subdir(root, ident)
         require(set(os.listdir(folder)) == set(SLOTS) | {"manifest.json", "status"})
         body = strict(read_at(folder, "manifest.json", MANIFEST_LIMIT, guards=operation_guards))
         require(type(body) is dict and set(body) == {"schema", "id", "source", "shelf", "floor",
@@ -1408,6 +1444,13 @@ try:
             if op in ("claim", "done"):
                 write_new(folder, "status.new", b"applying\n" if op == "claim" else b"applied\n")
                 os.fsync(folder)
+                # Same fixed-evaluator check as create's pre-export recheck.
+                # A retarget during status.new or this directory fsync must
+                # refuse before replace. Leave the record and status.new.
+                check_evaluator(operation_guards)
+                held_customers_lock(lock_fd, lock_dir, lock_meta)
+                same_locked_root(root)
+                same_record(root, ident, folder)
                 os.replace("status.new", "status", src_dir_fd=folder, dst_dir_fd=folder)
                 os.fsync(folder)
 except Exception:
