@@ -47,6 +47,11 @@
         get_attributes: false
       delegate_to: localhost
       become: false
+      # Play SSH vars otherwise override localhost delegation. Local transport
+      # uses the controller user and ignores the remote user/port.
+      vars:
+        ansible_connection: local
+        ansible_host: localhost
       register: arc_operator_client_source
 
     - name: Require a regular reviewed source file

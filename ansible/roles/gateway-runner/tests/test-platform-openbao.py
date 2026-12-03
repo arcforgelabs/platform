@@ -357,6 +357,80 @@ class HavenClientRouteTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
             run.assert_not_called()
 
+    def test_actual_ansible_source_is_controller_local_and_targets_remain_ssh(self):
+        """Inspect stock connection contexts without opening SSH or running modules."""
+        from pathlib import Path
+        import pwd
+        import shutil
+        import sys
+        import yaml
+
+        sibling = Path(sys.executable).with_name("ansible-playbook")
+        ansible = shutil.which("ansible-playbook") or (str(sibling) if sibling.is_file() else None)
+        if not ansible:
+            self.skipTest("Ansible runtime unavailable; no transport-context proof claimed")
+        pin = yaml.safe_load(Path(self.ROOT, "versions.yaml").read_text())["python"]["ansible-core"]["version"]
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "home").mkdir()
+            plugins = base / "action_plugins"
+            plugins.mkdir()
+            (plugins / "context_spy.py").write_text(r"""from ansible.plugins.action import ActionBase
+from ansible.release import __version__
+import json
+class ActionModule(ActionBase):
+    TRANSFERS_FILES = False
+    _requires_connection = False
+    def run(self, tmp=None, task_vars=None):
+        result = dict(name=self._task.name, version=__version__,
+                      transport=self._connection.transport,
+                      remote_addr=self._play_context.remote_addr,
+                      remote_user=self._play_context.remote_user,
+                      port=self._play_context.port, become=self._play_context.become,
+                      controller_user=getattr(self._connection, 'default_user', None))
+        with open(self._task.args['result_file'], 'a') as output:
+            output.write(json.dumps(result) + '\n')
+        return dict(changed=False)
+""")
+            play = yaml.safe_load(Path(self.ROOT, self.PLAY).read_text())[0]
+            # Keep ALL production play SSH vars, delegation, become and task vars.
+            # Replace only stat/copy actions: the inspector never calls a connection.
+            inspected = []
+            results = base / "contexts.jsonl"
+            for task in play["tasks"]:
+                module = next(key for key in task if key.startswith("ansible.builtin."))
+                if module in ("ansible.builtin.stat", "ansible.builtin.copy"):
+                    del task[module]
+                    task["context_spy"] = {"result_file": str(results)}
+                    inspected.append(task)
+            play["tasks"] = inspected
+            path = base / "haven.yml"
+            path.write_text(yaml.safe_dump([play], sort_keys=False))
+            inventory = base / "inventory.yml"
+            inventory.write_text("all:\n  hosts:\n    prod-arc-haven:\n")
+            cfg = base / "ansible.cfg"
+            cfg.write_text("[defaults]\nretry_files_enabled=False\n")
+            env = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "LANG": "C.UTF-8",
+                   "ANSIBLE_CONFIG": str(cfg), "ANSIBLE_LOCAL_TEMP": str(base / "local-temp"),
+                   "ANSIBLE_NOCOLOR": "1"}
+            run = subprocess.run([ansible, "-i", str(inventory), str(path)], cwd=base, env=env,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            rows = [json.loads(line) for line in results.read_text().splitlines()]
+            self.assertEqual([row["name"] for row in rows], [task["name"] for task in inspected])
+            self.assertEqual(len(rows), 4)
+            for row in rows:
+                self.assertEqual(row["version"], str(pin), "transport proof requires the pinned Ansible")
+            before, source, copy, after = rows
+            self.assertEqual((source["transport"], source["remote_addr"], source["become"]),
+                             ("local", "localhost", False))
+            # Stock local transport runs as this controller uid, not ansible_user.
+            self.assertEqual(source["controller_user"], pwd.getpwuid(os.geteuid()).pw_name)
+            for row in (before, copy, after):
+                self.assertEqual((row["transport"], row["remote_addr"], row["remote_user"],
+                                  row["port"], row["become"]),
+                                 ("ssh", "prod-arc-haven", "deploy", 2222, True))
+
     def test_actual_ansible_private_client_check_copy_and_idempotence(self):
         """Actual modules, no SSH/live path: only uid, transport and path prefixes translated."""
         import hashlib

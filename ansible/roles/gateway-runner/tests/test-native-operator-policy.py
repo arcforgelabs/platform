@@ -127,7 +127,7 @@ class NativePolicy(unittest.TestCase):
         row(15,1,[0]*4,owner.SSHD,['sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups'])
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None):
+    def admission(self, rows, floor, during=None, probe_failure=None):
         context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
@@ -135,6 +135,9 @@ class NativePolicy(unittest.TestCase):
             if path==owner.SSH_DROPIN: return self.base/'sshd.conf'
             return Path(path)
         def settings(*a,**kw):
+            self.assertEqual(kw['timeout'],owner.NATIVE_PROBE_TIMEOUT)
+            self.assertEqual(kw['env'],{'PATH':'/usr/bin:/bin'})
+            if probe_failure and a[0][0]==probe_failure[0]:raise probe_failure[1]
             if a[0][0] == "/usr/bin/systemctl": return types.SimpleNamespace(stdout="15\n")
             if during: during()
             return types.SimpleNamespace(stdout=self.settings.replace('/etc/arcforge/platform/ordinary-fixture.authorized_keys',str(self.base/'ordinary-fixture.authorized_keys')))
@@ -154,6 +157,22 @@ class NativePolicy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'eligible'):self.admission(rows,floor)
         rows,floor=self.model();floor['ticks']=10000000000
         with self.assertRaisesRegex(ValueError,'predates'):self.admission(rows,floor)
+
+    def test_service_and_parser_failure_are_bounded_refusals(self):
+        for tool in ('/usr/bin/systemctl',owner.SSHD):
+            for error in (subprocess.CalledProcessError(1,[tool],output='private output',stderr='private stderr'),
+                          subprocess.TimeoutExpired([tool],owner.NATIVE_PROBE_TIMEOUT),FileNotFoundError('missing tool')):
+                rows,floor=self.model()
+                with self.subTest(tool=tool,error=type(error).__name__),self.assertRaisesRegex(ValueError,'failed or timed out') as refusal:
+                    self.admission(rows,floor,probe_failure=(tool,error))
+                self.assertNotIn('private',str(refusal.exception))
+
+    def test_actual_probe_timeout_terminates_only_the_private_probe(self):
+        import time
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,'failed or timed out'):
+            owner.native_probe([sys.executable,'-I','-c','import time;time.sleep(30)'])
+        self.assertLess(time.monotonic()-start,4)
 
     def test_policy_keys_parent_drift_is_refused(self):
         for what in ('parent','keys','policy'):

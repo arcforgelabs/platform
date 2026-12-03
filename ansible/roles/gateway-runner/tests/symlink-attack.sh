@@ -124,13 +124,17 @@ grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" 
 in_tty() { script -qec "$*" /dev/null; }
 
 echo "== 4-6. Registered provider children retain real lock/source/state/plan boundaries"
+as_op touch /run/platform-tofu/unowned.lock 2>/dev/null && fail "an operator can create a lock" || pass "an operator cannot create files in /run/platform-tofu"
 # Ambient root/TTY is no longer a provider owner. Exercise the same real Bash
-# engine/source verifier through the existing bounded process fixture instead
-# of blessing a generic root checkout or the retired older-commit environment.
+# engine/source verifier through the bounded process fixture. ordinary_pipeline
+# retains main_source/load_env with synthetic credentials and a real private
+# executable; native authentication/root installation remain fixture boundaries.
+# Do not bless a generic root checkout or retired older-commit environment.
 python3 -I /workspace/ansible/roles/gateway-runner/tests/test-platform-job-context.py \
   -k box_workspace_and_parent_state_lock_fd \
   -k real_shell_source_verifier_link \
   -k ordinary_owner \
+  -k ordinary_pipeline \
   -k lock_directory_custody \
   -k running_unit_state \
   -k candidate_authority_and_snapshot_copy_drift \
@@ -224,8 +228,11 @@ for shape in direct root-sudo nested-root; do
     fail "$shape did not reach the required native-root refusal ($code): $out"
   fi
 done
-# The positive floor, saved-plan and exact-one-delete tests above use the real
-# registered owner. Do not restore root-flag/TTY bypasses just to turn this green.
+# The selected ordinary_pipeline tests exercise real state-floor decisions,
+# source/mount checks and credential/environment ordering through registered
+# children. ordinary_owner covers exact-one-delete/saved-plan dispatch. Neither
+# is native SSH/sudo acceptance; the root negatives above remain actual kernel
+# identity checks. Do not restore root-flag/TTY bypasses to turn this green.
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

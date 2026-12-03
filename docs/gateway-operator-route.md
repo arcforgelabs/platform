@@ -1119,7 +1119,13 @@ The selector delegates; it does not spend the same turn first. RoboForge and
 Aegis, including nested sittings/jobs, are not admitted.
 
 The installed owner copies only the successfully installed immutable snapshot
-and binds its whole executable tree to a Job. Its fixed Ansible method runs
+and binds its whole executable tree to a Job. The source checksum task alone
+uses a controller-local delegated context; the managed-file tasks retain the
+fixed Haven SSH context. Before Ansible can exec, the existing installed Job
+helper waits on an inherited startup pipe. Only guardian readiness plus a
+fresh owner/source check releases it; EOF or owner death before release aborts.
+Kernel parent-death signaling protects the narrow release-to-exec window.
+The existing pidfd/group guardian continues to own post-release lifetime. Its fixed Ansible method runs
 only inventory/hosts.yml, playbooks/openbao-operator-client-haven.yml and
 --limit prod-arc-haven (plus --check --diff in the check lane). No global
 Ansible child menu, raw Popen fallback, tarball or caller checkout is admitted.

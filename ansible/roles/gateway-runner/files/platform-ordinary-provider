@@ -27,6 +27,7 @@ POLICY = "/etc/arcforge/platform/ordinary-operators.json"
 SSH_DROPIN = "/etc/ssh/sshd_config.d/05-platform-ordinary-operators.conf"
 SSHD = "/usr/sbin/sshd"
 SUDO = "/usr/bin/sudo"
+NATIVE_PROBE_TIMEOUT = 1
 EXCLUDED = frozenset(("root", "arc-operator", "roboforge-operator", "aegis-operator"))
 
 
@@ -127,6 +128,19 @@ def ssh_peer(user, privileged):
     return found[0]
 
 
+def native_probe(argv):
+    """Keep both local qualification commands inside the Job peer budget.
+
+    Parser/service errors are refusal, never an uncaught server-thread error.
+    Their stdout/stderr and command details are not reflected into the reply.
+    """
+    try:
+        return subprocess.run(argv, check=True, capture_output=True, text=True,
+                              env={"PATH":"/usr/bin:/bin"}, timeout=NATIVE_PROBE_TIMEOUT)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        raise ValueError("native SSH qualification command failed or timed out") from None
+
+
 def native_admission(argv):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
@@ -191,8 +205,7 @@ def native_admission(argv):
             or not listener["argv"][0].startswith("sshd: /usr/sbin/sshd -D [listener]")):
         raise ValueError("unknown system SSH listener shape; native qualification required")
     root_file("/usr/bin/systemctl")
-    managed = subprocess.run(["/usr/bin/systemctl", "show", "ssh.service", "--property=MainPID", "--value"],
-                             check=True, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+    managed = native_probe(["/usr/bin/systemctl", "show", "ssh.service", "--property=MainPID", "--value"])
     if managed.stdout.strip() != str(listener["pid"]):
         raise ValueError("SSH session is not from the existing managed SSH service")
     floor = json.loads(os.getxattr(policy_path, "user.platform-native-floor"))
@@ -209,8 +222,7 @@ def native_admission(argv):
                 or row["namespace"] != own_native["namespace"]):
             raise ValueError("kernel SSH audit lineage does not establish the native invoker")
     local, remote = ssh_peer(ssh_user, privileged)
-    settings = subprocess.run([SSHD, "-T", "-C", f"user={account.pw_name},host={remote[0]},addr={remote[0]},laddr={local[0]},lport={local[1]}"],
-                              check=True, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+    settings = native_probe([SSHD, "-T", "-C", f"user={account.pw_name},host={remote[0]},addr={remote[0]},laddr={local[0]},lport={local[1]}"])
     lines = set(settings.stdout.splitlines())
     required = {"authenticationmethods publickey", "pubkeyauthentication yes", "passwordauthentication no",
                 "kbdinteractiveauthentication no", "hostbasedauthentication no", "gssapiauthentication no",

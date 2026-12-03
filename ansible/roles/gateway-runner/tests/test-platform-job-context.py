@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Real Unix peers, /proc identities, shell/source children and parent death.
 
-Unprivileged local fixture substitutes ONLY root installation/custody, the
-immutable-source store, backend credentials and the provider executable. The
+The default lifecycle fixture substitutes installation/custody, native
+authentication, source/floor services, load_env and the provider executable.
+The ordinary_pipeline fixture below instead retains real main_source/load_env,
+source custody/mount/floor checks and synthetic credential parsing. The
 actual helper, tofu dispatch/argument checks, source entry point, sockets,
 SO_PEERCRED, pidfds, guardian, processes and state flocks are exercised. No
 network, sudo, live credentials or providers. Root installation remains live
@@ -619,6 +621,407 @@ if __name__ == "__main__":
         self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "apply"])
 
 
+    def ordinary_pipeline_fixture(self):
+        """R2: actual main_source/load_env, synthetic credentials/provider only.
+
+        Translate installed paths/UID and ancestor walks at the private test
+        installation root; native SSH/sudo alone is the authentication boundary.
+        Real receipts, manifests, sockets, floor decisions and parsing remain.
+        Ledger writes only observe source success and credential use. The fake
+        GitHub compare supplies ancestry responses, not floor decisions.
+        """
+        role = (FILES / "platform-role-self").read_text()
+        role = role.replace('TOOLS = tools_root(__file__)', f'TOOLS = {str(self.shelf)!r}')
+        role = role.replace('CONFIG = "/etc/arcforge/platform/runner.json"',
+                            f'CONFIG = {str(self.base / "config.json")!r}')
+        put(self.shelf / "sbin/platform-role-self", role)
+        self.execution = self.base / "execution"
+        self.execution.mkdir(mode=0o700)
+        self.ledger = self.base / "pipeline.jsonl"
+        self.credential_used = self.base / "credential-used"
+        self.source_admitted = self.base / "source-admitted"
+        self.provider_started = self.base / "private-provider.jsonl"
+        self.compare_status = self.base / "compare-status"
+        self.compare_status.write_text("ahead")
+        self.hostile = dict(HOME=str(self.tree), XDG_CONFIG_HOME=str(self.tree / "xdg"),
+                            XDG_DATA_HOME=str(self.tree / "data"), XDG_CACHE_HOME=str(self.tree / "cache"),
+                            TF_CLI_ARGS="-no-color", TF_CLI_ARGS_plan="-var-file=/evil",
+                            TF_CLI_ARGS_apply="-lock=false", TF_CLI_ARGS_custom="-chdir=/evil",
+                            TF_DATA_DIR=str(self.tree / ".terraform"),
+                            TF_PLUGIN_CACHE_DIR=str(self.tree / "plugins"),
+                            TF_CLI_CONFIG_FILE=str(self.tree / "tofurc"), TF_WORKSPACE="other",
+                            TF_VAR_kept="synthetic-wrapper-value", PLATFORM_TOFU_OLDER_COMMIT=SHA)
+        (self.tree / "tofu/console/source-marker").write_text(SHA)
+        self.refresh_installed_fixture_source()
+        # These files exist only in the caller's checkout, not the snapshot.
+        (self.tree / "tofu/console/backend_override.tf").write_text("# hostile checkout only\n")
+        original = (FILES / "platform-tofu").read_text()
+        shell = self.tofu.read_text()
+        for name in ("trusted", "check_path", "root_tree", "load_env"):
+            start = original.index(name + "() {")
+            end = original.index("\n}\n", start) + 2
+            shell = function(shell, name, original[start:end])
+        # Keep ownership/mode checks, allowing system UID 0 outside our shelf.
+        shell = shell.replace('local p owner mode', 'local p owner mode expected')
+        shell = shell.replace('local top p owner perm bad=""', 'local top p owner perm expected bad=""')
+        shell = shell.replace('    if [ "$owner" != 0 ] ||',
+            f'    expected=0; case "$p" in {self.base}|{self.base}/*) expected={os.getuid()} ;; esac\n'
+            '    if [ "$owner" != "$expected" ] ||')
+        shell = shell.replace('[ "$p" = / ] && break', f'[ "$p" = / ] || [ "$p" = {self.base} ] && break')
+        shell = shell.replace('! -uid 0', f'! -uid {os.getuid()}')
+        shell = shell.replace(f'SOURCE_DIR={self.base}/sources', f'SOURCE_DIR={self.execution}')
+        shell = shell.replace('SECRETS=/etc/arcforge/secrets/platform', f'SECRETS={self.base}/secrets')
+        shell = shell.replace('SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey', f'SOPS_KEY={self.base}/synthetic.agekey')
+        shell = shell.replace('CONFIG=/etc/arcforge/platform', f'CONFIG={self.base}/config')
+        shell = shell.replace('credentials() { # <plan|apply> <stack name> <out file> [backend-only]',
+            'credentials() { # <plan|apply> <stack name> <out file> [backend-only]\n'
+            f"  printf '%s\\n' credentials >>{self.credential_used}\n")
+        put(self.tofu, shell)
+        for path, value in ((self.base / "secrets/apply/console.env",
+                             "AWS_ACCESS_KEY_ID=synthetic-id\nAWS_SECRET_ACCESS_KEY=synthetic-secret\n"),
+                            (self.base / "config/tofu-state/console.sops.yaml", "passphrase: ENC[fixture]\n"),
+                            (self.base / "synthetic.agekey", "synthetic-key-not-an-age-key\n")):
+            put(path, value); path.chmod(0o600)
+        put(self.base / "bin/sops", f'''#!/usr/bin/python3
+import json, sys
+from pathlib import Path
+assert Path({str(self.source_admitted)!r}).read_text() == {SHA!r}
+with open({str(self.credential_used)!r}, "a") as out: out.write("sops\\n")
+with open({str(self.ledger)!r}, "a") as out: out.write(json.dumps(dict(stage="credential")) + "\\n")
+print("synthetic-state-passphrase")
+''')
+        source = (self.lib / "platform-tofu-source").read_text()
+        needle = '    print(f"platform-tofu-source: main\'s code at {sha}", file=sys.stderr)'
+        self.assertIn(needle, source)
+        source = source.replace(needle,
+            f'    with open({str(self.source_admitted)!r}, "w") as out: out.write(sha)\n'
+            f'    with open({str(self.ledger)!r}, "a") as out: out.write(json.dumps(dict(stage="source", dest=dest)) + chr(10))\n' + needle)
+        put(self.lib / "platform-tofu-source", source)
+        put(self.lib / "platform-github-token", f'''from pathlib import Path
+import json
+
+def installation_token(permissions):
+    assert not Path({str(self.credential_used)!r}).exists(), "ancestry ran after credential use"
+    assert permissions == {{"contents": "read"}}
+    return "synthetic"
+
+def github(method, path, token):
+    assert method == "GET" and token == "synthetic"
+    assert path.startswith("/repos/arcforgelabs/platform/compare/") and path.endswith("...{SHA}?per_page=1")
+    with open({str(self.ledger)!r}, "a") as out: out.write(json.dumps(dict(stage="compare", path=path)) + "\\n")
+    return {{"status": Path({str(self.compare_status)!r}).read_text()}}
+''')
+        source = (FILES / "platform-ordinary-provider").read_text()
+        source = source.replace('if os.geteuid() != 0:', f'if os.geteuid() != {os.getuid()}:')
+        source = source.replace('WORK = "/var/lib/platform-ordinary-provider"', f'WORK = {str(self.base / "ordinary")!r}')
+        source = source.replace('def native_admission(argv):', 'def native_admission(argv):\n    return # fixture native SSH/sudo boundary only')
+        put(self.shelf / "sbin/platform-ordinary-provider", source)
+        # Execute the private provider by pathname, not via an interpreter, so
+        # executable-mount permission is part of the actual positive proof.
+        private = f'''#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+assert Path("source-marker").read_text() == {SHA!r}
+assert os.environ["AWS_ACCESS_KEY_ID"] == "synthetic-id"
+assert os.environ["AWS_SECRET_ACCESS_KEY"] == "synthetic-secret"
+assert os.environ["TF_VAR_state_passphrase"] == "synthetic-state-passphrase"
+with open({str(self.provider_started)!r}, "a") as out:
+    out.write(json.dumps(dict(argv=sys.argv, cwd=os.getcwd(), env={{k:v for k,v in os.environ.items() if k.startswith(("TF_", "XDG_")) or k == "HOME"}})) + "\\n")
+'''
+        put(self.base / "bin/tofu", f'''#!/usr/bin/python3
+import json, os, subprocess, sys
+from pathlib import Path
+assert Path({str(self.credential_used)!r}).exists()
+assert Path("source-marker").read_text() == {SHA!r}
+with open({str(self.events)!r}, "a") as out:
+    out.write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), files=sorted(os.listdir()),
+        env={{k:v for k,v in os.environ.items() if k.startswith(("TF_", "XDG_")) or k == "HOME"}})) + "\\n")
+if sys.argv[1] == "init":
+    provider = Path(".terraform/providers/private-provider")
+    provider.parent.mkdir(parents=True)
+    provider.write_text({private!r}); provider.chmod(0o700)
+if sys.argv[1] in ("plan", "apply"):
+    subprocess.run(["./.terraform/providers/private-provider", sys.argv[1]], check=True)
+if sys.argv[1] == "plan":
+    Path(next(a[5:] for a in sys.argv if a.startswith("-out="))).write_text("saved-plan")
+if sys.argv[1] == "apply": assert Path(sys.argv[-1]).read_text() == "saved-plan"
+if sys.argv[1] == "show":
+    print(json.dumps({{"resource_changes":[{{"address":"thing.example","change":{{"actions":["delete"]}}}}]}}))
+''')
+
+    def pipeline_run(self, mode="apply", *, registered=False, answer="yes", sha=SHA, stack="tofu/console"):
+        args = [mode, stack, *(["thing.example"] if mode == "destroy-target" else []), sha]
+        self.checkout_before = self.caller_checkout_contents()
+        env = dict(PATH="/usr/bin:/bin", LANG="C.UTF-8", **self.hostile)
+        env.pop("PLATFORM_JOB_CONTEXT", None)
+        if registered:
+            # Present hostile env directly at the real registered shell to
+            # prove main_source separately from actual main's clean env. This
+            # uses the existing owner harness, not a production env grant.
+            self.owner = self.shelf / "sbin/platform-ordinary-provider"
+            body = f'''def native_admission(argv): pass # fixture native authentication only
+if __name__ == "__main__":
+    import tempfile
+    approved = job.load({str(self.lib / "platform-approved-source")!r}, "pipeline_installed_source")
+    with tempfile.TemporaryDirectory(dir={str(self.base)!r}) as dest:
+        approved.checkout(SHA, dest)
+        with job.start(__file__, SHA, dest, authority="installed") as context:
+            result = context.run([TOFU, *sys.argv[1:]], cwd=dest, env={env!r}, input={answer + chr(10)!r}, text=True, capture_output=True)
+            print(result.stdout, end="")
+            print(result.stderr, end="", file=sys.stderr)
+            sys.exit(result.returncode)
+'''
+            return self.run_owner(body, args=args, timeout=30)
+        return subprocess.run([str(self.tofu), *args], cwd=self.tree, env=env, input=answer + "\n",
+                              capture_output=True, text=True, timeout=30)
+
+    def caller_checkout_contents(self):
+        return [(str(p.relative_to(self.tree)), p.is_dir(), None if p.is_dir() else p.read_bytes())
+                for p in sorted(self.tree.rglob("*"))]
+
+    def clear_pipeline_events(self):
+        for path in (self.events, self.ledger, self.credential_used, self.source_admitted, self.provider_started):
+            path.unlink(missing_ok=True)
+
+    def assert_pipeline_stopped(self, result, reason):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertFalse(self.credential_used.exists(), result.stderr)
+        self.assertFalse(self.source_admitted.exists(), result.stderr)
+        self.assertEqual(self.rows(), [], result.stderr)
+        self.assertFalse(self.provider_started.exists(), result.stderr)
+
+    def assert_pipeline_admitted(self, result, mode, *, kept=False):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"runs main's code at {SHA}, not the caller's checkout", result.stderr)
+        rows = self.rows()
+        self.assertEqual([r["argv"][0] for r in rows],
+                         ["init", "plan", *(["show"] if mode == "destroy-target" else []), "apply"])
+        self.assertEqual(self.credential_used.read_text().splitlines(), ["sops", "credentials"])
+        stages = [json.loads(row)["stage"] for row in self.ledger.read_text().splitlines()]
+        self.assertLess(stages.index("source"), stages.index("credential"))
+        started = [json.loads(row) for row in self.provider_started.read_text().splitlines()]
+        self.assertEqual([r["argv"][1] for r in started], ["plan", "apply"])
+        for row in rows + started:
+            cwd = Path(row["cwd"])
+            self.assertEqual(cwd.parent.name, "tofu")
+            self.assertEqual(cwd.parent.parent.name, "tree")
+            self.assertEqual(cwd.parent.parent.parent.parent, self.execution)
+            self.assertFalse(cwd.exists(), "private executable source survived cleanup")
+            expected = dict(HOME="/root", TF_IN_AUTOMATION="1", TF_VAR_state_passphrase="synthetic-state-passphrase")
+            if kept: expected["TF_VAR_kept"] = "synthetic-wrapper-value"
+            self.assertEqual(row["env"], expected)
+        self.assertNotIn("backend_override.tf", rows[0]["files"])
+        self.assertEqual((self.base / "applied/console").read_text().strip(), SHA)
+        self.assertEqual((self.base / "applied").stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.execution.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.execution.iterdir()), [])
+        if (self.base / "ordinary").exists(): self.assertEqual(list((self.base / "ordinary").iterdir()), [])
+        # The public shell allocates scratch before exec-ing the owner. Its
+        # pre-existing empty trampoline directory has no credentials; nested
+        # credential scratch and executable source must be removed completely.
+        for path in self.base.glob("scratch.*"):
+            self.assertEqual(list(path.iterdir()), [], "credential scratch survived")
+        self.assertEqual(self.caller_checkout_contents(), self.checkout_before,
+                         "the caller checkout or its hostile HOME/XDG paths changed")
+
+    def test_ordinary_pipeline_actual_main_environment_credentials_and_executable_source(self):
+        self.ordinary_pipeline_fixture()
+        for mode in ("apply", "destroy-target"):
+            with self.subTest(mode=mode):
+                self.clear_pipeline_events()
+                self.assertFalse(os.statvfs(self.execution).f_flag & os.ST_NOEXEC,
+                                 "positive execution fixture needs an executable filesystem")
+                (self.execution / "console.killed").mkdir()
+                other = self.execution / "console-other.kept"; other.mkdir()
+                result = self.pipeline_run(mode)
+                self.assertFalse((self.execution / "console.killed").exists())
+                self.assertTrue(other.is_dir()); other.rmdir()
+                self.assert_pipeline_admitted(result, mode)
+
+    def test_ordinary_pipeline_registered_shell_sanitizes_hostile_environment(self):
+        self.ordinary_pipeline_fixture()
+        for mode in ("apply", "destroy-target"):
+            with self.subTest(mode=mode):
+                self.clear_pipeline_events()
+                self.assert_pipeline_admitted(self.pipeline_run(mode, registered=True), mode, kept=True)
+
+    def test_ordinary_pipeline_state_floor_before_credentials(self):
+        self.ordinary_pipeline_fixture()
+        floor = self.base / "applied/console"; floor.parent.mkdir(mode=0o700)
+        for mode in ("apply", "destroy-target"):
+            for status, last in (("behind", "b" * 40), ("identical", SHA), ("ahead", "b" * 40), ("diverged", "b" * 40)):
+                with self.subTest(mode=mode, status=status):
+                    self.clear_pipeline_events(); floor.write_text(last + "\n")
+                    self.compare_status.write_text(status)
+                    result = self.pipeline_run(mode)
+                    if status in ("behind", "diverged"):
+                        self.assert_pipeline_stopped(result, "not ahead of")
+                        self.assertEqual(floor.read_text().strip(), last)
+                    else:
+                        self.assert_pipeline_admitted(result, mode)
+                    stages = [json.loads(r)["stage"] for r in self.ledger.read_text().splitlines()] if self.ledger.exists() else []
+                    self.assertEqual("compare" in stages, last != SHA)
+
+    def test_ordinary_pipeline_rejects_unsafe_source_directory_before_credentials(self):
+        self.ordinary_pipeline_fixture()
+        for kind in ("open", "symlink"):
+            for mode in ("apply", "destroy-target"):
+                with self.subTest(kind=kind, mode=mode):
+                    self.clear_pipeline_events()
+                    if kind == "open": self.execution.chmod(0o755)
+                    else: self.execution.rmdir(); self.execution.symlink_to(self.base / "sources", target_is_directory=True)
+                    try:
+                        self.assert_pipeline_stopped(self.pipeline_run(mode),
+                            "must be root:root 0700" if kind == "open" else "missing or not a directory")
+                    finally:
+                        if kind == "symlink": self.execution.unlink(); self.execution.mkdir(mode=0o700)
+                        else: self.execution.chmod(0o700)
+
+    def test_ordinary_pipeline_rejects_real_noexec_mount_before_credentials(self):
+        self.ordinary_pipeline_fixture()
+        # Never mount/remount or simulate statvfs: use an existing writable
+        # noexec filesystem, otherwise explicitly report missing capacity.
+        parent = next((p for p in (Path(f"/run/user/{os.getuid()}"), Path("/run/lock"), Path("/dev/shm"))
+                       if p.is_dir() and os.access(p, os.W_OK) and os.statvfs(p).f_flag & os.ST_NOEXEC), None)
+        if parent is None: self.skipTest("no private writable noexec filesystem available")
+        with tempfile.TemporaryDirectory(prefix="pj-noexec-", dir=parent) as folder:
+            noexec = Path(folder); noexec.chmod(0o700)
+            put(self.tofu, self.tofu.read_text().replace(f"SOURCE_DIR={self.execution}", f"SOURCE_DIR={noexec}"))
+            for mode in ("apply", "destroy-target"):
+                with self.subTest(mode=mode):
+                    self.clear_pipeline_events()
+                    self.assert_pipeline_stopped(self.pipeline_run(mode), "on a noexec mount")
+                    self.assertEqual(list(noexec.iterdir()), [])
+
+    def test_ordinary_pipeline_invalid_source_missing_stack_and_declined_plan(self):
+        self.ordinary_pipeline_fixture()
+        for mode in ("apply", "destroy-target"):
+            for sha in ("main", "codex/branch", "aaaaaaa", "c" * 40):
+                with self.subTest(mode=mode, sha=sha):
+                    self.clear_pipeline_events()
+                    self.assert_pipeline_stopped(self.pipeline_run(mode, sha=sha), "ordinary provider refused")
+            self.clear_pipeline_events()
+            result = subprocess.run([str(self.tofu), mode, "tofu/console", *(["thing.example"] if mode == "destroy-target" else [])],
+                                    text=True, capture_output=True)
+            self.assert_pipeline_stopped(result, "invalid ordinary provider argv")
+            put(self.tree / "tofu/absent/main.tf", "# checkout only\n")
+            self.clear_pipeline_events()
+            result = self.pipeline_run(mode, stack="tofu/absent")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("has no tofu/absent", result.stderr)
+            self.assertFalse(self.credential_used.exists())
+            self.assertFalse(self.provider_started.exists())
+            self.clear_pipeline_events()
+            floor = self.base / "applied/console"; floor.write_text("b" * 40 + "\n")
+            result = self.pipeline_run(mode, answer="no")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not applied" if mode == "apply" else "not destroyed", result.stderr)
+            self.assertNotIn("apply", [r["argv"][0] for r in self.rows()])
+            self.assertEqual(floor.read_text().strip(), "b" * 40)
+            self.assertEqual(list(self.execution.iterdir()), [])
+            for path in self.base.glob("scratch.*"):
+                self.assertEqual(list(path.iterdir()), [], "credential scratch survived")
+
+    def test_ordinary_pipeline_lock_wait_then_executes_and_private_lock_modes(self):
+        import fcntl
+        import select
+        self.ordinary_pipeline_fixture()
+        state = self.locks / "console.lock"
+        self.checkout_before = self.caller_checkout_contents()
+        with state.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            child = subprocess.Popen([str(self.tofu), "apply", "tofu/console", SHA],
+                                     cwd=self.tree, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                before = b""
+                deadline = time.monotonic() + 15
+                while b"waiting: another run on this stack holds" not in before:
+                    self.assertLess(time.monotonic(), deadline, before.decode())
+                    ready, _, _ = select.select([child.stderr], [], [], 0.2)
+                    if ready:
+                        chunk = os.read(child.stderr.fileno(), 65536)
+                        self.assertTrue(chunk, before.decode()); before += chunk
+                self.assertFalse(self.credential_used.exists())
+                self.assertFalse(self.provider_started.exists())
+                fcntl.flock(held, fcntl.LOCK_UN)
+                out, err = child.communicate(b"yes\n", timeout=30)
+                result = subprocess.CompletedProcess(child.args, child.returncode, out.decode(), (before + err).decode())
+                self.assertIn("got " + str(state), result.stderr)
+                self.assert_pipeline_admitted(result, "apply")
+            finally:
+                if child.poll() is None: child.kill(); child.communicate()
+                child.stdin.close(); child.stdout.close(); child.stderr.close()
+        for path in (state, self.locks / "gateway-role.lock"):
+            self.assertEqual(path.stat().st_uid, os.getuid())
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_ordinary_pipeline_destroy_address_validation_before_credentials(self):
+        self.ordinary_pipeline_fixture()
+        for address, valid in (
+                ('linode_instance.monitoring', True),
+                ('module.gateway["c0test"].module.host.linode_instance.gateway', True),
+                ('module.edge.cloudflare_dns_record.gateway["x.arcforge.space"]', True),
+                ('module.gateway[*].linode_instance.gateway', False), ('module..x.y', False),
+                ('linode_instance.gateway; id', False), ('module.gateway["c0test"]', False), ('-target=x.y', False)):
+            with self.subTest(address=address):
+                self.clear_pipeline_events()
+                run = subprocess.run([str(self.tofu), "destroy-target", "tofu/console", address, SHA],
+                                     cwd=self.tree, input="no\n", text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(run.returncode, 0)
+                if valid:
+                    self.assertNotIn("the address must look like", run.stderr)
+                    self.assertIn("not exactly one delete", run.stderr)
+                    self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "plan", "show"])
+                else:
+                    self.assert_pipeline_stopped(run, "the address must look like")
+                self.assertFalse(any(r["argv"][0] == "apply" for r in self.rows()))
+
+    def test_ordinary_pipeline_registered_unattended_output_and_unowned_modes_refuse(self):
+        self.ordinary_pipeline_fixture()
+        provider = self.base / "bin/tofu"
+        with provider.open("a") as stream:
+            stream.write('\nif sys.argv[1:] == ["output", "-json"]: print(\'{"k":{"value":"v"}}\')\n')
+        dest = self.base / "output-copy"
+        result = self.run_owner(f'''
+with job.start(__file__, SHA, authority="installed") as context:
+    copied = context.run([SOURCE, SHA, {str(dest)!r}], cwd=TREE, capture_output=True)
+    assert copied.returncode == 0, copied.stderr
+    context.bind_source({str(dest)!r})
+    r = context.run([TOFU, "output", "tofu/console"], cwd={str(dest)!r}, stdin=subprocess.DEVNULL, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {{"k":{{"value":"v"}}}}, r.stdout
+    try:
+        extra = context.run([TOFU, "output", "tofu/console", "extra"], cwd={str(dest)!r}, stdin=subprocess.DEVNULL, capture_output=True)
+    except ValueError: pass
+    else: assert extra.returncode != 0, "extra output argv admitted"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["argv"] for r in self.rows()],
+                         [["init", "-input=false", "-lockfile=readonly", "-no-color"], ["output", "-json"]])
+        self.assertEqual(self.credential_used.read_text().splitlines(), ["sops", "credentials"])
+        for args in (["output", "tofu/console"], ["tofu", "tofu/console", "output", "-json"]):
+            self.clear_pipeline_events()
+            run = subprocess.run([str(self.tofu), *args], cwd=self.tree, stdin=subprocess.DEVNULL,
+                                 env=dict(PATH="/usr/bin:/bin", PLATFORM_TOFU_JOB="reviewed-apply"),
+                                 capture_output=True, text=True)
+            self.assert_pipeline_stopped(run, "no live installed parent")
+        # A writable source member cannot reach credentials even for a live
+        # registered owner. This is enforced by the real source-copy manifest
+        # before root_tree, not the retired ambient-root/TTY heuristic.
+        (dest / "tofu/console/main.tf").chmod(0o666)
+        self.clear_pipeline_events()
+        result = self.run_owner(f'''
+try:
+    job.start(__file__, SHA, {str(dest)!r}, authority="installed")
+except ValueError as reason:
+    assert "custody" in str(reason), reason
+else: raise AssertionError("writable source admitted")
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.credential_used.exists())
+        self.assertEqual(self.rows(), [])
+
     def test_composed_vultr_identity_owner_registered_output_and_real_placement(self):
         self.composed_claims = True
         put(self.tree / "tofu/vultr-identities/main.tf", "# synthetic installed identity stack\n")
@@ -749,6 +1152,88 @@ if __name__ == "__main__":
         finally:
             if parent.poll() is None:parent.kill()
             parent.communicate(timeout=5)
+
+    def haven_startup_case(self, phase):
+        """Only fixture scheduling changes; installed gate/guard remain real."""
+        import ctypes
+        libc=ctypes.CDLL(None,use_errno=True);prior=ctypes.c_int()
+        self.assertEqual(libc.prctl(37,ctypes.byref(prior),0,0,0),0) # GET_CHILD_SUBREAPER
+        self.assertEqual(libc.prctl(36,1,0,0,0),0)
+        self.haven_fixture();self.owner=self.shelf/"sbin/platform-openbao"
+        effect=self.base/'forbidden-effect';child_pid=self.base/'startup-child-pid'
+        reached=self.base/'startup-phase';released=self.base/'release-delayed-guard'
+        for path in (effect,child_pid,reached,released):
+            if path.exists():path.unlink()
+        put(self.base/'bin/ansible-playbook',"#!/usr/bin/python3 -I\nfrom pathlib import Path\nPath("+repr(str(effect))+").write_text('effect')\n")
+        if phase=='eof':
+            source=self.helper.read_text()
+            self.assertIn('os.write(gate_write, b"1")',source)
+            self.helper.write_text(source.replace('os.write(gate_write, b"1")','pass # fixture pipe closes with no release byte'))
+        if phase=='before-ready':
+            source=self.helper.read_text()
+            needle='def guard(owner, owner_ticks, child, child_ticks):'
+            delay="\n    Path("+repr(str(reached))+").write_text(str(os.getpid()))\n    while not Path("+repr(str(released))+").exists(): time.sleep(.01)"
+            self.helper.write_text(source.replace(needle,needle+delay))
+        body=self.prelude+f'''
+real_popen=job.subprocess.Popen
+def scheduled(command,**kwargs):
+    if len(command)>3 and command[3]=='guard':
+        if {phase!r}=='start-failure':raise OSError('fixture guardian start failure')
+        if {phase!r}=='before-fork':
+            Path({str(reached)!r}).write_text('before guardian fork')
+            time.sleep(30)
+    child=real_popen(command,**kwargs)
+    if len(command)>3 and command[3]=='haven-start':Path({str(child_pid)!r}).write_text(str(child.pid))
+    return child
+job.subprocess.Popen=scheduled
+with job.start(__file__,SHA,TREE,authority='installed') as context:
+    sys.exit(context.run_haven_client('operator-client-haven').returncode)
+'''
+        put(self.owner,body)
+        parent=subprocess.Popen([sys.executable,'-I',str(self.owner),'operator-client-haven',SHA],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        adopted=[]
+        try:
+            if phase not in ('start-failure','eof'):
+                end=time.monotonic()+8
+                while not reached.exists() and parent.poll() is None and time.monotonic()<end:time.sleep(.01)
+                self.assertTrue(reached.exists(),'startup phase not reached')
+                self.assertFalse(effect.exists(),'Ansible executed before guardian ready')
+                parent.kill();parent.wait(timeout=5)
+                released.write_text('owner dead')
+            out,err=parent.communicate(timeout=8)
+            self.assertNotEqual(parent.returncode,0,(out,err))
+            self.assertTrue(child_pid.exists())
+            adopted.append(int(child_pid.read_text()))
+            if phase=='before-ready':adopted.append(int(reached.read_text()))
+            for pid in adopted:
+                end=time.monotonic()+5
+                while time.monotonic()<end:
+                    try:done,_=os.waitpid(pid,os.WNOHANG)
+                    except ChildProcessError:break
+                    if done:break
+                    time.sleep(.01)
+                else:self.fail('startup fixture child did not exit/reap')
+            self.assertFalse(effect.exists(),'Ansible made an effect after startup owner death/failure')
+        finally:
+            if parent.poll() is None:parent.kill()
+            parent.communicate(timeout=5)
+            released.write_text('cleanup')
+            for pid in adopted:
+                try:os.kill(pid,9)
+                except ProcessLookupError:pass
+                try:os.waitpid(pid,0)
+                except ChildProcessError:pass
+            libc.prctl(36,prior.value,0,0,0)
+
+    def test_haven_owner_death_before_guard_fork_or_ready_never_executes(self):
+        for phase in ('before-fork','before-ready'):
+            with self.subTest(phase=phase):self.haven_startup_case(phase)
+
+    def test_haven_guardian_start_failure_never_executes(self):
+        self.haven_startup_case('start-failure')
+
+    def test_haven_startup_pipe_eof_never_executes(self):
+        self.haven_startup_case('eof')
 
     def test_haven_job_refuses_wrong_owner_args_cwd_options_and_source(self):
         self.haven_fixture()

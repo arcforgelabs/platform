@@ -79,20 +79,6 @@ def haven_command(step):
             "--limit", "prod-arc-haven", *(["--check", "--diff"] if step.endswith("-check") else [])]
 
 
-def haven_process(row, command):
-    args = row["argv"]
-    image = os.path.realpath(f"/proc/{row['pid']}/exe")
-    if args and image == command[0] and os.path.realpath(args[0]) == command[0]:
-        return args[1:] == command[1:]
-    index = 2 if len(args) > 1 and args[1] == "-I" else 1
-    if (len(args) <= index or image != os.path.realpath("/usr/bin/python3")
-            or os.path.realpath(args[0]) != image or os.path.realpath(args[index]) != command[0]):
-        return False
-    private_tree(os.path.dirname(image))
-    return args[index+1:] == command[1:]
-
-
-
 def trusted(path):
     path = os.path.realpath(path)
     if not (SHELF.fullmatch(path) or os.path.dirname(path) in LOCAL_ROOTS):
@@ -801,37 +787,58 @@ class Job:
                 raise ValueError("input conflicts with stdin")
             kwargs["stdin"] = subprocess.PIPE
         parent = self.parent["pid"]
-        with subprocess.Popen(argv, cwd=cwd, env=env, process_group=0, **kwargs) as child:
-            entry = dict(pid=child.pid, ticks=ticks(child.pid), tool=tool, args=argv[1:], cwd=cwd, ready=False)
-            if pending_plan is not None and "hash" in pending_plan:
-                entry.update(plan_hash=pending_plan["hash"], plan_path=pending_plan["path"])
-            if keycloak:
-                entry.update(script=True, argv=argv)
-            guard = None
-            try:
-                with self._condition:
-                    self._children[child.pid] = entry
-                guard = subprocess.Popen([sys.executable, "-I", SELF, "guard", str(parent), self.parent["ticks"],
-                                          str(child.pid), entry["ticks"]], stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True,
-                                         process_group=child.pid)
-                if guard.stdout.readline(16) != b"ready\n":
-                    raise ValueError("child lifetime guardian refused")
-                with self._condition:
-                    entry["ready"] = True
-                    self._condition.notify_all()
-                out, err = child.communicate(data, timeout=timeout)
-            except BaseException:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
-                raise
-            finally:
-                with self._condition:
-                    self._children.pop(child.pid, None)
-                if guard is not None:
-                    guard.wait(timeout=5)
-                    guard.stdout.close()
+        gate_read = gate_write = None
+        launch = argv
+        if haven:
+            gate_read, gate_write = os.pipe()
+            launch = [sys.executable, "-I", SELF, "haven-start", str(parent), self.parent["ticks"],
+                      str(gate_read), self.owner_args[0], self.sha]
+            kwargs["pass_fds"] = (gate_read,)
+        try:
+            with subprocess.Popen(launch, cwd=cwd, env=env, process_group=0, **kwargs) as child:
+                if gate_read is not None:
+                    os.close(gate_read)
+                    gate_read = None
+                entry = dict(pid=child.pid, ticks=ticks(child.pid), tool=tool, args=argv[1:], cwd=cwd, ready=False)
+                if pending_plan is not None and "hash" in pending_plan:
+                    entry.update(plan_hash=pending_plan["hash"], plan_path=pending_plan["path"])
+                if keycloak:
+                    entry.update(script=True, argv=argv)
+                guard = None
+                try:
+                    with self._condition:
+                        self._children[child.pid] = entry
+                    guard = subprocess.Popen([sys.executable, "-I", SELF, "guard", str(parent), self.parent["ticks"],
+                                              str(child.pid), entry["ticks"]], stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True,
+                                             process_group=child.pid)
+                    if guard.stdout.readline(16) != b"ready\n":
+                        raise ValueError("child lifetime guardian refused")
+                    with self._condition:
+                        entry["ready"] = True
+                        self._condition.notify_all()
+                    if gate_write is not None:
+                        self._live()
+                        self._verify_source()
+                        os.write(gate_write, b"1")
+                        os.close(gate_write)
+                        gate_write = None
+                    out, err = child.communicate(data, timeout=timeout)
+                except BaseException:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    raise
+                finally:
+                    with self._condition:
+                        self._children.pop(child.pid, None)
+                    if guard is not None:
+                        guard.wait(timeout=5)
+                        guard.stdout.close()
+        finally:
+            for fd in (gate_read, gate_write):
+                if fd is not None:
+                    os.close(fd)
         self._plan_done(pending_plan, child.returncode)
         result = subprocess.CompletedProcess(argv, child.returncode, out, err)
         if check and result.returncode:
@@ -870,6 +877,42 @@ def authorize(*, pid=None, sha=None):
         return reply
 
 
+def haven_start(owner, owner_ticks, gate, step, sha):
+    """Fixed pre-exec barrier, not an arbitrary exec/public registration API.
+
+    Only the installed OpenBao parent's fixed invocation can release this
+    inherited pipe after its guardian is ready. EOF before release aborts,
+    including owner death before any guardian was forked. Kernel parent-death
+    signaling closes the release-to-exec scheduling window as well.
+    """
+    import ctypes
+    if gate < 3 or not stat.S_ISFIFO(os.fstat(gate).st_mode):
+        raise ValueError("Haven startup gate is not the inherited private pipe")
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0: # Linux PR_SET_PDEATHSIG
+        raise ValueError("Haven kernel parent-death guard unavailable")
+    def live_owner():
+        if os.getppid() != owner or ticks(owner) != owner_ticks:
+            raise ValueError("Haven startup lost its installed owner")
+        p = process(owner)
+        if invocation(p, sibling("platform-openbao", "sbin")) != [step, sha]:
+            raise ValueError("Haven startup owner invocation differs")
+    live_owner()
+    if not SHA.fullmatch(sha) or os.getpgrp() != os.getpid():
+        raise ValueError("Haven startup source/group differs")
+    source = private_tree(os.path.dirname(private_tree(os.getcwd())))
+    if os.path.basename(os.getcwd()) != "ansible" or Path(source, ".platform-approved-source").read_text() != sha + "\n":
+        raise ValueError("Haven startup cwd/source differs")
+    command = haven_command(step)
+    try:
+        if os.read(gate, 1) != b"1":
+            raise ValueError("Haven owner ended before guardian release")
+    finally:
+        os.close(gate)
+    live_owner()
+    os.execve(command[0], command, dict(os.environ))
+
+
 def guard(owner, owner_ticks, child, child_ticks):
     """No grant: only watch the invoking owner's own installed child group."""
     if os.getppid() != owner or ticks(owner) != owner_ticks:
@@ -887,8 +930,10 @@ def guard(owner, owner_ticks, child, child_ticks):
         if len(args) == 2 and args[0] in HAVEN_STEPS and SHA.fullmatch(args[1]):
             source = private_tree(os.path.dirname(c["cwd"]))
             marker = Path(source, ".platform-approved-source")
+            startup = invocation(c, SELF)
             haven = (os.path.basename(c["cwd"]) == "ansible" and marker.read_text() == args[1] + "\n"
-                     and haven_process(c, haven_command(args[0])))
+                     and len(startup) == 6 and startup[:3] == ["haven-start", str(owner), owner_ticks]
+                     and startup[3].isdigit() and int(startup[3]) >= 3 and startup[4:] == args)
     if not any(_is_invocation(p, name) for name in OWNERS) or not (script or haven or any(_is_invocation(c, name) for name in CHILDREN)):
         raise ValueError("guardian requires installed owner and bounded child")
     owner_fd, child_fd = os.pidfd_open(owner), os.pidfd_open(child)
@@ -924,6 +969,8 @@ def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "check":
             authorize(pid=int(argv[1]))
+        elif len(argv) == 6 and argv[0] == "haven-start":
+            haven_start(int(argv[1]), argv[2], int(argv[3]), argv[4], argv[5])
         elif len(argv) == 5 and argv[0] == "guard":
             guard(int(argv[1]), argv[2], int(argv[3]), argv[4])
         else:
