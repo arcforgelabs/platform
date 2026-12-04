@@ -11,11 +11,14 @@
 # signs in with is a verify-required security key, so each sign-in needs the
 # PIN and a touch. Any other account plans and reads outputs only. Arc's
 # certificate account has its own gate (platform-operator-command).
+# Private credential stdin is never a sudo I/O recording. Command audit remains.
+Defaults!/usr/local/sbin/platform-fergus-release-token !log_input, !log_output
 {% for op in platform_operators %}
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
 {% if hardware(op) == "yes" -%}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-fergus-release-token ^(place|reconcile) [0-9a-f]{40}$
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest != "platform-ordinary-provider" %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% else -%}

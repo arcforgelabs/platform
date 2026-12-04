@@ -621,7 +621,7 @@ Path.read_text=auditless_read_text
         assert_native_refusal(no_audit)
         self.assertEqual(no_audit.stderr.strip(),
                          "ordinary provider refused: native process observation unavailable or changed")
-        source = source.replace("def native_admission(argv):", "def native_admission(argv):\n    return # fixture native SSH/sudo boundary only")
+        source = source.replace("def native_admission(argv, *, fergus=False):", "def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only")
         # Native sudo/SSH account is a separate privileged host boundary; no
         # test environment variable grants it in production.
         source = source.replace("    native_admission(argv)", "    pass # fixture native sudo admission only")
@@ -738,7 +738,7 @@ def github(method, path, token):
         source = (FILES / "platform-ordinary-provider").read_text()
         source = source.replace('if os.geteuid() != 0:', f'if os.geteuid() != {os.getuid()}:')
         source = source.replace('WORK = "/var/lib/platform-ordinary-provider"', f'WORK = {str(self.base / "ordinary")!r}')
-        source = source.replace('def native_admission(argv):', 'def native_admission(argv):\n    return # fixture native SSH/sudo boundary only')
+        source = source.replace('def native_admission(argv, *, fergus=False):', 'def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only')
         put(self.shelf / "sbin/platform-ordinary-provider", source)
         # Execute the private provider by pathname, not via an interpreter, so
         # executable-mount permission is part of the actual positive proof.
@@ -1078,7 +1078,7 @@ else: raise AssertionError("writable source admitted")
         ordinary = ordinary.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
         ordinary = ordinary.replace('WORK = "/var/lib/platform-ordinary-provider"', 'WORK = ' + repr(str(self.base / "ordinary")))
         ordinary = ordinary.replace("    native_admission(argv)", "    pass # fixture native sudo boundary")
-        ordinary = ordinary.replace("def native_admission(argv):", "def native_admission(argv):\n    return # fixture native SSH/sudo boundary only")
+        ordinary = ordinary.replace("def native_admission(argv, *, fergus=False):", "def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only")
         put(self.shelf / "sbin/platform-ordinary-provider", ordinary)
         borrowed = secrets / "apply/retire.env"
         put(borrowed, "AWS_ACCESS_KEY_ID=fixture\n"); borrowed.chmod(0o600)

@@ -26,10 +26,15 @@ Token-creation failure has an explicit blocking diagnostic; there is no PAT,
 GITHUB_TOKEN, fallback App, gateway-root key or copied-credential fallback.
 HTTP metadata errors also fail closed without logging response bodies.
 
-No new token helper, account token, secret placement, environment/configuration
-change, dispatch or publication is supplied by this patch. The scope decision
-for a ClawHub account token remains pending. The ClawHub release token remains
-planned in the secret register and must live only in the protected environment.
+Samuel accepted account-wide ClawHub scope and reports saving the token in
+Bitwarden under Arc Forge publishing. The label proves no scope or expiry.
+The [fixed gateway placement source](../../docs/operations/fergus-release-token.md)
+is separate from Barnacle release reads: ordinary hardware/private stdin,
+exact protection, fixed-origin whoami, sealed numeric-API PUT and a permanent
+metadata-only no-replay intent. It has not been installed or run. No credential
+retrieval, live grant, placement, dispatch or publication occurred. Release
+protection still requires the environment token metadata; protection-only
+validation is separately callable solely for placement before the secret exists.
 
 ## Pinned action source contract
 

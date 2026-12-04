@@ -145,10 +145,13 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-def native_admission(argv):
+def native_admission(argv, *, fergus=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
-    owner = context.trusted(__file__)
+    # Only this fixed sibling can reuse native admission; no caller path/menu.
+    if fergus and (len(argv) != 2 or argv[0] != "place" or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
+        raise ValueError("invalid fixed Fergus placement argv")
+    owner = context.trusted(root + "/sbin/platform-fergus-release-token" if fergus else __file__)
     own = context.process(os.getpid())
     interpreter = os.path.realpath(f"/proc/{os.getpid()}/exe")
     if interpreter != os.path.realpath("/usr/bin/python3"):
@@ -156,7 +159,7 @@ def native_admission(argv):
     root_file(interpreter)
     if context.invocation(own, owner) != argv:
         raise ValueError("not the actual installed native owner argv")
-    public = "vultr-place-keys" if argv[0] == "vultr-place-keys" else "platform-tofu"
+    public = "platform-fergus-release-token" if fergus else "vultr-place-keys" if argv[0] == "vultr-place-keys" else "platform-tofu"
     expected = argv[1:] if public == "vultr-place-keys" else argv
     pinned = []
     def observe(pid):

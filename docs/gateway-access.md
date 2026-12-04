@@ -384,6 +384,18 @@ Standalone vultr-place-keys without --commit selects the successfully
 installed snapshot, independent of caller cwd or marker. Explicit --commit,
 --only, --to and --dry-run keep their existing validated behavior.
 
+## Protected Fergus token placement (source only)
+
+The fixed ordinary hardware-only `platform-fergus-release-token place|reconcile
+<FULL_SHA>` source is described in [the placement runbook](operations/fergus-release-token.md).
+It adds no certificate/agent wire, no caller destination and no CI credential.
+Attended private pipe input, exact live protection and publisher identity,
+activated source, existing locks and native hardware admission remain required.
+A global durable intent permanently prevents replay, including uncertain effects
+and remote deletion. GitHub upsert has no CAS; managed writer exclusion is a
+rollout prerequisite. Source support does not install or place anything; the
+shared f02 coordinator retains attended full-role installation ownership.
+
 ## What an operator can run
 
 At the time of writing (check the owner files above):
