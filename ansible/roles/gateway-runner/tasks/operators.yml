@@ -238,6 +238,12 @@
   failed_when: platform_ordinary_native_floor.rc not in [0, 3]
   when: platform_ordinary_has_native
 
+- name: Report the ordinary authentication-floor refresh in check mode
+  ansible.builtin.debug:
+    msg: Ordinary trust or authentication-floor metadata would change; a fresh SSH authentication would be required.
+  changed_when: true
+  when: ansible_check_mode and platform_ordinary_has_native and (platform_ordinary_native_policy is changed or platform_ordinary_native_floor.rc | default(0) == 3)
+
 # A session authenticated under the former user-selectable trust must reconnect.
 # Bind the floor to the policy inode; no reusable admission token or daemon.
 - name: Require a fresh SSH authentication after ordinary trust changes
