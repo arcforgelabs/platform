@@ -240,6 +240,7 @@ BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_I
 
 SECRETS = Path("/etc/arcforge/secrets/platform")
 JOB = SECRETS / "order-setup-job"
+SOURCE_WORK = "/var/lib/platform-order-setup"
 STATE_KEY = Path("/etc/arcforge/platform/tofu-state/stripe.sops.yaml")
 BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
 ACCOUNT = "fdc03af65091401927c0557d895df743"
@@ -451,12 +452,17 @@ def standing(*args, show=False):
 def vultr_keys(dest, mode="vultr-keys"):
     # vultr-place-keys reads tofu/vultr-identities through platform-tofu
     # output, which takes that stack's lock itself.
+    if _JOB is None:
+        raise Refused("Vultr placement requires its installed source job")
+    out = _JOB.run([f"{TOOLS}/sbin/platform-tofu", "output", "tofu/vultr-identities"],
+                   cwd=dest, env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("Vultr identity outputs unavailable; nothing placed")
+    outputs = json.loads(out.stdout)
+    placement = RS.load("vultr_placement", VULTR_PLACE_KEYS)
     for dry in (("--dry-run",), ()):
         for identity in VULTR_IDENTITIES[mode]:
-            done = subprocess.run([VULTR_PLACE_KEYS, *dry, "--only", identity], cwd=dest, env=env(),
-                                  stdin=subprocess.DEVNULL)
-            if done.returncode:
-                raise Refused("vultr-place-keys refused " + identity)
+            placement.main([*dry, "--only", identity], outputs=outputs)
     stack = VULTR_IDENTITIES[mode][1]
     print(f"platform-order-setup: the tofu/{stack} plan and apply keys are placed", flush=True)
 
@@ -554,7 +560,7 @@ def tofu(dest, *args):
     # for tofu/bootstrap and only the four commands order_setup_args admits.
     tries = INIT_TRIES if args[0] == "init" else 1
     for attempt in range(1, tries + 1):
-        result = subprocess.run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
+        result = provider_run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
                                 env={**env(), "PLATFORM_TOFU_JOB": "order-setup"},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if not result.returncode:
@@ -741,12 +747,16 @@ def state_setup(dest):
         BATCH = None
 
 
+def provider_run(argv, **kwargs):
+    return _JOB.run(argv, **kwargs) if _JOB is not None else subprocess.run(argv, **kwargs)
+
+
 def backup_key(dest, box):
     target = BACKUP_ENV.format(box=box)
     if os.path.lexists(target):
         raise Refused("the backup key file of this box is there; this job never writes over it")
     # The box's own state names its bucket and its host address.
-    out = subprocess.run([PLATFORM_TOFU, "output", f"tofu/customers@box-{box}"], cwd=dest, env=env(),
+    out = provider_run([PLATFORM_TOFU, "output", f"tofu/customers@box-{box}"], cwd=dest, env=env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if out.returncode:
         raise Refused("the own state of this box could not be read")
@@ -1181,7 +1191,7 @@ def run(mode, box, dest):
 
 
 def main(argv):
-    global RS
+    global RS, _JOB
     keyed = (len(argv) == 2 and (argv[0] in ("place-key", "replace-key") and argv[1] in KEY_SLOTS
                                  or argv[0] == "remove-key" and argv[1] in REMOVE_SLOTS))
     if keyed:
@@ -1197,6 +1207,8 @@ def main(argv):
     loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
     RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(RS)
+    if mode in VULTR_IDENTITIES:
+        RS.require_owner_go("platform-order-setup", argv)
     # One set-up job at a time, then the role lock shared: no role run
     # changes the tools while keys move. Each lock is held until this
     # process ends.
@@ -1214,16 +1226,30 @@ def main(argv):
     with open(RS.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
-    ps = RS.load("platform_plan_source", RS.LIBEXEC + "/platform-plan-source")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
+    if mode in ("backup-key", "state-buckets", *VULTR_IDENTITIES):
+        approved = RS.installed_source()
+        approved.snapshot(sha)
+        context = RS.load("platform_job_context", RS.LIBEXEC + "/platform-job-context")
+        os.makedirs(SOURCE_WORK, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="source-", dir=SOURCE_WORK) as dest:
+            approved.checkout(sha, dest)
+            with context.start(__file__, sha, source=dest, authority="installed") as job:
+                _JOB = job
+                try:
+                    run(mode, box, dest)
+                finally:
+                    _JOB = None
+        return 0
     with tempfile.TemporaryDirectory(prefix="platform-order-setup-", dir="/run") as dest:
-        with ps.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        RS.installed_source().checkout(sha, dest)
         print("platform-order-setup: " + mode + " from main at " + sha, file=sys.stderr, flush=True)
         run(mode, box, dest)
     return 0
+
+
+_JOB = None
 
 
 def guarded(argv):

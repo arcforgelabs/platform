@@ -310,7 +310,10 @@ def main(argv: list[str]) -> int:
         sha = role_commit()
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sha)
-        boxes = boxes_on_main(token_tool.github, repo, token, sha)
+        approved = rs.installed_source()
+        approved.snapshot(sha)  # the pin selects installed code; never proves it
+        data = rs.resolve(token_tool.github, repo, token, "main")
+        boxes = boxes_on_main(token_tool.github, repo, token, data)
     except Exception as error:  # GitHub, the lock or no commit: try again next tick.
         say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing ran")
         return 1
@@ -322,9 +325,18 @@ def main(argv: list[str]) -> int:
     later = later_boxes(token_tool.github, repo, token, {box for _, box in boxes}, built_boxes())
     boxes += sorted(later)
     commits = {box: at for (_, box), at in later.items()}
+    for box, at in list(commits.items()):
+        try:
+            approved.snapshot(at)
+        except (OSError, ValueError, KeyError):
+            # A legacy build note is not source approval. Keep the already
+            # installed sync pin, never replace executable code from main.
+            say(f"{box}: build source has no verified installation; using the installed users-sync pin")
+            commits[box] = sha
 
     def run_job(box: str) -> int:
-        cmd = [internal[box][1], "users", sha] if box in internal else [GATEWAY_JOB, "users", box, commits.get(box, sha)]
+        cmd = ([internal[box][1], "users", sha] if box in internal
+               else [GATEWAY_JOB, "users", box, commits.get(box, sha), "--data", data])
         return subprocess.run(cmd, env=env).returncode
 
     def read_lists(account: str, box: str) -> dict:

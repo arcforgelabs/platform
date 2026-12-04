@@ -42,6 +42,14 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Record the exact installed tools for post-success source verification
+  ansible.builtin.copy:
+    content: "{{ {'source': (platform_repo_root | realpath | basename | regex_replace('^check-', '')), 'tools': platform_shelf_all, 'plain': platform_shelf_plain} | to_json }}\n"
+    dest: "{{ platform_shelf }}/installed-tools.json"
+    owner: root
+    group: root
+    mode: "0600"
+
 # One rename (Ansible makes the new link beside it and moves it over the old
 # one), so a job that starts now finds either the old shelf or the new one,
 # never half of each.

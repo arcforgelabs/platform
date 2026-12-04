@@ -1,0 +1,57 @@
+{
+  "profile": "Ubuntu 26.04 (resolute), OpenSSH split post-auth session",
+  "source_package": "1:10.2p1-2ubuntu3.8",
+  "release_source_package": "1:10.2p1-2ubuntu3",
+  "publication": "https://api.launchpad.net/1.0/ubuntu/+archive/primary/+sourcepub/18890864",
+  "source_files": "https://api.launchpad.net/1.0/ubuntu/+archive/primary/+sourcepub/18890864?ws.op=sourceFileUrls",
+  "source_archive_sha256": "ccc42c0419937959263fa1dbd16dafc18c56b984c03562d2937ce56a60f798b2",
+  "ubuntu_patch_archive_sha256": "1ba81d3dc8061d6b128847030be6ce420230f81e74a9d7ababf7516a97073f51",
+  "patched_source_sha256": {
+    "sshd.c": "7998251d460a06037448ee982fcd40abc1a34c33197fad41c24cef8f4dcfdcd2",
+    "sshd-session.c": "845efbb30b99543666c764467ac4c1440f0cb6e235dee6b8e16df2069b7bb66f",
+    "sshd-auth.c": "108a9aa8d6296d5781eb0ac50c1dd3ab59e34b3dc98960cde28bcf297466370b",
+    "session.c": "10983890c502c5a974e225ab46d0ada705d98665839447607ffca0c142cb3ce1",
+    "monitor.c": "519e731218eca1fd2b57e85c5c4bb37f46db338b3aaae03b50cebd522f9ca0d0",
+    "openbsd-compat/setproctitle.c": "c9d299b6c957009ac9efe0a9cdc8c07054404f7b765ae616471b9a25364a6d58"
+  },
+  "session_image": "/usr/lib/openssh/sshd-session",
+  "title_prefix": "sshd-session: ",
+  "monitor_image": "/usr/lib/openssh/sshd-session",
+  "listener_image": "/usr/sbin/sshd",
+  "preauth_image_never_admitted": "/usr/lib/openssh/sshd-auth",
+  "packaging_evidence": "debian/openssh-server.install installs usr/lib/openssh/sshd-session, usr/lib/openssh/sshd-auth and usr/sbin/sshd; Ubuntu socket activation adds -N only to pre-title re-exec argv, not another post-auth ancestor.",
+  "source_evidence": [
+    {
+      "file": "sshd.c",
+      "symbol": "main",
+      "fact": "The listener forks and execs options.sshd_session_path; the same session image remains the root monitor after authentication."
+    },
+    {
+      "file": "sshd-session.c",
+      "symbol": "privsep_preauth",
+      "fact": "Only preauth child execs sshd-auth. The authenticated root session parent survives; auth helper is not an admitted user/monitor image."
+    },
+    {
+      "file": "sshd-session.c",
+      "symbol": "privsep_postauth",
+      "fact": "Root monitor forks a postauth child; parent enters monitor_child_postauth; child drops identity with do_setusercontext. Neither branch execs another image."
+    },
+    {
+      "file": "monitor.c",
+      "symbol": "mm_answer_pwnamallow / monitor_clear_keystate / monitor_child_postauth",
+      "fact": "Monitor title is user [priv]. Clearing key state does not close inherited TCP descriptors; parent remains direct monitor of the postauth child."
+    },
+    {
+      "file": "session.c",
+      "symbol": "session_proctitle",
+      "fact": "Postauth title is user@session_tty_list; libexec main sets __progname from actual argv0."
+    },
+    {
+      "file": "openbsd-compat/setproctitle.c",
+      "symbol": "setproctitle / compat_init_setproctitle",
+      "fact": "Linux argv rewriting prefixes __progname and colon, clears argv[1], then pads with NULs."
+    }
+  ],
+  "qualification": "Source-qualified process ABI model from official Ubuntu source (all quilt series patches applied to checksum-matched orig), not observed live /proc or a native FIDO/sudo/login success. Classic sudo, audit/PAM and root custody remain explicit existing admission prerequisites. No version-string or basename fallback.",
+  "checksum_limits": "Archives matched SHA256 rows in HTTPS-retrieved official .dsc; PGP signature was not independently verified. No downloaded package/source code was built or run."
+}

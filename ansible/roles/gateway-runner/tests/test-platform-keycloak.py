@@ -64,7 +64,7 @@ class PlatformKeycloakTests(unittest.TestCase):
             # A clean environment: nothing from the caller (BAO_TOKEN,
             # KEYCLOAK_KV, PLATFORM_TOFU ...) reaches the step. PLATFORM_TOFU
             # is the job's own shelf's platform-tofu.
-            self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH", "PLATFORM_TOFU"])
+            self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH", "PLATFORM_TOFU", "PLATFORM_TOFU_JOB"])
             self.assertEqual(kw["env"]["PLATFORM_TOFU"], f"{pk.TOOLS}/sbin/platform-tofu")
 
     def test_the_fetched_tree_is_root_only(self):
@@ -96,7 +96,13 @@ class PlatformKeycloakTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main,
+            # This dispatch fixture replaces hardware, never the child channel.
+            require_owner_go=lambda tool, args: None,
+            provider_job=lambda owner, sha, dest, args: contextlib.nullcontext(types.SimpleNamespace(
+                run_keycloak=lambda step, env: pk.subprocess.run(["scripts/keycloak/gateway-deploy.sh", step], cwd=dest, env=env))),
+            load=lambda name, path: types.SimpleNamespace(owner_wire=lambda *a: "fixture") if name == "platform_owner_claim" else types.SimpleNamespace(start=lambda *a, **kw: contextlib.nullcontext(types.SimpleNamespace(run_keycloak=lambda step, env: pk.subprocess.run(["scripts/keycloak/gateway-deploy.sh", step], cwd=a[2], env=env)))) if name == "platform_job_context" else tools,
+            installed_source=lambda: types.SimpleNamespace(snapshot=lambda sha: "/fixture/installed", checkout=lambda sha, dest: None),
+            operation_requires_go=lambda *a: False, on_main=on_main,
             resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=lambda stream, dest, tops: None,
         )
         return rs, work

@@ -1,0 +1,299 @@
+#!/usr/bin/python3 -I
+"""Root-custodied source snapshots accompanying successfully installed tool shelves.
+
+No environment variable approves source. Only the attended role owner calls
+activate after verifying installation. Readers verify the retained manifest and
+copy into a private job tree; providers, plans and credentials never run here.
+Old source receipts/shelves are retained when current changes or a check fails.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+
+SOURCES = "/opt/platform-tools/sources"
+CURRENT = "/opt/platform-tools/current"
+FIXED = "/usr/local"
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def trusted(path, directory=False):
+    """No symlink, non-root owner or writable ancestor (including the object)."""
+    path = os.path.abspath(path)
+    for part in [path, *list(_parents(path))]:
+        info = os.lstat(part)
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError("approved source custody is not root-only")
+    info = os.lstat(path)
+    if directory and not stat.S_ISDIR(info.st_mode):
+        raise ValueError("approved source is not a directory")
+    return info
+
+
+def _parents(path):
+    while path != "/":
+        path = os.path.dirname(path)
+        yield path
+
+
+def manifest(root, immutable=False):
+    """Hash the whole source tree, not an executable path allowlist."""
+    result = {}
+    for folder, dirs, files in os.walk(root, followlinks=False):
+        for name in sorted(dirs + files):
+            path = os.path.join(folder, name)
+            rel = os.path.relpath(path, root)
+            info = os.lstat(path)
+            if info.st_uid != 0 or (not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
+                raise ValueError("source tree lost root custody")
+            if immutable and not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o222:
+                raise ValueError("retained source is not immutable")
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(path)
+                resolved = os.path.realpath(path)
+                if os.path.isabs(target) or os.path.commonpath([root, resolved]) != root:
+                    raise ValueError("source symlink leaves approved tree")
+                result[rel] = ["link", target]
+            elif stat.S_ISDIR(info.st_mode):
+                result[rel] = ["dir"]
+            elif stat.S_ISREG(info.st_mode):
+                with open(path, "rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                result[rel] = ["file", bool(info.st_mode & 0o111), digest]
+            else:
+                raise ValueError("source contains a special file")
+    return result
+
+
+def snapshot(sha):
+    if not SHA.fullmatch(sha):
+        raise ValueError("approved source requires a full commit")
+    root = os.path.join(SOURCES, sha)
+    info = trusted(root, directory=True)
+    if info.st_mode & 0o277:
+        raise ValueError("retained source custody is not private and immutable")
+    receipt = root + ".json"
+    info = trusted(receipt)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("no successful source installation receipt")
+    with open(receipt) as stream:
+        proof = json.load(stream)
+    if (proof.get("source") != sha or proof.get("verified_install") is not True
+            or proof.get("tree") != manifest(root, immutable=True)):
+        raise ValueError("approved source differs from successful installation")
+    return root
+
+
+def checkout(sha, dest):
+    """Private mutable copy; dest must be absent or a new empty 0700 directory."""
+    root = snapshot(sha)
+    if os.path.lexists(dest):
+        info = os.lstat(dest)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or os.listdir(dest):
+            raise ValueError("job source destination is not new and private")
+    else:
+        os.mkdir(dest, 0o700)
+    shutil.copytree(root, dest, symlinks=True, dirs_exist_ok=True)
+    # Mutable data and provider scratch only in this job's private copy.
+    for folder, dirs, files in os.walk(dest, followlinks=False):
+        os.chmod(folder, 0o700)
+        for name in files:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700 if os.stat(path).st_mode & 0o111 else 0o600)
+    with open(os.path.join(dest, ".platform-approved-source"), "w") as stream:
+        stream.write(sha + "\n")
+    os.chmod(os.path.join(dest, ".platform-approved-source"), 0o600)
+    return dest
+
+
+def source_identity(root):
+    # This marker selects only among successfully installed snapshots. It
+    # grants no command authority and never permits imports from the job tree.
+    path = os.path.join(root, ".platform-approved-source")
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise ValueError("no approved source identity for this private job")
+    with open(path) as stream:
+        sha = stream.read().strip()
+    snapshot(sha)
+    return sha
+
+
+def reader(root, relative):
+    return approved_file(source_identity(root), relative)
+
+
+def verify_job_copy(sha, source):
+    """Before providers start, compare all code; permit only validated customer data.
+
+    A private marker is a selector, not executable authority. No other extra
+    scripts, provider scratch, templates or config substitutions are admitted.
+    The live parent owns later .terraform/plans/secrets mutations in this copy.
+    """
+    root = snapshot(sha)
+    if source_identity(source) != sha:
+        raise ValueError("private job marker differs from selected approved source")
+    expected, actual = manifest(root), manifest(source)
+    def data_path(path):
+        return path == "customers" or path.startswith("customers/") or path == ".platform-approved-source"
+    if ({k: v for k, v in expected.items() if not data_path(k)}
+            != {k: v for k, v in actual.items() if not data_path(k)}):
+        raise ValueError("private job executable source differs from approved snapshot")
+    import types
+    path = approved_file(sha, "scripts/customers/forms.py")
+    forms = types.ModuleType("approved_customer_forms")
+    forms.__file__ = path
+    with open(path) as stream:
+        exec(compile(stream.read(), path, "exec"), forms.__dict__)
+    folder = os.path.join(source, "customers")
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        raise ValueError("private customer data is not a directory")
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise ValueError("private customer data contains a link or special path")
+        if name.endswith((".yaml", ".yml")):
+            if not re.fullmatch(r"c[0-9a-z]{5}\.yaml", name):
+                raise ValueError("invalid private customer data path")
+            with open(path) as stream:
+                forms.check(stream.read())
+    return source
+
+
+def selected():
+    shelf = os.path.realpath(CURRENT)
+    path = os.path.join(shelf, "installed-tools.json")
+    trusted(path)
+    with open(path) as stream:
+        sha = json.load(stream).get("source", "")
+    snapshot(sha)
+    return sha
+
+
+def approved_file(sha, relative):
+    root = snapshot(sha)
+    path = os.path.join(root, relative)
+    if os.path.commonpath([root, os.path.realpath(path)]) != root or not os.path.isfile(path):
+        raise ValueError("reader is outside approved source")
+    return path
+
+
+def verify_install(source, sha):
+    """Verify actual installed files, not the floor, pin, or current alone."""
+    shelf = os.path.realpath(CURRENT)
+    trusted(shelf, directory=True)
+    path = os.path.join(shelf, "installed-tools.json")
+    trusted(path)
+    with open(path) as stream:
+        installed = json.load(stream)
+    if installed.get("source") != sha or not isinstance(installed.get("tools"), list):
+        raise ValueError("installed tool manifest has the wrong source")
+    seen = set()
+    for row in installed["tools"]:
+        src, directory, name, mode = (row[k] for k in ("src", "dir", "dest", "mode"))
+        if (not isinstance(src, str) or src.startswith("/") or ".." in src.split("/")
+                or directory not in ("sbin", "libexec") or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)):
+            raise ValueError("invalid installed tool manifest path")
+        rel = ("sbin" if directory == "sbin" else "libexec/platform-runner") + "/" + name
+        actual = os.path.join(shelf, rel)
+        info = trusted(actual)
+        expected = os.path.join(source, src)
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != int(str(mode), 8):
+            raise ValueError("installed tool mode differs")
+        with open(actual, "rb") as a, open(expected, "rb") as b:
+            if hashlib.file_digest(a, "sha256").digest() != hashlib.file_digest(b, "sha256").digest():
+                raise ValueError("installed tool differs from reviewed source")
+        fixed = os.path.join(FIXED, rel)
+        if name in installed.get("plain", []):
+            fixed_info = trusted(fixed)
+            if not stat.S_ISREG(fixed_info.st_mode) or stat.S_IMODE(fixed_info.st_mode) != stat.S_IMODE(info.st_mode):
+                raise ValueError("plain repair owner mode differs")
+            with open(fixed, "rb") as a, open(expected, "rb") as b:
+                if hashlib.file_digest(a, "sha256").digest() != hashlib.file_digest(b, "sha256").digest():
+                    raise ValueError("plain repair owner differs from source")
+        else:
+            link_info = os.lstat(fixed)
+            trusted(os.path.dirname(fixed), directory=True)
+            if link_info.st_uid != 0 or not stat.S_ISLNK(link_info.st_mode) or os.path.realpath(fixed) != actual:
+                raise ValueError("fixed tool path does not select verified shelf")
+        seen.add(name)
+    if not {"platform-role-self", "platform-go-claim", "platform-approved-source", "platform-job-context",
+            "platform-tofu-source", "platform-tofu"} <= seen:
+        raise ValueError("installation manifest lacks required owners")
+    # This selector is deliberately a fixed plain file from operator-cert-identity,
+    # not a shelf member. Its active withdrawals must apply to old shelves too.
+    forced = os.path.join(FIXED, "libexec/platform-runner/platform-operator-command")
+    info = trusted(forced)
+    if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o755:
+        raise ValueError("fixed forced selector is not the installed plain owner")
+    expected = os.path.join(source, "ansible/roles/gateway-runner/files/platform-operator-command")
+    with open(forced, "rb") as a, open(expected, "rb") as b:
+        if hashlib.file_digest(a, "sha256").digest() != hashlib.file_digest(b, "sha256").digest():
+            raise ValueError("fixed forced selector differs from reviewed source")
+    return shelf
+
+
+def write_receipt(dest, sha, shelf, tree):
+    receipt = {"source": sha, "shelf": shelf, "verified_install": True, "tree": tree}
+    fd, temporary = tempfile.mkstemp(prefix=".receipt-", dir=SOURCES)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(receipt, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.rename(temporary, dest + ".json")
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def activate(source, sha):
+    """Called only by the attended installed role owner after Ansible success."""
+    if os.geteuid() != 0 or not SHA.fullmatch(sha):
+        raise ValueError("source activation requires root and exact source")
+    shelf = verify_install(source, sha)
+    original_tree = manifest(source)
+    if ".platform-approved-source" in original_tree:
+        raise ValueError("reviewed source contains reserved private-job identity")
+    os.makedirs(SOURCES, mode=0o700, exist_ok=True)
+    info = trusted(SOURCES, directory=True)
+    if info.st_mode & 0o077:
+        raise ValueError("whole-source snapshot store must be private to root")
+    dest = os.path.join(SOURCES, sha)
+    if os.path.lexists(dest):
+        # A crash after the atomic tree rename but before its receipt can be
+        # reconciled only against this same successfully verified source. No
+        # existing content or success receipt is overwritten.
+        trusted(dest, directory=True)
+        if original_tree != manifest(dest, immutable=True):
+            raise ValueError("retained source differs; nothing overwritten")
+        if os.path.lexists(dest + ".json"):
+            snapshot(sha)
+        else:
+            write_receipt(dest, sha, shelf, original_tree)
+            snapshot(sha)
+        return dest
+    stage = tempfile.mkdtemp(prefix=".install-", dir=SOURCES)
+    try:
+        shutil.copytree(source, stage, symlinks=True, dirs_exist_ok=True)
+        tree = manifest(stage)
+        if tree != original_tree:
+            raise ValueError("source changed while retaining approved snapshot")
+        for folder, dirs, files in os.walk(stage, followlinks=False):
+            for name in files:
+                path = os.path.join(folder, name)
+                if not os.path.islink(path):
+                    os.chmod(path, 0o500 if os.stat(path).st_mode & 0o111 else 0o400)
+            os.chmod(folder, 0o500)
+        os.rename(stage, dest)
+        stage = None
+        write_receipt(dest, sha, shelf, tree)
+    finally:
+        if stage:
+            shutil.rmtree(stage)
+    snapshot(sha)
+    return dest

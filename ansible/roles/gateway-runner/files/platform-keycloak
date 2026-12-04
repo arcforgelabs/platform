@@ -83,22 +83,23 @@ def parse(argv: list[str]) -> tuple[str, str]:
     return argv[0], argv[1]
 
 
-def fetch(rs, ref: str) -> tuple[str, str]:
+def fetch(rs, ref: str, step: str) -> tuple[str, str]:
     """The commit's tree in a fresh root-only folder; returns its path and the
     commit ("main" read once)."""
     with open(rs.CONFIG) as f:
         repo = json.load(f)["repo"]
     token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
     token = token_tool.installation_token({"contents": "read"})
     sha = rs.resolve(token_tool.github, repo, token, ref)
+    approved = rs.installed_source()
+    approved.snapshot(sha)
+    if rs.operation_requires_go("platform-keycloak", [step, sha]):
+        rs.require_owner_go("platform-keycloak", [step, sha])
     os.makedirs(WORK, mode=0o700, exist_ok=True)
     dest = os.path.join(WORK, sha)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, 0o700)
-    with plan_source.tarball(repo, token, sha) as stream:
-        base = repo.replace("/", "-")
-        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    approved.checkout(sha, dest)
     return dest, sha
 
 
@@ -108,7 +109,7 @@ def main(argv: list[str]) -> int:
         raise SystemExit("run as root")
     rs = load_role_self()
     try:
-        dest, sha = fetch(rs, sha)
+        dest, sha = fetch(rs, sha, step)
     except rs.Refused as reason:
         print(f"platform-keycloak: refused: {reason}", file=sys.stderr)
         return 1
@@ -117,8 +118,11 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"platform-keycloak: {step} from main's code at {sha[:12]}", file=sys.stderr)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
-           "PLATFORM_TOFU": f"{TOOLS}/sbin/platform-tofu"}
-    return subprocess.run([SCRIPT, step], cwd=dest, env=env).returncode
+           "PLATFORM_TOFU": f"{TOOLS}/sbin/platform-tofu", "PLATFORM_TOFU_JOB": "keycloak"}
+    helper = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
+    lifetime = helper.start(__file__, sha, dest, authority="installed")
+    with lifetime as context:
+        return context.run_keycloak(step, env=env).returncode
 
 
 if __name__ == "__main__":

@@ -1,10 +1,5 @@
-# Publish one Arc Forge OpenClaw plugin (extensions/<name>) to ClawHub.
-# Same name as upstream openclaw/openclaw's workflow; the publish itself is
-# ClawHub's official reusable workflow for plugin monorepos
-# (openclaw/clawhub package-publish.yml, pinned below), as its README advises.
-# Manual only. dry_run defaults to true; a real publish is a release and
-# needs Samuel's go each time. Auth is GitHub OIDC through ClawHub trusted
-# publishing (extensions/README.md, "Release"); no token is stored here.
+# Validate with the official reusable workflow; publish Fergus only after
+# Samuel approves this same run's exact version and tarball digest.
 name: Plugin ClawHub Release
 run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.dry_run && 'validation' || 'publish' }}"
 
@@ -30,6 +25,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.ref == 'refs/heads/main'
     # Runs the plugin's own npm code. It never sees the deny-list key.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -98,14 +94,19 @@ jobs:
         node-version: 24
     - name: Build the ClawPack
       run: npx --yes clawhub@0.23.3 package pack "$RUNNER_TEMP/stage" --pack-destination "$RUNNER_TEMP/clawpack" --json
+    - name: Bind the exact tarball before approval
+      env:
+        PLUGIN: ${{ inputs.plugin }}
+      working-directory: .
+      run: python3 -I scripts/plugin-release/release.py prepare --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: clawpack-${{ inputs.plugin }}
-        path: ${{ runner.temp }}/clawpack/*.tgz
+        path: ${{ runner.temp }}/clawpack
         if-no-files-found: error
         retention-days: 7
 
-  publish:
+  validate:
     needs: pack
     permissions:
       actions: read
@@ -113,8 +114,142 @@ jobs:
       id-token: write
     uses: openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd
     with:
-      dry_run: ${{ inputs.dry_run }}
+      dry_run: true
       package_artifact_name: clawpack-${{ inputs.plugin }}
       source_path: extensions/${{ inputs.plugin }}
       inspector_artifact_name: plugin-inspector-${{ inputs.plugin }}
       publish_json_artifact_name: clawhub-publish-${{ inputs.plugin }}
+
+  release-preflight:
+    needs: [pack, validate]
+    if: ${{ !inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Mint repository-only Barnacle metadata-read token
+      id: preflight-token
+      # Requests existing grants; it cannot add them. No fallback.
+      # Environments:read needs owner approval and installation acceptance.
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ vars.GH_APP_ID }}
+        private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        owner: arcforgelabs
+        repositories: platform
+        permission-actions: read
+        permission-environments: read
+        skip-token-revoke: false
+    - name: Explain metadata-read credential refusal
+      if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
+      run: |
+        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        exit 1
+    - name: Require existing protection and environment-only token metadata
+      # Before requesting approval: 403/404 is a hard blocker.
+      env:
+        GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
+      run: python3 -I scripts/plugin-release/release.py preflight
+
+  publish:
+    needs: release-preflight
+    if: ${{ !inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: clawhub-fergus-release
+      url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: clawpack-fergus
+        path: ${{ runner.temp }}/clawpack
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.3.1
+      with:
+        bun-version: 1.4.4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: openclaw/clawhub
+        ref: 9df44b87850c142bee56db44d86417be0c0f0efd
+        path: clawhub-source
+        persist-credentials: false
+    - name: Install pinned official CLI before exposing the token
+      working-directory: clawhub-source
+      run: bun install --frozen-lockfile
+    - name: Mint repository-only Barnacle metadata-read token
+      id: preflight-token
+      # Requests existing grants; it cannot add them. No fallback.
+      # Environments:read needs owner approval and installation acceptance.
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ vars.GH_APP_ID }}
+        private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        owner: arcforgelabs
+        repositories: platform
+        permission-actions: read
+        permission-environments: read
+        skip-token-revoke: false
+    - name: Explain metadata-read credential refusal
+      if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
+      run: |
+        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        exit 1
+    - name: Recheck protection after approval
+      # Fresh job-local token; approval does not waive the metadata re-read.
+      env:
+        GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
+      run: python3 -I scripts/plugin-release/release.py preflight
+    - name: Verify approved bytes and package metadata (no repack)
+      run: python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin fergus
+    - name: Upload approved ClawPack and wait for definitive publication
+      # The only step that receives the ClawHub token. No package install,
+      # pack, inspector, lifecycle scripts or plugin imports in this step.
+      env:
+        CLAWHUB_RELEASE_TOKEN: ${{ secrets.CLAWHUB_FERGUS_RELEASE_TOKEN }}
+      shell: bash
+      run: | # zizmor: ignore[use-trusted-publishing] ClawHub trusted publishing rejects private source; this token uses a protected environment.
+        set -euo pipefail
+        [ -n "$CLAWHUB_RELEASE_TOKEN" ] || { echo "::error::missing protected environment token"; exit 1; }
+        config="$RUNNER_TEMP/clawhub-release-config.json"
+        trap 'rm -f -- "$config"' EXIT
+        umask 077
+        python3 - <<'PY'
+        import json, os
+        from pathlib import Path
+        path = Path(os.environ['RUNNER_TEMP']) / 'clawhub-release-config.json'
+        with path.open('x') as out:
+            json.dump({'registry': 'https://clawhub.ai', 'token': os.environ['CLAWHUB_RELEASE_TOKEN']}, out)
+        path.chmod(0o600)
+        PY
+        unset CLAWHUB_RELEASE_TOKEN
+        export CLAWHUB_CONFIG_PATH="$config"
+        python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin fergus
+        mapfile -d '' packs < <(find "$RUNNER_TEMP/clawpack" -maxdepth 1 -type f -name '*.tgz' -print0)
+        [ "${#packs[@]}" -eq 1 ]
+        bun "$GITHUB_WORKSPACE/clawhub-source/packages/clawhub/src/cli.ts" package publish "${packs[0]}" \
+          --site https://clawhub.ai --registry https://clawhub.ai \
+          --source-repo "$GITHUB_REPOSITORY" --source-commit "$GITHUB_SHA" \
+          --source-ref "$GITHUB_REF" --source-path extensions/fergus \
+          --manual-override-reason "Samuel approved this run's exact Fergus version and tarball SHA-256" \
+          --wait --wait-timeout 1800 --json > "$RUNNER_TEMP/package-publish.json"
+    - name: Record definitive non-secret publication receipt
+      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin fergus --publication "$RUNNER_TEMP/package-publish.json"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always()
+      with:
+        name: clawhub-publication-fergus
+        path: |
+          ${{ runner.temp }}/clawpack/approval.json
+          ${{ runner.temp }}/clawpack/publication-receipt.json
+          ${{ runner.temp }}/package-publish.json
+        if-no-files-found: error
+        retention-days: 90

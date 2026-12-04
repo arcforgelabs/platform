@@ -184,7 +184,7 @@ def metadata(mode, sha, data):
 # verifies the actual environment key in the trusted pack step. Pin the
 # workflow and both key-check owners; a changed contract needs fresh review.
 PROOF_SOURCES = {
-    PROOF_PATH: "79cb3eed3b05fc08cc89faf9386906de16246a7639128c09b9b78867f6a757f1",
+    PROOF_PATH: "c521b3340b34723ba42cf9bee975f14864d9cecc82596ebaacea6f61a5a7bcd9",
     "extensions/fergus/scripts/stage-release.py": "a431b8c6ef013f2c38b0dfe170df96dc2f249fa17af5210f46fb46f603428ae9",
     "scripts/public-guard/denylist.py": "724214a03a40e55526211d20b325de459413cf3ee77675f591d38fdf9cd22873",
 }
@@ -517,11 +517,9 @@ def run(mode, sha, rs):
                 or repository.get("full_name") != REPO
                 or type(repository.get("id")) is not int or repository["id"] <= 0):
             raise Refused("private Platform main source required; do not fetch public customer inputs")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         with tempfile.TemporaryDirectory(prefix="public-guard-", dir=rs.LOCK_DIR) as temporary:
             dest = Path(temporary)
-            with plan_source.tarball(REPO, token, sha) as stream:
-                rs.unpack(stream, str(dest), (f"arcforgelabs-platform-{sha}", f"arcforgelabs-platform-{sha[:7]}"))
+            rs.installed_source().checkout(sha, str(dest))
             if plain(dest / RELATIVE) != plain(Path(os.path.realpath(__file__))):
                 raise Refused("installed helper differs from selected main source")
             if mode == "list":

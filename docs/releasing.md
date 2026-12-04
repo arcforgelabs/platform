@@ -177,7 +177,7 @@ A release never deploys. A gateway takes one only when an operator runs it,
 with a journal, as for a dev deploy:
 
 - `role-check <source>`: the whole gateway role in check mode with its diff.
-  It changes nothing.
+  It executes candidate Ansible and needs its own exact YubiKey turn.
 - `role-run <source>`: the role run. It installs the tools of that one commit.
 - `tools-run <source>`: the tools only, beside other jobs, when nothing else
   in the role changes.
@@ -186,12 +186,13 @@ When a run stops or shows a change you did not expect, the operator finds the
 cause before reporting ([gateway access](gateway-access.md), "The order and
 the journal", step 7).
 
-`<source>` is a full `main` commit (dev) or a tag (`vYYYY.M.N`,
-`vYYYY.M.N-beta.K`). On the gateway, `platform-role-self` also takes `beta`
-(the newest beta or stable tag) and `stable` (the newest stable tag). A tag
-must be annotated, and its commit must be on `main` or on its own release
-branch. A run never goes back: a tag older than the gateway's last role run
-is refused, as an older commit is.
+The source is the full 40-character commit, never a moving name or tag in
+an approval wire. Resolve an annotated release tag/channel to its commit first;
+the shared platform-role-self.resolve helper retains annotated-tag,
+channel, main/release-train ancestry and clean-pick validation. Then put that
+resolved commit in both the sitting and role/check/tools invocation. The
+installed role owner revalidates the commit and source floor; it never resolves
+a different moving source after approval.
 
 Arc reaches these routes through its client on Haven
 (`/usr/local/libexec/arc-operator-client.py`, from

@@ -41,7 +41,7 @@ class Selector(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(started["journal"], "group-window")
             self.assertEqual(started["command"], wire)
-            self.assertEqual(detach.call_args.args[2], (forced.GO_CLAIM, forced.go_hash(wire)))
+            self.assertIsNone(detach.call_args.args[2])  # installed customer owner spends the one turn
             # Fixture-only completion: no process was started.
             (self.jobs / "arc-operator" / started["job"] / "exit").write_text("0")
 

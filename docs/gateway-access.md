@@ -6,20 +6,23 @@ Samuel for anything there.
 ## The rule
 
 There is no sudo password on the gateway, and there is no root shell.
+No named workstation is required.
+Use the [workstation-loss runbook](runbooks/workstation-loss.md) to select an existing route or recover a personal client.
+The admitted identity and physical YubiKey gates remain mandatory.
 
 - Each ordinary key-based operator account (`samuel` and `forge-agent`, `ansible/inventory/hosts.yml`)
-  has a locked password (`password: "!"`, `tasks/operators.yml`) and one SSH
-  key.
-- Agents on workstation-01 sign in as `forge-agent@prod-forge-gateway`. The
-  key is in the Bitwarden SSH agent on workstation-01. Each sign-in sends the
-  high email (Wazuh rule 100304).
+  has a locked password (`password: "!"`, `tasks/operators.yml`) and enrolled SSH keys.
+  The `samuel` entry includes its hardware backup keys.
+- The ordinary `forge-agent@prod-forge-gateway` route uses its enrolled Bitwarden signer on an admitted client.
+  Workstation-01 is one existing client, not the required execution machine.
+  Haven uses its separate certificate identity for fixed jobs; it does not need this ordinary key.
+  Each ordinary agent sign-in sends the high email (Wazuh rule 100304).
 - The repo scripts call `ssh prod-forge-gateway` with no user
   (`scripts/gateway`, `scripts/gcp`, `scripts/openbao`, `scripts/tailscale`),
   and the repo does not manage the SSH client config. So `~/.ssh/config` on
-  workstation-01 must set `User forge-agent` for `Host prod-forge-gateway`.
-  Without it the scripts try another user, and sshd refuses them. At the
-  #1106 cut-over, change this right after the gateway role run, and prove
-  both sign-ins before the old `samuel` session closes.
+  an ordinary agent client must set `User forge-agent` for `Host prod-forge-gateway`.
+  Without it the scripts try another user, and sshd refuses them.
+  Do not use that alias for the separate personal recovery profile.
 - `forge-agent` has its own home on the gateway. `platform-tofu` runs the
   caller's checkout, so make a clean checkout there before the first plan.
 - The YubiKey gate is in the operator sudo rule (`sudoers-operators.j2`). An
@@ -41,9 +44,10 @@ There is no sudo password on the gateway, and there is no root shell.
   `ControlMaster no`, `ControlPath none` and `ForwardAgent no`. A shared
   connection would let any process of the same local user open a session as
   `samuel` with no PIN, no touch and no sign-in line for Wazuh. With these
-  settings an agent cannot sign in as `samuel`. It is better that Samuel
-  signs in as `samuel` from his laptop, not from workstation-01, where the
-  agents run.
+  settings alone, local processes are not isolated.
+  Samuel uses a trusted personal client and keeps its terminal under his control.
+  No particular laptop is required.
+  Recover its resident handle from an enrolled key, not from the failed workstation.
 - sudo lets an operator run a fixed list of commands, with `NOPASSWD`, and
   nothing else. The owner of that list is
   [`sudoers-operators.j2`](../ansible/roles/gateway-runner/templates/sudoers-operators.j2)
@@ -70,43 +74,27 @@ Record the actual source and result; verify the post-apply plan. A revert also r
 
 - **Host installation:** the existing admitted
   `sudo -n platform-role-self <full-reviewed-main-SHA>` fetches that main
-  commit and runs the fixed gateway role under its exclusive lock. Other
+  commit and runs the fixed gateway role under its exclusive lock. Gateway
+  role, tools and check invocations require an exact full-commit YubiKey sitting
+  at the installed owner; resolve tags/channels to their commit first. Other
   host jobs use only their existing installed, target-bounded wrappers.
-- **OpenTofu:** the ordinary operator form is
-  `sudo -n platform-tofu apply tofu/<stack> <main commit>`. `<main commit>`
-  is the full 40-character commit, and it must be on main. Give main's
-  newest commit (the one given to `queue-check --head`) unless the journal
-  names another. An older commit on main runs too, but it puts older
-  settings back and can plan the delete of what main added since (for
-  example a customer whose file that commit does not have yet); read the
-  plan before you type `yes`. Like
-  `platform-role-self`, `apply` and
-  `destroy-target` fetch that commit from GitHub into a new root-only folder
-  on disk (`/var/lib/platform-tofu-source`, removed when the run ends)
-  before they read any credential, print the commit, and run OpenTofu there
-  (#1306 step 1b; the idea is from
-  PR #484). They never
-  run the operator's checkout. A branch name, `main`, a short commit or a
-  commit that is not on main stops the run with nothing read. `apply` shows
-  the plan and asks for confirmation. Write the commit on the journal.
-  Known hold: a file that is only in the checkout is not used. So a recipe
-  with a hand-made override file or a local `.tfvars` file no longer works
-  through `apply`; today that is only the first apply of `tofu/bootstrap`
-  with a local backend (its README, First run). Each state has a floor:
-  `apply` and `destroy-target` refuse a commit behind the last commit applied
-  to that state (`/var/lib/platform-tofu-applied`), before any key is read.
-  The floor is written when you type `yes`, so a failed or partial apply
-  also sets it; fix forward with a newer commit. A state with no floor file
-  yet (first apply after install) accepts any commit on main.
-  Going back takes a root caller and `PLATFORM_TOFU_OLDER_COMMIT=<that
-  commit>`; sudo drops that name, so an operator cannot set it (#1312).
-- **Other modes (#1312):** `list-outputs` runs in the plan's throwaway unit,
-  with the plan keys only, like `plan`. The root mode `output` runs only in a
-  tree that only root can change (a root job's tree of main), never in an
-  operator's checkout. So `sudo -n vultr-place-keys` takes `--commit <main
-  commit>` and reads a fetched tree. `plan` and `new-state-key` still read
-  the checkout: `plan` in its sandbox, `new-state-key` only its
-  `.sops.yaml`.
+- **OpenTofu:** existing ordinary hardware-key operator sudo forms apply
+  and destroy-target are preserved. Their public installed command execs the
+  installed platform-ordinary-provider parent, which selects only an activated
+  exact source and starts the exact original provider child under live context.
+  The parent is not a new sudo or certificate menu. It verifies the ordinary
+  hardware SSH/sudo session, not ambient root (see Ordinary native admission
+  below). Plan prompts, one-resource
+  delete validation, locks and monotonic state floors remain in platform-tofu.
+  Raw output remains an internal registered-child API; list-outputs is the
+  ordinary redacted read. Ordinary non-hardware operators remain read-only.
+- **Other modes (#1312):** standalone vultr-place-keys --commit SHA, --only
+  and --to remain supported through the same installed parent, with fixed
+  identity-state output and existing placement validation. Without --commit,
+  the standalone command selects the verified successfully installed snapshot; the caller cwd/marker is not authority. Its
+  source helper cannot be invoked directly. Existing fixed order placement
+  owners retain their own runtime gates. New-state-key keeps its native gate.
+
 - **No runner route:** the GitHub Actions runner, its OIDC plan gate and
   `apply-merged` are removed. No workflow plans or applies on the gateway.
 
@@ -154,7 +142,10 @@ A merge deploys nothing by itself. An agent or a person starts the run.
   with no rule stops the run with nothing done. A file that deploys through
   its own record (a stack, a customer box, another host) is named in the
   receipt and runs nothing.
-- Each step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
+- Role-containing batches are held by installed code, regardless of candidate
+  lane metadata. Use the attended exact role wire instead; there is no reusable
+  batch approval token.
+- Each other step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
   that commit, and must not delete. If not, nothing runs.
 - One run at a time: a second run waits in line, then deploys only what is
   still new.
@@ -294,6 +285,117 @@ attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
 on the closing comment of the record.
 
+
+### First rollout from a pre-snapshot role owner
+
+A pre-snapshot platform-role-self process cannot call the new finish_install
+hook: replacing its file does not replace the Python code already running.
+Treat the first cut as two recorded stages, not as successful source activation
+after the first Ansible exit.
+
+1. Name one reviewed full main SHA, the existing gateway target and Deploy
+   record. Samuel uses his existing FIDO SSH entry (for example gateway-samuel),
+   with a fresh connection, expected enrolled hardware-key fingerprint and
+   actual PIN/touch authentication, then the existing fixed sudo command:
+   sudo -n /usr/local/sbin/platform-role-self <SHA>. Verify this actual SSH
+   session's invoker/authentication; do not infer it from SUDO_USER, a TTY or
+   root-owned bytes alone. The baseline home-directory key-selection defect
+   does not erase a proved fresh FIDO authentication for THIS connection; it
+   does prevent treating all sessions of that UID as proved. The new role
+   publishes hardened root-selected trust for future native admission.
+   The prepatch certificate role-run wire is ungated and rejected in a
+   sitting: it is not the first-stage physical code-adoption proof. Do not
+   invent a window claim that its old owner does not consume, or use the
+   not-yet-installed Haven client-refresh wire to bootstrap this route.
+   This uses the same role installer and role lock, not a new installer,
+   sudo menu or root shell. Collect its terminal receipt before proceeding;
+   reconcile unknown/failed installation rather than assuming success.
+2. Start a **new process using the newly installed owner**, with the **same
+   SHA and target**, through a **fresh exact `role-run <SHA>` sitting**. The
+   newly installed selector now requires that exact sitting, unlike stage one.
+   This is the normal full role run again, not a root shell or a new operator
+   target. The new owner must finish Ansible successfully and verify installed
+   bytes/modes against
+   that source and activate its immutable source snapshot. Collect this
+   terminal receipt too. Repeating the same SHA passes the monotonic floor;
+   it does not authorize an older cut.
+
+Between stages, current, the installed floor, a box-user pin and a successful
+old-owner Ansible exit are **not** source activation. Installed automation
+selecting the new SHA must refuse without its verified receipt. Do not forge
+that receipt, copy a marker, borrow an old SHA, relax custody or grant a shell
+to bridge the gap. Stage two failing or losing verification leaves the new
+source unapproved; preserve prior snapshots/shelves and reconcile through the
+same admitted owner. A check run does not activate source. Once stage two
+succeeds, use the existing target-bounded installed automation and its existing
+runtime gates; data-only reuse does not need another code-install touch.
+The existing 1646 environment plan/reconcile wires remain no-stop reads: their
+selected SHA must already have an activated snapshot. Missing activation goes
+through the role owner above, not a fabricated sitting for a read-only wire.
+The environment apply keeps its existing runtime gate and saved-plan ID.
+
+Offline proof: the [pre-snapshot main fixture](../ansible/roles/gateway-runner/tests/fixtures/pre-snapshot-role-self-main.py)
+preserves the old main without an activation hook;
+[test-approved-source.py](../ansible/roles/gateway-runner/tests/test-approved-source.py)
+runs that main, then a failed and a successful new main at the same SHA,
+with an actual fixture installer and real snapshot/receipt verification.
+The historical selector admission fixture in test-platform-go-claim proves
+old certificate role-run is ungated and rejected in a sitting; it does not
+authorize initial code adoption or establish a physical SSH/key turn. Composed job-context tests run the actual
+dispatcher, owner and mint-token Unix window for WARP profile/environment apply,
+including missing/wrong/replayed entries and no-stop plan/reconcile.
+Physical admission, root installation and production identity still require
+the recorded rollout.
+
+### Ordinary native admission is not ambient root
+
+The ordinary sudo and native UID policy share one all-primary-and-backup
+hardware eligibility macro. SSH trust for these accounts is selected only
+from root-owned /etc/arcforge/platform/ordinary-ACCOUNT.authorized_keys;
+user home/.ssh contents are not an authentication source. Full per-user SSH
+configuration must be publickey-only, with no alternate CA, principals or key
+command. Eligible accounts additionally accept only verify-required hardware
+algorithms. Every configured primary and backup key is retained.
+
+The installed native parent verifies kernel UID/audit SSH lineage, the bounded
+classic sudo exec/monitor shape, exact argv/start ticks, real shared SSH socket,
+and the role-published trust bytes. Root sudo, certificate/plain/mixed accounts,
+su transitions and unknown process/PAM layouts fail closed. This admits a
+hardware-authenticated SESSION, not a new physical touch for every command.
+After trust/eligibility changes, reconnect over SSH: sessions authenticated
+before the root-controlled policy cannot bootstrap effects. Actual native
+sudo/SSHD/PAM/audit/connection qualification is a rollout prerequisite; a TTY,
+copied SUDO_* or an eligible name alone never substitutes.
+
+The Ubuntu 26.04 source adapter accepts only the stock root-custodied
+/usr/lib/openssh/sshd-session image for both the post-auth user child and its
+direct root monitor, with matching sshd-session: titles. The listener remains
+/usr/sbin/sshd and must be the managed ssh.service MainPID. Pre-auth sshd-auth,
+mixed images/titles, alternate paths/configs and arbitrary SSH ancestors are
+not admitted. The source-derived fixture in
+ansible/roles/gateway-runner/tests/fixtures/native-sshd-ubuntu2604.json records
+official Ubuntu 1:10.2p1-2ubuntu3.8 source/patch hashes and the post-auth fork
+and shared-socket contract. It is not live /proc or native-login acceptance;
+classic sudo, PAM/audit and hardware-key eligibility must still be qualified
+on the actual target. No version-string or process-basename fallback grants
+privilege. The existing Ubuntu 24.04 monolithic shape remains supported.
+
+Standalone vultr-place-keys without --commit selects the successfully
+installed snapshot, independent of caller cwd or marker. Explicit --commit,
+--only, --to and --dry-run keep their existing validated behavior.
+
+## Protected Fergus token placement (source only)
+
+The fixed ordinary hardware-only `platform-fergus-release-token place|reconcile
+<FULL_SHA>` source is described in [the placement runbook](operations/fergus-release-token.md).
+It adds no certificate/agent wire, no caller destination and no CI credential.
+Attended private pipe input, exact live protection and publisher identity,
+activated source, existing locks and native hardware admission remain required.
+A global durable intent permanently prevents replay, including uncertain effects
+and remote deletion. GitHub upsert has no CAS; managed writer exclusion is a
+rollout prerequisite. Source support does not install or place anything; the
+shared f02 coordinator retains attended full-role installation ownership.
+
 ## What an operator can run
 
 At the time of writing (check the owner files above):
@@ -301,22 +403,21 @@ At the time of writing (check the owner files above):
 | Form | Use |
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
-| `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
-| `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a journal and independent review of the saved plan shown by the command. |
-| `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
+| `sudo -n platform-tofu apply tofu/<stack> FULL_SHA` | Apply activated source after verified ordinary hardware SSH/native admission and the existing plan prompt |
+| `sudo -n platform-tofu destroy-target tofu/<stack> EXACT_ADDRESS FULL_SHA` | Same admission; the saved plan must delete exactly that one resource |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
-| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
+| `sudo -n platform-tofu plan\|list-outputs tofu/customers@box-<box id>` | The same read-only forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <journal> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n platform-island plan <main commit>` / `probe <journal> <main commit>` / `sweep <journal> <main commit>` / `show <run id>` | The staging island on Boat ([plan](plans/staging-island.md)): `plan` shows the Boat calls and cost and calls no provider; `probe` starts one small sandbox, reads what a box gets there and deletes it; `sweep` deletes every island sandbox that no run holds. Arc's wires: `1645 island-plan <sha>` (no stop), `1645 island-probe <journal> <sha>` and `1645 island-sweep <journal> <sha>` (YubiKey) |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for admitted `platform_mint_scripts` entries (the internal context parent is not a sudo entry) | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
-These forms are root only, and **no operator can run them**:
+These forms are internal registered-child interfaces, and **no operator can run them directly**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
-(`-json`, every value), a
-shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
+(`-json`, every value). Root alone does not grant these child interfaces. These sudo rules grant no ROOT shell (`sh -c`, `bash -c`) or execution of a
+script by its path in a checkout. Ordinary unprivileged SSH shells remain available.
 
 ## Dedicated OpenClaw certificate operator (#781)
 
@@ -460,9 +561,9 @@ key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`). `role-check SHA` runs the whole role in check
-mode with its diff and changes nothing (`platform-role-self check`); run it
-before `role-run SHA`. All three take a release tag in place of the commit
-(`v2026.12.1`, `v2026.12.1-beta.2`; see [release channels](releasing.md#release-channels)).
+mode with its diff; candidate code still executes and needs a hardware turn.
+Resolve release tags/channels first; all three require a full commit in both
+sitting and invocation (see release channels in releasing.md).
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
@@ -739,7 +840,7 @@ Put the change in code. Do not ask for a password.
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
-   `sudo -n platform-role-self main` (a live change, with a journal).
+   `sudo -n platform-role-self <full-reviewed-main-SHA>` (a live change, with a journal).
 3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
    for a value that is not sensitive. A sensitive value (a key) never comes to
    an operator: a mint script reads it with `platform-tofu output` as root.
@@ -1286,3 +1387,72 @@ The final saved binary remains the narrow host replacement plan. Post-apply
 checks require a fresh state context. The preserving rebuild and global
 all-pass guard remain separate. Source tests do not prove live provider
 acceptance or authorize device approval.
+
+### Privileged source installation and approved automation
+
+Installing new privileged repository code needs the exact full-SHA YubiKey
+wire at its installed owner, including role/tools/check: candidate Ansible
+can opt out of check mode. Root/nested callers, environment names and candidate
+lane metadata grant nothing. Existing review, CI, source floors, target and
+credential restrictions remain. Release channels/tags must be resolved before
+the sitting. The legacy 1066 check alias is retired; use customer-check c0test SHA.
+
+After an attended successful role/tools install, the role owner verifies every
+shelf tool and fixed selector/plain repair owner against the exact downloaded
+source, including modes and root custody. It also checks that source did not
+change during installation. Only then does it retain the entire source tree at
+`/opt/platform-tools/sources/<SHA>` with a private successful-install receipt.
+The source floor, `current` and `box-users-sync.ref` are selectors, not proof.
+Snapshot contents and custody are rechecked before use; retained source and old
+tool shelves are not deleted when current moves. `platform-go-claim` and the
+approved-source reader join the plain repair island, so broken current does
+not prevent an attended role repair. The forced selector remains the fixed
+`/usr/local/libexec/platform-runner/platform-operator-command`, including its
+active withdrawal decisions, not an sbin sibling.
+
+Every target wrapper requires successfully installed source before executing
+repository code, including check/read modes, migrations and nested jobs.
+Missing or corrupt activation is a source-install prerequisite, never an
+alternative attended candidate execution route. Only role/tools/check can
+execute new repository code under their exact source-bound hardware wire.
+A target hardware sitting grants its operation, not installation of its code.
+
+Already-installed approved source can run again without an independent source
+installation touch for each operation. Existing operation-specific permission,
+credential and runtime hardware gates still apply; source reuse never waives them.
+Local infrastructure permission-bearing placement (GitHub App trust/code keys,
+Boat provisioning key, router administration, provider/trust credentials) uses
+place-key's existing native OpenBao staff-approval sentinel before local input
+or copying. Ordinary billing/model/mail product secrets are not newly gated;
+OpenBao placement retains its native staff approval, with no second source touch.
+
+
+Each job gets a new private mutable copy, never executes
+providers or Ansible in the retained snapshot, and overlays only validated
+customer data from its separate exact main commit. The installed snapshot's
+form checker validates every customer file before Ansible: candidate Python,
+templates, YAML executable content and path/type substitutions are rejected.
+Order cuts and user-sync pins must name successfully installed snapshots.
+New main is data, never a fallback source of executable order/stage-8 code.
+
+Users sync selects dedicated customer/team users playbooks: access admission,
+identity scopes, roster and durable roles only, through the already-installed
+reconciler. It does not install plugins/config helpers, repair audits, provision
+backup/router/Twilio secrets or run the team whole apply. Maintenance remains
+excluded from automatic users sync; unrelated Arc-only hosts stay Arc-only.
+
+Batches cannot install candidate code unattended. Exact post-success attended
+receipts reconcile already completed steps; role reconciliation verifies current
+installed bytes as well as the full-role receipt. Check-only observations do not
+erase prior full-role success, and neither checks nor an early floor/pin creates
+a new full-role success. No reusable batch approval token or fabricated last-good
+file is part of recovery.
+
+**Scope and acceptance:** this repairs repository SOURCE custody and its installed
+owners, not every downloaded OS package, npm dependency, plugin or runtime byte.
+Those artifact/update owners retain their own verification and approval work.
+Local filesystem/process fixtures are not live gateway/YubiKey acceptance.
+Before rollout, independently review the complete source patch, require CI, and
+prove the installed route with real accounts, actual fixed paths/sudo rules,
+wrong/missing/replayed source wires, ordinary paid orders/users/health and
+unchanged unrelated host refusals. A source-only patch is not deployment proof.

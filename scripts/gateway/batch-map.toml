@@ -6,7 +6,8 @@
 #
 #   jobs     batch jobs this file needs. platform-batch runs each one once,
 #            in its own fixed order, at the commit, with no go: every batch
-#            job is in the no-stop lane (scripts/gateway/lanes.toml).
+#            runnable job is in the no-stop lane (scripts/gateway/lanes.toml).
+#            Installed code holds role-run steps for an attended exact-wire sitting.
 #   outside  this file also (or only) deploys through its own journal.
 #            The batch names it in the receipt and runs nothing for it.
 #
@@ -102,6 +103,12 @@ paths = ["components/support-session/**"]
 [[rule]]
 paths = [
   "docs/**",
+  "package.json",
+  "pnpm-lock.yaml",
+  "packages/normalization-core/**",
+  "src/shared/deferred.ts",
+  "test/scripts/pr-*",
+  "test/fixtures/watch-pr-ci-queued-placeholder.mts",
   "security/**",
   ".github/**",
   "config/test-lines-allocations/**",

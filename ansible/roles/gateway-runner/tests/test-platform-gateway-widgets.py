@@ -94,6 +94,8 @@ class PlanGate(unittest.TestCase):
             def denied(*args, **kwargs):
                 raise ValueError("synthetic-private-token")
             module.host_lock = denied
+            module.require_owner_go = denied
+            module.operation_requires_go = lambda *a: True
         output = io.StringIO()
         with patch.object(w.os, "geteuid", return_value=0), \
              patch.object(w.importlib.machinery.SourceFileLoader, "exec_module", side_effect=load), redirect_stderr(output):

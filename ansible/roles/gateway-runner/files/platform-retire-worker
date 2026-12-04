@@ -168,7 +168,7 @@ def write_env(path: str, lines: dict) -> None:
 def tofu(dest: str, *args: str, out=None) -> subprocess.CompletedProcess:
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal.
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "retire-worker"}
-    result = subprocess.run([TOFU, "tofu", STACK, *args], cwd=dest, env=env,
+    result = provider_run([TOFU, "tofu", STACK, *args], cwd=dest, env=env,
                             stdin=subprocess.DEVNULL, stdout=out)
     if result.returncode:
         raise Refused(f"tofu {args[0]} exited {result.returncode}")
@@ -237,8 +237,12 @@ def run(name: str, sha: str, dest: str) -> int:
     return 0
 
 
+def provider_run(argv, **kwargs):
+    return _JOB.run(argv, **kwargs) if _JOB is not None else subprocess.run(argv, **kwargs)
+
+
 def main(argv: list[str]) -> int:
-    global RS
+    global RS, _JOB
     if len(argv) != 2 or argv[0] not in TARGETS or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
@@ -249,20 +253,24 @@ def main(argv: list[str]) -> int:
     loader.exec_module(RS)
     lock = None
     try:
+        if RS.operation_requires_go("platform-retire-worker", argv):
+            RS.require_owner_go("platform-retire-worker", argv)
         lock = RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR)
         with open(RS.CONFIG) as source:
             if json.load(source)["repo"] != REPO:
                 raise Refused("unexpected source repository")
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
-        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         RS.resolve(token_tool.github, REPO, token, sha)
         with tempfile.TemporaryDirectory(prefix="retire-worker-", dir=RS.LOCK_DIR) as dest:
-            with plan_source.tarball(REPO, token, sha) as stream:
-                base = REPO.replace("/", "-")
-                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            RS.installed_source().checkout(sha, dest)
             print(f"platform-retire-worker: {name} from main source {sha}", file=sys.stderr)
-            return run(name, sha, dest)
+            with RS.provider_job(__file__, sha, dest, argv) as job:
+                _JOB = job
+                try:
+                    return run(name, sha, dest)
+                finally:
+                    _JOB = None
     except Refused as refused:
         print(f"platform-retire-worker: refused: {refused}; nothing more was changed", file=sys.stderr)
         return 1
@@ -276,6 +284,7 @@ def main(argv: list[str]) -> int:
 
 
 RS = None
+_JOB = None
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

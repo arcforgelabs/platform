@@ -219,14 +219,18 @@ platform_openclaw_operator_ca: ""
 # script, the sudo rules and the unit files name the default paths.
 platform_sbin_dir: /usr/local/sbin
 platform_shelf_tools:
+  # Fixed ordinary hardware-only stdin route; not the generic mint-script menu.
+  - {src: ansible/roles/gateway-runner/files/platform-fergus-release-token, dir: sbin, dest: platform-fergus-release-token, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-c0test-check-proof, dir: libexec, dest: platform-c0test-check-proof, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/c0test-check-projection.json, dir: libexec, dest: c0test-check-projection.json, mode: "0600"}
+  - {src: ansible/roles/gateway-runner/files/platform-approved-source, dir: libexec, dest: platform-approved-source, mode: "0644"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu, dir: sbin, dest: platform-tofu, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
   # apply and destroy-target fetch their commit of main with it (#1306 step 1b).
   - {src: ansible/roles/gateway-runner/files/platform-tofu-source, dir: libexec, dest: platform-tofu-source, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-job-context, dir: libexec, dest: platform-job-context, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-stack-keys, dir: libexec, dest: platform-stack-keys, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
@@ -240,7 +244,7 @@ platform_shelf_tools:
 # These are on the shelf and are also plain files at their fixed paths: a role
 # run (and the tokens and plan source it uses) must work when current is
 # broken, so that the next role run can mend it.
-platform_shelf_plain: [platform-role-self, platform-github-token, platform-plan-source]
+platform_shelf_plain: [platform-role-self, platform-github-token, platform-plan-source, platform-approved-source, platform-go-claim]
 
 # The key mint scripts, on the tool shelf (above), root-owned, so sudo never
 # runs a file an operator can change.
@@ -260,6 +264,8 @@ platform_mint_scripts:
   - src: scripts/twilio/twilio-box
     dest: twilio-box
   # Puts tofu/vultr-identities' keys into their env files.
+  - src: ansible/roles/gateway-runner/files/platform-ordinary-provider
+    dest: platform-ordinary-provider
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
   # Puts one console-made key (Tailscale client, Linode token, Vultr owner
