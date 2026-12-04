@@ -16,6 +16,7 @@
   "go_archive_prefix": "golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64",
   "go_binary_sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
   "customers_lock_sha256": "d0c6040ae9147295836b64aa50a056cb0c19f28a48ade28b4815824bdf39697d",
-  "component_revision": "u1-r2",
-  "predecessor_patch_sha256": "c379dbd60a34417fabbb79428bb3762ab0488612f90fba32aa088b2c76147486"
+  "component_revision": "u1-r3-unreviewed",
+  "predecessor_patch_sha256": "221d9537a4b11416f2f10592fc9628fb5330d01e8c3a16709fdcde348806df2a",
+  "manually_reviewed_predecessor_head": "f81c4453d0f777e8daf87306772f59ebcf953763"
 }

@@ -10,7 +10,7 @@ import (
 // Do not permit the upstream reader's last-record-wins manifest semantics.
 func snapshotBounds(r *planfile.Reader, raw []byte) error {
 	var records []struct {
-		Key     string
+		Key     *string
 		Source  string
 		Version string
 		Dir     string
@@ -20,10 +20,14 @@ func snapshotBounds(r *planfile.Reader, raw []byte) error {
 	}
 	seen := map[string]bool{}
 	for _, m := range records {
-		if seen[m.Key] || len(m.Key) > 256 || strings.Trim(m.Key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" || len(m.Dir) > 1024 || m.Dir == "" || len(m.Source) > 1024 || len(m.Version) > 128 {
+		if m.Key == nil {
 			return refused
 		}
-		seen[m.Key] = true
+		key := *m.Key
+		if seen[key] || len(key) > 256 || strings.Trim(key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" || len(m.Dir) > 1024 || m.Dir == "" || len(m.Source) > 1024 || len(m.Version) > 128 {
+			return refused
+		}
+		seen[key] = true
 	}
 	if !seen[""] {
 		return refused

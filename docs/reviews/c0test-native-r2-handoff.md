@@ -1,4 +1,25 @@
 # c0test native inspector — manual review handoff
+## Current candidate: R3
+
+R3 replaces R2 source after Daybreak requested four more changes.
+
+- Check input seals before size; read the complete sealed extent.
+- Extract Core and Go archives from the exact verified bytes.
+- Reject unsupported check-result kinds and statuses before native parsing.
+- Require an explicit manifest Key; allow the explicit empty root Key.
+
+All 32 source hashes match the author delivery.
+Full source patch SHA256: 5def3e66a12d3c3045e240c4bcf887de161caaf9552e6e618486ddc9a20ba948.
+
+The Python archive-boundary suite passed 4/4. Frozen R2 failed the three attack cases.
+Native Go tests and the build remain UNRUN. The pinned offline cache lacks x/sys v0.47.0.
+No new ELF, package, manifest or artifact identity exists. Do not reuse R2 artifact pins for R3.
+
+Next: independently review this changed head and the four repairs. Report native test and build gaps.
+No automatic repeat review, installation or live operation is authorized by this handoff.
+
+The R2 details below remain historical evidence, not current R3 build proof.
+
 
 ## State
 
