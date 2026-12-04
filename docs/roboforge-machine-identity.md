@@ -30,10 +30,51 @@ chmod or re-own Haven/Aegis credentials for this client.
 Enable/revoke/public-CA settings control the locked roboforge-operator account.
 **Samuel, 26 Nov 2026: RoboForge is the deploy operator, with Arc as the
 backup.** The account is on in inventory, with the same `ssh-operators/` CA
-as Arc. It has Arc's deploy menu (role run, batch, plans, bounded applies,
-customer jobs, the YubiKey sitting and the journal), less every job on its
-own box: the c235hc enrolment, repair, sandbox, support-SSH and Team gateway
-jobs stay with Arc. The client, the forced command and sudo each enforce this.
+as Arc. Samuel's 2 December 2026 direction replaces the blanket own-server
+ban: RoboForge can troubleshoot c235hc, change its configuration/code and widen
+its permissions, but every privileged source-code installation requires an exact-SHA YubiKey
+sitting, not source review alone. Re-running already-installed approved code does
+not require a fresh touch for each operation. Its own identity signs its operator certificate; no Arc
+credential is borrowed.
+
+The installed privileged owners, not candidate lane metadata, enforce the gate:
+
+- All gateway role invocations (including tools and check mode) claim their exact
+  full-commit wire once. Ansible check mode executes selected code as root and
+  cannot declare itself safe. Resolve a release/channel to its reviewed commit
+  before opening the sitting; moving names and tags are not owner claim wires.
+- The existing c235hc role/config modes, enrollment/withdrawal, group recovery,
+  Bubblewrap jobs, own-state SSH activation, output repair, hooks and WARP apply
+  claim the exact existing source-bound wire when installing candidate source at
+  their installed owner. Already-installed approved source retains bounded normal
+  operation; root/nested callers have no environment-variable exception. Paired
+  data/point automation selects only successfully installed source.
+- Fixed binding and group inspection remain available without a turn; provider
+  comparison keeps its existing hardware gate. Sibling candidate execution is hardware gated too. Paid orders and users sync
+  use verified retained source snapshots with separately validated customer data,
+  not candidate-code exceptions.
+- The dispatcher reports admission but does not consume an owner-owned turn.
+  The window accepts that claim only from the immediate trusted installed root
+  owner with matching argv/source; a raw root child or batch cannot impersonate it.
+- Role-containing unattended batches are held in installed code even when the
+  candidate lane says no-stop. Run the exact role and Wazuh wires in attended
+  sittings; exact post-success receipts let a batch recover without rerunning them.
+
+This source repair does not cover every downloaded OS/npm/plugin/runtime byte;
+artifact and updater owners remain separate.
+
+Source review, required CI, reviewed-source checks, code locks, credential custody
+and withdrawal/issuance latches still apply. The unrelated 846 team-* host
+(prod-arc-haven-02), public-guard/leak-guard environment operations and shared WARP
+profile remain Arc-only. The separate c235hc backup-key custody route remains
+outside RoboForge's repair menu; no generic shell or approval token is added.
+
+This is source policy only. Installing it requires the normal reviewed gateway
+cut; reconcile already-running/old-shelf jobs first. Live proof still needs a real
+RoboForge certificate/account, absent/wrong/source-mismatched/replayed sitting
+refusals, one successful exact-wire turn, unchanged Arc-only refusals and ordinary
+customer automation, plus physical YubiKey approval and installed sudo checks.
+
 It also keeps the read of the one support receipt (#1534). Nothing can sign
 its principal until the staff step makes the `roboforge` signer role, which
 needs the enrolment record below.
@@ -100,16 +141,15 @@ its journal. Dependencies below are not permission to bypass a refusal.
 ## Fixed operations for the initial admitted operator
 
 All wires take a full reviewed main SHA and have no caller-supplied target,
-inventory or arbitrary command. They are Arc-only: RoboForge never runs a job
-on its own box.
+inventory or arbitrary command. They admit Arc and RoboForge; installed owners retain the hardware gate for writes.
 
 ### Fixed stale user-manager group recovery (c235hc only)
 
 Source preparation is not live authority or proof. Review and required CI precede
 the ordinary gateway role installation at the selected full main SHA. This adds
 no generic lifecycle API and does not install anything on c235hc persistently.
-The client, forced selector and sudo deny both RoboForge and Aegis. Arc uses
-Haven's existing independent machine identity, never RoboForge's failing token.
+The client, forced selector and sudo admit Arc and RoboForge, not Aegis.
+Each uses its own independent machine identity; no Arc credential is copied.
 
 - `1585 roboforge-groups-inspect SHA` is no-stop. It never stops or starts a
   user service. It checks the active manager/Gateway PIDs and group membership,

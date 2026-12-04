@@ -48,7 +48,7 @@ The order runner writes its own form (`FORM` in `platform-order-runner`). When i
 
 A pair is one code commit and one data commit. Each tool that reads a customer file checks the pair before it acts:
 
-- It reads `scripts/customers/forms.py` from the checkout of the code commit that it runs. It runs that file from its source text, so no bytecode cache can stand in for it.
+- It executes `scripts/customers/forms.py` from the root-custodied successfully installed source snapshot, not Python from the data checkout or a matching hash literal. A private job marker selects only among installed snapshots; it grants no command authority. The checker validates every customer file (fields, strict types, nesting, IDs and paths) before Ansible and rejects templates, executable YAML, aliases, duplicate fields and unsupported syntax.
 - It refuses the run when the code commit has no form list, when the code does not accept the form of the file, or (order runner) when the code does not accept the form that the runner writes.
 
 The refusal says `unsupported code and data pair`. The tools that check are `platform-customer-gateway` (every box run that reads a customer file) and `platform-order-runner` (stage 1, before it writes the file).
@@ -69,3 +69,19 @@ A pull request or a push to main that changes `customers/` runs `.github/workflo
 
 - Step 9: the gateway fetches the code from public main and the data from this repo, each bound by its own commit. Then the commit pair has two different commits, `data_repo` can be another repo, and the readers of `customers/` (`platform-billing-watch`, `platform-box-users-sync`, `tofu/customers` through `customers_dir`, the gateway playbook) take the data checkout.
 - Done early for orders: with a promoted cut ([release policy, Order builds](releasing.md#order-builds)), the order runner and its stage 8 run the cut's code with `customers/` from the order's merge commit, so the pair line names two commits. Both are still commits of this repo.
+
+## Installed source and private jobs
+
+The tool shelf's successful attended installation retains the whole reviewed
+source tree and a root-only verified-install receipt. `platform-approved-source`
+revalidates custody, immutability and its complete content manifest before
+selecting a checker or making a private job copy. There is no executable-path
+allowlist, target-side attended candidate route or newest-main code fallback. Source floors, `current`, and sync
+pins alone never activate source. Mutable `.terraform`, plans and secrets stay
+in the private job copy, outside the retained snapshot. See
+[gateway access](gateway-access.md#privileged-source-installation-and-approved-automation).
+
+A promoted order cut and a users-sync pin select already-installed source.
+Customer data remains a separate exact commit: new customer files do not install
+new playbooks, Python, providers or permission owners. The source approval is
+not a promise that all subsequently downloaded runtime artifacts are protected.

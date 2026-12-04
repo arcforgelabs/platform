@@ -5,7 +5,24 @@ select this route. The gateway role defaults to an empty
 `platform_fixed_grant_slots` list. For an approved deployment, that list
 names each requested `grant_id` and `box`; the role enables a per-slot systemd timer. It first runs after one minute
 and retries ten minutes after each attempt ends, including after contention
-or failure. The timer starts again after reboot. No Stripe or console token is used.
+or failure. The timer starts again after reboot. No Stripe is used. Legacy fixed grants
+do not require a Console runner token.
+
+A Staff box request is an intake record, not a grant approval. It has a request
+ID, account, recipient, agent name, requester and timestamp. The Console saves
+it as **Awaiting review** without making an order or contacting Stripe. A
+retry of the same request ID and details returns the existing record. Do not
+treat intake as proof of a reserved slot or a running box.
+
+For a Staff request, use its request ID as the grant UUID, add
+`"staff_request": true` to the reviewed grant, and name exactly one slot.
+Match the submitted account, owner and agent name. The runner uses its
+existing Console service identity to bind that request to the reviewed box
+before any provider write. A missing or conflicting request stops the build.
+The Console cannot select the slot or authorize spending. Keep the
+`staff_request` flag and slot unchanged on retries. The runner reports
+**Ready** only after verification and the durable ledger completion.
+Apply the Console schema and deploy the Worker before enabling a Staff grant.
 
 Review these together before activation:
 

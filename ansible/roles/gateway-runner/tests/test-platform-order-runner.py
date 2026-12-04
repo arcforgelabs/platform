@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,6 +31,40 @@ def load(name, path):
 
 r = load("order_runner", FILES / "platform-order-runner")
 Refused = r.Refused
+
+# A separate installed reader tree: candidate scripts cannot select code.
+INSTALLED_SHA = "e" * 40
+_installed = tempfile.TemporaryDirectory(prefix="order-installed-source-")
+INSTALLED_ROOT = Path(_installed.name)
+(INSTALLED_ROOT / "scripts/customers").mkdir(parents=True)
+shutil.copyfile(REPO / r.FORMS, INSTALLED_ROOT / r.FORMS)
+
+
+def installed_form(root):
+    if Path(root, ".platform-approved-source").read_text().strip() != INSTALLED_SHA:
+        raise ValueError("fixture source is not installed")
+    return str(INSTALLED_ROOT / r.FORMS)
+
+
+def setUpModule():
+    global installed_reader_patch
+    installed_reader_patch = mock.patch.object(r, "approved_form_path", side_effect=installed_form)
+    installed_reader_patch.start()
+
+
+def tearDownModule():
+    installed_reader_patch.stop()
+    _installed.cleanup()
+
+
+def mark_installed(root):
+    Path(root, ".platform-approved-source").write_text(INSTALLED_SHA + "\n")
+
+
+def valid_customer():
+    return ("form: 1\nid: c7k2mq\nlogin: arcforge\n"
+            "support_email: support@arcforge.example\nboxes:\n"
+            "  c7k2mq:\n    agent_name: Acme\n")
 
 ORDER_A = "11111111-1111-4111-8111-111111111111"
 ORDER_B = "22222222-2222-4222-8222-222222222222"
@@ -824,7 +859,8 @@ def checkout(root, catalogue=None, files=None):
     Path(root, "customers").mkdir()
     for name, text in (files or {}).items():
         Path(root, "customers", name).write_text(text)
-    # The code commit's form list (docs/code-data-contract.md), as on main.
+    mark_installed(root)
+    # Candidate source is separate from the installed reader.
     Path(root, "scripts/customers").mkdir(parents=True)
     Path(root, r.FORMS).write_text((REPO / r.FORMS).read_text())
 
@@ -835,6 +871,19 @@ def OWNER(account, uid):
 
 class CodeDataContract(unittest.TestCase):
     """docs/code-data-contract.md: forms, repos as settings, the commit pair."""
+
+    def test_candidate_python_is_never_executed_as_the_form_reader(self):
+        with tempfile.TemporaryDirectory() as root:
+            checkout(root)
+            sentinel = Path(root, "candidate-executed")
+            Path(root, r.FORMS).write_text(
+                f"from pathlib import Path\nPath({str(sentinel)!r}).touch()\nraise RuntimeError('candidate reader')\n")
+            r.check_pair(root, valid_customer())
+            self.assertFalse(sentinel.exists())
+            Path(root, ".platform-approved-source").write_text("9" * 40)
+            with self.assertRaisesRegex(ValueError, "not installed"):
+                r.check_pair(root, valid_customer())
+            self.assertFalse(sentinel.exists())
 
     def test_the_code_must_accept_the_runners_form_and_the_files_form(self):
         with tempfile.TemporaryDirectory() as root:
@@ -848,7 +897,9 @@ class CodeDataContract(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "unsupported code and data pair"):
                 r.check_pair(root, text.replace(f"form: {r.FORM}", f"form: {r.FORM + 1}"))
             # Code that has moved two forms on no longer reads this runner's form.
-            forms = Path(root, r.FORMS)
+            forms = INSTALLED_ROOT / r.FORMS
+            original = forms.read_text()
+            self.addCleanup(forms.write_text, original)
             forms.write_text(forms.read_text().replace(f"CURRENT = {r.FORM}\n", f"CURRENT = {r.FORM + 2}\n"))
             with self.assertRaisesRegex(Refused, f"does not accept form {r.FORM}"):
                 r.check_pair(root, None)
@@ -1694,11 +1745,10 @@ class BuildBox(unittest.TestCase):
             self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
-    def test_an_order_before_stage_4_builds_at_the_newest_main_when_its_file_is_unchanged(self):
-        # Order 2a294471 stopped at stage 4 on a code fault: the reviewed fix on
-        # main must reach it, so stages 4, 7 and 8 use the newest main.
+    def test_newest_main_never_selects_code_even_when_the_customer_file_is_unchanged(self):
+        # Matching data is not an installation receipt for newer code.
         rendered = "id: c7k2mq\n"
-        for on_main, want in ((rendered, NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE), (None, MERGE)):
+        for on_main, want in ((rendered, MERGE), ("id: c7k2mq\nboxes: []\n", MERGE), (None, MERGE)):
             with self.subTest(want=want, on_main=on_main), tempfile.TemporaryDirectory() as d:
                 if on_main is not None:
                     os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
@@ -1716,11 +1766,9 @@ class BuildBox(unittest.TestCase):
                 said = [c for c in gh.comments if "builds at" in c]
                 self.assertEqual(len(said), 1 if want == NEWEST else 0)
 
-    def test_a_started_stage_4_keeps_its_commit_and_stage_8_runs_the_newest_role(self):
-        # After stage 4 the box's resources never move to a newer main, but
-        # stage 8 runs the role from the newest main while the file is unchanged
-        # (#1459: the reviewed noatime fix did not reach c235hc at its build commit).
-        for on_main, want in (("id: c7k2mq\n", NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE)):
+    def test_a_started_stage_4_and_stage_8_both_keep_the_saved_code(self):
+        # Neither infrastructure nor role code is selected by newer main.
+        for on_main, want in (("id: c7k2mq\n", MERGE), ("id: c7k2mq\nboxes: []\n", MERGE)):
             with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
                 os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
                 Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
@@ -2071,7 +2119,7 @@ class FixedGrant(unittest.TestCase):
         (customers / (self.account + ".yaml")).write_text(r.emit(self.account, boxes))
         plan = self.prepare(self.account, self.box, "")[0]
         quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
-        self.g.update(quotes={self.box: quote})
+        self.g.update(quotes={self.box: quote}, staff_request=True)
         tofu = mock.Mock()
         locked = []
         @contextlib.contextmanager
@@ -2091,15 +2139,28 @@ class FixedGrant(unittest.TestCase):
                     tofu=tofu, checkout=checkout,
                     console_lock=console_lock, keycloak_new_box=mock.Mock(),
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
+        staff_api = mock.Mock()
+        deps["staff_api"] = lambda: staff_api
+        second = self.g["slots"].pop("b22222")
         def run(tree=root):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
             return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
         with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
-                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
+                    side_effect=[("one", plan), ("unbound", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
+            # Multiple slots stop before the plan. A bad quote never binds.
+            self.g["slots"]["b22222"] = second
+            with self.assertRaisesRegex(Refused, "exactly one box"):
+                run()
+            del self.g["slots"]["b22222"]
             self.assertEqual(run(), 1)
+            staff_api.report_staff_box.assert_not_called()
             quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            staff_api.report_staff_box.side_effect = Refused("request does not match")
+            self.assertEqual(run(), 1)
+            self.assertFalse(any("apply" in c.args for c in tofu.call_args_list))
+            staff_api.report_staff_box.side_effect = None
             # The Deploy closes after plan creation. A fresh request must
             # still be able to reserve the slot once approval is restored.
             approval = deps["gh"].return_value
@@ -2124,8 +2185,24 @@ class FixedGrant(unittest.TestCase):
             self.assertEqual(run(), 0)
             self.assertEqual(run(), 0)
             listed.assert_called_once()
+            self.assertEqual(staff_api.report_staff_box.call_args.args,
+                             (ORDER_B, self.account, BUYER, "Client", self.box, "ready"))
             self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
             deps["keycloak_new_box"].assert_called_once_with(self.account, self.box, BUYER)
+            # Model the ledger after a killed writer: retry reports attention,
+            # but cannot repeat a provider write or declare the box ready.
+            import sqlite3
+            with sqlite3.connect(root / "grant-reservations.sqlite") as ledger:
+                ledger.execute("UPDATE reservations SET done=0 WHERE box=?", (self.box,))
+            staff_api.report_staff_box.reset_mock()
+            self.assertEqual(run(), 1)
+            staff_api.report_staff_box.assert_called_once_with(
+                ORDER_B, self.account, BUYER, "Client", self.box, "needs_attention")
+            staff_api.report_staff_box.side_effect = TimeoutError("simulated console timeout")
+            with mock.patch("builtins.print") as logged:
+                self.assertEqual(run(), 1)
+                self.assertTrue(any("unresolved provider outcome" in c.args[0] for c in logged.call_args_list))
+            self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
 
     def test_planning_does_not_lock_other_slots_or_allow_same_slot_planner(self):
         import sqlite3
@@ -2233,7 +2310,7 @@ class PromotedCut(unittest.TestCase):
     def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST):
         gh, api = FakeGitHub(), FakeAPI()
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
-                          "rendered": "form: 1\nid: c7k2mq\n"}
+                          "rendered": valid_customer()}
         self.checkouts, self.ran, self.keys = [], [], []
         reads = {"n": 0}
 
@@ -2363,15 +2440,16 @@ class PromotedCut(unittest.TestCase):
                 self.run_build(d, tofu)
             self.assertNotIn(("tofu/console", "apply"), tofu.calls)
 
-    def test_no_promoted_cut_keeps_the_old_rule(self):
+    def test_no_installed_cut_waits_before_any_plan_or_gateway_run(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            state, gh = self.run_build(d, tofu, cut=None)
-            self.assertIsNone(state["cut"])
-            # The old rule: the newest main while the customer file there is unchanged.
-            self.assertEqual(self.ran, [("restore-test", NEWEST, None)])
+            with self.assertRaisesRegex(r.Wait, "no successfully installed order cut"):
+                self.run_build(d, tofu, cut=None)
+            self.assertEqual(tofu.calls, [])
+            self.assertEqual(self.ran, [])
+            self.assertEqual(self.checkouts, [])
 
-    def test_an_order_that_began_stage_4_before_the_cut_keeps_its_commits(self):
+    def test_an_order_that_began_before_any_cut_initially_selects_the_installed_cut(self):
         # Finished stage 4, or began it (its plan answer is saved) and stopped.
         for done_before in ([4], []):
             with self.subTest(done=done_before), tempfile.TemporaryDirectory() as d:
@@ -2379,15 +2457,15 @@ class PromotedCut(unittest.TestCase):
                 state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                          "done": done_before, "customers_plan": [], "build_sha": MERGE}
                 done, gh = self.run_build(d, tofu, state=state)
-                self.assertIsNone(done["cut"])
-                self.assertEqual({sha for mode, sha, data in self.ran}, {MERGE})
+                self.assertEqual(done["cut"], CUT)
+                self.assertEqual(self.ran, [("restore-test", CUT, MERGE)])
 
     def test_a_resumed_order_takes_the_cut_of_that_time_and_a_running_one_does_not(self):
         for stopped, want in ((True, LATER_CUT), (False, CUT)):
             with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as d:
                 tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
                 state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
-                         "rendered": "form: 1\nid: c7k2mq\n", "done": [4], "customers_plan": [],
+                         "rendered": valid_customer(), "done": [4], "customers_plan": [],
                          "cut": CUT, "build_sha": CUT}
                 if stopped:
                     state["stopped"] = True
@@ -2399,7 +2477,8 @@ class PromotedCut(unittest.TestCase):
 
 def checkout_tree(tree):
     os.makedirs(os.path.join(tree, r.CUSTOMERS))
-    Path(tree, r.CUSTOMERS, "c7k2mq.yaml").write_text("form: 1\nid: c7k2mq\n")
+    Path(tree, r.CUSTOMERS, "c7k2mq.yaml").write_text(valid_customer())
+    mark_installed(tree)
     Path(tree, "scripts/customers").mkdir(parents=True)
     Path(tree, r.FORMS).write_text((REPO / r.FORMS).read_text())
 

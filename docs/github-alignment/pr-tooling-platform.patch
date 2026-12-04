@@ -1,0 +1,651 @@
+--- upstream/.agents/skills/platform-pr-maintainer/SKILL.md
++++ platform/.agents/skills/platform-pr-maintainer/SKILL.md
+@@ -2,2 +2,2 @@
+-name: openclaw-pr-maintainer
+-description: "Review, triage, repair, or land OpenClaw issues and pull requests with current-source evidence and the native maintainer workflow."
++name: platform-pr-maintainer
++description: "Review, triage, repair, or land Platform issues and pull requests with current-source evidence and the native maintainer workflow."
+@@ -6 +6 @@
+-# OpenClaw PR Maintainer
++# Platform PR Maintainer
+@@ -17 +17 @@
+-- Peter-instructed Team updates use the [release deployer](https://github.com/openclaw/maintainers/blob/main/.agents/skills/update-team-server/SKILL.md); never edit live state outside its owner. Notify Night Watch of every deploy/restart; it coordinates restart timing, not update approval.
++- Live changes require a Deploy record and the admitted Platform route. A source merge never deploys or installs these tools.
+@@ -22 +22 @@
+-- **Fix only:** investigate/repair/validate locally; publication needs ship/land or scoped equivalent.
++- **Local fix only:** investigate, repair and validate locally. Arc Forge end-to-end source work includes authorized PR delivery. External upstream contributions need explicit approval.
+@@ -30 +30 @@
+-- Start `git status -sb`; preserve unrelated work. Local `gitcrawl` → PATH `ghx`, narrow live JSON. Stale/missing archive → `ghx`, no broad sync. PR source: `ghx pr view/diff` + checkout, not web search.
++- Start `git status -sb`; preserve unrelated work. Local `gitcrawl` → `octopool gh`, narrow live JSON. Stale/missing archive → `octopool gh`, no broad sync. PR source: `octopool gh pr view/diff` + checkout, not web search.
+@@ -34 +34 @@
+-ghx pr view <pr> --repo arcforgelabs/platform \
++octopool gh pr view <pr> --repo arcforgelabs/platform \
+@@ -36 +36 @@
+-ghx issue view <issue> --repo arcforgelabs/platform \
++octopool gh issue view <issue> --repo arcforgelabs/platform \
+@@ -45 +45 @@
+-- **Already fixed:** prove current-main repair; canonical commit/PR + matching source/runnable proof. For released/candidate status, use [fix-inclusion tracing](../release-openclaw-maintainer/references/fix-inclusion.md). Closure authority → comment evidence + close; otherwise report.
++- **Already fixed:** prove current-main repair; canonical commit/PR + matching source/runnable proof. For released/candidate status, use [fix-inclusion tracing](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/release-openclaw-maintainer/references/fix-inclusion.md). Closure authority → comment evidence + close; otherwise report.
+@@ -49 +49 @@
+-- Proof + source-trust/host route: `$openclaw-testing`, [landing](references/landing.md#red-main-and-inherited-failures). Focused proof → ready PR; PR CI = broad proof. Prefer bounded local proof on a qualified, available host. Deliberate remote proof can cover expensive checks or environment gaps; queues → stop task-owned allocation, use PR CI or a safe local scope, preserve uncovered requirements. Never execute untrusted source locally. Optional live gaps → meaningful boundary proof + limitation; explicit live, external API, authenticated-risk proof mandatory. Mocks/skips/old head ≠ live.
++- Proof + source-trust/host route: `$platform-testing`, [landing](references/landing.md#red-main-and-inherited-failures). Focused proof → ready PR; PR CI = broad proof. Prefer bounded local proof on a qualified, available host. Deliberate remote proof can cover expensive checks or environment gaps; queues → stop task-owned allocation, use PR CI or a safe local scope, preserve uncovered requirements. Never execute untrusted source locally. Optional live gaps → meaningful boundary proof + limitation; explicit live, external API, authenticated-risk proof mandatory. Mocks/skips/old head ≠ live.
+@@ -51 +51 @@
+-- Behavioral changes: [boundary-proof contract](../../../docs/help/testing/writing-tests.md#prove-behavior-at-the-owning-boundary) + `$test-audit`. Requested behavior and repo standards: check separately.
++- Behavioral changes: [boundary-proof contract](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/help/testing/writing-tests.md#prove-behavior-at-the-owning-boundary) + `$test-audit`. Requested behavior and repo standards: check separately.
+@@ -60 +60 @@
+-- Before committing or landing nontrivial code, use the [selected local review route](../../../docs/reference/pull-request-review-flow.md#local-review-before-a-pr). Resolve likely or high-impact findings unless the user opts out; explain declined low-risk findings in one line. Review-only: independent pass only when requested, no extra mandatory CLI pass.
++- Before committing or landing nontrivial code, use the [selected local review route](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/pull-request-review-flow.md#local-review-before-a-pr). Resolve likely or high-impact findings unless the user opts out; explain declined low-risk findings in one line. Review-only: independent pass only when requested, no extra mandatory CLI pass.
+@@ -65 +65 @@
+-- Public mutation: verify author/committer + writer. Use `ghx` with real `--body-file <path>` payloads, never stdin (`--body-file -`, `--input -`, or `/dev/stdin`); the proxy does not forward stdin. Read changed bodies back with `ghx --no-cache` and verify exact nonempty bytes. Authorized scope only; update existing comment/body, no duplicates.
++- Public mutation: verify author/committer + writer. Use `octopool gh` with real `--body-file <path>` payloads, never stdin (`--body-file -`, `--input -`, or `/dev/stdin`); the proxy does not forward stdin. Read changed bodies back with a fresh `octopool gh` read and verify exact nonempty bytes. Authorized scope only; update existing comment/body, no duplicates.
+@@ -75,0 +76,14 @@
++
++## Platform differences
++
++This skill follows upstream [7433a587](https://github.com/openclaw/openclaw/tree/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/openclaw-pr-maintainer).
++Read [Platform service differences](../../../docs/github-alignment/platform-landing.md) before a native command.
++That guide owns the complete difference list and migration rules.
++
++- The native engine replaces the Python port. Review, correction, preparation, source selection, locks and recovery follow upstream.
++- Platform uses protected Octopool for all GitHub calls. Writes cannot use fallback.
++- Platform selects completed hosted evidence by default. Auto-merge stays disabled.
++- Platform uses native Git worktrees. Source review must not start Gateway schema changes.
++- Platform CI owns product proof. Upstream local builds, Testboxes, Crabbox gates and release dispatch are unavailable here.
++- Hosted ClawSweeper refuses this private repository. Optional local ClawSweeper or autoreview does not replace required independent review.
++- Platform has no automatic inactivity closure. Barnacle reason rules cover outside authors. Release, Team and Night Watch procedures stay upstream-only.
+--- upstream/.agents/skills/platform-pr-maintainer/references/attribution.md
++++ platform/.agents/skills/platform-pr-maintainer/references/attribution.md
+@@ -10,2 +10,2 @@
+-gh api users/<login> --jq '{login,name,created_at,type}'
+-.agents/skills/openclaw-pr-maintainer/scripts/github-activity.sh <login>
++octopool gh api users/<login> --jq '{login,name,created_at,type}'
++.agents/skills/platform-pr-maintainer/scripts/github-activity.sh <login>
+--- upstream/.agents/skills/platform-pr-maintainer/references/landing-recovery.md
++++ platform/.agents/skills/platform-pr-maintainer/references/landing-recovery.md
+@@ -0,0 +1,6 @@
++# Platform recovery scope
++
++Read [legacy migration and service limits](../../../../docs/github-alignment/platform-landing.md#migration) first.
++Native receipts use upstream recovery below. Python-port records remain with their original recovery owner.
++Never convert an old receipt, accepted risk or unresolved request into a READY review.
++
+@@ -45 +51 @@
+-- A dependency refresh on main does not require replacing an older workflow binding. Run the current trusted wrapper again: it installs the anchor's frozen dependency set outside shared checkouts and reuses the completed entry. Do not delete bindings or alter another operation's tooling root. Missing already-pinned package directories are a separate retained-projection recovery case; follow [the dependency recovery owner](../../../../docs/reference/scripts/pr-tooling.md#recover-a-retained-dependency-projection).
++- A dependency refresh on main does not require replacing an older workflow binding. Run the current trusted wrapper again: it installs the anchor's frozen dependency set outside shared checkouts and reuses the completed entry. Do not delete bindings or alter another operation's tooling root. Missing already-pinned package directories are a separate retained-projection recovery case; follow [the dependency recovery owner](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#recover-a-retained-dependency-projection).
+--- upstream/.agents/skills/platform-pr-maintainer/references/landing.md
++++ platform/.agents/skills/platform-pr-maintainer/references/landing.md
+@@ -4,0 +5,7 @@
++## Platform service scope
++
++Read [Platform differences and migration](../../../../docs/github-alignment/platform-landing.md) first.
++Platform selects completed GitHub evidence. Do not request auto-merge or an OpenClaw product service.
++Upstream provider and pending-gate sections describe engine contracts, not extra Platform service grants.
++Use the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy) instead of upstream product commands.
++
+@@ -8,5 +15,5 @@
+-- For missing history, deepen the existing clone rather than making a fresh full clone. Keep `blob:none`; use the [history recovery recipe](../../../../docs/reference/scripts/pr-tooling.md#reuse-the-base-and-fetch-only-needed-history). Managed shallow bases use their Doctor/lifecycle owner; task-owned ordinary clones can deepen just the needed refs. Diagnose a failed unshallow in place; do not clone again or remove the filter.
+-- If canonical paths are outside scope, use an already operator-provisioned `.worktrees` symlink whose physical target is allowed. If none exists, a separate `--filter=blob:none` checkout with full commit history is the fallback **before init**, as described in [workspace preflight](../../../../docs/reference/scripts/pr-tooling.md#qualify-the-workspace-before-review). Do not replace or relocate shared `.worktrees`. Never clone away an active/uncertain operation or retry an uncertain merge in a new lock namespace.
+-- Dependency drift after workflow admission: the current wrapper automatically prepares the retained anchor’s frozen dependencies in its private content-addressed cache. Keep the workflow binding; no manual tooling-root downgrade or rebind is needed. See [dependency materialization](../../../../docs/reference/scripts/pr-tooling.md).
+-- Trusted canonical/origin-main wrapper only. Untrusted PR supplies no local wrapper and never runs locally; isolation: `$openclaw-testing` + `$crabbox`. Never weaken guards for missing commands/deps. Requires git, gh, jq, rg, pnpm, node.
+-- Unset ambient `GITHUB_TOKEN`, `GH_TOKEN`, `HOMEBREW_GITHUB_API_TOKEN` if wrong writer possible. Verify effective PATH `gh` or `OPENCLAW_GH_BIN`, not cached `ghx` reads. Qualify protected route's exact merge arguments via [GitHub transport](../../../../docs/reference/scripts/github-transport.md#octopool-string-rewrite-protection). Unsupported writer → route-owner blocker; no raw binary, changed semantics, uncertain replay.
++- For missing history, deepen the existing clone rather than making a fresh full clone. Keep `blob:none`; use the [history recovery recipe](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#reuse-the-base-and-fetch-only-needed-history). Managed shallow bases use their Doctor/lifecycle owner; task-owned ordinary clones can deepen just the needed refs. Diagnose a failed unshallow in place; do not clone again or remove the filter.
++- If canonical paths are outside scope, use an already operator-provisioned `.worktrees` symlink whose physical target is allowed. If none exists, a separate `--filter=blob:none` checkout with full commit history is the fallback **before init**, as described in [workspace preflight](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#qualify-the-workspace-before-review). Do not replace or relocate shared `.worktrees`. Never clone away an active/uncertain operation or retry an uncertain merge in a new lock namespace.
++- Dependency drift after workflow admission: the current wrapper automatically prepares the retained anchor’s frozen dependencies in its private content-addressed cache. Keep the workflow binding; no manual tooling-root downgrade or rebind is needed. See [dependency materialization](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md).
++- Trusted canonical/origin-main wrapper only. Untrusted PR supplies no local wrapper and never runs locally; isolation: `$platform-testing` + `$crabbox`. Never weaken guards for missing commands/deps. Requires git, gh, jq, rg, pnpm, node.
++- Unset ambient `GITHUB_TOKEN`, `GH_TOKEN`, `HOMEBREW_GITHUB_API_TOKEN` if wrong writer possible. Verify effective PATH `gh` or `OPENCLAW_GH_BIN`, not cached `ghx` reads. Qualify protected route's exact merge arguments via [GitHub transport](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/github-transport.md#octopool-string-rewrite-protection). Unsupported writer → route-owner blocker; no raw binary, changed semantics, uncertain replay.
+@@ -17 +24 @@
+-- Follow the [proof policy](../../openclaw-testing/SKILL.md#proof-policy), including its draft/CI route when build capacity is unavailable. Create draft first; after required build and focused proof pass, wait for non-null `mergeable`, mark ready, and verify CI attached to pushed head. Requested landing of own draft includes marking ready once those requirements pass.
++- Follow the [proof policy](../../platform-testing/SKILL.md#proof-policy), including its draft/CI route when build capacity is unavailable. Create draft first; after required build and focused proof pass, wait for non-null `mergeable`, mark ready, and verify CI attached to pushed head. Requested landing of own draft includes marking ready once those requirements pass.
+@@ -29,4 +36,4 @@
+-- Red `main` = emergency within main-repair scope, not a prerequisite to an unrelated authorized landing. For that repair: fresh worktree; exact failing check + focused tests locally (Testbox only for uncovered environment need, immediate grant). Push proven fix directly to `main`, no PR/auto-merge wait; deterministic breaks and flakes alike. Ruleset refuses direct push → PR + report refusal. Rerun alone ≠ repair. Affected merge refs need fresh push after fix.
+-- Main pushes run only `security-fast`; full main CI hourly.
+-- PR CI = default broad proof. Before PR: `pnpm test <file> --maxWorkers=1` + targeted typecheck/lint/format. Do not hold ready PR for broad pre-PR suites.
+-- Prefer bounded local proof on a qualified, available host. Crabbox/Testbox may cover expensive checks, busy/unqualified hosts or environment gaps; acquire only when ready and capacity is granted promptly. Queue → stop task-owned allocation, use PR CI or a safe local scope; preserve uncovered requirements and secretless isolation for untrusted source. Never chain provider fallbacks.
++- Repair red main within the approved repair scope. Use a fresh worktree, the exact failure, focused proof and a PR. Preserve branch rules. Rerun alone is not repair. Unrelated landings retain their own admission route.
++- Platform main pushes run all selected lanes. The newest completed main push supplies its baseline.
++- PR CI supplies broad proof. Before publication, run affected commands from the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy). Do not use upstream product commands.
++- Prefer bounded local proof or Platform CI. This source workflow cannot allocate Crabbox or Testbox services. Retain any uncovered requirement.
+@@ -39 +46 @@
+-- PR-caused CI failure → `pnpm test:ci-failed <pr>` → fix new failures/investigate unknown → `pnpm test:ci-failed <pr> --run` until selected affected tests pass locally → push once. This repair loop does not apply to already-attributed unrelated failures. Never `gh run rerun` to chase green; never local full suite for CI repair.
++- For a PR-caused failure, inspect its exact job with `octopool gh run view <run-id> --log-failed`. Fix the cause. Run the affected Platform proof command. Push the complete repair once. Do not rerun failed CI only to seek green.
+@@ -50 +57 @@
+-gh api --method PATCH \
++OCTOPOOL_NO_FALLBACK=1 octopool gh api --method PATCH \
+@@ -72,2 +79,2 @@
+-env -u OPENCLAW_TESTBOX OPENCLAW_PR_GATES_REMOTE=github scripts/pr prepare-run <pr>
+-scripts/pr merge-run <pr> --auto-merge
++env -u OPENCLAW_PR_GATES_REMOTE OPENCLAW_TESTBOX=1 scripts/pr prepare-run <pr>
++scripts/pr merge-run <pr>
+@@ -77 +84 @@
+-- Unresolved investigated local failure: follow [test-failure investigation](../../openclaw-testing/SKILL.md#test-failure-policy), retain `tests.result: "fail"` + `tests.investigatedLocalFailures`. Exact `head`; nonempty `failures`: original `failure`, actual `reproductionAttempts`, `evidence`, `remainingUncertainty`. Attempts/evidence = nonempty string arrays; failure/uncertainty = nonempty strings. Keep evidence in PR; passing replay ≠ fix. READY allowed; substantive findings, behavior, CI, security, enforced reviews remain required. Failed CI uses separate admin policy.
++- Unresolved investigated local failure: follow [test-failure investigation](../../platform-testing/SKILL.md#test-failure-policy), retain `tests.result: "fail"` + `tests.investigatedLocalFailures`. Exact `head`; nonempty `failures`: original `failure`, actual `reproductionAttempts`, `evidence`, `remainingUncertainty`. Attempts/evidence = nonempty string arrays; failure/uncertainty = nonempty strings. Keep evidence in PR; passing replay ≠ fix. READY allowed; substantive findings, behavior, CI, security, enforced reviews remain required. Failed CI uses separate admin policy.
+@@ -83 +90 @@
+-- Exact failed run: `pnpm test:ci-failed <pr>` fetches failed logs once; repair PR-caused defects/confirmed flakes, rerun only affected failed tests locally. Attributed unrelated failures use the exception, not this repair loop. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
++- Inspect the exact failed run through `octopool gh run view <run-id> --log-failed`. Run only affected Platform proof commands after repair. Attributed unrelated failures retain their exception. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
+@@ -128 +135 @@
+-- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, authorized `gh pr merge --match-head-commit <verified-sha>`.
++- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, an authorized protected writer with an exact head, squash method, inspected subject and body file. Never use raw `gh`.
+--- upstream/.agents/skills/platform-pr-maintainer/references/media.md
++++ platform/.agents/skills/platform-pr-maintainer/references/media.md
+@@ -17 +17 @@
+-   E2E](../../control-ui-e2e/SKILL.md), [iOS E2E](../../ios-e2e/SKILL.md), or the
++   E2E](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/control-ui-e2e/SKILL.md), [iOS E2E](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/ios-e2e/SKILL.md), or the
+@@ -25 +25 @@
+-   copies from those same frames using [measured annotations](../../proof-video/references/annotations.md).
++   copies from those same frames using [measured annotations](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/proof-video/references/annotations.md).
+@@ -66,8 +66,6 @@
+-- Captions, narration cues, zooms, fast-forward idle time: [proof-video dev skill](../../proof-video/SKILL.md) first. Mocked Control UI/native captures + cue sidecar supported; raw proof preserved, burned-in MP4 output. Attach inspected polished MP4; never commit generated media.
+-- PR/issue uploads: feature-detect repeatable `--attach` on `gh issue create`, `gh issue edit`, `gh issue comment`, matching `gh pr` commands. Example: `gh pr comment <pr> --repo arcforgelabs/platform --body-file <comment.md> --attach <proof.mp4>`.
+-- `gh --attach` videos: `.mp4`, `.mov`, `.webm`; local max 100 MB, GitHub account limit may be lower. No `#alt` on video path. Bare URL renders player; uploads permanent.
+-- Missing `--attach` → `curl -s "https://uploads.github.com/user-attachments/assets?name=<file>&content_type=<mime>&repository_id=$(gh api repos/<owner>/<repo> --jq .id)" -X POST -H "Authorization: Bearer $(gh auth token)" -H "Accept: application/json" --data-binary @<file>`. Embed returned `.url`: image `![alt](url)`, video bare line. 422 = unsupported type; 404 = bad repo id/no push. `content_type`: `video/mp4`, `video/quicktime`, `video/webm`. `![]()` ≠ player. Playwright webm → `ffmpeg -i in.webm -c:v libx264 -pix_fmt yuv420p out.mp4`. Both routes: drag-drop CDN, repo visibility, no browser/computer use. Non-media: Crabbox artifact publishing + manifest URL.
+-- Failed upload never waives [screenshot completion gate](#screenshot-completion-gate). Approved artifact-store fallback counts only as chat image attachments + inline PR images, not manifest URL. Successful chat delivery needs no browser-render check/user confirmation. Verify PR rendering; otherwise explicit delivery blocker, no merge/completion unless user waives destination.
+-
+-- Never browser upload, product-branch media commits, unrelated `gh attach` extension. Uploads inherit repo visibility. No private desktop content, identifiers, model routes, secrets.
+-- Unsupported artifacts/endpoint failure → approved artifact store only; never invent destination. Feature-detect format/size support, never assume CLI release.
++- Captions, narration cues, zooms, fast-forward idle time: [proof-video dev skill](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/proof-video/SKILL.md) first. Mocked Control UI/native captures + cue sidecar supported; raw proof preserved, burned-in MP4 output. Attach inspected polished MP4; never commit generated media.
++- Use an admitted media tool or protected Octopool when it advertises `--attach`.
++- Keep the proof file and body file in private task storage if no upload route is available.
++- Never extract tokens or call an upload endpoint directly.
++- This source migration enables no upload service.
++- Uploads retain repository visibility. Exclude private desktop details, identifiers, model routes and secrets.
+--- upstream/.agents/skills/platform-pr-maintainer/scripts/github-activity.sh
++++ platform/.agents/skills/platform-pr-maintainer/scripts/github-activity.sh
+@@ -21 +21 @@
+-  if ! response=$(gh api "search/${endpoint}?q=${query}&per_page=1" --cache 1h 2>/dev/null); then
++  if ! response=$(octopool gh api "search/${endpoint}?q=${query}&per_page=1" --cache 1h 2>/dev/null); then
+@@ -43 +43 @@
+-  if ! response=$(gh api graphql --cache 1h -f login="$login" -f from="$global_from" -f to="$global_to" \
++  if ! response=$(octopool gh api graphql --cache 1h -f login="$login" -f from="$global_from" -f to="$global_to" \
+@@ -127 +127 @@
+-  if ! profile=$(gh api "users/${login}" --cache 1h --jq '{login,name,created_at,type}' 2>/dev/null) ||
++  if ! profile=$(octopool gh api "users/${login}" --cache 1h --jq '{login,name,created_at,type}' 2>/dev/null) ||
+--- upstream/scripts/lib/plain-gh.mjs
++++ platform/scripts/lib/plain-gh.mjs
+@@ -70,2 +70,2 @@
+-async function runGhAsync(file, args, options) {
+-  accountGithubRequest(args);
++async function runGhAsync(file, args, options, requestArgs = args) {
++  accountGithubRequest(requestArgs);
+@@ -212,35 +212,2 @@
+-  const next = plainGhEnv(env);
+-  if (
+-    !next.OPENCLAW_GH_BIN ||
+-    next.GH_TOKEN ||
+-    next.GITHUB_TOKEN ||
+-    next.GH_ENTERPRISE_TOKEN ||
+-    next.GITHUB_ENTERPRISE_TOKEN
+-  ) {
+-    return next;
+-  }
+-
+-  const tokenEnv = { ...next };
+-  delete tokenEnv.OPENCLAW_GH_BIN;
+-  const args = ["auth", "token"];
+-  if (tokenEnv.GH_HOST) {
+-    args.push("--hostname", tokenEnv.GH_HOST);
+-  }
+-  try {
+-    const token = execFileSync("gh", args, {
+-      encoding: "utf8",
+-      env: tokenEnv,
+-      stdio: ["ignore", "pipe", "ignore"],
+-      timeout: 10_000,
+-    }).trim();
+-    if (token) {
+-      if (tokenEnv.GH_HOST && tokenEnv.GH_HOST !== "github.com") {
+-        next.GH_ENTERPRISE_TOKEN = token;
+-      } else {
+-        next.GH_TOKEN = token;
+-      }
+-    }
+-  } catch {
+-    // The selected CLI may have usable credentials in its own config.
+-  }
+-  return next;
++  // Octopool owns credentials and admission. Never extract or substitute a token.
++  return { ...plainGhEnv(env), OCTOPOOL_NO_FALLBACK: "1" };
+@@ -329,2 +296 @@
+-  const ghBin = resolvePlainGhBin(env, options.cwd ?? process.cwd());
+-  return execFileSync(ghBin, args, {
++  return execFileSync("octopool", ["gh", ...args], {
+@@ -367 +333 @@
+-  return execFileSyncImpl("gh", args, {
++  return execFileSyncImpl("octopool", ["gh", ...args], {
+@@ -378,0 +345 @@
++  delete next.OCTOPOOL_NO_FALLBACK;
+@@ -388 +355 @@
+-  return runGhAsync("gh", args, {
++  return runGhAsync("octopool", ["gh", ...args], {
+@@ -392 +359 @@
+-  });
++  }, args);
+@@ -398 +365 @@
+-  return runGhAsync(resolvePlainGhBin(env, options.cwd ?? process.cwd()), args, {
++  return runGhAsync("octopool", ["gh", ...args], {
+@@ -402 +369 @@
+-  });
++  }, args);
+--- upstream/scripts/lib/plain-gh.sh
++++ platform/scripts/lib/plain-gh.sh
+@@ -17,29 +17 @@
+-  if [ -n "${OPENCLAW_GH_BIN:-}" ]; then
+-    if [ -x "$OPENCLAW_GH_BIN" ]; then
+-      printf '%s\n' "$OPENCLAW_GH_BIN"
+-      return 0
+-    fi
+-    printf 'OPENCLAW_GH_BIN is not executable: %s\n' "$OPENCLAW_GH_BIN" >&2
+-    return 1
+-  fi
+-
+-  # PATH owns routing and guarded delegation; plain only normalizes output.
+-  type -P gh 2>/dev/null
+-}
+-
+-plain_gh_auth_token() {
+-  if [ -z "${OPENCLAW_GH_BIN:-}" ] ||
+-    [ -n "${GH_TOKEN:-}" ] ||
+-    [ -n "${GITHUB_TOKEN:-}" ] ||
+-    [ -n "${GH_ENTERPRISE_TOKEN:-}" ] ||
+-    [ -n "${GITHUB_ENTERPRISE_TOKEN:-}" ]; then
+-    return 1
+-  fi
+-
+-  local path_gh
+-  path_gh=$(type -P gh 2>/dev/null) || return 1
+-  local args=(auth token)
+-  if [ -n "${GH_HOST:-}" ]; then
+-    args+=(--hostname "$GH_HOST")
+-  fi
+-  OPENCLAW_GH_BIN= plain_gh_env "$path_gh" "${args[@]}"
++  type -P octopool 2>/dev/null
+@@ -49,12 +21 @@
+-  local gh_bin
+-  gh_bin=$(resolve_plain_gh_bin) || return 1
+-  local token
+-  if token=$(plain_gh_auth_token 2>/dev/null) && [ -n "$token" ]; then
+-    local token_name=GH_TOKEN
+-    if [ -n "${GH_HOST:-}" ] && [ "$GH_HOST" != "github.com" ]; then
+-      token_name=GH_ENTERPRISE_TOKEN
+-    fi
+-    plain_gh_env "$token_name=$token" "$gh_bin" "$@"
+-    return
+-  fi
+-  plain_gh_env "$gh_bin" "$@"
++  OCTOPOOL_NO_FALLBACK=1 plain_gh_env octopool gh "$@"
+--- upstream/scripts/lib/watch-pr-ci-rollup.mts
++++ platform/scripts/lib/watch-pr-ci-rollup.mts
+@@ -266,5 +266,13 @@
+-  const { items: checks } = pages(
+-    `commits/${sha}/check-runs?filter=latest`,
+-    "check_runs",
+-    RestCheckSchema,
+-  );
++  // Commit-level filter=latest can hide same-named checks from older suites.
++  const { items: initialSuites } = pages(`commits/${sha}/check-suites`, "check_suites", RestSuiteSchema);
++  if (new Set(initialSuites.map((suite) => suite.id)).size !== initialSuites.length ||
++      initialSuites.some((suite) => suite.head_sha !== sha)) {
++    throw new Error("REST check-suite identities are inconsistent");
++  }
++  const checks = initialSuites.flatMap((suite) => {
++    const rows = pages(`check-suites/${suite.id}/check-runs?filter=latest`, "check_runs", RestCheckSchema).items;
++    if (rows.length !== suite.latest_check_runs_count || rows.some((check) => check.check_suite.id !== suite.id)) {
++      throw new Error("REST check-suite evidence changed during collection");
++    }
++    return rows;
++  });
+--- upstream/scripts/pr
++++ platform/scripts/pr
+@@ -7,0 +8,5 @@
++
++# Platform uses upstream completed hosted evidence; auto-merge remains disabled.
++if [ -z "${OPENCLAW_PR_GATES_REMOTE:-}" ] && [ -z "${OPENCLAW_TESTBOX:-}" ]; then
++  export OPENCLAW_TESTBOX=1
++fi
+@@ -127,0 +133,19 @@
++
++# Never adopt Python-port receipts or create a second operation for a legacy PR.
++if is_locked_pr_command "$requested_subcommand" && [[ "${2-}" =~ ^[1-9][0-9]*$ ]]; then
++  if legacy_common=$(pr_git -C "$script_parent_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
++    legacy_parent="$legacy_common/platform-pr"
++    if [ -L "$legacy_parent" ] || { [ -e "$legacy_parent" ] && {
++      [ ! -d "$legacy_parent" ] || [ ! -r "$legacy_parent" ] || [ ! -x "$legacy_parent" ];
++    }; }; then
++      echo "Legacy Platform metadata is ambiguous or unreadable; preserve it for its original owner." >&2
++      exit 1
++    fi
++    legacy_receipts="$legacy_parent/$2"
++    if [ -e "$legacy_receipts" ] || [ -L "$legacy_receipts" ]; then
++      echo "Legacy Platform PR records require their original recovery owner: $legacy_receipts" >&2
++      echo "No receipt conversion, new operation, or merge was requested." >&2
++      exit 1
++    fi
++  fi
++fi
+@@ -1253 +1277,2 @@
+-  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision]).split("\0").filter(Boolean);
++  const installInputs = ["package.json", "pnpm-lock.yaml"];
++  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision, "--", ...installInputs]).split("\0").filter(Boolean);
+@@ -1266 +1291 @@
+-        gitBinary, canonical, revision, stage], { stdio: "inherit" });
++        gitBinary, canonical, revision, stage, ...installInputs], { stdio: "inherit" });
+@@ -1298 +1323 @@
+-      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline"], {
++      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"], {
+--- upstream/scripts/pr-lib/common.sh
++++ platform/scripts/pr-lib/common.sh
+@@ -599,0 +600,7 @@
++    # Platform preserves ignored data until its original owner selects cleanup.
++    # Even workflow artifacts remain until an explicit inventory removes them.
++    dirty=$(pr_git -C "$path" ls-files --others --ignored --exclude-standard) || return $?
++    [ -z "$dirty" ] || {
++      echo "Preserving $path: ignored contents require their original cleanup owner." >&2
++      return 1
++    }
+--- upstream/scripts/pr-lib/gates.sh
++++ platform/scripts/pr-lib/gates.sh
+@@ -99,0 +100,2 @@
++  echo "Platform has no upstream release-gate dispatch service; inspect the existing PR CI run." >&2
++  return 2
+@@ -142,0 +145,4 @@
++  if [ -n "${OPENCLAW_PR_GATES_REMOTE:-}" ] && [ "$OPENCLAW_PR_GATES_REMOTE" != github ]; then
++    echo "Platform supports GitHub evidence only; local OpenClaw builds and remote Testboxes are unavailable." >&2
++    return 2
++  fi
+--- upstream/scripts/pr-lib/github.mjs
++++ platform/scripts/pr-lib/github.mjs
+@@ -700 +700 @@
+-      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, "plain", true, freshOptions),
++      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, route, true, freshOptions),
+--- upstream/scripts/pr-lib/materialize-dependencies.mjs
++++ platform/scripts/pr-lib/materialize-dependencies.mjs
+@@ -38,49 +38,2 @@
+-const markdownManifestPath = join(dirname(manifestPath), "packages/markdown-core/package.json");
+-const markdownManifest = existsSync(markdownManifestPath)
+-  ? JSON.parse(readFileSync(markdownManifestPath, "utf8"))
+-  : undefined;
+-const markdownDependencies = markdownManifest
+-  ? [
+-      "mdast-util-from-markdown",
+-      "mdast-util-gfm-table",
+-      "micromark",
+-      "micromark-extension-gfm-table",
+-    ]
+-  : [];
+-// Anchors without a package manifest need only these tooling pins.
+-const dependencies = [
+-  "tsx",
+-  "zod",
+-  "minimatch",
+-  "yaml",
+-  ...(manifest
+-    ? [
+-        "@openclaw/fs-safe",
+-        "@openclaw/proc-safe",
+-        "@openclaw/proxyline",
+-        "acorn",
+-        "chalk",
+-        "commander",
+-        "croner",
+-        "dotenv",
+-        "execa",
+-        "hosted-git-info",
+-        "import-meta-resolve",
+-        "ipaddr.js",
+-        "jiti",
+-        "json5",
+-        "kysely",
+-        ...markdownDependencies,
+-        "p-map",
+-        "partial-json",
+-        "semver",
+-        "string-width",
+-        "tsdown",
+-        "tslog",
+-        "typebox",
+-        "typescript",
+-        "undici",
+-        "ws",
+-      ]
+-    : []),
+-].map((dependency) => {
++// Only third-party dependencies used by Platform's PR tooling.
++const dependencies = ["tsx", "zod", "minimatch", "yaml", "ws", "@openclaw/proc-safe"].map((dependency) => {
+@@ -91,3 +44 @@
+-  const workspace = markdownDependencies.includes(dependency)
+-    ? "packages/markdown-core"
+-    : undefined;
++  const workspace = undefined;
+@@ -122 +73 @@
+-    const dependencyManifest = workspace ? markdownManifest : manifest;
++    const dependencyManifest = manifest;
+--- upstream/scripts/pr-lib/merge-prior-ci.mjs
++++ platform/scripts/pr-lib/merge-prior-ci.mjs
+@@ -738,0 +739,9 @@
++export function requireResolvedAdminThreads(review) {
++  requireEvidence(
++    review.reviewThreads?.pageInfo?.hasNextPage === false &&
++      Array.isArray(review.reviewThreads.nodes) &&
++      review.reviewThreads.nodes.every((thread) => thread.isResolved === true),
++    "required review threads must all be resolved (more than 100 threads require ordinary landing)",
++  );
++}
++
+@@ -782 +791,3 @@
+-  let requireThreads = false;
++  // Unknown classic policy cannot authorize an admin bypass of unresolved threads.
++  // Check every thread instead of requiring privileged protection discovery.
++  let requireThreads = true;
+@@ -811,8 +822 @@
+-    if (requireThreads) {
+-      requireEvidence(
+-        review.reviewThreads?.pageInfo?.hasNextPage === false &&
+-          Array.isArray(review.reviewThreads.nodes) &&
+-          review.reviewThreads.nodes.every((thread) => thread.isResolved === true),
+-        "required review threads must all be resolved (more than 100 threads require ordinary landing)",
+-      );
+-    }
++    if (requireThreads) requireResolvedAdminThreads(review);
+--- upstream/scripts/pr-lib/merge-rest.mjs
++++ platform/scripts/pr-lib/merge-rest.mjs
+@@ -183,0 +184,2 @@
++// Facts use the admitted private-read route. Raw actor authority stays strict.
++// Each request has one route. A refusal never selects another route.
+@@ -203 +205 @@
+-        const value = execPrGh(args, { encoding: "utf8" }, "plain");
++        const value = execPrGh(args, { encoding: "utf8" }, raw ? "plain" : "read");
+@@ -220 +222 @@
+-        const value = await execPrGhAsync(args, { encoding: "utf8" }, "plain");
++        const value = await execPrGhAsync(args, { encoding: "utf8" }, raw ? "plain" : "read");
+@@ -235 +237 @@
+-  return mainReference(read(repo, "/git/ref/heads/main"));
++  return mainReference(execPrGhJson(apiArgs(repo, "/git/ref/heads/main"), {}, "read"));
+@@ -730,3 +732,2 @@
+-        suite.status === "completed" &&
+-        suite.conclusion === "success",
+-      "required check suite is not freshly successful",
++        suite.status === "completed",
++      "required check suite is not freshly complete",
+--- upstream/scripts/pr-lib/push.sh
++++ platform/scripts/pr-lib/push.sh
+@@ -74,0 +75,7 @@
++  # Reject file-type and executable-bit changes before any mutation.
++  if [ -n "$(pr_git diff --no-renames --name-only --diff-filter=T "$expected_oid" HEAD)" ] ||
++    pr_git diff --no-renames --summary "$expected_oid" HEAD | grep -q "^ mode change "; then
++    echo "GraphQL push cannot preserve file-type changes; use the verified git transport." >&2
++    return 1
++  fi
++
+@@ -78,3 +85,13 @@
+-  local added_files
+-  added_files=$(pr_git diff --no-renames --name-only --diff-filter=AM "$expected_oid" HEAD)
+-  if [ -n "$added_files" ]; then
++  local path_inventory fpath
++  path_inventory=$(mktemp) || return 1
++  local -a added_paths=() deleted_paths=()
++  if ! pr_git diff --no-renames --name-only -z --diff-filter=AM "$expected_oid" HEAD > "$path_inventory"; then
++    rm -f "$path_inventory"; return 1
++  fi
++  while IFS= read -r -d '' fpath; do added_paths+=("$fpath"); done < "$path_inventory"
++  if ! pr_git diff --no-renames --name-only -z --diff-filter=D "$expected_oid" HEAD > "$path_inventory"; then
++    rm -f "$path_inventory"; return 1
++  fi
++  while IFS= read -r -d '' fpath; do deleted_paths+=("$fpath"); done < "$path_inventory"
++  rm -f "$path_inventory"
++  if [ "${#added_paths[@]}" -gt 0 ]; then
+@@ -83,3 +100 @@
+-    while IFS= read -r fpath; do
+-      [ -n "$fpath" ] || continue
+-
++    for fpath in "${added_paths[@]}"; do
+@@ -87 +102 @@
+-      tree_entry=$(pr_git ls-tree HEAD -- "$fpath")
++      tree_entry=$(pr_git ls-tree --format='%(objectmode) %(objecttype) %(objectname)' HEAD -- ":(literal)$fpath") || return 1
+@@ -100,2 +115,2 @@
+-      if [ "$file_type" != "blob" ] || [ "$file_mode" = "160000" ]; then
+-        echo "GraphQL push only supports blob files; refusing $fpath (mode=$file_mode type=$file_type)" >&2
++      if [ "$file_type" != "blob" ] || [ "$file_mode" != "100644" ]; then
++        echo "GraphQL push only supports regular non-executable files; refusing $fpath (mode=$file_mode type=$file_type)" >&2
+@@ -106 +121,4 @@
+-      b64=$(pr_git cat-file -p "$file_oid" | base64 | tr -d '\n')
++      b64=$(set -o pipefail; pr_git cat-file -p "$file_oid" | base64 | tr -d '\n') || {
++        echo "GraphQL push could not read blob for: $fpath" >&2
++        return 1
++      }
+@@ -109 +127 @@
+-    done <<< "$added_files"
++    done
+@@ -113,3 +131 @@
+-  local deleted_files
+-  deleted_files=$(pr_git diff --no-renames --name-only --diff-filter=D "$expected_oid" HEAD)
+-  if [ -n "$deleted_files" ]; then
++  if [ "${#deleted_paths[@]}" -gt 0 ]; then
+@@ -118,2 +134 @@
+-    while IFS= read -r fpath; do
+-      [ -n "$fpath" ] || continue
++    for fpath in "${deleted_paths[@]}"; do
+@@ -122 +137 @@
+-    done <<< "$deleted_files"
++    done
+--- upstream/scripts/pr-lib/review-transition-state.mjs
++++ platform/scripts/pr-lib/review-transition-state.mjs
+@@ -200 +200,22 @@
+-export function worktreeEntry(pathname) {
++// A gitlink is a nested repository, not a blob or an arbitrary directory.
++function gitlinkEntry(pathname, expected) {
++  if (!/^160000 [a-f0-9]{40}$/.test(expected ?? "")) return undefined;
++  const info = stat(pathname);
++  if (!info) return expected; // Git permits an uninitialized submodule.
++  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid gitlink directory");
++  if (!stat(pathname + "/.git")) {
++    if (fs.readdirSync(pathname).length) throw new Error("Unowned gitlink contents");
++    return expected;
++  }
++  const root = git("-C", pathname, "rev-parse", "--show-toplevel").trim();
++  if (fs.realpathSync(root) !== fs.realpathSync(pathname)) throw new Error("Invalid gitlink repository");
++  // Include untracked and ignored files. A clean pin must not hide user data.
++  if (git("-C", pathname, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")) {
++    throw new Error("Gitlink contains local changes");
++  }
++  const head = git("-C", pathname, "rev-parse", "--verify", "HEAD^{commit}").trim();
++  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid gitlink head");
++  return "160000 " + head;
++}
++
++export function worktreeEntry(pathname, expected) {
+@@ -209,0 +231,3 @@
++  if ((!before || before.isDirectory()) && expected?.startsWith("160000 ")) {
++    return gitlinkEntry(pathname, expected);
++  }
+@@ -329 +353,3 @@
+-      const entry = worktreeEntry(pathname);
++      const gitlink = [index.get(pathname), from.get(pathname), to.get(pathname)]
++        .find((entry) => entry?.startsWith("160000 "));
++      const entry = worktreeEntry(pathname, gitlink);
+--- upstream/scripts/pr-lib/worktree.sh
++++ platform/scripts/pr-lib/worktree.sh
+@@ -470,3 +470 @@
+-    OPENCLAW_STATE_DIR="$root/.local/pr-state" \
+-      TSX_TSCONFIG_PATH="$provisioner_dir/../../tsconfig.json" \
+-      node --import "$provisioner_dir/../tsx.mjs" "$provisioner_dir/worktree-provision.mts" \
++    node "$provisioner_dir/worktree-provision.mjs" \
+--- upstream/scripts/verify-pr-hosted-gates.mts
++++ platform/scripts/verify-pr-hosted-gates.mts
+@@ -2 +2 @@
+-import { execFileSync, spawnSync } from "node:child_process";
++import { spawnSync } from "node:child_process";
+@@ -19,6 +19,2 @@
+-const SCHEDULED_HOSTED_WORKFLOW_PATHS = new Map([
+-  ["Blacksmith Testbox", ".github/workflows/ci-check-testbox.yml"],
+-  ["Blacksmith ARM Testbox", ".github/workflows/ci-check-arm-testbox.yml"],
+-  ["Blacksmith Build Artifacts Testbox", ".github/workflows/ci-build-artifacts-testbox.yml"],
+-  ["Workflow Sanity", ".github/workflows/workflow-sanity.yml"],
+-]);
++// Platform's ci.yml owns all product lanes; upstream scheduled Testboxes do not exist here.
++const SCHEDULED_HOSTED_WORKFLOW_PATHS = new Map<string, string>();
+@@ -292 +288,2 @@
+-      return run?.name === workflowName;
++      return run?.name === workflowName &&
++        (workflowName !== "CI" || (run.path ?? "").split("@", 1)[0] === CI_WORKFLOW_PATH);
+@@ -708 +705,4 @@
+-  let workflowRuns = listedWorkflowRuns;
++  if (!Array.isArray(listedWorkflowRuns)) throw new Error("workflowRuns must be an array.");
++  const belongsToPr = (run: WorkflowRun) => run.event !== "pull_request" ||
++    runBelongsToPullRequest(run, pr, new Set(pullRequestCommitShas), pullRequestHeadBranch, pullRequestHeadRepository);
++  let workflowRuns = listedWorkflowRuns.filter(belongsToPr);
+@@ -802 +802 @@
+-        for (const run of discovered.workflowRuns) {
++        for (const run of discovered.workflowRuns.filter(belongsToPr)) {
+@@ -818,17 +818,2 @@
+-        let candidateRuns: WorkflowRun[];
+-        try {
+-          candidateRuns = loadCiReuseCandidates();
+-        } catch {
+-          candidateRuns = [];
+-        }
+-        ciReuse = findPatchIdenticalCiReuse({
+-          sha,
+-          mainSha,
+-          candidateRuns,
+-          nowMs,
+-          execGit,
+-        });
+-        if (!ciReuse) {
+-          throw exactCiError;
+-        }
+-        ciRun = ciReuse.run;
++        // Platform requires CI for this head; patch identity cannot replace it.
++        throw exactCiError;
+@@ -978,2 +963 @@
+-  const raw = execFileSync(
+-    "gh",
++  const raw = execGhRead(
+@@ -1040,4 +1024,3 @@
+-function loadPullRequestChangedPaths(baseSha: string, headSha: string) {
+-  return runGit(["diff", "--name-only", `${baseSha}...${headSha}`])
+-    .trim()
+-    .split(/\r?\n/u)
++export function loadPullRequestChangedPaths(baseSha: string, headSha: string, execGit: ExecGit = runGit) {
++  return execGit(["diff", "--name-only", "-z", `${baseSha}...${headSha}`])
++    .split("\0")
+--- upstream/scripts/watch-pr-ci.mts
++++ platform/scripts/watch-pr-ci.mts
+@@ -85 +85 @@
+-  runner_id: evidenceId.nullable(),
++  runner_id: z.number().int().nonnegative().nullable(),
+@@ -488 +488 @@
+-    job.status === "queued" && job.conclusion === null && job.runner_id === null;
++    job.status === "queued" && job.conclusion === null && (job.runner_id === null || job.runner_id === 0);
+@@ -503 +503 @@
+-      replacement.runner_id === null ||
++      (replacement.runner_id === null || replacement.runner_id === 0) ||
+--- upstream/test/scripts/pr-cache-deferral.node.mjs
++++ platform/test/scripts/pr-cache-deferral.node.mjs
+@@ -87 +87 @@
+-    for (const name of ["tsx", "zod", "minimatch", "yaml"]) {
++    for (const name of ["tsx", "zod", "minimatch", "yaml", "ws", "@openclaw/proc-safe"]) {
+--- upstream/scripts/pr-lib/review.sh
++++ platform/scripts/pr-lib/review.sh
+@@ -428 +428,2 @@
+-  pr_git verify-commit "$head" >/dev/null 2>&1 || return 1
++  # Platform does not require signed PR commits. Exact review, prepared head,
++  # hosted identity and trusted workflow source still own succession admission.

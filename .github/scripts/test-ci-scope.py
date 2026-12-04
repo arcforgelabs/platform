@@ -468,6 +468,38 @@ class RealWorkflow(unittest.TestCase):
             self.assertTrue(s.selected_jobs(self.text, scopes, {lane}), lane)
         self.assertLessEqual(set(selected), self.gate_needs())
 
+    def test_native_pr_sources_select_and_invalidate_the_role_proof(self):
+        root = HERE.parents[1]
+        inventory = json.loads((root / "docs/github-alignment/pr-tooling-source.json").read_text())
+        _, _, scopes, _ = s.split_workflow(self.text)
+        globs = scopes["checks-roles"]
+        sources = [row["path"] for row in inventory["files"]
+                   if not row["path"].startswith(".agents/")]
+        sources += inventory["platformOnly"] + ["docs/github-alignment/pr-tooling-source.json",
+                                                 "docs/github-alignment/pr-tooling-platform.patch"]
+        for path in sources:
+            with self.subTest(path=path):
+                self.assertTrue(any(s.regex(glob).match(path) for glob in globs), path)
+                self.assertNotEqual(s.fingerprint(globs, [("before", path)], part="roles"),
+                                    s.fingerprint(globs, [("after", path)], part="roles"))
+
+    def test_reset_manifest_sources_select_and_invalidate_roles(self):
+        root = HERE.parents[1]
+        manifest = json.loads((root / "ansible/roles/gateway-runner/files/c0test-check-projection.json").read_text())
+        _, _, scopes, _ = s.split_workflow(self.text)
+        globs = scopes["checks-roles"]
+        sources = list(manifest["files"]) + list(manifest["test_files"]) + ["tofu/customers/.terraform.lock.hcl"]
+        sources += ["tofu/customers/new.tftest.hcl", "tofu/customers/tests/new.tftest.json",
+                    "tofu/customers/tests/state/box-synthetic/own-state.tftest.hcl",
+                    "tofu/customers/tests/fixtures/synthetic/c0test.yaml"]
+        for directory in {str(Path(path).parent) for path in sources}:
+            sources.append(directory + "/new-override.tf.json")
+        for path in sources:
+            with self.subTest(path=path):
+                self.assertTrue(any(s.regex(g).match(path) for g in globs), path)
+                self.assertNotEqual(s.fingerprint(globs, [("before", path)], part="roles"),
+                                    s.fingerprint(globs, [("after", path)], part="roles"))
+
     def gate(self, needs):
         code = self.text.split("- name: Every selected lane passed", 1)[1].split("python3 -I -c '", 1)[1].split("\n        '\n", 1)[0]
         return subprocess.run([sys.executable, "-I", "-c", textwrap.dedent(code)], env={"NEEDS": json.dumps(needs)},

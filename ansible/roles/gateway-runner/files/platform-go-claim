@@ -3,8 +3,9 @@
 
 platform-go-claim <go hash>
 platform-go-claim --check <go hash>
+platform-go-claim --owner <go hash>
 
-The forced command (platform-operator-command) runs this, through sudo,
+The forced command (platform-operator-command) runs ordinary claims through sudo,
 before the tool of each YubiKey job. The go hash names the job's exact wire
 command (sha256 of "go:" and the wire). The open window, mint-token
 --job-approval window, gives each wire it lists once, after Samuel's one
@@ -13,18 +14,151 @@ no open window lists it, or it already had its turn; nothing runs.
 
 --check asks only whether the open window lists the wire and leaves its turn
 (admit uses it). The window checks that the asker is this tool, run as root by
-sudo for an operator account, with exactly this hash."""
+sudo for an operator account, with exactly this hash. --owner is not in sudoers:
+installed privileged owners use it directly, and the window validates their
+immediate root parent, trusted installed path, argv and canonical source wire."""
+import hashlib
 import json
 import os
 import re
 import socket
 import stat
 import sys
+import subprocess
 
 WINDOW_DIR = "/run/platform-key-window"
 SOCKET = WINDOW_DIR + "/socket"
 GO_HASH = re.compile(r"[0-9a-f]{64}")
 REFUSED = 5
+# Installed separately by operator-cert-identity.yml, not a shelf tool.
+# Even an old shelf must validate against the active forced-command authority;
+# neither a candidate tree nor the current shelf supplies that authority.
+FORCED_COMMAND = "/usr/local/libexec/platform-runner/platform-operator-command"
+
+
+def _owner_wire(tool, args):
+    """Canonical source-bound wires for installed privileged owners only."""
+    sha = r"[0-9a-f]{40}"
+    if tool == "platform-role-self":
+        if len(args) == 1 and re.fullmatch(sha, args[0]):
+            return "role-run " + args[0]
+        if len(args) == 2 and args[0] in ("tools", "check") and re.fullmatch(sha, args[1]):
+            return ("tools-run " if args[0] == "tools" else "role-check ") + args[1]
+    if tool == "platform-customer-gateway" and len(args) == 3 and re.fullmatch(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}", args[1]) and re.fullmatch(sha, args[2]):
+        mode, box, source = args
+        if mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test"):
+            return "customer-" + mode + " " + box + " " + source
+        if box == "c235hc" and mode in ("bubblewrap-only", "bubblewrap-audit"):
+            return "customer-" + mode + " c235hc " + source
+        if box == "c235hc" and mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw", "roboforge-groups-recover-drained", "roboforge-client-refresh"):
+            return "1585 " + mode + " " + source
+    if tool == "platform-team-gateway" and len(args) == 2 and args[0] in ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup") and re.fullmatch(sha, args[1]):
+        return "846 team-" + args[0] + " " + args[1]
+    if tool == "platform-wazuh":
+        suffix = "-check" if args[-1:] == ["--check"] else ""
+        raw = args[:-1] if suffix else args
+        if len(raw) == 2 and raw[0] == "manager" and re.fullmatch(sha, raw[1]):
+            return "wazuh-manager" + suffix + " " + raw[1]
+        hosts = {"prod-forge-gateway": "gateway", "prod-keycloak": "keycloak", "prod-staff-keycloak": "staff-keycloak",
+                 **{"prod-forge-openbao" + part: "openbao" + part for part in ("", "-2", "-3", "-4", "-5", "-unseal")}}
+        if len(raw) == 3 and raw[0] == "agents" and raw[1] in hosts and re.fullmatch(sha, raw[2]):
+            return "wazuh-agent-" + hosts[raw[1]] + suffix + " " + raw[2]
+    if tool == "platform-keycloak" and len(args) == 2 and args[0] in ("playbook", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "staff-status", "staff-invite") and re.fullmatch(sha, args[1]):
+        prefix = "1191 " if args[0] in ("mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff") else "1212 " if args[0] == "console-handoff" else "1166 " if args[0] == "staff-invite" else ""
+        return prefix + "keycloak-" + args[0] + " " + args[1]
+    if (len(args) == 2 and re.fullmatch(sha, args[1])
+            and (tool == "platform-staff-keycloak" or tool == "platform-openbao" and args[0] in
+                 ("operator-client-haven", "operator-client-haven-check", "playbook-check", "raft-playbook-check", "unseal-playbook-check", "agent-check", "agent",
+                  "raft-check", "snapshot-check", "transit-check", "gate"))):
+        return tool.removeprefix("platform-") + "-" + args[0] + " " + args[1]
+    if tool == "platform-console" and len(args) == 2 and args[0] == "migrate" and re.fullmatch(sha, args[1]):
+        return "1166 console-migrate " + args[1]
+    if tool == "platform-gateway-widgets" and len(args) == 2 and re.fullmatch(sha, args[1]):
+        return "1184 widgets-" + args[0] + " " + args[1]
+    if tool == "platform-island" and args and re.fullmatch(sha, args[-1]):
+        return "1645 island-" + " ".join(args)
+    if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner":
+        return "1166 order-" + args[0] + "-vultr-owner"
+    if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("vultr-keys", "vultr-keys-chatwoot-host") and re.fullmatch(sha, args[1]):
+        return "1166 order-" + " ".join(args)
+    if tool == "platform-retire-worker" and len(args) == 2 and re.fullmatch(sha, args[1]):
+        return "1047 retire-worker-" + " ".join(args)
+    if tool == "platform-reviewed-apply":
+        # Existing forced/sudo owners, not new menus or target authority.
+        if len(args) == 2 and args[0] == "warp-profile" and re.fullmatch(sha, args[1]):
+            return "1118 warp-profile-apply " + args[1]
+        if (len(args) in (2, 3) and re.fullmatch(sha, args[1])
+                and ((len(args) == 2 and args[0] == "leak-guard-environment-plan")
+                     or (len(args) == 3 and args[0] in ("leak-guard-environment-apply", "leak-guard-environment-reconcile")
+                         and re.fullmatch(r"[0-9a-f]{64}", args[2])))):
+            return "1646 " + " ".join(args)
+        if len(args) == 2 and args[0] in ("c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset") and re.fullmatch(sha, args[1]):
+            return " ".join(args)
+        if len(args) == 3 and args[:2] == ["count", "tofu/customers@box-c235hc"] and re.fullmatch(sha, args[2]):
+            return None  # canonical support-plan argv is preserved by the owner below
+        if len(args) == 3 and args[0] == "support-plan" and re.fullmatch(sha, args[2]):
+            return "1534 support-ssh-plan-c235hc " + args[2]
+        if len(args) == 3 and args[0] == "count" and re.fullmatch(sha, args[2]):
+            return "1191 tofu-count-" + args[1].removeprefix("tofu/") + " " + args[2]
+        if len(args) == 4 and args[0] != "tofu/customers@box-c235hc" and re.fullmatch(sha, args[1]):
+            return "1118 tofu-apply-" + args[0].removeprefix("tofu/") + " " + " ".join(args[1:])
+        if len(args) == 2 and args[0] == "roboforge-repair-output" and re.fullmatch(sha, args[1]):
+            return "1585 roboforge-repair-output-c235hc " + args[1]
+        if len(args) == 4 and args[0] == "tofu/customers@box-c235hc" and args[2:] == ["0", "1"] and re.fullmatch(sha, args[1]):
+            return "1534 support-ssh-apply-c235hc " + args[1]
+        if len(args) == 3 and args[0] in ("hooks", "warp") and args[1] == "tofu/customers@box-c235hc" and re.fullmatch(sha, args[2]):
+            return ("1722 hooks-apply" if args[0] == "hooks" else "1842 warp-apply") + " c235hc " + args[2]
+    return None
+
+
+def forced_routes():
+    # Fixed active selector, including withdrawals; never candidate metadata.
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("owner_forced_routes", FORCED_COMMAND)
+    forced = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(forced)
+    return forced
+
+
+def owner_wire(tool, args):
+    wire = _owner_wire(tool, args)
+    if wire is None:
+        return None
+    forced = forced_routes()
+    try:
+        row = forced.route(wire)[0]
+    except ValueError:
+        return None
+    return wire if os.path.basename(row[0]) == tool and list(row[1:]) == list(args) else None
+
+
+def operation_requires_go(tool, args):
+    """Preserve existing runtime hardware lanes apart from source installation.
+
+    Reusing installed code does not waive credential/permission operation gates.
+    Unmapped internal automation has its existing owning runtime admission; it
+    still cannot install candidate source without an exact canonical wire.
+    """
+    if _owner_wire(tool, args) is None:
+        return False
+    wire = owner_wire(tool, args)
+    if wire is None:
+        raise ValueError("active installed selector withdrew this owner invocation")
+    forced = forced_routes()
+    rows = forced.route(wire)
+    return forced.needs_go(rows)
+
+
+def require_owner(tool, args):
+    wire = owner_wire(tool, args)
+    if wire is None:
+        raise ValueError("no exact source-bound hardware wire for this owner invocation")
+    name = hashlib.sha256(("go:" + wire).encode()).hexdigest()
+    code = subprocess.run([sys.executable, "-I", os.path.realpath(__file__), "--owner", name],
+                          stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C"}).returncode
+    if code:
+        raise ValueError("required YubiKey sitting did not grant this exact owner wire; nothing ran")
 
 
 def ask(body, path=SOCKET):
@@ -45,7 +179,8 @@ def ask(body, path=SOCKET):
 
 def main(argv, path=SOCKET):
     check = argv[:1] == ["--check"]
-    name = argv[1:] if check else argv
+    owner = argv[:1] == ["--owner"]
+    name = argv[1:] if check or owner else argv
     if len(name) != 1 or not GO_HASH.fullmatch(name[0]):
         print("platform-go-claim: refused: give one go hash", file=sys.stderr)
         return 2

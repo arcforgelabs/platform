@@ -1,0 +1,6 @@
+---
+# Deploy #1515: first install on c0test only. Other boxes keep the shared pin.
+# npm latest and the official stable release agree, checked 4 December 2026.
+# https://github.com/openclaw/openclaw/releases/tag/v2026.12.2
+# An existing installation keeps its version; the stock updater owns changes.
+openclaw_gateway_version: 2026.12.2

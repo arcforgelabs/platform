@@ -78,6 +78,7 @@ that the journal can name exact counts.
 
 Values are never printed. Errors print only their type.
 """
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -88,6 +89,7 @@ import urllib.request
 import os
 import re
 import signal
+import shutil
 import subprocess
 import stat
 import sys
@@ -438,18 +440,24 @@ def profile_unknown(value):
 
 
 def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
-    """One hostname repair, plus the disclosed, unapplied c0test residual.
+    """One hostname repair OR the two #1997 labels; c0test stays unapplied.
 
     policy_id is computed-only in Cloudflare provider 5.27.0. A plan that
     changes only that unknown value is not an Include change or a clean plan.
     No writable field receives an unknown-value exemption.
     """
-    if outputs_change(plan) or any(c.get("status") in ("fail", "error") for c in plan.get("checks") or []):
+    if (plan.get("errored") or plan.get("complete") is False
+            or plan.get("deferred_changes") or plan.get("action_invocations")):
+        raise Refused("profile plan is incomplete or has deferred actions")
+    if (outputs_change(plan) or any(
+            body.get("before") != body.get("after") or profile_unknown(body.get("after_unknown", False))
+            for body in (plan.get("output_changes") or {}).values())
+            or any(c.get("status") in ("fail", "error") for c in plan.get("checks") or [])):
         raise Refused("profile plan changes outputs or fails a check")
     count, deferred, seen = 0, [], set()
     for row in plan.get("resource_changes", []):
         address, change = row["address"], row["change"]
-        if address in seen or change.get("importing") is not None or row.get("previous_address"):
+        if address in seen or change.get("importing") is not None or row.get("previous_address") or row.get("deposed"):
             raise Refused("profile plan has a duplicate, import or move")
         seen.add(address)
         actions = change["actions"]
@@ -474,14 +482,40 @@ def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
             old_include, new_include = old.pop("include", None), new.pop("include", None)
             if old != new or not isinstance(old_include, list) or not isinstance(new_include, list):
                 raise Refused("profile plan changes another setting")
-            hosts = [entry.get("host") for entry in old_include if isinstance(entry, dict)]
+            if any(not isinstance(entry, dict) or not isinstance(entry.get("host"), str)
+                   for entry in old_include):
+                raise Refused("profile Include entries must name known hosts")
+            hosts = [entry["host"] for entry in old_include]
             if len(old_include) != 3 or sorted(hosts) not in (sorted(["*.arcforge.space", "accounts.arcforge.au", OLD_TEAM + ".cloudflareaccess.com"]),
                                                            sorted(["*.arcforge.space", "accounts.arcforge.au", NEW_TEAM + ".cloudflareaccess.com"])):
                 raise Refused("profile Include list is not the reviewed three hosts")
             expected = [dict(entry, host=NEW_TEAM + ".cloudflareaccess.com")
                         if entry.get("host") == OLD_TEAM + ".cloudflareaccess.com" else entry for entry in old_include]
             if new_include != expected:
-                raise Refused("profile plan may replace only the retired Include hostname")
+                # #1997 is a separate, label-only change on the current hosts.
+                # Preserve arbitrary unchanged labels in the historical hostname
+                # repair; never normalize an unknown label into an approved one.
+                labels = {
+                    "*.arcforge.space": ("Agent boxes", "Arc Forge gateway domains"),
+                    "accounts.arcforge.au": ("Arc Forge sign-in (tofu/keycloak issuer_host)", "Arc Forge sign-in"),
+                }
+                if OLD_TEAM + ".cloudflareaccess.com" in hosts:
+                    raise Refused("profile labels must not change hostnames")
+                expected = []
+                for entry in old_include:
+                    replacement = dict(entry)
+                    if entry["host"] in labels:
+                        old_label, new_label = labels[entry["host"]]
+                        if entry.get("description") not in (old_label, new_label):
+                            raise Refused("profile label is not a known #1997 description")
+                        replacement["description"] = new_label
+                    elif entry.get("description") != "Cloudflare Access team domain":
+                        raise Refused("profile team description is not the reviewed label")
+                    expected.append(replacement)
+                if new_include != expected:
+                    raise Refused("profile plan permits only the retired hostname OR the two #1997 labels")
+            if actions == ["no-op"] and old_include != new_include:
+                raise Refused("profile no-op changes Include values")
             count += int(old_include != new_include)
         elif full and address == DEFERRED_TUNNEL and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config":
             computed = {"created_at", "source", "version"}
@@ -572,6 +606,15 @@ def c0test_output_check(plan: dict, before: dict, expected: dict) -> bool:
     """A refresh-only apply may update only the exact c0test ID/IP output."""
     if any(check.get("status") != "pass" for check in plan.get("checks") or []):
         raise Refused("c0test output refresh has an unproved check")
+    return c0test_output_effects(plan, before, expected)
+
+
+def c0test_output_effects(plan: dict, before: dict, expected: dict) -> bool:
+    """Unchanged effect validation, after the caller's independent check proof.
+
+    The backup-preserving/global entry above STILL requires original all-pass
+    checks. Only reset's exact ledger can use the separate proof route below.
+    """
     if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift"):
         # Report addresses and field names, never provider values or diagnostics.
         reasons = [name for name in ("errored", "deferred_changes") if plan.get(name)]
@@ -672,7 +715,7 @@ def c0test_first_boot(dest: str, new_id: str, old_pin: list[str], receipt: dict,
         raise Refused("c0test host pin changed during replacement; preserve it")
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8",
            "PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(STATE_LOCK)}
-    route = subprocess.run([TOFU, "c0test-health-inputs"], cwd=dest, env=env,
+    route = provider_run([TOFU, "c0test-health-inputs"], cwd=dest, env=env,
                            pass_fds=(STATE_LOCK,), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
     if route.returncode or len(route.stdout) > 4096:
         raise Refused("c0test tunnel inputs are unavailable")
@@ -855,6 +898,7 @@ def c0test_rebuild(dest: str, *, preview: bool) -> int:
 # Separate from the backup-preserving rebuild: Samuel's 2 December reset.
 C0TEST_RESET_RECEIPT = "/var/lib/platform-c0test-reset/110786270.json"
 C0TEST_MODULE = 'module.gateway["c0test"]'
+C0TEST_BUILD_TOKEN = 'cloudflare_zero_trust_access_service_token.build[0]'
 C0TEST_TUNNEL = C0TEST_MODULE + '.module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
 C0TEST_CONNECTION_FIELDS = {"connections", "conns_active_at", "conns_inactive_at", "status"}
 
@@ -880,7 +924,11 @@ def c0test_reset_incomplete(plan) -> Refused:
                    + json.dumps(detail, sort_keys=True, separators=(",", ":")))
 
 
-def c0test_reset_complete(plan: dict) -> None:
+def c0test_reset_complete(plan: dict, *, proof=None) -> None:
+    if proof is not None:
+        # Reset-only exact-plan ledger; never rewrite the original statuses.
+        proof.validate(plan)
+        return
     if (not isinstance(plan, dict) or plan.get("errored") or plan.get("complete") is False
             or any(plan.get(k) for k in ("deferred_changes", "action_invocations"))
             or any(not isinstance(c, dict) or c.get("status") != "pass" for c in plan.get("checks") or [])):
@@ -947,8 +995,157 @@ def c0test_reset_host_config(plan: dict) -> dict:
     return rows[0]["expressions"]
 
 
-def c0test_reset_host_check(plan: dict, *, replacement: bool) -> str:
-    c0test_reset_complete(plan)
+def c0test_reset_host_difference(host: dict, skip: set, *, configured=None) -> Refused:
+    """Diagnostic labels only, not an attribute exemption or normalization.
+
+    Never derive output labels from the plan, including nested/sensitive keys.
+    The fixed labels are Linode 4.7 instance fields already reviewed here.
+    Unknown fields contribute only a count; values never leave this function.
+    """
+    fields = ("alerts", "authorized_keys", "authorized_users", "backup_id", "backups",
+              "backups_enabled", "boot_config_label", "boot_size", "booted", "capabilities",
+              "config", "disk", "disk_encryption", "firewall_id", "has_user_data", "host_uuid",
+              "id", "image", "interface_generation", "ip_address", "ipv4", "ipv6", "kernel",
+              "label", "lke_cluster_id", "locks", "maintenance_policy", "metadata",
+              "migration_type", "network_helper", "placement_group",
+              "placement_group_externally_managed", "private_ip", "private_ip_address",
+              "region", "resize_disk", "root_pass", "shared_ipv4", "specs", "stackscript_data",
+              "stackscript_id", "status", "swap_size", "tags", "type", "watchdog_enabled")
+
+    def shape(value):
+        return {type(None): "null", str: "str", bool: "bool", int: "int",
+                list: "list", dict: "dict"}.get(type(value), "other")
+
+    def differences(before, after, excluded):
+        if type(before) is not dict or type(after) is not dict:
+            return {}, 0
+        def changed(key):
+            return (key in before) != (key in after) or before.get(key) != after.get(key)
+        known = {key: {"before_present": key in before, "after_present": key in after,
+                       "before_type": shape(before.get(key)), "after_type": shape(after.get(key))}
+                 for key in fields if key not in excluded and changed(key)}
+        unknown = sum(changed(key) for key in before.keys() | after.keys()
+                      if key not in fields and key not in excluded)
+        return known, unknown
+
+    def mask_summary(container, key):
+        # JSON mask keys/values never become labels or raw output. Bound work
+        # and counts too; truncated or non-boolean leaves are not all-false.
+        # Counts can be partial when malformed is true (including truncation).
+        present = type(container) is dict and key in container
+        pending = [(container[key] if present else False, 0)]
+        malformed = type(container) is not dict and container is not None and container is not False
+        count = visited = 0
+        while pending and visited < 4096:
+            value, depth = pending.pop()
+            visited += 1
+            if type(value) is bool:
+                count += int(value)
+            elif type(value) in (dict, list) and depth < 64:
+                values = value.values() if type(value) is dict else value
+                for child in values:
+                    if len(pending) + visited >= 4096:
+                        malformed = True
+                        break
+                    pending.append((child, depth + 1))
+            else:
+                malformed = True
+        malformed = malformed or bool(pending)
+        return {"present": present, "true_leaf_count": count, "malformed": malformed,
+                "all_false": count == 0 and not malformed}
+
+    def disk_summary():
+        # Fixed Linode 4.7 schema paths only. These facts do not admit a mask
+        # change or prove its native serialization. Refuse oversized evidence.
+        before = host.get("before")
+        disks = before.get("disk") if type(before) is dict else None
+        sensitivity = host.get("before_sensitive")
+        masks = sensitivity.get("disk") if type(sensitivity) is dict else None
+        bounded = type(disks) is list and len(disks) <= 64
+        coherent = (bounded and type(masks) is list and len(masks) == len(disks))
+        root_count = stack_count = unexpected_count = 0
+        expected = coherent
+        malformed = not coherent
+        if coherent:
+            for disk, marker in zip(disks, masks):
+                if (type(disk) is not dict or type(marker) is not dict
+                        or len(marker) > 64):
+                    malformed = True
+                    expected = False
+                    continue
+                root = marker.get("root_pass") is True
+                stack = marker.get("stackscript_data") is True
+                root_count += int(root)
+                stack_count += int(stack)
+                other = {k: v for k, v in marker.items()
+                         if k not in ("root_pass", "stackscript_data") or v is not True}
+                facts = mask_summary({"disk": other}, "disk")
+                unexpected_count = min(4096, unexpected_count + facts["true_leaf_count"])
+                malformed = malformed or facts["malformed"]
+                expected = (expected and "root_pass" in disk and "stackscript_data" in disk
+                            and root and stack and facts["all_false"])
+        after = host.get("after")
+        after_mask = host.get("after_sensitive")
+        unknown = host.get("after_unknown")
+        return {"before_disk_is_list": type(disks) is list,
+                "before_disk_count": len(disks) if bounded else None,
+                "bounded_limit_exceeded": type(disks) is list and len(disks) > 64,
+                "mask_cardinality_coherent": coherent,
+                "root_pass_true_count": root_count,
+                "stackscript_data_true_count": stack_count,
+                "unexpected_true_count": unexpected_count,
+                "expected_true_paths_only": expected and not malformed,
+                "malformed": malformed,
+                "after_disk_whole_unknown": type(unknown) is dict and unknown.get("disk") is True,
+                "after_disk_absent_or_null": type(after) is dict and after.get("disk") is None,
+                "after_sensitive_is_empty_list": (type(after_mask) is dict
+                    and type(after_mask.get("disk")) is list and not after_mask["disk"]),
+                "configuration_observed": type(configured) is dict,
+                "disk_configuration_absent": type(configured) is dict and "disk" not in configured,
+                "private_ip_configuration_absent": (type(configured) is dict
+                    and "private_ip" not in configured)}
+
+    def metadata_summary(values):
+        metadata = values.get("metadata") if type(values) is dict else None
+        single = type(metadata) is list and len(metadata) == 1 and type(metadata[0]) is dict
+        return {"list_length_category": ("not_list" if type(metadata) is not list else
+                                        "zero" if not metadata else "one" if len(metadata) == 1 else "multiple"),
+                "single_user_data_only": single and set(metadata[0]) == {"user_data"},
+                "user_data_is_string": single and type(metadata[0].get("user_data")) is str}
+
+    try:
+        known, unknown = differences(host.get("before"), host.get("after"), skip)
+        before, after = host.get("before_sensitive"), host.get("after_sensitive")
+        sensitive, sensitive_unknown = differences(before, after, set())
+        detail = {"fields": known, "unknown_changed_count": unknown,
+                  "sensitivity_changed": before != after, "sensitivity_fields": sensitive,
+                  "sensitivity_unknown_changed_count": sensitive_unknown,
+                  "before_sensitive_type": shape(before), "after_sensitive_type": shape(after)}
+        detail["mask_summaries"] = {
+            key: {"before_sensitive": mask_summary(before, key),
+                  "after_sensitive": mask_summary(after, key),
+                  "after_unknown": mask_summary(host.get("after_unknown"), key)}
+            for key in ("alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs")}
+        before, after = host.get("before"), host.get("after")
+        detail["private_ip"] = {
+            "before_private_ip_is_false": type(before) is dict and before.get("private_ip") is False,
+            "before_private_ip_is_true": type(before) is dict and before.get("private_ip") is True,
+            "after_private_ip_is_null": type(after) is dict and "private_ip" in after and after["private_ip"] is None}
+        detail["disk_schema_paths"] = disk_summary()
+        before_metadata, after_metadata = metadata_summary(before), metadata_summary(after)
+        detail["metadata"] = {"before": before_metadata, "after": after_metadata,
+                              "full_user_data_equal": (before_metadata["user_data_is_string"]
+                                  and after_metadata["user_data_is_string"]
+                                  and before["metadata"][0]["user_data"] == after["metadata"][0]["user_data"])}
+        suffix = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+    except Exception:
+        # Diagnostic failure must preserve the refusal, without exception text.
+        suffix = '{"diagnostic_available":false}'
+    return Refused("c0test reset changes host configuration: " + suffix)
+
+
+def c0test_reset_host_check(plan: dict, *, replacement: bool, proof=None) -> str:
+    c0test_reset_complete(plan, proof=proof)
     c0test_reset_rows(plan)
     c0test_reset_drift_check(plan)
     identity = c0test_rebuild_check(plan, replacement=replacement)
@@ -993,7 +1190,7 @@ def c0test_reset_host_check(plan: dict, *, replacement: bool) -> str:
         if ({k: v for k, v in before.items() if k not in skip}
                 != {k: v for k, v in after.items() if k not in skip}
                 or host.get("before_sensitive") != host.get("after_sensitive")):
-            raise Refused("c0test reset changes host configuration")
+            raise c0test_reset_host_difference(host, skip, configured=c0test_reset_host_config(plan))
     elif (host.get("before") != host.get("after") or host.get("after_unknown") not in (None, False, {})
             or host.get("before_sensitive") != host.get("after_sensitive")):
         raise Refused("c0test reset post-plan is not a known unchanged host")
@@ -1013,14 +1210,14 @@ def c0test_reset_semantics(plan: dict) -> dict:
     return {k: v for k, v in plan.items() if k != "timestamp"}
 
 
-def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_outputs: dict) -> bool:
+def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_outputs: dict, *, proof=None) -> bool:
     """Prove actual refresh JSON against an external pre-plan output snapshot.
 
     prior_state contains REFRESHED outputs, not output_changes.before. OpenTofu
     omits unchanged outputs from both planned_values and output_changes; only
     externally bound, fully known unchanged outputs may be normalized below.
     """
-    c0test_reset_complete(plan)
+    c0test_reset_complete(plan, proof=proof)
     c0test_reset_rows(plan)
     c0test_reset_drift_check(plan)
     if not isinstance(before, dict) or not isinstance(expected, dict) or set(before) != set(expected):
@@ -1077,19 +1274,33 @@ def c0test_reset_output_check(plan: dict, before: dict, expected: dict, saved_ou
             normalized[name] = {"actions": ["no-op"], "before": saved["value"], "after": saved["value"],
                                 "before_sensitive": saved["sensitive"], "after_sensitive": saved["sensitive"],
                                 "after_unknown": False}
-    # No changes to the strict old guard: normalize omissions only AFTER the
-    # real plan and external snapshot have established the actual contracts.
+    # Normalize omissions only AFTER the exact ledger, real plan and external
+    # snapshot established their contracts. Share the unchanged effect checks,
+    # NOT the old global all-pass entry. Original check rows stay untouched.
     checked = dict(plan, resource_drift=[], output_changes=normalized)
-    return c0test_output_check(checked, before, expected)
+    return c0test_output_effects(checked, before, expected)
 
 
-def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool) -> None:
-    # All root values/types/sensitivity, before the plan (not refreshed prior).
-    saved = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
-    tofu(dest, "tofu/customers", "plan", "-refresh-only", "-input=false", "-no-color",
-         '-target=' + C0TEST_MODULE, f"-out={PLAN}", out=subprocess.DEVNULL, quiet=True)
-    plan = json.loads(tofu(dest, "tofu/customers", "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
-    changed = c0test_reset_output_check(plan, before, expected, saved)
+def c0test_reset_module_plan(dest: str, *, checks=None):
+    saved = None
+    def generate():
+        nonlocal saved
+        # All root values/types/sensitivity, before the plan (not refreshed prior).
+        saved = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
+        tofu(dest, "tofu/customers", "plan", "-refresh-only", "-input=false", "-no-color",
+             '-target=' + C0TEST_MODULE, f"-out={PLAN}", out=subprocess.DEVNULL, quiet=True)
+        return json.loads(tofu(dest, "tofu/customers", "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
+    captured = checks.acquire(generate) if checks is not None else generate()
+    return saved, captured
+
+
+def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool,
+                         checks=None, host=None, host_plan=None, prepared=None, proof=None) -> None:
+    saved, captured = prepared if prepared is not None else c0test_reset_module_plan(dest, checks=checks)
+    if checks is not None:
+        proof = checks.prove(host, captured)
+    plan = captured.plan if checks is not None else captured
+    changed = c0test_reset_output_check(plan, before, expected, saved, proof=proof)
     print("platform-reviewed-apply: c0test reset targeted output proof " +
           hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest() +
           f"; {len(plan.get('resource_drift') or [])} connection metadata drift rows; gateways " +
@@ -1097,13 +1308,27 @@ def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool
     if changed:
         if not apply:
             raise Refused("c0test reset preflight outputs are not already consistent")
+        if checks is not None:
+            if host_plan is None:
+                raise Refused("c0test reset output convergence requires a fresh host generator")
+            proof.validate(plan)
         tofu(dest, "tofu/customers", "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
+        if checks is not None:
+            checks.start_context(advance=True)
     persisted = json.loads(tofu(dest, "tofu/customers", "output", "-json", out=subprocess.PIPE, quiet=True).stdout)
     wanted = dict(saved, gateways=dict(saved["gateways"], value=expected))
     if persisted != wanted:
         raise Refused("c0test reset persisted root outputs did not converge")
     if changed:
-        c0test_reset_outputs(dest, expected, expected, apply=False)
+        # Output apply advances the saved state too: reacquire BOTH plans.
+        # Reusing the pre-apply host handle is refused by the proof owner.
+        fresh_host = host_plan() if checks is not None else None
+        fresh = c0test_reset_module_plan(dest, checks=checks)
+        if checks is not None:
+            ticket = checks.prove(fresh_host, fresh[1])
+            c0test_reset_host_check(fresh_host.plan, replacement=False, proof=ticket)
+        c0test_reset_outputs(dest, expected, expected, apply=False, checks=checks,
+                             host=fresh_host, host_plan=host_plan, prepared=fresh)
 
 
 def c0test_reset_purge() -> dict:
@@ -1144,7 +1369,8 @@ def c0test_reset_purge() -> dict:
 
 
 def c0test_reset(dest: str, *, preview: bool) -> int:
-    global C0TEST_RECEIPT
+    global C0TEST_RECEIPT, RESET_PROOF_MODE
+    RESET_PROOF_MODE = True
     C0TEST_RECEIPT = C0TEST_RESET_RECEIPT
     with open(os.path.realpath(__file__), "rb") as running:
         if running.read() != INSTALLED_SOURCE:
@@ -1155,22 +1381,43 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
                               (os.path.realpath(TOFU), files + "platform-tofu"),
                               (os.path.realpath(customer_path), files + "platform-customer-gateway"),
                               (os.path.realpath(ROLE_SELF), files + "platform-role-self"),
+                              (os.path.realpath(f"{TOOLS}/libexec/platform-runner/platform-c0test-check-proof"), files + "platform-c0test-check-proof"),
+                              (os.path.realpath(f"{TOOLS}/libexec/platform-runner/c0test-check-projection.json"), files + "c0test-check-projection.json"),
                               (os.path.realpath(f"{TOOLS}/sbin/mint-token"), "scripts/cloudflare/mint-token")):
         with open(running, "rb") as actual, open(os.path.join(dest, relative), "rb") as selected:
             if actual.read() != selected.read():
                 raise Refused("installed reset owner differs from reviewed source")
     if os.path.lexists(C0TEST_RECEIPT) or os.path.lexists("/var/lib/platform-c0test-rebuild/110786270.json"):
         raise Refused("c0test replacement already attempted; reconcile its private receipt")
+    proof_owner = RS.load("c0test_check_proof", f"{TOOLS}/libexec/platform-runner/platform-c0test-check-proof")
+    # The helper emits only fixed labels and reviewed static identities.
+    # Surface a concrete undischarged obligation through the owner's refusal.
+    proof_owner.Refused = Refused
+    evaluator = shutil.which("tofu", path=RS.PATH)
+    if evaluator is None:
+        raise Refused("installed OpenTofu evaluator is missing")
+    def private_state():
+        return json.loads(tofu(dest, "tofu/customers", "state", "pull", out=subprocess.PIPE, quiet=True).stdout)
+    checks = proof_owner.Proof(dest, evaluator, f"{TOOLS}/libexec/platform-runner/c0test-check-projection.json",
+                               state_reader=private_state)
     old_pin = c0test_pin()
     if not old_pin:
         raise Refused("the existing c0test host pin is missing")
     customer = RS.load("c0test_reset_customer", customer_path)
     stack = "tofu/customers"
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL)
+    checks.start_context()
     saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
-    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}", f"-target={C0TEST_HOST}", f"-out={PLAN}")
+    # The build policy depends on this shared managed token, outside the
+    # host target graph. Explicit targeting supplies candidate after evidence;
+    # the existing validator still refuses any mutation except the host.
+    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}",
+            f"-target={C0TEST_HOST}", f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
     def host_plan(replace):
-        selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}", f"-out={PLAN}")
+        return checks.acquire(lambda: generate_host_plan(replace))
+    def generate_host_plan(replace):
+        selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}",
+                                         f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
         tofu(dest, stack, *selected, out=subprocess.DEVNULL, quiet=True)
         shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
         if not replace:
@@ -1179,14 +1426,26 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
             identity = c0test_rebuild_check(shown, replacement=False)
             receipt.update(new_id=identity, phase="provider-identity-verified")
             c0test_receipt(receipt)
-        identity = c0test_reset_host_check(shown, replacement=replace)
-        return shown, identity, c0test_backup_addresses(shown)
-    shown, _, old_ips = host_plan(True)
+        return shown
+    shown_plan = host_plan(True)
+    shown = shown_plan.plan
+    # Obtain BOTH actual saved plans before attempting check validation.
+    prepared = c0test_reset_module_plan(dest, checks=checks)
+    ticket = checks.prove(shown_plan, prepared[1])
+    c0test_reset_host_check(shown, replacement=True, proof=ticket)
+    old_ips = c0test_backup_addresses(shown)
     c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
     # Exercise the same complete-module read boundary before any write. A full
     # shared refresh is intentionally not part of this new reset operation.
-    c0test_reset_outputs(dest, saved, saved, apply=False)
-    proof, _, ips = host_plan(True)
+    c0test_reset_outputs(dest, saved, saved, apply=False, checks=checks,
+                         host=shown_plan, prepared=prepared, proof=ticket)
+    # Reconstruct the narrow host binary LAST. Neither proof can be applied
+    # instead of that exact semantic-equality-checked replacement plan.
+    replacement_plan = host_plan(True)
+    proof = replacement_plan.plan
+    ticket = checks.prove(replacement_plan, prepared[1])
+    c0test_reset_host_check(proof, replacement=True, proof=ticket)
+    ips = c0test_backup_addresses(proof)
     if c0test_reset_semantics(proof) != c0test_reset_semantics(shown) or ips != old_ips:
         raise Refused("c0test reset replacement plan changed during preflight")
     print(json.dumps({"operation": "c0test-reset", "source": SOURCE_SHA,
@@ -1214,8 +1473,15 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
         c0test_backup_rebind(old_ips)
         receipt["phase"] = "host-apply-unknown"
         c0test_receipt(receipt)
+        ticket.validate(proof)
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
-        after, new_id, new_ips = host_plan(False)
+        checks.start_context(advance=True)
+        after_plan = host_plan(False)
+        after = after_plan.plan
+        prepared = c0test_reset_module_plan(dest, checks=checks)
+        ticket = checks.prove(after_plan, prepared[1])
+        new_id = c0test_reset_host_check(after, replacement=False, proof=ticket)
+        new_ips = c0test_backup_addresses(after)
         if new_ips == old_ips:
             raise Refused("c0test replacement has not proved new public addresses")
         receipt.update(new_id=new_id, new_ips=new_ips, phase="provider-replaced")
@@ -1225,7 +1491,8 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
         current = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
         if current not in (saved, expected):
             raise Refused("c0test host apply changed an unapproved output")
-        c0test_reset_outputs(dest, current, expected, apply=True)
+        c0test_reset_outputs(dest, current, expected, apply=True, checks=checks, host=after_plan,
+                             host_plan=lambda: host_plan(False), prepared=prepared)
         receipt["phase"] = "purge-unknown"
         c0test_receipt(receipt)
         # Old host is gone; the stock fresh image has no backup writer timer.
@@ -1390,6 +1657,47 @@ def shared_hooks_record(stack: str, row: dict, actions: list) -> bool:
     return False
 
 
+def provider_run(argv, **kwargs):
+    return _JOB.run(argv, **kwargs) if _JOB is not None else subprocess.run(argv, **kwargs)
+
+
+def start_provider_job(rs, sha, dest):
+    context = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
+    return context.start(__file__, sha, source=dest, authority="installed")
+
+
+def installed_provider_source(rs, sha):
+    approved = rs.installed_source()
+    approved.snapshot(sha)
+    return approved
+
+
+def environment_dispatch(argv):
+    global RS, _JOB
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    with open(RS.CONFIG) as stream:
+        if json.load(stream)["repo"] != REPO:
+            raise Refused("unexpected source repository")
+    tt = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
+    # Preserve strict-main even for a snapshot installed from a reviewed train.
+    RS.resolve(tt.github, REPO, tt.installation_token({"contents": "read"}), argv[1], trains=False)
+    approved = installed_provider_source(RS, argv[1])
+    runtime_go = RS.operation_requires_go("platform-reviewed-apply", argv)
+    if runtime_go:
+        RS.require_owner_go("platform-reviewed-apply", argv)
+    with tempfile.TemporaryDirectory(prefix="platform-environment-", dir="/run") as dest:
+        approved.checkout(argv[1], dest)
+        _JOB = start_provider_job(RS, argv[1], dest)
+        try:
+            return provider_run([TOFU, *argv], cwd=dest, stdin=subprocess.DEVNULL,
+                                env={"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"}).returncode
+        finally:
+            _JOB.close()
+            _JOB = None
+
+
 def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess.CompletedProcess:
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for only the four commands that reviewed_apply_args allows.
@@ -1397,13 +1705,15 @@ def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess
     inherited = ()
     if WARP_PROFILE_MODE:
         env["PLATFORM_TOFU_PROFILE"] = "warp-include"
+    if RESET_PROOF_MODE:
+        env["PLATFORM_TOFU_PROFILE"] = "c0test-exact-proof"
     if own_state(stack) or WARP_PROFILE_MODE or REBUILD_MODE:
         env["PLATFORM_TOFU_STATE_LOCK"] = str(STATE_LOCK)
         inherited = (STATE_LOCK,)
     options = {"pass_fds": inherited} if inherited else {}
     if quiet:
         options["stderr"] = subprocess.DEVNULL
-    result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
+    result = provider_run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
                             stdin=subprocess.DEVNULL, stdout=out, **options)
     if result.returncode:
         raise Refused(f"tofu {args[0]} exited {result.returncode}")
@@ -1519,7 +1829,7 @@ def run_profile(dest: str) -> int:
         raise Refused("profile Include is already current, or the full and selected plans disagree; nothing to apply")
     for row in deferred:
         print(f"platform-reviewed-apply: deferred, not applied: {row[0]}", file=sys.stderr)
-    print("platform-reviewed-apply: selected profile plan: 0 add, 1 change, 0 destroy; only the retired Include hostname", file=sys.stderr)
+    print("platform-reviewed-apply: selected profile plan: 0 add, 1 change, 0 destroy; only the retired Include hostname OR the two #1997 labels", file=sys.stderr)
     RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers"))
     try:
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
@@ -1837,7 +2147,7 @@ def org_setting(call, field: str, value: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB
     # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
     if argv and argv[0].startswith("leak-guard-environment-"):
         planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"
@@ -1848,11 +2158,13 @@ def main(argv: list[str]) -> int:
         if os.geteuid() != 0:
             raise SystemExit("run as root")
         try:
-            return subprocess.run([TOFU, *argv], stdin=subprocess.DEVNULL,
-                                  env={"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                                       "HOME": "/root", "LANG": "C.UTF-8"}).returncode
-        except OSError:
-            print("platform-reviewed-apply: environment outcome unknown; reconcile before retry", file=sys.stderr)
+            return environment_dispatch(argv)
+        except Refused as refused:
+            print(f"platform-reviewed-apply: environment refused: {refused}", file=sys.stderr)
+            return 1
+        except Exception as error:
+            # Do not expose provider/transport payloads. No uncertain apply is retried.
+            print(f"platform-reviewed-apply: environment stopped ({type(error).__name__}); reconcile before retry", file=sys.stderr)
             return 1
     org_jobs = {"warp-session": warp_session, "seat-expiry": seat_expiry}
     if len(argv) == 2 and argv[0] in org_jobs and re.fullmatch(r"[0-9a-f]{40}", argv[1]):
@@ -1891,6 +2203,7 @@ def main(argv: list[str]) -> int:
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
     warp = len(argv) == 3 and argv[0] == "warp" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
+    original_owner_args = list(argv)
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
@@ -1920,6 +2233,7 @@ def main(argv: list[str]) -> int:
     else:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
+    owner_args = original_owner_args
     SOURCE_SHA = sha
     # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
     if stack == SUPPORT_STACK and not counting and not repair and not hooks and not warp and want != (0, 1):
@@ -1932,7 +2246,11 @@ def main(argv: list[str]) -> int:
     lock = None
     state_lock = None
     target_lock = None
+    _JOB = None
     try:
+        approved_profile = installed_provider_source(RS, sha)
+        if RS.operation_requires_go("platform-reviewed-apply", owner_args):
+            RS.require_owner_go("platform-reviewed-apply", owner_args)
         if rebuild or reset:
             target_lock = RS.host_lock("customer-c0test", lock_dir=RS.LOCK_DIR)
         if own_state(stack) or rebuild or reset or profile:
@@ -1943,7 +2261,6 @@ def main(argv: list[str]) -> int:
             if json.load(source)["repo"] != REPO:
                 raise Refused("unexpected source repository")
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
-        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         RS.resolve(token_tool.github, REPO, token, sha)
         if own_state(stack) or profile or rebuild or reset:
@@ -1954,10 +2271,14 @@ def main(argv: list[str]) -> int:
             floor = os.path.join(APPLIED_DIR, stack.removeprefix("tofu/"))
             RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
             RS.not_older(token_tool.github, REPO, token, sha)
-        with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=RS.LOCK_DIR) as dest:
-            with plan_source.tarball(REPO, token, sha) as stream:
-                base = REPO.replace("/", "-")
-                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        work = APPLIED_DIR + "-jobs"
+        os.makedirs(work, mode=0o700, exist_ok=True)
+        info = os.lstat(work)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("reviewed source jobs directory is not root-only")
+        with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=work) as dest:
+            approved_profile.checkout(sha, dest)
+            _JOB = start_provider_job(RS, sha, dest)
             print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
             if profile:
                 for name, installed in (("platform-reviewed-apply", os.path.realpath(__file__)), ("platform-tofu", TOFU),
@@ -1990,6 +2311,9 @@ def main(argv: list[str]) -> int:
         print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
         return 1
     finally:
+        if _JOB is not None:
+            _JOB.close()
+            _JOB = None
         if lock is not None:
             os.close(lock)
         if state_lock is not None:
@@ -1998,11 +2322,13 @@ def main(argv: list[str]) -> int:
             os.close(target_lock)
 
 
+_JOB = None
 RS = None
 HOOKS_MODE = False
 WARP_MODE = False
 WARP_PROFILE_MODE = False
 REBUILD_MODE = False
+RESET_PROOF_MODE = False
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,468 @@
+#!/usr/bin/python3 -I
+"""Fixed-source reset proof, not an HCL evaluator or a plan/apply entry point.
+
+The immutable shelf manifest is code-reviewed alongside this owner. It renders
+only its byte slices and fixed scaffolding. OpenTofu supplies language semantics.
+Staff's original pure mappings and two preconditions are evaluated with an
+unknown IDP lookup result, not a fabricated known provider ID. The ID occurs
+only inside the include payload; neither condition inspects it. The builtin
+has a non-null input to keep its uncreated output genuinely computed/unknown
+(an absent input would instead produce known null in OpenTofu 1.13.1). This
+proves neither the provider lookup nor live Access configuration.
+
+All input values, logs, JSON and plans stay inside the caller's private /run tree.
+The only exported artifact is an in-memory ticket bound to two exact plans.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+
+
+class Refused(Exception):
+    pass
+
+
+def require(condition, label):
+    if not condition:
+        raise Refused("c0test exact proof: " + label)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def unknown(value):
+    if type(value) is bool:
+        return value
+    if isinstance(value, dict):
+        return any(unknown(v) for v in value.values())
+    if isinstance(value, list):
+        return any(unknown(v) for v in value)
+    raise Refused("c0test exact proof: invalid unknown marker")
+
+
+def exact_value(value):
+    # The reviewed dependency closure uses strings, booleans and integers.
+    # Refuse fractional/unsupported numbers rather than compare lossy JSON
+    # float conversions, or equate a boolean instance/value with an integer.
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if isinstance(value, list):
+        return all(exact_value(v) for v in value)
+    if isinstance(value, dict):
+        return all(type(k) is str and exact_value(v) for k, v in value.items())
+    return False
+
+
+def safe_bytes(path):
+    # Parent directories are checked too: do not follow a source/customer link.
+    for p in (path, *path.parents):
+        info = p.lstat()
+        require(not stat.S_ISLNK(info.st_mode), "symlink input")
+        require((info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022)
+                or (p == Path('/tmp') and info.st_uid == 0 and info.st_mode & stat.S_ISVTX),
+                "mutable input ownership")
+    require(path.is_file(), "non-file input")
+    return path.read_bytes()
+
+
+def healthy(plan):
+    require(isinstance(plan, dict) and not plan.get('errored') and plan.get('complete') is not False
+            and not plan.get('deferred_changes') and not plan.get('action_invocations'), "incomplete plan")
+    require(isinstance(plan.get('checks'), list), "missing checks")
+    require(isinstance(plan.get('resource_changes', []), list)
+            and isinstance(plan.get('resource_drift', []), list), "invalid resource rows")
+
+
+class Ticket:
+    def __init__(self, plans, recheck, ledger):
+        self._plans = {digest(p) for p in plans}
+        self._recheck = recheck
+        self.ledger = ledger
+
+    def validate(self, plan):
+        self._recheck()
+        require(digest(plan) in self._plans, "evidence belongs to another plan")
+
+
+class CapturedPlan:
+    def __init__(self, plan):
+        self.plan = plan
+
+
+class Proof:
+    def __init__(self, source, evaluator, manifest, *, state_reader=None):
+        self.source = Path(source).absolute()
+        self.evaluator = str(Path(evaluator).resolve(strict=True))
+        self.manifest = json.loads(safe_bytes(Path(manifest).absolute()))
+        require(self.manifest['schema'] == 1 and len(self.manifest['inventory']) == 63, "unsupported manifest")
+        self.verify_source()
+        # Freeze every customer file BEFORE obtaining either real plan. A
+        # changed input between either plan and the proof invalidates admission.
+        self.customers = self.customer_bytes()
+        self.inputs = None
+        self.pure = None
+        self.state_reader = state_reader
+        self.context = None
+        self.acquisitions = {}
+        self.evaluator_hash = hashlib.sha256(safe_bytes(Path(self.evaluator))).hexdigest()
+
+    def verify_source(self):
+        m = self.manifest
+        dirs = {str(Path(f).parent) for f in m['files']}
+        actual = {str(p.relative_to(self.source)) for d in dirs for p in (self.source / d).iterdir()
+                  if p.name.endswith(('.tf', '.tf.json')) and not p.name.startswith(('.', '#'))}
+        require(actual == set(m['files']), "loaded source inventory changed")
+        data = {f: safe_bytes(self.source / f) for f in actual}
+        require(all(hashlib.sha256(data[f]).hexdigest() == sha for f, sha in m['files'].items()),
+                "loaded source bytes changed")
+        # Normal init also loads alternate modules from the root/default test
+        # directory. Bind those declarations even though reset never runs tests.
+        # Nested test directories are not loaded without a different test-directory.
+        tests = {str(p.relative_to(self.source))
+                 for d in ('tofu/customers', 'tofu/customers/tests')
+                 for p in (self.source / d).iterdir()
+                 if p.name.endswith(('.tftest.hcl', '.tftest.json'))}
+        require(tests == set(m['test_files']), "loaded test inventory changed")
+        require(all(hashlib.sha256(safe_bytes(self.source / f)).hexdigest() == sha
+                    for f, sha in m['test_files'].items()), "loaded test bytes changed")
+        require(hashlib.sha256(safe_bytes(self.source / 'tofu/customers/.terraform.lock.hcl')).hexdigest()
+                == m['lock_sha256'], "provider lock changed")
+        return data
+
+    def customer_bytes(self):
+        folder = self.source / 'customers'
+        # The admitted subset is deliberately exact. An absolute/custom path
+        # must get a reviewed snapshot mapping, never a silent path rewrite.
+        require(folder.is_dir(), "customer snapshot absent")
+        return {p.name: safe_bytes(p) for p in sorted(folder.iterdir()) if p.name.endswith('.yaml')}
+
+    def recheck(self):
+        self.verify_source()
+        self.verify_modules()
+        require(self.customer_bytes() == self.customers, "customer snapshot changed")
+        require(hashlib.sha256(safe_bytes(Path(self.evaluator))).hexdigest() == self.evaluator_hash,
+                "evaluator changed")
+        if self.context is not None:
+            require(self.state_context() == self.context, "saved state context changed")
+
+    def state_context(self):
+        state = self.state_reader()
+        require(isinstance(state, dict) and isinstance(state.get('lineage'), str) and state['lineage']
+                and type(state.get('serial')) is int and state['serial'] >= 0, "unknown state lineage/serial")
+        state = json.loads(json.dumps(state))
+        # These alone are identity-keyed arrays emitted from OpenTofu maps.
+        checks = state.get('check_results')
+        if checks is not None:
+            require(isinstance(checks, list), "unsupported saved state checks")
+            for check in checks:
+                if isinstance(check.get('objects'), list):
+                    check['objects'].sort(key=lambda v: v['object_addr'])
+            checks.sort(key=lambda v: (v['object_kind'], v['config_addr']))
+        return state['lineage'], state['serial'], digest(state)
+
+    def start_context(self, *, advance=False):
+        require(self.state_reader is not None, "missing private state reader")
+        current = self.state_context()
+        if self.context is not None:
+            require(advance and current[0] == self.context[0] and current[1] > self.context[1],
+                    "state did not advance in the same lineage")
+        self.context = current
+        # A new ticket must never launder evidence acquired before a write,
+        # even when regenerated JSON would happen to have identical bytes.
+        self.acquisitions.clear()
+
+    def acquire(self, generate):
+        """Capture around the owner's actual plan+show, under its existing locks.
+
+        The operational owner supplies a generator, never a preexisting plan
+        registration. Check the saved state on BOTH sides of that invocation.
+        """
+        require(self.context is not None, "unbound state context")
+        self.recheck()
+        context = self.context
+        plan = generate()
+        self.recheck()
+        require(self.context == context, "state context advanced during acquisition")
+        healthy(plan)
+        captured = CapturedPlan(plan)
+        self.acquisitions[captured] = (context, digest(plan))
+        return captured
+
+    def acquired_plan(self, captured):
+        require(type(captured) is CapturedPlan and captured in self.acquisitions,
+                "plan not acquired in current state context")
+        context, fingerprint = self.acquisitions[captured]
+        require(context == self.context and digest(captured.plan) == fingerprint,
+                "acquired plan changed")
+        return captured.plan
+
+    def verify_modules(self):
+        # Reset runs in default workspace. Bind source resolution, including
+        # otherwise inactive modules, to init's real loaded local module tree.
+        raw = safe_bytes(self.source / 'tofu/customers/.terraform/modules/modules.json')
+        modules = json.loads(raw)['Modules']
+        expected = {row['Key']: row for row in self.manifest['modules']}
+        if not isinstance(modules, list) or len(modules) != len(expected):
+            # Export no keys, paths, values or arbitrary type names. The fixed
+            # bitmap follows the manifest's reviewed insertion order.
+            rows = modules if isinstance(modules, list) else []
+            keys = [row.get('Key') for row in rows if isinstance(row, dict)]
+            known = [key for key in keys if isinstance(key, str) and key in expected]
+            facts = {"list": isinstance(modules, list), "rows": len(rows),
+                     "known_bitmap": ''.join('1' if key in known else '0' for key in expected),
+                     "unknown_keys": len(keys) - len(known),
+                     "duplicate_known_keys": len(known) - len(set(known)),
+                     "malformed_rows": len(rows) - len(keys),
+                     "manifest_sha256": hashlib.sha256(raw).hexdigest()}
+            require(False, "module inventory changed " + json.dumps(facts, sort_keys=True, separators=(",", ":")))
+        seen = set()
+        for row in modules:
+            require(isinstance(row, dict) and type(row.get('Key')) is str, "module identity changed")
+            key = row['Key']
+            require(key in expected and key not in seen and set(row) == {'Key', 'Source', 'Dir'},
+                    "module identity changed")
+            seen.add(key)
+            # Exact strings reject aliases as well as external sources, versions
+            # and path substitutions. verify_source checks every resolved local
+            # source file and all its parents for links/mutable ownership.
+            require(row['Source'] == expected[key]['Source'], "module source changed")
+            require(row['Dir'] == expected[key]['Dir'], "module resolution changed")
+
+    def bind(self, plan):
+        healthy(plan)
+        require(plan.get('terraform_version') == self.manifest['evaluator_version'], "unsupported evaluator version")
+        values = plan.get('variables')
+        require(isinstance(values, dict) and set(values) == set(self.manifest['root_variables'])
+                and all(isinstance(v, dict) and set(v) == {'value'} for v in values.values()),
+                "effective root variables incomplete")
+        require(values['customers_dir']['value'] == '../../customers', "unsupported customer path mapping")
+        if self.inputs is None:
+            self.inputs = json.loads(json.dumps(values))
+        require(digest(values) == digest(self.inputs), "cross-context root variables")
+        self.recheck()
+
+    def evaluate(self, plan):
+        self.bind(plan)
+        if self.pure is not None:
+            return self.pure
+        source = self.verify_source()
+        with tempfile.TemporaryDirectory(prefix='c0test-pure-', dir=self.source) as tmp:
+            top = Path(tmp)
+            root = top / 'tofu/customers'
+            root.mkdir(parents=True, mode=0o700)
+            customer = top / 'customers'
+            customer.mkdir(mode=0o700)
+            for name, data in self.customers.items():
+                (customer / name).write_bytes(data)
+            for name, pieces in self.manifest['recipes'].items():
+                chunks = []
+                for p in pieces:
+                    if 'literal' in p:
+                        require(set(p) == {'literal'}, "invalid scaffold")
+                        chunks.append(p['literal'].encode())
+                    else:
+                        chunk = source[p['file']][p['start']:p['end']]
+                        require(hashlib.sha256(chunk).hexdigest() == p['sha256'], "source slice changed")
+                        chunks.append(chunk)
+                data = b''.join(chunks)
+                require(hashlib.sha256(data).hexdigest() == self.manifest['rendered_sha256'][name],
+                        "projection digest changed")
+                target = root / name
+                require(target.is_relative_to(root) and '..' not in target.parts, "invalid projection path")
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                target.write_bytes(data)
+            (root / 'bound.tfvars.json').write_text(json.dumps({k: v['value'] for k, v in self.inputs.items()}, allow_nan=False))
+            env = {'PATH': '/usr/bin:/bin', 'HOME': str(top), 'TF_IN_AUTOMATION': '1',
+                   'CHECKPOINT_DISABLE': '1', 'TF_WORKSPACE': 'default'}
+            def tofu(*args):
+                done = subprocess.run([self.evaluator, '-chdir=' + str(root), *args], env=env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                require(done.returncode == 0, "provider-free evaluator refused")
+                return done.stdout
+            version = json.loads(tofu('version', '-json'))
+            require(version['terraform_version'] == self.manifest['evaluator_version'], "evaluator mismatch")
+            tofu('init', '-backend=false', '-input=false', '-no-color')
+            tofu('plan', '-input=false', '-refresh=false', '-no-color', '-var-file=bound.tfvars.json', '-out=pure.tfplan')
+            pure = json.loads(tofu('show', '-json', 'pure.tfplan'))
+            healthy(pure)
+            require(pure.get('variables') == self.inputs, "projection inputs differ")
+            # Local builtin creates are NEVER applied or admitted to the
+            # mutation plan. The opaque output stays unknown: it proves staff
+            # cardinality/conflict checks without fabricating a provider ID.
+            allowed = {'terraform_data.zone_proof', 'terraform_data.support_proof[0]',
+                       'terraform_data.opaque_identity_provider'}
+            allowed.update('module.' + group + '[' + json.dumps(key) +
+                           '].module.edge.terraform_data.staff_proof'
+                           for group in ('gateway', 'team_server', 'team_cloud')
+                           for key in pure['planned_values']['outputs']['expansion']['value'][group])
+            require({r['address'] for r in pure.get('resource_changes', [])} <= allowed,
+                    "unexpected proof resource")
+            outputs = pure['planned_values']['outputs']
+            require(outputs['proof_inputs']['value'] == {k: v['value'] for k, v in self.inputs.items()},
+                    "typed root input roundtrip differs")
+            self.pure = pure
+        self.recheck()
+        return self.pure
+
+    def instances(self, item, address, expansion, counts):
+        group = item['expansion']
+        keys = expansion[group] if group else [None]
+        count = counts.get(item.get('count'), 1)
+        out = []
+        for key in keys:
+            if item.get('count') == 'ssh':
+                count = counts['build'][group][key]
+            require(type(count) is int and count in (0, 1), "unknown expansion count")
+            dynamic = address['to_display']
+            module = address.get('module')
+            if group:
+                prefix = 'module.' + group
+                require(type(key) is str, "invalid module key")
+                indexed = prefix + '[' + json.dumps(key, ensure_ascii=False) + ']'
+                dynamic = indexed + dynamic[len(prefix):]
+                module = indexed + module[len(prefix):]
+            if not count:
+                continue
+            result = {'to_display': dynamic + ('[0]' if 'count' in item else '')}
+            if module:
+                result['module'] = module
+            if 'count' in item:
+                result['instance_key'] = 0
+            out.append(result)
+        return out
+
+    def rows(self, plan, specs, expansion, counts, projected=False):
+        healthy(plan)
+        expected = {digest(i['projected' if projected else 'address']): i for i in specs}
+        rows = {}
+        for row in plan['checks']:
+            require(isinstance(row, dict) and set(row) <= {'address', 'status', 'instances'}, "unsupported check row")
+            key = digest(row.get('address'))
+            require(key in expected and key not in rows, "missing/duplicate/unsupported typed check identity")
+            item = expected[key]
+            wanted = self.instances(item, row['address'], expansion, counts)
+            dynamic = {}
+            require(row.get('status') in ('pass', 'unknown'), "candidate/proof failed check")
+            require(isinstance(row.get('instances', []), list), "invalid dynamic check rows")
+            for result in row.get('instances', []):
+                require(isinstance(result, dict) and set(result) <= {'address', 'status', 'problems'}, "unsupported check instance")
+                identity = digest(result.get('address'))
+                require(identity in {digest(a) for a in wanted} and identity not in dynamic, "duplicate/unsupported dynamic identity")
+                require(result.get('status') in ('pass', 'unknown') and not result.get('problems'), "failed dynamic check")
+                dynamic[identity] = result['status']
+            if row['status'] == 'pass':
+                require(set(dynamic) == {digest(a) for a in wanted} and all(v == 'pass' for v in dynamic.values()),
+                        "aggregate/dynamic check mismatch")
+            if projected:
+                require(row['status'] == 'pass', "unproved pure check")
+            rows[key] = (row, dynamic)
+        require(set(rows) == set(expected), "missing check obligation")
+        return rows
+
+    @staticmethod
+    def field(plan, address, field, *, refresh=False):
+        found = []
+        def visit(module):
+            found.extend(r for r in module.get('resources', []) if r.get('address') == address)
+            for child in module.get('child_modules', []):
+                visit(child)
+        visit(plan.get('prior_state', {}).get('values', {}).get('root_module', {}))
+        require(len(found) == 1, "provider dependency missing/duplicate")
+        obj = found[0]
+        require(field in obj.get('values', {}) and obj['values'][field] is not None, "unknown provider dependency")
+        value = obj['values'][field]
+        sensitive = obj.get('sensitive_values', {}).get(field, False)
+        prior = value, sensitive
+        found.clear()
+        visit(plan.get('planned_values', {}).get('root_module', {}))
+        require(len(found) <= 1, "duplicate planned dependency")
+        if found:
+            require(field in found[0].get('values', {}), "unknown planned provider dependency")
+            value = found[0]['values'][field]
+            sensitive = found[0].get('sensitive_values', {}).get(field, False)
+        rows = [r for r in plan.get('resource_changes', []) if r.get('address') == address]
+        require(len(rows) <= 1, "duplicate provider read")
+        if rows:
+            change = rows[0]['change']
+            require(change.get('actions') in (['no-op'], ['read'])
+                    and not rows[0].get('previous_address') and not rows[0].get('deposed')
+                    and change.get('importing') is None, "changing provider dependency")
+            markers = change.get('after_unknown', {})
+            require(isinstance(markers, dict) and not unknown(markers.get(field, False))
+                    and field in (change.get('after') or {}) and digest(change['after'][field]) == digest(value),
+                    "provider read differs from refreshed context")
+            require(digest(change.get('after_sensitive', {}).get(field, False)) == digest(sensitive),
+                    "provider dependency sensitivity differs")
+        # The module evidence is the fixed refresh-only invocation. Its
+        # refreshed prior is effective after when omitted from planned_values.
+        # A replacement candidate must supply explicit planned/after evidence.
+        require(refresh or found or rows, "candidate after dependency absent")
+        unknown(sensitive)  # Validate mask types without declassifying a value.
+        require(exact_value(value) and exact_value(prior[0]), "unsupported provider dependency type")
+        require(digest((value, sensitive)) == digest(prior), "dependency changes from refreshed prior")
+        return value, sensitive
+
+    def prove(self, candidate, module):
+        require(self.context is not None, "unbound state context")
+        self.recheck()
+        candidate, module = self.acquired_plan(candidate), self.acquired_plan(module)
+        pure = self.evaluate(candidate)
+        self.bind(module)
+        require(candidate.get('configuration') == module.get('configuration'), "cross-context configuration")
+        outputs = pure['planned_values']['outputs']
+        expansion = outputs['expansion']['value']
+        counts = outputs['root_counts']['value']
+        require(expansion == {'gateway': ['c0test'], 'team_server': [], 'team_cloud': []}
+                and counts == {'shared_tokens': 0, 'support': 1}
+                and all(type(v) is int for v in counts.values()),
+                "unknown/unsupported workspace expansion")
+        counts = dict(counts, build=outputs['build_counts']['value'])
+        require(counts['build'] == {'gateway': {'c0test': 1}, 'team_server': {}, 'team_cloud': {}}
+                and type(counts['build']['gateway']['c0test']) is int, "unknown SSH policy expansion")
+        inventory = self.manifest['inventory']
+        pure_rows = self.rows(pure, [i for i in inventory if 'projected' in i], expansion, counts, projected=True)
+        host_rows = self.rows(candidate, inventory, expansion, counts)
+        module_rows = self.rows(module, inventory, expansion, counts)
+        ledger = []
+        for item in inventory:
+            key = digest(item['address'])
+            expected = self.instances(item, item['address'], expansion, counts)
+            a, b = host_rows[key], module_rows[key]
+            if not expected:
+                method = 'source-zero-expansion'
+            elif 'projected' in item:
+                require(digest(item['projected']) in pure_rows, "missing source proof")
+                method = 'exact-source-pure'
+            else:
+                # A same-context candidate pass needs no transfer. Otherwise
+                # require a complete pass from the existing module read AND
+                # the reviewed no-replacement dependency closure, field-equal
+                # across the two actual saved plan contexts.
+                if a[0]['status'] == b[0]['status'] == 'pass':
+                    method = 'both-original-plans'
+                else:
+                    require(item.get('provider_closure') and item['expansion'] == 'gateway'
+                            and expansion['gateway'] == ['c0test'], "active provider obligation lacks reviewed closure")
+                    require(a[0]['status'] == 'pass' or b[0]['status'] == 'pass',
+                            'unproved active obligation ' + item['address']['to_display'])
+                    for address, fields in item['provider_closure'].items():
+                        for field in fields:
+                            try:
+                                require(digest(self.field(candidate, address, field)) == digest(self.field(module, address, field, refresh=True)),
+                                        "cross-context provider dependency")
+                            except Refused as error:
+                                # Reviewed identities only, never provider values.
+                                raise Refused(str(error) + " for " + item['address']['to_display']) from None
+                    method = 'original-pass-exact-dependency-closure'
+            ledger.append({'address': item['address'], 'instances': expected, 'proof': method})
+        self.recheck()
+        context = self.context
+        def recheck():
+            self.recheck()
+            require(self.context == context, "ticket belongs to another state context")
+        return Ticket([candidate, module], recheck, ledger)

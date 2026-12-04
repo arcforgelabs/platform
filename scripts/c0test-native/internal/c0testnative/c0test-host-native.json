@@ -1,0 +1,3092 @@
+{
+  "boundary_dependencies": {
+    "linodego/v2@v2.8.0": "h1:9mWeEAV8rDwFsR2jG5bOkDuJK3R8jXIfryYVk1e0BIQ=",
+    "terraform-plugin-go@v0.31.0": "h1:0Fz2r9DQ+kNNl6bx8HRxFd1TfMKUvnrOtvJPmp3Z0q8=",
+    "terraform-plugin-sdk/v2@v2.40.1": "h1:2yPUd7esMOpuTaG3y1iEla1iw+tla+3ZEkkBnmOAre4="
+  },
+  "core_archive_sha256": "54c534f3d1df253430cc02220d94b91c1d563e95f040bc24d29a4c45bc197838",
+  "core_source": {
+    "internal/command/jsonplan/plan.go": "328022334c1b3b67afbd70f3e24cdaabf1d8f76231744bf90c3c877311fde033",
+    "internal/command/jsonstate/state.go": "954f4ff2a738dd1bdf5033455f3f5c701a7dfd8d6232e2c000e1d3e7a3dc81a5",
+    "internal/configs/configschema/marks.go": "da718f0712e9433cf7ca23a5cf96c522e87ea28a7e7ccc2a5a6b2cbf47716e11"
+  },
+  "core_version": "1.13.1",
+  "disk_sdk_flags": {
+    "computed": true,
+    "optional": true,
+    "source_lines": [
+      894,
+      910
+    ]
+  },
+  "evaluator_sha256": "a325c8c2f6834575e440b03c2ba67f94256072754ac7787fea718be6f01fef6a",
+  "full_provider_schema_sha256": "623fbd1950d03bb4270268d757c4af428d0e423ca1076d581b581a0e0f4e8f67",
+  "instance_schema": {
+    "block": {
+      "attributes": {
+        "authorized_keys": {
+          "description": "A list of SSH public keys to deploy for the root user on the newly created Linode. When `image` is provided, at least one of `root_pass`, `authorized_keys`, or `authorized_users` must be specified.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": [
+            "list",
+            "string"
+          ]
+        },
+        "authorized_users": {
+          "description": "A list of Linode usernames. If the usernames have associated SSH keys, the keys will be appended to the `root` user's `~/.ssh/authorized_keys` file automatically. When `image` is provided, at least one of `root_pass`, `authorized_keys`, or `authorized_users` must be specified.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": [
+            "list",
+            "string"
+          ]
+        },
+        "backup_id": {
+          "description": "A Backup ID from another Linode's available backups. Your User must have read_write access to that Linode, the Backup must have a status of successful, and the Linode must be deployed to the same region as the Backup. See /linode/instances/{linodeId}/backups for a Linode's available backups. This field and the image field are mutually exclusive.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "number"
+        },
+        "backups": {
+          "computed": true,
+          "description": "Information about this Linode's backups status.",
+          "description_kind": "plain",
+          "type": [
+            "list",
+            [
+              "object",
+              {
+                "available": "bool",
+                "enabled": "bool",
+                "schedule": [
+                  "list",
+                  [
+                    "object",
+                    {
+                      "day": "string",
+                      "window": "string"
+                    }
+                  ]
+                ]
+              }
+            ]
+          ]
+        },
+        "backups_enabled": {
+          "computed": true,
+          "description": "If this field is set to true, the created Linode will automatically be enrolled in the Linode Backup service. This will incur an additional charge. The cost for the Backup service is dependent on the Type of Linode deployed.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "boot_config_label": {
+          "computed": true,
+          "description": "The Label of the Instance Config that should be used to boot the Linode instance.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "boot_size": {
+          "description": "The size of the boot disk in MB for the newly-created Linode. Must be at least 8192 MB. The combined boot_size and swap_size must not exceed the total disk size provided by the instance's plan.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "number"
+        },
+        "booted": {
+          "computed": true,
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "capabilities": {
+          "computed": true,
+          "description": "A list of capabilities of this Linode instance.",
+          "description_kind": "plain",
+          "type": [
+            "set",
+            "string"
+          ]
+        },
+        "disk_encryption": {
+          "computed": true,
+          "description": "The disk encryption policy for this Instance.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "firewall_id": {
+          "description": "The ID of the firewall applied to the Linode instance during creation.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "number"
+        },
+        "has_user_data": {
+          "computed": true,
+          "description": "Whether or not this Instance was created with user-data.",
+          "description_kind": "plain",
+          "type": "bool"
+        },
+        "host_uuid": {
+          "computed": true,
+          "description": "The Linode\u2019s host machine, as a UUID.",
+          "description_kind": "plain",
+          "type": "string"
+        },
+        "id": {
+          "computed": true,
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "image": {
+          "description": "An Image ID to deploy the Disk from. Official Linode Images start with linode/, while your Images start with private/. See /images for more information on the Images available for you to use.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "interface_generation": {
+          "computed": true,
+          "description": "Specifies the interface type for the Linode. The default value is determined by the interfaces_for_new_linodes setting in the account settings. If the interface_generation option is set to linode, legacy configuration interfaces can no longer be used on the Linode.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "ip_address": {
+          "computed": true,
+          "deprecated": true,
+          "deprecation_message": "The `ip_address` attribute in linode_instance resource is deprecated. Please consider using the `ipv4` set attribute in the same resource or a `linode_instance_networking` data source instead.",
+          "description": "This Linode's Public IPv4 Address. If there are multiple public IPv4 addresses on this Instance, an arbitrary address will be used for this field.",
+          "description_kind": "plain",
+          "type": "string"
+        },
+        "ipv4": {
+          "computed": true,
+          "description": "This Linode's IPv4 Addresses. Each Linode is assigned a single public IPv4 address upon creation, and may get a single private IPv4 address if needed. You could pass a reserved IPv4 address here to create a linode with a particular reserved IP address. You may need to open a support ticket to get additional IPv4 addresses.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": [
+            "set",
+            "string"
+          ]
+        },
+        "ipv6": {
+          "computed": true,
+          "description": "This Linode's IPv6 SLAAC addresses. This address is specific to a Linode, and may not be shared.",
+          "description_kind": "plain",
+          "type": "string"
+        },
+        "kernel": {
+          "description": "The kernel to deploy with when creating a Linode. Example values are `linode/latest-64bit`, `linode/grub2`,  etc. See all kernels [here](https://api.linode.com/v4/linode/kernels).",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "label": {
+          "computed": true,
+          "description": "The Linode's label is for display purposes only. If no label is provided for a Linode, a default will be assigned",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "lke_cluster_id": {
+          "computed": true,
+          "description": "If applicable, the ID of the LKE cluster this Instance is a node of.",
+          "description_kind": "plain",
+          "type": "number"
+        },
+        "locks": {
+          "computed": true,
+          "description": "A list of locks applied to this Linode.",
+          "description_kind": "plain",
+          "type": [
+            "set",
+            "string"
+          ]
+        },
+        "maintenance_policy": {
+          "computed": true,
+          "description": "This is the maintenance type of the Linode instance. If not provided, the default policy of the account will be applied.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "migration_type": {
+          "description": "The type of migration to use for resize and migration operations.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "network_helper": {
+          "description": "Whether Network Helper should be enabled for this instance.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "placement_group_externally_managed": {
+          "description": "If true, this placement group's assignment is externally managed and will NOT be updated by this resource.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "private_ip": {
+          "description": "If true, the created Linode will have private networking enabled, allowing use of the 192.168.128.0/17 network within the Linode's region.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "private_ip_address": {
+          "computed": true,
+          "description": "This Linode's Private IPv4 Address.  The regional private IP address range is 192.168.128/17 address shared by all Linode Instances in a region.",
+          "description_kind": "plain",
+          "type": "string"
+        },
+        "region": {
+          "description": "This is the location where the Linode was deployed. This cannot be changed without opening a support ticket.",
+          "description_kind": "plain",
+          "required": true,
+          "type": "string"
+        },
+        "resize_disk": {
+          "description": "If true, changes in Linode type will attempt to upsize or downsize implicitly created disks. This must be false if explicit disks are defined. This is an irreversible action as Linode disks cannot be automatically downsized.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        },
+        "root_pass": {
+          "description": "The password that will be initially assigned to the 'root' user account. When `image` is provided, at least one of `root_pass`, `authorized_keys`, or `authorized_users` must be specified.",
+          "description_kind": "plain",
+          "optional": true,
+          "sensitive": true,
+          "type": "string"
+        },
+        "shared_ipv4": {
+          "computed": true,
+          "description": "A set of IPv4 addresses to share with this Linode.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": [
+            "set",
+            "string"
+          ]
+        },
+        "specs": {
+          "computed": true,
+          "description": "Information about the resources available to this Linode.",
+          "description_kind": "plain",
+          "type": [
+            "list",
+            [
+              "object",
+              {
+                "accelerated_devices": "number",
+                "disk": "number",
+                "gpus": "number",
+                "memory": "number",
+                "transfer": "number",
+                "vcpus": "number"
+              }
+            ]
+          ]
+        },
+        "stackscript_data": {
+          "description": "An object containing responses to any User Defined Fields present in the StackScript being deployed to this Linode. Only accepted if 'stackscript_id' is given. The required values depend on the StackScript being deployed. Only valid with the top-level image attribute (implicit disks), not with explicit disks; set this on the disk instead.",
+          "description_kind": "plain",
+          "optional": true,
+          "sensitive": true,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "stackscript_id": {
+          "description": "The StackScript to deploy to the newly created Linode. If provided, 'image' must also be provided, and must be an Image that is compatible with this StackScript. Only valid with the top-level image attribute (implicit disks), not with explicit disks; set this on the disk instead.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "number"
+        },
+        "status": {
+          "computed": true,
+          "description": "The status of the instance, indicating the current readiness state.",
+          "description_kind": "plain",
+          "type": "string"
+        },
+        "swap_size": {
+          "computed": true,
+          "description": "When deploying from an Image, this field is optional with a Linode API default of 512mb, otherwise it is ignored. This is used to set the swap disk size for the newly-created Linode.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "number"
+        },
+        "tags": {
+          "computed": true,
+          "description": "An array of tags applied to this object. Tags are for organizational purposes only.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": [
+            "set",
+            "string"
+          ]
+        },
+        "type": {
+          "description": "The type of instance to be deployed, determining the price and size.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "string"
+        },
+        "watchdog_enabled": {
+          "description": "The watchdog, named Lassie, is a Shutdown Watchdog that monitors your Linode and will reboot it if it powers off unexpectedly. It works by issuing a boot job when your Linode powers off without a shutdown job being responsible. To prevent a loop, Lassie will give up if there have been more than 5 boot jobs issued within 15 minutes.",
+          "description_kind": "plain",
+          "optional": true,
+          "type": "bool"
+        }
+      },
+      "block_types": {
+        "alerts": {
+          "block": {
+            "attributes": {
+              "cpu": {
+                "computed": true,
+                "description": "The percentage of CPU usage required to trigger an alert. If the average CPU usage over two hours exceeds this value, we'll send you an alert. If this is set to 0, the alert is disabled.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "io": {
+                "computed": true,
+                "description": "The amount of disk IO operation per second required to trigger an alert. If the average disk IO over two hours exceeds this value, we'll send you an alert. If set to 0, this alert is disabled.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "network_in": {
+                "computed": true,
+                "description": "The amount of incoming traffic, in Mbit/s, required to trigger an alert. If the average incoming traffic over two hours exceeds this value, we'll send you an alert. If this is set to 0 (zero), the alert is disabled.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "network_out": {
+                "computed": true,
+                "description": "The amount of outbound traffic, in Mbit/s, required to trigger an alert. If the average outbound traffic over two hours exceeds this value, we'll send you an alert. If this is set to 0 (zero), the alert is disabled.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "transfer_quota": {
+                "computed": true,
+                "description": "The percentage of network transfer that may be used before an alert is triggered. When this value is exceeded, we'll alert you. If this is set to 0 (zero), the alert is disabled.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              }
+            },
+            "description": "Configuration options for alert triggers on this Linode.",
+            "description_kind": "plain"
+          },
+          "max_items": 1,
+          "nesting_mode": "list"
+        },
+        "config": {
+          "block": {
+            "attributes": {
+              "comments": {
+                "description": "Optional field for arbitrary User comments on this Config.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "id": {
+                "computed": true,
+                "description": "The unique ID of this Config.",
+                "description_kind": "plain",
+                "type": "number"
+              },
+              "kernel": {
+                "computed": true,
+                "description": "A Kernel ID to boot a Linode with. Default is based on image choice. (examples: linode/latest-64bit, linode/grub2, linode/direct-disk)",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "label": {
+                "description": "The Config's label for display purposes.  Also used by `boot_config_label`.",
+                "description_kind": "plain",
+                "required": true,
+                "type": "string"
+              },
+              "memory_limit": {
+                "description": "Defaults to the total RAM of the Linode",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "root_device": {
+                "computed": true,
+                "description": "The root device to boot. The corresponding disk must be attached.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "run_level": {
+                "description": "Defines the state of your Linode after booting. Defaults to default.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "virt_mode": {
+                "description": "Controls the virtualization mode. Defaults to paravirt.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              }
+            },
+            "block_types": {
+              "devices": {
+                "block": {
+                  "block_types": {
+                    "sda": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaa": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdab": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdac": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdad": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdae": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaf": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdag": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdah": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdai": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaj": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdak": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdal": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdam": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdan": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdao": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdap": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaq": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdar": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdas": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdat": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdau": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdav": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaw": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdax": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sday": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdaz": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdb": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdba": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbb": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbc": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbd": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbe": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbf": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbg": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbh": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbi": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbj": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbk": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdbl": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdc": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdd": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sde": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdf": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdg": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdh": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdi": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdj": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdk": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdl": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdm": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdn": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdo": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdp": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdq": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdr": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sds": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdt": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdu": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdv": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdw": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdx": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdy": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "sdz": {
+                      "block": {
+                        "attributes": {
+                          "disk_id": {
+                            "computed": true,
+                            "description": "The Disk ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          },
+                          "disk_label": {
+                            "description": "The `label` of the `disk` to map to this `device` slot.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "volume_id": {
+                            "description": "The Block Storage volume ID to map to this disk slot",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "number"
+                          }
+                        },
+                        "description": "Device can be either a Disk or Volume identified by disk_id or volume_id. Only one type per slot allowed.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "Device sda-sdbl can be either a Disk or Volume identified by disk_label or volume_id. Only one type per slot allowed.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "helpers": {
+                "block": {
+                  "attributes": {
+                    "devtmpfs_automount": {
+                      "description": "Populates the /dev directory early during boot without udev. Defaults to false.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "distro": {
+                      "description": "Controls the behavior of the Linode Config's Distribution Helper setting.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "modules_dep": {
+                      "description": "Creates a modules dependency file for the Kernel you run.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "network": {
+                      "description": "Controls the behavior of the Linode Config's Network Helper setting, used to automatically configure additional IP addresses assigned to this instance.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "updatedb_disabled": {
+                      "description": "Disables updatedb cron job to avoid disk thrashing.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    }
+                  },
+                  "description": "Helpers enabled when booting to this Linode Config.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "interface": {
+                "block": {
+                  "attributes": {
+                    "active": {
+                      "computed": true,
+                      "description": "Whether this interface is currently booted and active.",
+                      "description_kind": "plain",
+                      "type": "bool"
+                    },
+                    "id": {
+                      "computed": true,
+                      "description": "The ID of the interface.",
+                      "description_kind": "plain",
+                      "type": "number"
+                    },
+                    "ip_ranges": {
+                      "description": "List of VPC IPs or IP ranges inside the VPC subnet.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": [
+                        "list",
+                        "string"
+                      ]
+                    },
+                    "ipam_address": {
+                      "description": "This Network Interface's private IP address in Classless Inter-Domain Routing (CIDR) notation.This attribute is only allowed for VLAN interfaces.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "The name of the VALN. This attribute is required for VLAN interfaces. This attribute is only allowed for VLAN interfaces.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "Whether the interface is the primary interface that should have the default route for this Linode.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "purpose": {
+                      "description": "The type of interface.",
+                      "description_kind": "plain",
+                      "required": true,
+                      "type": "string"
+                    },
+                    "subnet_id": {
+                      "description": "The ID of the subnet which the VPC interface is connected to.This attribute is required for VPC interfaces.This attribute is only allowed for VPC interfaces.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "number"
+                    },
+                    "vpc_id": {
+                      "computed": true,
+                      "description": "The ID of VPC of the subnet which the VPC interface is connected to.",
+                      "description_kind": "plain",
+                      "type": "number"
+                    }
+                  },
+                  "block_types": {
+                    "ipv4": {
+                      "block": {
+                        "attributes": {
+                          "nat_1_1": {
+                            "description": "The public IP that will be used for the one-to-one NAT purpose.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          },
+                          "vpc": {
+                            "computed": true,
+                            "description": "The IP from the VPC subnet to use for this interface.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          }
+                        },
+                        "description": "The IPv4 configuration of the VPC interface.This attribute is only allowed for VPC interfaces.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "ipv6": {
+                      "block": {
+                        "attributes": {
+                          "is_public": {
+                            "computed": true,
+                            "description": "If true, connections from the interface to IPv6 addresses outside the VPC, and connections from IPv6 addresses outside the VPC to the interface will be permitted.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "bool"
+                          }
+                        },
+                        "block_types": {
+                          "range": {
+                            "block": {
+                              "attributes": {
+                                "assigned_range": {
+                                  "computed": true,
+                                  "description": "The value of `range` computed by the API. This is necessary when needing to access the range implicitly allocated using `auto`.",
+                                  "description_kind": "plain",
+                                  "type": "string"
+                                },
+                                "range": {
+                                  "description": "A prefix to add to this interface, or `auto` for a new IPv6 prefix to be automatically allocated.",
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                }
+                              },
+                              "description": "An array of SLAAC prefixes to use for this interface.",
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          },
+                          "slaac": {
+                            "block": {
+                              "attributes": {
+                                "address": {
+                                  "computed": true,
+                                  "description": "The SLAAC address chosen for this interface.",
+                                  "description_kind": "plain",
+                                  "type": "string"
+                                },
+                                "assigned_range": {
+                                  "computed": true,
+                                  "description": "The value of `range` computed by the API. This is necessary when needing to access the range implicitly allocated using `auto`.",
+                                  "description_kind": "plain",
+                                  "type": "string"
+                                },
+                                "range": {
+                                  "description": "A SLAAC prefix to add to this interface, or `auto` for a new IPv6 prefix to be automatically allocated.",
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                }
+                              },
+                              "description": "An array of SLAAC prefixes to use for this interface.",
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          }
+                        },
+                        "description": "The IPv6 configuration of the VPC interface. This attribute is only allowed for VPC interfaces.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "An array of Network Interfaces for this Linode\u2019s Configuration Profile.",
+                  "description_kind": "plain"
+                },
+                "nesting_mode": "list"
+              }
+            },
+            "deprecated": true,
+            "deprecation_message": "The embedded config is deprecated and scheduled to be removed in the next major version.Please consider migrating it  to linode_instance_config resource.",
+            "description": "Configuration profiles define the VM settings and boot behavior of the Linode Instance.",
+            "description_kind": "plain"
+          },
+          "nesting_mode": "list"
+        },
+        "disk": {
+          "block": {
+            "attributes": {
+              "authorized_keys": {
+                "description": "A list of SSH public keys to deploy for the root user on the newly created Linode. Only accepted if 'image' is provided.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": [
+                  "list",
+                  "string"
+                ]
+              },
+              "authorized_users": {
+                "description": "A list of Linode usernames. If the usernames have associated SSH keys, the keys will be appended to the `root` user's `~/.ssh/authorized_keys` file automatically. Only accepted if 'image' is provided.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": [
+                  "list",
+                  "string"
+                ]
+              },
+              "filesystem": {
+                "computed": true,
+                "description": "The Disk filesystem can be one of: raw, swap, ext3, ext4, initrd (max 32mb)",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "id": {
+                "computed": true,
+                "description": "The ID of the Disk (for use in Linode Image resources and Linode Instance Config Devices)",
+                "description_kind": "plain",
+                "type": "number"
+              },
+              "image": {
+                "computed": true,
+                "description": "An Image ID to deploy the Disk from. Official Linode Images start with linode/, while your Images start with private/.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "label": {
+                "description": "The disks label, which acts as an identifier in Terraform.",
+                "description_kind": "plain",
+                "required": true,
+                "type": "string"
+              },
+              "read_only": {
+                "computed": true,
+                "description": "If true, this Disk is read-only.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "bool"
+              },
+              "root_pass": {
+                "description": "The password that will be initialially assigned to the 'root' user account.",
+                "description_kind": "plain",
+                "optional": true,
+                "sensitive": true,
+                "type": "string"
+              },
+              "size": {
+                "description": "The size of the Disk in MB.",
+                "description_kind": "plain",
+                "required": true,
+                "type": "number"
+              },
+              "stackscript_data": {
+                "computed": true,
+                "description": "An object containing responses to any User Defined Fields present in the StackScript being deployed to this Linode. Only accepted if 'stackscript_id' is given. The required values depend on the StackScript being deployed.",
+                "description_kind": "plain",
+                "optional": true,
+                "sensitive": true,
+                "type": [
+                  "map",
+                  "string"
+                ]
+              },
+              "stackscript_id": {
+                "computed": true,
+                "description": "The StackScript to deploy to the newly created Linode. If provided, 'image' must also be provided, and must be an Image that is compatible with this StackScript.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              }
+            },
+            "deprecated": true,
+            "deprecation_message": "The embedded disk block in linode_instance resource is deprecated and scheduled to be removed in the next major version. Please consider migrating it to be the linode_instance_disk resource.",
+            "description_kind": "plain"
+          },
+          "nesting_mode": "list"
+        },
+        "interface": {
+          "block": {
+            "attributes": {
+              "active": {
+                "computed": true,
+                "description": "Whether this interface is currently booted and active.",
+                "description_kind": "plain",
+                "type": "bool"
+              },
+              "id": {
+                "computed": true,
+                "description": "The ID of the interface.",
+                "description_kind": "plain",
+                "type": "number"
+              },
+              "ip_ranges": {
+                "description": "List of VPC IPs or IP ranges inside the VPC subnet.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": [
+                  "list",
+                  "string"
+                ]
+              },
+              "ipam_address": {
+                "description": "This Network Interface's private IP address in Classless Inter-Domain Routing (CIDR) notation.This attribute is only allowed for VLAN interfaces.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "label": {
+                "description": "The name of the VALN. This attribute is required for VLAN interfaces. This attribute is only allowed for VLAN interfaces.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "primary": {
+                "description": "Whether the interface is the primary interface that should have the default route for this Linode.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "bool"
+              },
+              "purpose": {
+                "description": "The type of interface.",
+                "description_kind": "plain",
+                "required": true,
+                "type": "string"
+              },
+              "subnet_id": {
+                "description": "The ID of the subnet which the VPC interface is connected to.This attribute is required for VPC interfaces.This attribute is only allowed for VPC interfaces.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              },
+              "vpc_id": {
+                "computed": true,
+                "description": "The ID of VPC of the subnet which the VPC interface is connected to.",
+                "description_kind": "plain",
+                "type": "number"
+              }
+            },
+            "block_types": {
+              "ipv4": {
+                "block": {
+                  "attributes": {
+                    "nat_1_1": {
+                      "description": "The public IP that will be used for the one-to-one NAT purpose.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "vpc": {
+                      "computed": true,
+                      "description": "The IP from the VPC subnet to use for this interface.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "string"
+                    }
+                  },
+                  "description": "The IPv4 configuration of the VPC interface.This attribute is only allowed for VPC interfaces.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "ipv6": {
+                "block": {
+                  "attributes": {
+                    "is_public": {
+                      "computed": true,
+                      "description": "If true, connections from the interface to IPv6 addresses outside the VPC, and connections from IPv6 addresses outside the VPC to the interface will be permitted.",
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    }
+                  },
+                  "block_types": {
+                    "range": {
+                      "block": {
+                        "attributes": {
+                          "assigned_range": {
+                            "computed": true,
+                            "description": "The value of `range` computed by the API. This is necessary when needing to access the range implicitly allocated using `auto`.",
+                            "description_kind": "plain",
+                            "type": "string"
+                          },
+                          "range": {
+                            "description": "A prefix to add to this interface, or `auto` for a new IPv6 prefix to be automatically allocated.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          }
+                        },
+                        "description": "An array of SLAAC prefixes to use for this interface.",
+                        "description_kind": "plain"
+                      },
+                      "nesting_mode": "list"
+                    },
+                    "slaac": {
+                      "block": {
+                        "attributes": {
+                          "address": {
+                            "computed": true,
+                            "description": "The SLAAC address chosen for this interface.",
+                            "description_kind": "plain",
+                            "type": "string"
+                          },
+                          "assigned_range": {
+                            "computed": true,
+                            "description": "The value of `range` computed by the API. This is necessary when needing to access the range implicitly allocated using `auto`.",
+                            "description_kind": "plain",
+                            "type": "string"
+                          },
+                          "range": {
+                            "description": "A SLAAC prefix to add to this interface, or `auto` for a new IPv6 prefix to be automatically allocated.",
+                            "description_kind": "plain",
+                            "optional": true,
+                            "type": "string"
+                          }
+                        },
+                        "description": "An array of SLAAC prefixes to use for this interface.",
+                        "description_kind": "plain"
+                      },
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "The IPv6 configuration of the VPC interface. This attribute is only allowed for VPC interfaces.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              }
+            },
+            "description": "An array of Network Interfaces for this Linode to be created with. If an explicit config or disk is defined, interfaces must be declared in the config block.",
+            "description_kind": "plain"
+          },
+          "nesting_mode": "list"
+        },
+        "linode_interfaces": {
+          "block": {
+            "attributes": {
+              "firewall_id": {
+                "description": "The ID of an enabled firewall to attach to this interface. Not allowed for VLAN interfaces.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "number"
+              }
+            },
+            "block_types": {
+              "default_route": {
+                "block": {
+                  "attributes": {
+                    "ipv4": {
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    },
+                    "ipv6": {
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "bool"
+                    }
+                  },
+                  "description": "Default route configuration for the interface.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "public": {
+                "block": {
+                  "block_types": {
+                    "ipv4": {
+                      "block": {
+                        "block_types": {
+                          "addresses": {
+                            "block": {
+                              "attributes": {
+                                "address": {
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                },
+                                "primary": {
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "bool"
+                                }
+                              },
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          }
+                        },
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    },
+                    "ipv6": {
+                      "block": {
+                        "block_types": {
+                          "ranges": {
+                            "block": {
+                              "attributes": {
+                                "range": {
+                                  "description_kind": "plain",
+                                  "required": true,
+                                  "type": "string"
+                                }
+                              },
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          }
+                        },
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "Configuration for a Linode public interface.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "rdma_vpc": {
+                "block": {
+                  "attributes": {
+                    "subnet_id": {
+                      "description": "The ID of the RDMA VPC subnet to attach this interface to.",
+                      "description_kind": "plain",
+                      "required": true,
+                      "type": "number"
+                    }
+                  },
+                  "block_types": {
+                    "ipv4": {
+                      "block": {
+                        "block_types": {
+                          "addresses": {
+                            "block": {
+                              "attributes": {
+                                "address": {
+                                  "description": "The IPv4 address (or 'auto' to allocate one from the subnet).",
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                },
+                                "primary": {
+                                  "description": "Whether this is the primary IPv4 address for the interface.",
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "bool"
+                                }
+                              },
+                              "description": "The list of IPv4 addresses for this RDMA VPC interface. Must contain exactly one element.",
+                              "description_kind": "plain"
+                            },
+                            "max_items": 1,
+                            "min_items": 1,
+                            "nesting_mode": "list"
+                          }
+                        },
+                        "description": "The IPv4 configuration for the RDMA VPC interface.",
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "Configuration for a GPUDirect RDMA VPC interface. RDMA VPC interfaces can only be attached at instance creation time. NOTE: RDMA VPC interfaces may not currently be available to all users.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "vlan": {
+                "block": {
+                  "attributes": {
+                    "ipam_address": {
+                      "description_kind": "plain",
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "vlan_label": {
+                      "description_kind": "plain",
+                      "required": true,
+                      "type": "string"
+                    }
+                  },
+                  "description": "Configuration for a Linode VLAN interface.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              },
+              "vpc": {
+                "block": {
+                  "attributes": {
+                    "subnet_id": {
+                      "description_kind": "plain",
+                      "required": true,
+                      "type": "number"
+                    }
+                  },
+                  "block_types": {
+                    "ipv4": {
+                      "block": {
+                        "block_types": {
+                          "addresses": {
+                            "block": {
+                              "attributes": {
+                                "address": {
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                },
+                                "nat_1_1_address": {
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "string"
+                                },
+                                "primary": {
+                                  "description_kind": "plain",
+                                  "optional": true,
+                                  "type": "bool"
+                                }
+                              },
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          },
+                          "ranges": {
+                            "block": {
+                              "attributes": {
+                                "range": {
+                                  "description_kind": "plain",
+                                  "required": true,
+                                  "type": "string"
+                                }
+                              },
+                              "description_kind": "plain"
+                            },
+                            "nesting_mode": "list"
+                          }
+                        },
+                        "description_kind": "plain"
+                      },
+                      "max_items": 1,
+                      "nesting_mode": "list"
+                    }
+                  },
+                  "description": "Configuration for a (regular) Linode VPC interface.",
+                  "description_kind": "plain"
+                },
+                "max_items": 1,
+                "nesting_mode": "list"
+              }
+            },
+            "description": "An array of new-generation Linode Interfaces to attach to this Linode at creation. Supports `public`, `vlan`, `vpc`, and `rdma_vpc` interface types. At most one of `public`, `vlan`, `vpc`, or `rdma_vpc` can be specified per interface entry.NOTE: This option may require `interface_generation = \"linode\"` or depends on your account settings.",
+            "description_kind": "plain"
+          },
+          "nesting_mode": "list"
+        },
+        "metadata": {
+          "block": {
+            "attributes": {
+              "user_data": {
+                "description": "The base64-encoded user-defined data exposed to this instance through the Linode Metadata service. Refer to the base64encode(...) function for information on encoding content for this field.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              }
+            },
+            "description": "Various fields related to the Linode Metadata service.",
+            "description_kind": "plain"
+          },
+          "nesting_mode": "list"
+        },
+        "placement_group": {
+          "block": {
+            "attributes": {
+              "compliant_only": {
+                "description_kind": "plain",
+                "optional": true,
+                "type": "bool"
+              },
+              "id": {
+                "description": "The ID of the Placement Group to assign this Linode to.",
+                "description_kind": "plain",
+                "required": true,
+                "type": "number"
+              },
+              "label": {
+                "computed": true,
+                "description": "The label of this Placement Group.",
+                "description_kind": "plain",
+                "type": "string"
+              },
+              "placement_group_policy": {
+                "computed": true,
+                "description": "Whether compliance is strictly enforced by this Placement Group.",
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "placement_group_type": {
+                "computed": true,
+                "description": "The placement group type for this Placement Group.",
+                "description_kind": "plain",
+                "type": "string"
+              }
+            },
+            "description": "Fields related to the Placement Group this instance is assigned to.",
+            "description_kind": "plain"
+          },
+          "max_items": 1,
+          "nesting_mode": "list"
+        },
+        "timeouts": {
+          "block": {
+            "attributes": {
+              "create": {
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "delete": {
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              },
+              "update": {
+                "description_kind": "plain",
+                "optional": true,
+                "type": "string"
+              }
+            },
+            "description_kind": "plain"
+          },
+          "nesting_mode": "single"
+        }
+      },
+      "description_kind": "plain"
+    },
+    "version": 0
+  },
+  "native_disk_cases_sha256": "e12a765f2e2dfd1a808e3d049ba1110072693160ed896ef57d53f376d1451abf",
+  "native_private_ip_cases_sha256": "279e60158e5b88e9443cbb56983bec488c3f4ded625c6bef7da8d947dd15cd45",
+  "owner_sha256": "c4c70f8eea36a80ad4233306c1ba004809f7d1f22d8f099211e90f93280b4eaf",
+  "provider_archive_sha256": "4c6f0d8255b67b889b05d191c69fa055b3681e1118868e3b982f3acebfa66bd6",
+  "provider_name": "registry.opentofu.org/linode/linode",
+  "provider_sha256": "6f12ac31bd6c9043138bfcdd3b039939b0230339bc4e4f7a42a8cd84623403c9",
+  "provider_source": {
+    "linode/instance/resource.go": "534dfc260327b82ef43c1d2d39240e04c2c1e88c9a0239e515ddb8c66b971eaa",
+    "linode/instance/schema_resource.go": "1fbae4f4ce877c9fc77f041861719c5a7fa58f08ea5061ff7f59202824564f36"
+  },
+  "provider_version": "4.7.0",
+  "public_mask_cannot_establish_dynamic_mark_origin": true,
+  "schema": 1
+}

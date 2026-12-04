@@ -3,6 +3,12 @@ id: c235hc
 login: arcforge
 support_email: "support@arcforge.au"
 boxes:
+  b2ka0z:
+    # Keep the Haven move outside the Staff Console release.
+    console_listed: false
+    agent_name: "Arc restore rehearsal"
+    build: "team-cloud"
+    plan: "vx1-g-2c-8g-120s"
   c235hc:
     agent_name: "Arc Forge Ultra"
     order: "2a294471-62a1-466c-a7a2-ae22a1fab0fc"

@@ -51,7 +51,8 @@ class Route(unittest.TestCase):
             self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", f"leak-guard-environment-{mode}", SHA,
                                     *((ID,) if mode != "plan" else ()))])
             self.assertEqual(forced.needs_go(rows), mode == "apply")
-            self.assertEqual(forced.gate(wire, rows), (forced.GO_CLAIM, forced.go_hash(wire)) if mode == "apply" else None)
+            self.assertIsNone(forced.gate(wire, rows))  # installed owner consumes its turn
+            self.assertEqual(forced.owner_go(rows), mode == "apply")
             for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("roboforge-operator", False)):
                 self.assertEqual(forced.admitted(rows, account), allowed)
                 rendered = templates.get_template("openclaw-operator-sudoers.j2").render(
@@ -78,13 +79,13 @@ class Route(unittest.TestCase):
                 with self.assertRaises(ValueError): forced.commands(invalid)
                 with self.assertRaises(client.Refused): client.request(invalid, {})
 
-    def test_dispatcher_forwards_only_fixed_modes_with_clean_environment(self):
+    def test_dispatcher_selects_only_fixed_registered_environment_modes(self):
         for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID], ["leak-guard-environment-reconcile", SHA, ID]):
-            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed, "environment_dispatch", return_value=0) as dispatch:
                 self.assertEqual(reviewed.main(args), 0)
-                self.assertEqual(run.call_args.args[0], [reviewed.TOFU, *args])
-                self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "HOME", "LANG"})
-                self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                dispatch.assert_called_once_with(args)
+                # Actual context/clean env/saved-plan/source behavior is proved
+                # by test-platform-job-context's real main/process flow.
         for args in (["leak-guard-environment-plan", SHA, ID], ["leak-guard-environment-apply", SHA],
                      ["leak-guard-environment-apply", SHA, ID, "--other"], ["leak-guard-environment-plan", "main"]):
             with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run") as run:
@@ -120,7 +121,272 @@ class Route(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(forced.main(), 5)
             self.assertEqual(run.call_count, 1)
-            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", *forced.commands(wire)[0]])
+
+class ObservationCodes(unittest.TestCase):
+    """Exercise the actual private-plan parser without credentials or providers."""
+    def observe(self, raw, rc="0", shown="true", missing=False):
+        code = SOURCE.split("<<'LEAK_GUARD_OBSERVE'", 1)[1].split("\nLEAK_GUARD_OBSERVE", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            if not missing:
+                path.write_text(raw)
+            result = subprocess.run(["python3", "-I", "-", rc, shown, str(path), str(path)],
+                                    input=code, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("never-print", result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout)
+
+    def noop(self):
+        plan = guard_test.plan()
+        for row in plan["resource_changes"]:
+            change = row["change"]
+            change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
+        return plan
+
+    def test_every_success_plan_refusal_category_is_fixed_and_deterministic(self):
+        cases = [
+            ("json-syntax", "never-print-invalid"),
+            ("json-duplicate", '{"never-print-key":1,"never-print-key":2}'),
+            ("json-nonfinite", '{"never-print-key":NaN}'),
+            ("json-nonfinite", '{"never-print-key":Infinity}'),
+            ("json-nonfinite", '{"never-print-key":-Infinity}'),
+            ("json-depth", '[' * 100000 + '0' + ']' * 100000),
+            ("plan-type", '[]'),
+            ("missing-rows", '{}'),
+            ("rows-type", '{"resource_changes":null}'),
+            ("row-shape", '{"resource_changes":[null]}'),
+        ]
+        def add(code, mutate, rc="0"):
+            plan = self.noop()
+            mutate(plan, plan["resource_changes"][0], plan["resource_changes"][0]["change"])
+            cases.append((code, json.dumps(plan), rc))
+        for key, value in (("errored", True), ("deferred_changes", ["never-print"])):
+            add("plan-flags", lambda p, r, c, k=key, v=value: p.update({k: v}))
+        add("output-changes", lambda p, r, c: p.update(output_changes={"never-print": "never-print"}))
+        add("resource-drift", lambda p, r, c: p.update(resource_drift=["never-print"]))
+        for mutate in (lambda p, r, c: r.pop("address"), lambda p, r, c: r.update(address=[]),
+                       lambda p, r, c: r.update(change=[]), lambda p, r, c: r.pop("change"),
+                       lambda p, r, c: c.pop("actions")):
+            add("row-shape", mutate)
+        add("duplicate-resource", lambda p, r, c: p["resource_changes"].append(copy.deepcopy(r)))
+        for mutate in (lambda p, r, c: r.update(previous_address="never-print"),
+                       lambda p, r, c: r.update(deposed="never-print"),
+                       lambda p, r, c: c.update(importing="never-print"),
+                       lambda p, r, c: c.update(generated_config="never-print")):
+            add("resource-metadata", mutate)
+        add("unexpected-resource-action", lambda p, r, c: p["resource_changes"].append(
+            dict(address="never-print", change=dict(actions=["delete"]))))
+        for actions in (["delete"], None, "never-print", {"never-print": True}):
+            add("resource-actions", lambda p, r, c, a=actions: c.update(actions=a))
+        for mutate in (lambda p, r, c: c.pop("after"), lambda p, r, c: c.pop("before"),
+                       lambda p, r, c: c.update(after=[]), lambda p, r, c: c.update(before=[])):
+            add("resource-shape", mutate)
+        for key in ("before", "after"):
+            add("resource-fields", lambda p, r, c, k=key: c[k].update({"never-print-key": "never-print-value"}))
+        add("missing-wanted", lambda p, r, c: c["after"].pop("repository"))
+        add("wanted-mismatch", lambda p, r, c: c["after"].update(repository="never-print"))
+        add("wanted-mismatch", lambda p, r, c: c["after"].update(can_admins_bypass=0))
+        add("unknown-values", lambda p, r, c: c.update(after_unknown={"never-print": True}))
+        for key in ("after_unknown", "after_sensitive", "before_sensitive"):
+            add("metadata-type", lambda p, r, c, k=key: c.update({k: {"never-print": "never-print"}}))
+        for key in ("after_sensitive", "before_sensitive"):
+            add("sensitive-values", lambda p, r, c, k=key: c.update({k: {"never-print": True}}))
+        add("action-state-mismatch", lambda p, r, c: c.update(before=None))
+        add("action-state-mismatch", lambda p, r, c: c.update(actions=["create"]))
+        add("action-state-mismatch", lambda p, r, c: c["before"].update(can_admins_bypass=True))
+        add("missing-targets", lambda p, r, c: p["resource_changes"].pop(0))
+        add("exit-mismatch", lambda p, r, c: None, "2")
+        add("exit-mismatch", lambda p, r, c: c.update(actions=["update"]))
+        for index, case in enumerate(cases):
+            code, raw, *rc = case
+            with self.subTest(code=code, index=index):
+                first = self.observe(raw, rc=rc[0] if rc else "0")
+                # Python 3.14 can parse this deep array without recursion.
+                # Both parser paths must refuse it and disclose no input.
+                if code == "json-depth":
+                    self.assertIn(first["refusal_code"], ("json-depth", "plan-type"))
+                    code = first["refusal_code"]
+                expected = dict(exit_code=int(rc[0]) if rc else 0,
+                    classification="refused", resources=[], refusal_code=code)
+                if code == "resource-drift":
+                    expected["drift_facts"] = dict(status="unavailable", resources=[], unrelated_count=0)
+                self.assertEqual(first, expected)
+                self.assertEqual(first, self.observe(raw, rc=rc[0] if rc else "0"))
+        for code, kwargs in (("show-failed", dict(shown="false")), ("json-read", dict(missing=True))):
+            self.assertEqual(self.observe("{}", **kwargs), dict(exit_code=0,
+                classification="refused", resources=[], refusal_code=code))
+
+    def drift(self, rows):
+        plan = self.noop()
+        plan["resource_drift"] = rows
+        result = self.observe(json.dumps(plan))
+        self.assertEqual(result["classification"], "refused")
+        self.assertEqual(result["refusal_code"], "resource-drift")
+        self.assertEqual(result["resources"], [])
+        return result["drift_facts"]
+
+    def test_refresh_drift_facts_are_bounded_and_never_values(self):
+        rows = copy.deepcopy(self.noop()["resource_changes"])
+        row = rows[0]
+        row["change"]["actions"] = ["update"]
+        row["change"]["before"]["can_admins_bypass"] = True
+        row["change"]["before"]["never-print-field"] = "never-print-value"
+        row["change"]["after"]["repository"] = "never-print-value"
+        rows.append(dict(address="never-print-address", change=dict(
+            actions=["never-print-action"], before={}, after={})))
+        facts = self.drift(rows)
+        self.assertEqual(facts["status"], "available")
+        self.assertEqual(facts["unrelated_count"], 1)
+        self.assertEqual(len(facts["resources"]), 2)
+        found = next(r for r in facts["resources"] if r["address"] == row["address"])
+        self.assertEqual(found["unknown_field_count"], 1)
+        self.assertEqual(found["action"], "update")
+        fields = {f["field"]: f for f in found["changed_fields"]}
+        self.assertFalse(fields["can_admins_bypass"]["before_desired_match"])
+        self.assertTrue(fields["can_admins_bypass"]["after_desired_match"])
+        self.assertFalse(fields["repository"]["after_desired_match"])
+        row["change"]["before"]["prevent_self_review"] = 0
+        type_fields = self.drift([row])["resources"][0]["changed_fields"]
+        self.assertIn("prevent_self_review", [field["field"] for field in type_fields])
+        row["change"]["actions"] = ["never-print-action"]
+        self.assertEqual(next(r for r in self.drift([row])["resources"])["action"], "other")
+        for actions, category in ((["delete", "create"], "replace"), (["create", "delete"], "replace"),
+                                  (["read"], "read"), (["delete"], "delete")):
+            row["change"]["actions"] = actions
+            self.assertEqual(self.drift([row])["resources"][0]["action"], category)
+
+    def test_refresh_drift_malformed_limits_and_sensitive_are_all_or_nothing(self):
+        row = copy.deepcopy(self.noop()["resource_changes"][0])
+        unavailable = dict(status="unavailable", resources=[], unrelated_count=0)
+        cases = ["never-print", {"never-print": True}, [None], [row, row], [row] * 65]
+        for key, value in (("actions", "never-print"), ("actions", []), ("actions", [1]),
+                           ("actions", ["update"] * 3), ("before", []), ("after", 1),
+                           ("after", {str(i): "never-print" for i in range(65)})):
+            bad = copy.deepcopy(row)
+            bad["change"][key] = value
+            cases.append([bad])
+        for key in ("after_sensitive", "before_sensitive", "after_unknown"):
+            for value in ({"never-print": True}, {"never-print": "never-print"}, 1):
+                bad = copy.deepcopy(row)
+                bad["change"][key] = value
+                cases.append([bad])
+        bad = copy.deepcopy(row)
+        bad["address"] = []
+        cases.extend(([bad], [row, dict(address="never-print", change={})]))
+        for rows in cases:
+            with self.subTest(index=cases.index(rows)):
+                self.assertEqual(self.drift(rows), unavailable)
+
+    def refresh_plan(self, before=None, after=0):
+        plan = self.noop()
+        row = copy.deepcopy(plan["resource_changes"][0])
+        row.update(mode="managed", type="github_repository_environment", name="leak_guard",
+                   provider_name="registry.opentofu.org/integrations/github")
+        row["change"].update(actions=["update"], before_sensitive={}, after_sensitive={})
+        row["change"]["before"]["wait_timer"] = before
+        row["change"]["after"]["wait_timer"] = after
+        plan["resource_drift"] = [row]
+        return plan
+
+    def test_exact_no_delay_refresh_both_directions(self):
+        for before, after in ((None, 0), (0, None)):
+            plan = self.refresh_plan(before, after)
+            result = self.observe(json.dumps(plan))
+            self.assertEqual(result["classification"], "empty")
+            self.assertNotIn("refusal_code", result)
+            self.assertEqual(result["recognized_refresh"], dict(code="wait-timer-null-zero",
+                address=guard_test.ENV, field="wait_timer", canonical="no-delay"))
+            facts = result["drift_facts"]
+            self.assertEqual(facts["unrelated_count"], 0)
+            resource = facts["resources"][0]
+            self.assertEqual(resource["unknown_field_count"], 0)
+            self.assertEqual(resource["changed_fields"], [dict(field="wait_timer",
+                before_present=True, after_present=True, before_desired_match=True, after_desired_match=True)])
+            row = plan["resource_drift"][0]
+            row["change"]["after_unknown"] = dict(wait_timer=False, id=False,
+                deployment_branch_policy=[dict(custom_branch_policies=False)])
+            self.assertEqual(self.observe(json.dumps(plan))["classification"], "empty")
+
+    def test_no_delay_refresh_refuses_all_other_shapes(self):
+        cases = []
+        def add(mutate):
+            plan = self.refresh_plan()
+            mutate(plan, plan["resource_drift"][0], plan["resource_drift"][0]["change"])
+            cases.append(plan)
+        for key in ("before", "after"):
+            for value in (1, False, True, 0.0):
+                add(lambda p, r, c, k=key, v=value: c[k].update(wait_timer=v))
+            add(lambda p, r, c, k=key: c[k].pop("wait_timer"))
+            for field, value in (("id", "never-print"), ("repository_id", 1),
+                                 ("can_admins_bypass", 0), ("repository", "never-print"),
+                                 ("never-print", False)):
+                add(lambda p, r, c, k=key, f=field, v=value: c[k].update({f: v}))
+        for value in (None, 0):
+            add(lambda p, r, c, v=value: (c["before"].update(wait_timer=v), c["after"].update(wait_timer=v)))
+        for field in ("id", "repository_id"):
+            add(lambda p, r, c, f=field: (c["before"].update({f: 0}), c["after"].update({f: False})))
+        add(lambda p, r, c: p["resource_drift"].append(copy.deepcopy(r)))
+        add(lambda p, r, c: p["resource_drift"].append(dict(address="never-print", change={})))
+        add(lambda p, r, c: r.update(address=guard_test.BRANCH))
+        for field in ("previous_address", "deposed", "index", "never-print"):
+            add(lambda p, r, c, f=field: r.update({f: None}))
+        for field in ("importing", "generated_config", "replace_paths", "never-print"):
+            add(lambda p, r, c, f=field: c.update({f: None}))
+        for field in ("mode", "type", "name", "provider_name"):
+            add(lambda p, r, c, f=field: r.update({f: "never-print"}))
+        for field in ("after_unknown", "before_sensitive", "after_sensitive"):
+            for value in (True, 0, None, [], {"wait_timer": True}, {"wait_timer": 0},
+                          {"never-print": False}, {"id": {}}, {"reviewers": [False]},
+                          {"deployment_branch_policy": [{"never-print": False}]},
+                          {"deployment_branch_policy": [False, False]}):
+                add(lambda p, r, c, f=field, v=value: c.update({f: v}))
+        for actions in (["no-op"], ["create"], ["delete"], ["update", "update"]):
+            add(lambda p, r, c, a=actions: c.update(actions=a))
+        for index, plan in enumerate(cases):
+            with self.subTest(index=index):
+                result = self.observe(json.dumps(plan))
+                self.assertEqual(result["classification"], "refused")
+                self.assertEqual(result["refusal_code"], "resource-drift")
+                self.assertNotIn("recognized_refresh", result)
+
+    def test_recognized_refresh_never_replaces_noop_exit_and_policy_proof(self):
+        plan = self.refresh_plan()
+        plan.pop("resource_changes")
+        self.assertEqual(self.observe(json.dumps(plan))["refusal_code"], "missing-rows")
+        plan = self.refresh_plan()
+        self.assertEqual(self.observe(json.dumps(plan), rc="2")["classification"], "refused")
+        plan["resource_changes"][0]["change"]["actions"] = ["update"]
+        self.assertEqual(self.observe(json.dumps(plan), rc="2")["classification"], "bounded-drift")
+        self.assertEqual(self.observe(json.dumps(plan))["refusal_code"], "exit-mismatch")
+        for key in ("before", "after"):
+            plan = self.refresh_plan()
+            plan["resource_changes"][0]["change"][key]["can_admins_bypass"] = 0
+            self.assertEqual(self.observe(json.dumps(plan))["classification"], "refused")
+
+    def test_refusal_arguments_are_source_literals_not_provider_data(self):
+        import ast
+        code = SOURCE.split("<<'LEAK_GUARD_OBSERVE'", 1)[1].split("\nLEAK_GUARD_OBSERVE", 1)[0]
+        for node in ast.walk(ast.parse(code)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "refuse":
+                self.assertFalse(node.keywords)
+                self.assertLessEqual(len(node.args), 1)
+                if node.args:
+                    self.assertIsInstance(node.args[0], ast.Constant)
+                    self.assertRegex(node.args[0].value, r"^[a-z]+(?:-[a-z]+)*$")
+
+    def test_noop_and_bounded_drift_still_pass_without_refusal(self):
+        plan = self.noop()
+        result = self.observe(json.dumps(plan))
+        self.assertEqual(result["classification"], "empty")
+        self.assertNotIn("refusal_code", result)
+        change = plan["resource_changes"][0]["change"]
+        change.update(actions=["update"])
+        change["before"]["can_admins_bypass"] = True
+        result = self.observe(json.dumps(plan), rc="2")
+        self.assertEqual(result["classification"], "bounded-drift")
+        self.assertNotIn("refusal_code", result)
 
 class Lifecycle(unittest.TestCase):
     def setUp(self):
@@ -157,6 +423,8 @@ elif args[0]=='show':
         print('never-print-show-error',file=sys.stderr); sys.exit(1)
     print(Path(args[-1]).read_text())
 elif args[0]=='plan':
+    if os.environ.get('REQUIRE_ACTIONS_TOKEN') and '-json' in args:
+        assert os.environ.get('GITHUB_TOKEN') == 'ghs_' + 'A'*40, 'provider needs Actions read'
     # R2 read credentials cannot create the remote state-lock object.
     if os.environ.get('READONLY_BACKEND') and '-lock=false' not in args:
         print('read-only backend cannot create lock',file=sys.stderr); sys.exit(1)
@@ -191,6 +459,11 @@ elif args[0]=='apply':
     sys.exit(int(os.environ.get('APPLY_EXIT','0')))
 elif args[0]!='init': raise AssertionError(args)
 """)
+        broker = self.base / "platform-github-token"
+        broker.write_text('#!/bin/bash\nprintf "mint:%s\\n" "$1" >>"$BASE/events"\n'
+                          '[ -z "${MINT_FAIL-}" ] || { echo never-print-mint-error >&2; exit 1; }\n'
+                          'printf "%s\\n" "${MINT_OUTPUT-ghs_' + "A" * 40 + '}"\n')
+        broker.chmod(0o700)
         functions = "check_leak_guard_plan() {" + SOURCE.split("check_leak_guard_plan() {", 1)[1].split("\napply() {", 1)[0]
         functions = functions.replace('python3 -I - "$@" "$SELF" "$state_hash"',
                                       'python3 -I "$BASE/record-driver.py" "$@" "$SELF" "$state_hash"')
@@ -198,6 +471,7 @@ elif args[0]!='init': raise AssertionError(args)
         (self.base / "harness").write_text(r'''set -euo pipefail
 umask 077
 BASE="$1"; action="$2"; ident="$3"; SELF="$4"
+export BASE; LIBEXEC="$BASE"
 TOOLS=/opt/platform-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 LEAK_GUARD_SAVED_DIR="$BASE/saved"; tmp="$(mktemp -d "$BASE/work/job.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -227,7 +501,7 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
 
     def run_route(self, action, ident="", **env):
         return subprocess.run(["bash", str(self.base / "harness"), str(self.base), action, ident, str(SCRIPT)],
-                              env={"PATH": "/usr/bin:/bin", **env}, text=True, capture_output=True)
+                              env={"PATH": "/usr/bin:/bin", "MINT_FAIL": "", "MINT_OUTPUT": "ghs_" + "A" * 40, **env}, text=True, capture_output=True)
 
     def prepare(self):
         result = self.run_route("plan")
@@ -520,6 +794,37 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
             change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
         return data
 
+    def test_post_apply_observation_uses_existing_actions_read_without_replay(self):
+        ident, saved = self.prepare()
+        result = self.run_route("apply", ident, REQUIRE_ACTIONS_TOKEN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "verified")
+        self.assertEqual((saved / "status").read_text(), "applied\n")
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual(events.count("effect"), 1)
+        self.assertEqual([e for e in events if e.startswith("mint:")], ["mint:platform:actions=read"])
+        self.assertNotIn("ghs_", result.stdout + result.stderr)
+
+    def test_reconcile_uses_fixed_existing_actions_read_scope_and_refuses_bad_mint(self):
+        ident, saved = self.consume()
+        snapshot = {p.name: p.read_bytes() for p in saved.iterdir()}
+        floor = (self.base / "floor").read_bytes()
+        result = self.run_route("reconcile", ident, REQUIRE_ACTIONS_TOKEN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["result"], "verified-read-only")
+        events = (self.base / "events").read_text().splitlines()
+        self.assertEqual([e for e in events if e.startswith("mint:")], ["mint:platform:actions=read"])
+        self.assertNotIn("ghs_", result.stdout + result.stderr)
+        for env in ({"MINT_FAIL": "1"}, {"MINT_OUTPUT": "never-print-invalid"},
+                    {"MINT_OUTPUT": "ghs_" + "A" * 40 + "\nnever-print-extra"}):
+            (self.base / "events").write_text("")
+            result = self.run_route("reconcile", ident, REQUIRE_ACTIONS_TOKEN="1", **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu:plan", (self.base / "events").read_text())
+            self.assertNotIn("never-print", result.stdout + result.stderr)
+        self.assertEqual(snapshot, {p.name: p.read_bytes() for p in saved.iterdir()})
+        self.assertEqual((self.base / "floor").read_bytes(), floor)
+
     def diagnostic(self, summary, detail="never-print-private-detail", severity="error"):
         # OpenTofu machine UI envelope, with deliberately unsafe optional fields.
         return {"@level": "warn" if severity == "warning" else "error", "@message": "never-print-message",
@@ -677,6 +982,20 @@ else leak_guard_environment "$action" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
                 receipt = json.loads(result.stdout)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(receipt["observation"]["resources"], [])
+                codes = {
+                    "malformed": "json-syntax", "duplicate": "json-duplicate",
+                    "unexpected": "unexpected-resource-action", "outputs": "output-changes",
+                    "drift": "resource-drift", "deferred": "plan-flags", "errored": "plan-flags",
+                    "extra-field": "resource-fields", "unknown": "unknown-values",
+                    "bad-metadata": "metadata-type", "sensitive": "sensitive-values",
+                    "numeric-policy": "wanted-mismatch", "delete": "resource-actions",
+                    "move": "resource-metadata", "missing": "missing-targets",
+                    "show-fail": "show-failed",
+                }
+                if case in codes:
+                    self.assertEqual(receipt["observation"]["refusal_code"], codes[case])
+                else:
+                    self.assertNotIn("refusal_code", receipt["observation"])
                 self.assertEqual(receipt["live_verified"], True)
                 self.assertNotIn("never-print", result.stdout + result.stderr)
                 self.assertEqual((saved / "status").read_text(), "applying\n")
@@ -770,6 +1089,14 @@ class StrictMainSource(unittest.TestCase):
         self.config = self.base / "runner.json"
         self.config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
         self.rs.CONFIG = str(self.config)
+        snapshots = load("strict_installed_fixture", SCRIPT.parent.parent / "tests/test-approved-source.py")
+        self.installed = snapshots.SourceSnapshots()
+        self.installed.setUp()
+        self.addCleanup(self.installed.doCleanups)
+        (self.installed.source / "tofu/github").mkdir(parents=True)
+        self.installed.activate()
+        self.approved = snapshots.a
+
         self.api = []
         self.tarballs = []
         self.permissions = []
@@ -824,7 +1151,15 @@ class StrictMainSource(unittest.TestCase):
             return stream
 
         tools = types.SimpleNamespace(github=github, installation_token=token)
-        self.rs.load = lambda name, path: tools if name == "platform_github_token" else types.SimpleNamespace(tarball=tarball)
+        def installed_helper(name, path):
+            if name == "platform_github_token": return tools
+            if name == "platform_job_context":
+                # Live transport is covered by process tests; this fixture uses
+                # the ACTUAL activated immutable store and copies/hashes.
+                return types.SimpleNamespace(authorize=lambda **kw: {"authority": {"kind":"installed", "snapshot":self.approved.snapshot(SHA)}})
+            if name == "platform_approved_source": return self.approved
+            raise AssertionError("candidate fetch is forbidden")
+        self.rs.load = installed_helper
         for p in (patch.object(self.helper, "load_role_self", return_value=self.rs),
                   patch.object(self.helper.os, "geteuid", return_value=0)):
             p.start()
@@ -842,8 +1177,8 @@ class StrictMainSource(unittest.TestCase):
         result, dest = self.invoke(strict=False)
         self.assertEqual(result, 0)
         self.assertTrue((dest / "tofu/github").is_dir())
-        self.assertIn({"checks": "read"}, self.permissions)
-        self.assertEqual(self.tarballs, [SHA])
+        self.assertEqual(self.permissions, [])  # already installed, no candidate/release fetch
+        self.assertEqual(self.tarballs, [])
         self.api.clear(); self.tarballs.clear(); self.permissions.clear()
         dest.rename(dest.with_name("legacy-release"))
         for status in ("diverged", "behind", None):
@@ -899,10 +1234,23 @@ def github(method,path,token):
     if '...main?' in path:return {'status':'diverged'}
     raise AssertionError('strict route attempted release fallback')
 tool=types.SimpleNamespace(github=github,installation_token=lambda permissions:'synthetic-token')
-rs.load=lambda name,path:tool if name=='platform_github_token' else types.SimpleNamespace()
+approved=load('actual_approved',files/'platform-approved-source')
+approved.SOURCES=INSTALLED_SOURCES
+original_lstat=os.lstat
+def root_metadata(path,*args,**kwargs):
+    info=original_lstat(path,*args,**kwargs); fields=list(info); fields[4]=0
+    if str(path)=='/tmp':fields[0]&=~0o022
+    return os.stat_result(fields)
+def installed_helper(name,path):
+    if name=='platform_github_token':return tool
+    if name=='platform_job_context':return types.SimpleNamespace(authorize=lambda **kw:{'authority':{'kind':'installed','snapshot':approved.snapshot(argv[0])}})
+    if name=='platform_approved_source':return approved
+    raise AssertionError('candidate fetch is forbidden')
+rs.load=installed_helper
+os.lstat=root_metadata
 with patch.object(helper,'load_role_self',return_value=rs),patch.object(helper.os,'geteuid',return_value=0):
     sys.exit(helper.main(argv))
-""")
+""".replace("INSTALLED_SOURCES", repr(str(self.installed.sources))))
         harness = self.base / "harness"
         harness.write_text('''set -euo pipefail
 base="$1"; action="$2"; workspace=""; mode="leak-guard-environment-$action"
@@ -1021,7 +1369,7 @@ assert os.environ['GITHUB_TOKEN']==json.loads((base/'response.json').read_text()
 (base/'consumer-called').write_text(sys.argv[1])
 sys.exit(int(os.environ.get('CONSUMER_EXIT','0')))
 """)
-        function = "leak_guard_preflight() {" + SOURCE.split("leak_guard_preflight() {", 1)[1].split(chr(10) + "}" + chr(10), 1)[0] + chr(10) + "}" + chr(10)
+        function = "leak_guard_read_token() {" + SOURCE.split("leak_guard_read_token() {", 1)[1].split("# OpenTofu serializes", 1)[0]
         self.harness = self.base / "harness"
         self.harness.write_text('set -euo pipefail' + chr(10) + function +
                                 'LIBEXEC="$1/libexec"; src="$1"; leak_guard_preflight "$2"' + chr(10))

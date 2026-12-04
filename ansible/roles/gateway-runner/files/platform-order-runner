@@ -248,6 +248,10 @@ class Refused(Exception):
         self.detail = detail
 
 
+class UncertainGrant(Refused):
+    """This exact grant has a durable reservation with an unknown provider outcome."""
+
+
 # A word that can name a credential, and a long run that can be one: a line
 # with either is left out of a journal comment.
 SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
@@ -585,14 +589,22 @@ def parse_full(text: str, account: str) -> tuple[dict, dict]:
     return boxes, removed
 
 
+def approved_form_path(root):
+    rs = load_module("platform_role_self", ROLE_SELF)
+    return rs.installed_source().reader(root, FORMS)
+
+
 def source_module(name: str, path: str):
-    """A module run from its source text: no bytecode is read or written, so
-    a stale cache in a checkout can never stand in for the file."""
+    """Execute the installed snapshot reader, never overlaid candidate Python."""
     import types
+    root = os.path.dirname(os.path.dirname(os.path.dirname(path)))
+    if not os.path.isabs(path) or path != os.path.join(root, FORMS):
+        raise Refused("unattended candidate code import is forbidden")
+    approved = approved_form_path(root)
     module = types.ModuleType(name)
-    module.__file__ = path
-    with open(path) as f:
-        exec(compile(f.read(), path, "exec"), module.__dict__)
+    module.__file__ = approved
+    with open(approved) as source:
+        exec(compile(source.read(), approved, "exec"), module.__dict__)
     return module
 
 
@@ -672,7 +684,7 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes, removed=removed), True
 
 
-def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=()):
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=(), admit=None):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
@@ -720,8 +732,14 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
         # 0: uncertain host apply, 1: finished (including old ledgers).
         # 2+: host confirmed, plus the number of completed setup steps.
+        if prior and prior[0] == binding and prior[1] == 0:
+            raise UncertainGrant("slot conflict or unresolved provider outcome")
         if prior and (prior[0] != binding or not 1 <= prior[1] <= 2 + len(setup)):
             raise Refused("slot conflict or unresolved provider outcome")
+        # Zero is an uncertain provider result (refused above). Only one
+        # means the host and all setup steps completed.
+        if prior and admit is not None:
+            admit()
         if prior and prior[1] == 1:
             return rendered
         if not prior:
@@ -737,6 +755,11 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                                 (grant_id,)).fetchone()
             if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
                 raise Refused("provider quote exceeds approved monthly spend")
+            if admit is not None:
+                # Bind only the validated quote, before the provider write.
+                # Keep the budget lock until the local reservation commits.
+                admit()
+                current()
             db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
             db.commit()
             apply(handle)
@@ -994,6 +1017,15 @@ class RunnerAPI:
         if not isinstance(row, dict):
             raise Refused("the runner API did not give the order")
         return row
+
+    def report_staff_box(self, request_id, account, recipient, name, box, status):
+        if not UUID.fullmatch(request_id):
+            raise Refused("invalid Staff box request ID")
+        answer = self.call("POST", f"{self.base}/api/runner/staff-box-builds/{request_id}",
+                           self.headers, dict(account=account, recipient=recipient,
+                                              agent_name=name, box_id=box, status=status))
+        if answer != {"recorded": True}:
+            raise Refused("the console did not confirm the Staff box binding")
 
     def save_progress(self, order_id: str, text: str) -> None:
         if not UUID.fullmatch(order_id) or not isinstance(text, str) or len(text) > MAX_PROGRESS:
@@ -1604,7 +1636,7 @@ def box_state(box: str) -> str:
     return f"tofu/customers@box-{box}"
 
 
-def tofu_runner(path: str = TOFU):
+def tofu_runner(path: str = TOFU, job_run=None):
     """tofu(dest, stack, *args, out=None): one admitted platform-tofu command.
 
     PLATFORM_TOFU_JOB=order-runner, as root, with no terminal; platform-tofu
@@ -1622,7 +1654,8 @@ def tofu_runner(path: str = TOFU):
                "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
         # Both streams are read: platform-tofu and its sandbox print some
         # refusals on stdout (#1459 stopped with no stderr "Error:" line).
-        result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
+        run = job_run or subprocess.run
+        result = run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         def text(b):
             return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
@@ -1850,11 +1883,9 @@ def repin(state: dict, deps: dict, save) -> None:
     new = deps["cut"]()
     old = state.get("cut")
     state.pop("stopped", None)
-    if "cut" not in state and (4 in done or "customers_plan" in state):
-        # Stage 4 began before the cut existed: its box resources stay on their commit.
-        state["cut"] = None
-    elif new is not None or "cut" not in state:
-        state["cut"] = new
+    if new is None:
+        raise Wait("no successfully installed order cut is selected")
+    state["cut"] = new
     save()
     if state["cut"] and state["cut"] != old:
         said = f"was `{old}`" if old else "first pin"
@@ -1986,7 +2017,7 @@ def build_box(state: dict, deps: dict) -> dict:
                             + ("made." if made else "is in the state already."))
             # The role's code, not the box's resources: a reviewed role fix on
             # main reaches an order that stopped here (#1459: the noatime fix).
-            role_sha = cut or newest_same_file(state, deps, sha)
+            role_sha = cut or sha
             if state.get("gateway_sha") != role_sha:
                 state["gateway_sha"] = role_sha
                 save()
@@ -2058,27 +2089,12 @@ def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
     saved = state.get("build_sha") or state["merge"]
     if not before_stage_4:
         return saved
-    return newest_same_file(state, deps, saved)
+    return saved
 
 
 def newest_same_file(state: dict, deps: dict, saved: str) -> str:
-    """The newest main when customers/<account>.yaml there is exactly the
-    rendered file, else saved. Stage 4 uses it before it starts (build_commit);
-    stage 8 uses it each time, because the playbook's code is not the box's
-    resources and a reviewed role fix must reach a stopped order (#1459)."""
-    if "main" not in deps or "rendered" not in state:
-        return saved
-    newest = deps["main"]()
-    if newest == saved:
-        return saved
-    path = f"{CUSTOMERS}/{state['order']['account_id']}.yaml"
-    with deps["checkout"](newest) as tree:
-        try:
-            with open(os.path.join(tree, path), "rb") as f:
-                same = f.read() == state["rendered"].encode()
-        except FileNotFoundError:
-            same = False
-    return newest if same else saved
+    """Compatibility for old callers: a moving data head never selects code."""
+    return saved
 
 
 def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
@@ -2311,6 +2327,12 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         try:
             provision_grant(**grant_request, **deps["grant"])
         except Refused as error:
+            if isinstance(error, UncertainGrant) and (report := deps.get("report_uncertain")):
+                # The provision call already released the slot and ledger.
+                try:
+                    report()
+                except Exception as failure:
+                    print(f"fixed grant attention report failed: {type(failure).__name__}")
             print(f"fixed grant {grant_request}: {error}")
             return 1
         return 0
@@ -3071,6 +3093,20 @@ def run_fixed_grant(req, dest, sha, deps):
             raise Refused("missing open grant journal")
         return grant
     grant = reviewed(gid)
+    staff_request = grant.get("staff_request", False)
+    if type(staff_request) is not bool or (staff_request and set(grant["slots"]) != {box}):
+        raise Refused("a Staff request must review exactly one box")
+    staff_api = None
+
+    def report(api, status):
+        api.report_staff_box(gid, grant["account"], grant["recipient"], grant["slots"][box], box, status)
+
+    def admit():
+        nonlocal staff_api
+        api = deps["staff_api"]()
+        report(api, "building")
+        staff_api = api
+
     def inventory(account):
         folder = Path(dest) / CUSTOMERS
         existing = (folder / (account + ".yaml")).read_text()
@@ -3124,11 +3160,16 @@ def run_fixed_grant(req, dest, sha, deps):
              lambda: (grafana_step(deps, f"grant-{gid}-{box}", box), gateway("apply")),
              lambda: gateway("restore-test"),
              lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
-    return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
+    result = tick({"report_uncertain": (lambda: report(deps["staff_api"](), "needs_attention")) if staff_request else None,
+                   "grant": dict(admit=admit if staff_request else None,
+                               reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
+    if staff_api is not None:
+        report(staff_api, "needs_attention" if result else "ready")
+    return result
 
 
 def run_once(grant_request=None) -> int:
@@ -3182,16 +3223,48 @@ def run_once(grant_request=None) -> int:
                 base = REPO.replace("/", "-")
                 rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
 
+        approved = rs.installed_source()
+        job_context = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
+        jobs = {}
+        job_folder = os.path.join(STATE, "jobs")
+        os.makedirs(job_folder, mode=0o700, exist_ok=True)
+
+        def approved_cut():
+            cut = read_commit(ORDER_CUT)
+            if cut is None:
+                raise Wait("no installed order source cut is selected")
+            try:
+                approved.snapshot(cut)
+            except (OSError, ValueError, KeyError):
+                raise Wait("selected order source has no verified successful installation") from None
+            return cut
+
         @contextlib.contextmanager
         def checkout(sha, data=None):
-            # The code of sha; with data, the customer files of that commit over it.
-            with tempfile.TemporaryDirectory(prefix="order-runner-", dir=rs.LOCK_DIR) as dest:
-                unpack(sha, dest)
-                if data and data != sha:
-                    with tempfile.TemporaryDirectory(prefix="order-runner-data-", dir=rs.LOCK_DIR) as other:
-                        unpack(data, other)
-                        overlay_customers(dest, other)
-                yield dest
+            # Explicit pairs choose approved code; legacy one-argument data
+            # callers use the installed cut, never newly merged main code.
+            code = sha if data is not None else approved_cut()
+            try:
+                approved.snapshot(code)
+            except (OSError, ValueError, KeyError):
+                raise Wait("selected stack code has no verified successful source installation") from None
+            data = data or sha
+            with tempfile.TemporaryDirectory(prefix="order-runner-", dir=job_folder) as dest:
+                approved.checkout(code, dest)
+                with tempfile.TemporaryDirectory(prefix="order-runner-data-", dir=rs.LOCK_DIR) as other:
+                    unpack(data, other)
+                    overlay_customers(dest, other)
+                check_data(dest)
+                with job_context.start(__file__, code, source=dest, authority="installed") as job:
+                    jobs[dest] = job
+                    try:
+                        yield dest
+                    finally:
+                        jobs.pop(dest, None)
+
+        def staff_api():
+            with open(RUNNER_API_TOKEN) as f:
+                return RunnerAPI(json.load(f))
 
         api = stripe = progress = cancel = resize = None
         if grant_request is None:
@@ -3271,14 +3344,14 @@ def run_once(grant_request=None) -> int:
 
         alphabet = ALPHABET
         deps = {
-            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "cancel": cancel, "resize": resize,
+            "api": api, "staff_api": staff_api, "progress": progress, "gh": gh, "stripe": stripe, "cancel": cancel, "resize": resize,
             "owner": owner,
             "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
-            "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
+            "checkout": checkout, "tofu": tofu_runner(job_run=lambda argv, *, cwd, **kw: jobs[cwd].run(argv, cwd=cwd, **kw)), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
-            "cut": lambda: read_commit(ORDER_CUT), "console_applied": lambda: read_commit(CONSOLE_APPLIED),
+            "cut": approved_cut, "console_applied": lambda: read_commit(CONSOLE_APPLIED),
             "grafana_applied": lambda: read_commit(GRAFANA_APPLIED), "grafana_lock": grafana_lock,
             "soon_for": SOON_FOR, "sleep": time.sleep, "clock": time.monotonic, "slowest": lambda: list(slowest),
         }

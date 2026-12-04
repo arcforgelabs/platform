@@ -578,7 +578,7 @@ def customer_outputs(dest: str, env: dict, client: str) -> dict:
     box): its gateways and host_secrets entries come from there.
     """
     def read(stack):
-        out = subprocess.run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
+        out = provider_run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
         if out.returncode:
             raise ValueError(f"platform-tofu could not read the outputs of {stack}")
         return json.loads(out.stdout)
@@ -648,7 +648,7 @@ ROBOFORGE_SSH_ARGS = (
 
 def roboforge_private_input(dest: str, env: dict, mode: str) -> bytes:
     try:
-        result = subprocess.run([PLATFORM_TOFU, mode], cwd=dest, env=env,
+        result = provider_run([PLATFORM_TOFU, mode], cwd=dest, env=env,
                                 capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
         raise ValueError("c235hc binding input timed out") from None
@@ -895,10 +895,13 @@ def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, 
         "roboforge_origins": [f"https://{voter}.tail652898.ts.net:8200" for voter in voters],
         "roboforge_withdraw": withdraw,
     }}}}
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+    # Private inventory scratch is a sibling of the protected source, never
+    # an added source artifact. The existing target/role locks still apply.
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", prefix="platform-roboforge-inventory-",
+                                     dir=os.path.dirname(os.path.realpath(dest))) as stream:
         json.dump(inventory, stream)
         stream.flush()
-        outputs = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env,
+        outputs = provider_run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
         if outputs.returncode:
             raise ValueError("customer build transport credentials unavailable")
@@ -1152,6 +1155,13 @@ def box_file(dest: str, box: str) -> tuple[str, str]:
     return hits[0]
 
 
+def approved_forms(dest):
+    approved = load_role_self().installed_source()
+    marker = os.path.join(dest, ".platform-approved-source")
+    return (approved.reader(dest, "scripts/customers/forms.py") if os.path.lexists(marker)
+            else approved.approved_file(approved.selected(), "scripts/customers/forms.py"))
+
+
 def check_form(dest: str, text: str) -> int:
     """The customer file's form, or ValueError when the code at dest does not
     accept it: an unsupported code and data pair (docs/code-data-contract.md).
@@ -1161,7 +1171,7 @@ def check_form(dest: str, text: str) -> int:
     runs from its source text, so no bytecode cache can stand in for it.
     """
     import types
-    path = os.path.join(dest, "scripts", "customers", "forms.py")
+    path = approved_forms(dest)
     if not os.path.isfile(path):
         raise ValueError("unsupported code and data pair: the code commit has no form list")
     forms = types.ModuleType("customer_forms")
@@ -1172,6 +1182,21 @@ def check_form(dest: str, text: str) -> int:
         return forms.check(text)
     except ValueError as error:
         raise ValueError(f"unsupported code and data pair: {error}") from None
+
+
+def check_forms(dest):
+    folder = os.path.join(dest, "customers")
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        raise ValueError("customer data folder is not plain")
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise ValueError("customer data includes a link or special path")
+        if name.endswith((".yaml", ".yml")):
+            if not re.fullmatch(r"c[0-9a-z]{5}\.yaml", name):
+                raise ValueError("invalid customer data path")
+            with open(path) as source:
+                check_form(dest, source.read())
 
 
 def file_login(text: str) -> str:
@@ -1452,9 +1477,9 @@ def model_login(dest: str, client: str, maintenance: bool = False, team: bool = 
     return subprocess.run(cmd, env=env).returncode if env is not None else subprocess.run(cmd).returncode
 
 
-def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, dict]:
+def maintenance_inputs(dest: str, env: dict, team: bool = False, users_only: bool = False) -> tuple[dict, dict]:
     stack = "tofu/work-gateway" if team else "tofu/maintenance-gateway"
-    out = subprocess.run([PLATFORM_TOFU, "output", stack],
+    out = provider_run([PLATFORM_TOFU, "output", stack],
                          cwd=dest, env=env, stdout=subprocess.PIPE)
     if out.returncode:
         raise ValueError("platform-tofu could not read maintenance outputs")
@@ -1464,7 +1489,7 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     if not isinstance(secret, dict) or not isinstance(config, dict):
         raise ValueError("maintenance output has an invalid shape")
     token = secret.get("tunnel_token")
-    if not isinstance(token, str) or not VALUE.fullmatch(token):
+    if not users_only and (not isinstance(token, str) or not VALUE.fullmatch(token)):
         raise ValueError("maintenance tunnel token is absent or invalid")
     # box: only with the stack's account_access (console-driven access).
     box = config.pop("box", None)
@@ -1508,6 +1533,10 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     identity = dict(config, agent_id="roboforge" if team else "aegis",
                     agent_name="RoboForge" if team else "Aegis",
                     backup_bucket="arcforge-team-backups" if team else "arcforge-aegis-backups")
+    if users_only:
+        if not team or box is None:
+            raise ValueError("users-only internal sync requires the fixed account-access team box")
+        return {}, identity
     return {"tunnel_token": token, **internal_backup(TEAM_HOST if team else MAINTENANCE_HOST)}, identity
 
 
@@ -1548,7 +1577,7 @@ def team_layout(dest: str, env: dict) -> int:
 # The order runner's stage 8 (docs/releasing.md, Order builds): the code of
 # the promoted cut with the customer files of the order's merge commit (the
 # data commit, docs/code-data-contract.md). Root only, two modes, full commits.
-DATA_MODES = ("apply", "restore-test")
+DATA_MODES = ("apply", "restore-test", "users")
 
 
 def split_data(argv: list[str]) -> tuple[list[str], str]:
@@ -1586,7 +1615,8 @@ def main(argv: list[str]) -> int:
 # runs config, so a rotated storage key or a new backup folder is in place before the
 # backup. Every other writing mode, and every team or maintenance run (their release and
 # source drift checks are in the openclaw area), runs the whole playbook.
-MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
+# Users runs instead select a dedicated access-data-only playbook.
+MODE_TAGS = {"support": "support", "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
              "restore": "preflight,backup-jobs,config,checks",
@@ -1603,18 +1633,37 @@ MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-n
 READ_MODES = ("roboforge-groups-inspect", "roboforge-provider-compare", "check", "health", "roboforge-binding")
 
 
+_PROVIDER_JOBS = {}
+
+
+def provider_run(argv, *, cwd, **kwargs):
+    # Without a registered live context the installed tofu child itself refuses;
+    # this fallback grants nothing and keeps pure reader unit seams usable.
+    job = _PROVIDER_JOBS.get(cwd)
+    return (job.run(argv, cwd=cwd, **kwargs) if job is not None
+            else subprocess.run(argv, cwd=cwd, **kwargs))
+
+
+def start_provider_job(rs, sha, dest, tool):
+    context = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
+    return context.start(f"{TOOLS}/sbin/{tool}", sha, source=dest, authority="installed")
+
+
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
                 point: str = "", data: str = "") -> int:
-    made = []
+    made, jobs = [], []
     try:
-        return _run_gateway(mode, client, sha, maintenance, team, made, point, data)
+        return _run_gateway(mode, client, sha, maintenance, team, made, point, data, jobs)
     finally:
+        for job in jobs:
+            _PROVIDER_JOBS.pop(job.source, None)
+            job.close()
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
 
 
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "",
-                 data: str = "") -> int:
+                 data: str = "", jobs=None) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
     base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
@@ -1628,6 +1677,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     groups_job = mode in GROUP_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if mode == "users" and maintenance:
+        raise SystemExit("the maintenance host has no automatic users-only operation")
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
@@ -1638,6 +1689,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
+        named_source = sha != "main"
+        approved = rs.installed_source()
+        if sha == "main":
+            sha = approved.selected()
+        approved.snapshot(sha)
+        tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"
+        args = [mode, sha] if maintenance or team else [mode, client, sha]
+        if rs.operation_requires_go(tool, args):
+            rs.require_owner_go(tool, args)
         # A role run alone; one writing run per box, read-only runs together.
         target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
         target_fd = rs.host_lock(target, shared=mode in READ_MODES and not groups_job)  # target first: a waiter holds no role lock
@@ -1657,7 +1717,6 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        named_source = sha != "main"
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job or mode == CLIENT_REFRESH
                else rs.resolve(token_tool.github, repo, token, sha))
         if roboforge_write or groups_job and mode != "roboforge-groups-inspect":
@@ -1679,9 +1738,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             dest = os.path.join(target_work, sha)
             shutil.rmtree(dest, ignore_errors=True)
             os.makedirs(dest, 0o700)
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        base = repo.replace("/", "-")
+        approved.checkout(sha, dest)
         if data and data != sha:
             data = rs.resolve(token_tool.github, repo, token, data, trains=False)  # customer files come from main
             other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
@@ -1690,6 +1748,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 rs.unpack(stream, other, (f"{base}-{data}", f"{base}-{data[:7]}"))
             overlay_customers(dest, other)
             print(f"platform-customer-gateway: code {sha}, customer files from {data}", file=sys.stderr)
+        check_forms(dest)
+        tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"
+        job = start_provider_job(rs, sha, dest, tool)
+        if job is not None:
+            _PROVIDER_JOBS[dest] = job
+            jobs.append(job)
         account, login = None, None
         if maintenance or team:
             manifest = os.path.join(dest, "hosts", client, "gateway.yml")
@@ -1770,7 +1834,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError("running health worker differs from reviewed main")
             host = "c0test-ssh.arcforge.space"
             try:
-                inputs = subprocess.run([PLATFORM_TOFU, "c0test-health-inputs"], cwd=dest, env=env,
+                inputs = provider_run([PLATFORM_TOFU, "c0test-health-inputs"], cwd=dest, env=env,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, timeout=180)
                 if inputs.returncode or len(inputs.stdout) > 4096:
@@ -1862,7 +1926,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         ssh_ca = ""
         expiry = ""
         if maintenance or team:
-            secrets, internal_identity = maintenance_inputs(dest, env, team=team)
+            if mode == "users":
+                secrets, internal_identity = maintenance_inputs(dest, env, team=team, users_only=True)
+            else:
+                secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             outputs = customer_outputs(dest, env, client)
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
@@ -1870,12 +1937,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if login == "arcforge" and mode != "support":
                 box_users = keycloak_box_users(account, client)
-            secrets = {} if mode == "support" else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
+            secrets = {} if mode in ("support", "users") else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
                        **customer_backup(client, initialize=mode != "check"), **router_key(client),
                        **twilio_box(client)}
             run_env = ssh_env(outputs, env)
-            ssh_ca = ssh_ca_key(outputs, client)
-            expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
+            if mode != "users":
+                ssh_ca = ssh_ca_key(outputs, client)
+                expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
             if mode == "support" and (login != "arcforge" or not ssh_ca):
                 raise ValueError("support needs Arc Forge sign-in and an installed SSH CA")
     except rs.Refused as reason:
@@ -1941,6 +2009,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra.update(openclaw_gateway_device_job=DEVICE_JOBS[mode], openclaw_gateway_device_out=out,
                          openclaw_gateway_device_id=point, openclaw_gateway_device_refused=refused_devices(client))
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
+        if mode == "users":
+            playbook = "playbooks/team-gateway-users.yml" if team else "playbooks/customer-gateway-users.yml"
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]

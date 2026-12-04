@@ -23,6 +23,7 @@ import {
 import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
 import { AccountSearch } from './accounts'
+import { BoxBuildRequests } from './box-build-requests'
 import { SupportPeople } from './support'
 import { StaffTickets } from './tickets'
 
@@ -43,11 +44,12 @@ export function Staff() {
   return (
     <Page
       title='Staff'
-      description='Find a customer account, and build a box for a purchase made outside the console.'
+      description='Find customer accounts and manage requests for boxes.'
     >
       <div className='space-y-8'>
         <StaffTickets />
         <AccountSearch />
+        {me.data?.staffRole === 'admin' && <BoxBuildRequests />}
         {me.data?.staffRole === 'admin' && <AdoptForm />}
         {me.data?.staffRole === 'admin' && <SupportPeople />}
         <QueryView query={adoptions} what='The list of linked purchases'>

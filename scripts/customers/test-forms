@@ -13,6 +13,10 @@ forms = importlib.util.module_from_spec(spec)
 loader.exec_module(forms)
 
 
+def valid():
+    return "id: c7k2mq\nlogin: arcforge\nsupport_email: support@example.com\nagent_name: Example\n"
+
+
 class Forms(unittest.TestCase):
     def test_this_code_accepts_the_current_and_the_previous_form(self):
         self.assertEqual(forms.ACCEPTED, (forms.CURRENT, forms.CURRENT - 1))
@@ -37,8 +41,8 @@ class Forms(unittest.TestCase):
 
     def test_the_folder_check_names_each_bad_file(self):
         folder = pathlib.Path(tempfile.mkdtemp())
-        (folder / "c7k2mq.yaml").write_text(f"form: {forms.CURRENT}\nid: c7k2mq\n")
-        (folder / "cqrs00.yaml").write_text("id: cqrs00\n")
+        (folder / "c7k2mq.yaml").write_text(f"form: {forms.CURRENT}\n" + valid())
+        (folder / "cqrs00.yaml").write_text(valid().replace("c7k2mq", "cqrs00"))
         (folder / "c9zz00.yaml").write_text(f"form: {forms.CURRENT + 1}\nid: c9zz00\n")
         self.assertEqual([name for name, _ in forms.check_folder(folder)], ["c9zz00.yaml"])
         self.assertEqual(forms.main(["forms", "check", str(folder)]), 1)
@@ -56,6 +60,122 @@ class Forms(unittest.TestCase):
     def test_every_file_in_this_repo_has_an_accepted_form(self):
         self.assertEqual(forms.check_folder(HERE.parents[1] / "customers"), [])
 
+
+class CustomerData(unittest.TestCase):
+    def test_valid_allowlists_and_user_data(self):
+        self.assertEqual(forms.check(valid()), 0)
+        self.assertEqual(forms.check("form: 1\n" + valid()), 1)
+        base = valid().replace("login: arcforge", "login: email_code")
+        for staff in ("staff:\n  emails: [one@example.com, 'two@example.com']\n",
+                      "staff:\n  emails:\n    - one@example.com\n    - two@example.com\n",
+                      "staff:\n  email_domain: example.com\n"):
+            self.assertEqual(forms.check(base + staff), 0)
+
+    def test_documented_box_fields_and_runner_history(self):
+        text = valid().replace("agent_name: Example\n", "") + '''boxes:
+  c7k2mq:
+    agent_name: Example
+    instance: "02"
+    backup_prefix: openclaw-2
+    model_default: own
+    build: team-cloud
+    plan: vx1-m-2c-16g-120s
+    wallpaper: pines
+    access: limited
+    order: "00000000-0000-0000-0000-000000000001"
+    support_access:
+      until: 2027-11-11
+      granted_by: Example Admin
+      record: "#1234"
+    phone:
+      number: "+61871234567"
+      bundle: BU00000000000000000000000000000000
+      address: AD00000000000000000000000000000000
+  b4x9tz:
+    agent_name: Sales
+    grant: "00000000-0000-0000-0000-000000000002"
+removed:
+  b5x9tz:
+    order: "00000000-0000-0000-0000-000000000003"
+    removal: "00000000-0000-0000-0000-000000000004"
+    build: team-server
+'''
+        for flag in sorted(forms.FLAGS):
+            text = text.replace("    instance:", f"    {flag}: true\n    instance:")
+        self.assertEqual(forms.check(text), 0)
+        self.assertEqual(forms.check(text.replace("true", "false")), 0)
+        self.assertEqual(forms.check(valid().replace("agent_name: Example\n", "boxes: {}\n")), 0)
+
+    def test_console_listing_hold_is_boolean_data(self):
+        base = valid().replace("agent_name: Example\n", "boxes:\n  b4x9tz:\n    agent_name: Staged\n    console_listed: VALUE\n")
+        for value in ("false", "true"):
+            with self.subTest(value=value):
+                self.assertEqual(forms.check(base.replace("VALUE", value)), 0)
+        for value in ("'false'", '"true"', "0", "[]", "{}", "null", "'{{ lookup(1) }}'"):
+            with self.subTest(value=value), self.assertRaises(forms.Unsupported):
+                forms.check(base.replace("VALUE", value))
+        with self.assertRaises(forms.Unsupported):
+            forms.check(base.replace("console_listed", "unknown_listing").replace("VALUE", "false"))
+
+    def test_unknown_fields_wrong_types_and_paths(self):
+        additions = ("ansible_connection: local\n", "users: []\n", "desktop: 'true'\n",
+                     "desktop: 1\n", "instance: 02\n",
+                     "backup_prefix: ../../etc\n", "backup_prefix: /etc/passwd\n",
+                     "backup_prefix: openclaw/../../etc\n", "plan: vx1-g-2c-8g-120s\n",
+                     "phone: []\n", "phone:\n  command: id\n",
+                     "support_access:\n  until: 2027-02-30\n  granted_by: Admin\n  record: '#1'\n")
+        for addition in additions:
+            with self.subTest(addition=addition), self.assertRaises(forms.Unsupported):
+                forms.check(valid() + addition)
+        for old, new in (("id: c7k2mq", "id: ../../etc"),
+                         ("login: arcforge", "login: google"),
+                         ("support_email: support@example.com", "support_email: []"),
+                         ("agent_name: Example", "agent_name: []")):
+            with self.subTest(new=new), self.assertRaises(forms.Unsupported):
+                forms.check(valid().replace(old, new))
+        with self.assertRaises(forms.Unsupported):
+            forms.check(valid().replace("agent_name: Example\n", "boxes: {}\nagent_name: Wrong level\n"))
+
+    def test_templates_refused_after_decoding_at_string_boundaries(self):
+        import json
+        payloads = ("{{ lookup('pipe', 'id') }}", "{% include 'file' %}", "{# template #}")
+        encoded_payloads = [json.dumps(p) for p in payloads]
+        encoded_payloads.append(r'"\u007b\u007b lookup(1) }}"')
+        for encoded in encoded_payloads:
+            for text in (valid().replace("Example", encoded),
+                         valid() + "display_name: " + encoded + "\n",
+                         valid() + "legal_name: " + encoded + "\n",
+                         valid().replace("agent_name: Example\n",
+                                         "boxes:\n  c7k2mq:\n    agent_name: " + encoded + "\n")):
+                with self.subTest(encoded=encoded), self.assertRaises(forms.Unsupported):
+                    forms.check(text)
+
+    def test_yaml_objects_aliases_and_ambiguous_documents_never_constructed(self):
+        for scalar in ("!!python/object/apply:os.system ['id']", "!unsafe '{{ lookup(1) }}'",
+                       "&name Example", "*name", "|\n  id", ">\n  id", "null",
+                       "{name: Example}", "[!python/object:foo bar]", "- item", "? value", "..."):
+            with self.subTest(scalar=scalar), self.assertRaises(forms.Unsupported):
+                forms.check(valid().replace("agent_name: Example", "agent_name: " + scalar))
+        for text in ("---\n" + valid(), valid() + "---\n" + valid(),
+                     valid() + "login: arcforge\n", valid() + "<<: *defaults\n",
+                     valid() + "\tother: value\n", "[]", "", "# comment only\n",
+                     valid().replace("agent_name: Example", 'agent_name: "bad\\nvalue"')):
+            with self.subTest(text=text), self.assertRaises(forms.Unsupported):
+                forms.check(text)
+
+    def test_duplicate_foreign_and_removed_live_box_ids(self):
+        base = valid().replace("agent_name: Example\n", "")
+        for body in ("boxes:\n  cqrs00:\n    agent_name: Wrong\n",
+                     "boxes:\n  c7k2mq:\n    agent_name: One\n  c7k2mq:\n    agent_name: Two\n",
+                     "boxes:\n  b4x9tz:\n    agent_name: One\nremoved:\n  b4x9tz:\n    order: 00000000-0000-0000-0000-000000000001\n    removal: 00000000-0000-0000-0000-000000000002\n"):
+            with self.subTest(body=body), self.assertRaises(forms.Unsupported):
+                forms.check(base + body)
+
+    def test_size_and_depth_bounded(self):
+        with self.assertRaises(forms.Unsupported):
+            forms.check(valid() + '#' * forms.MAX_TEXT)
+        with self.assertRaises(forms.Unsupported):
+            forms.check(valid() + "nested:\n" + "  " * 9 + "too_deep: value\n")
 
 if __name__ == "__main__":
     unittest.main()

@@ -149,7 +149,10 @@ acceptance remain activation gates owned by the delivery coordinator.
 See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
 CN/signer/account, activation order and the missing private route. Since
 26 Nov 2026 RoboForge is the deploy operator (Arc is the backup): the account
-has Arc's deploy menu, less every job on its own box c235hc. It works only after
+has the source-bound c235hc repair menu with required YubiKey approval at the
+installed privileged owners (2 December 2026), not a blanket own-server ban.
+The unrelated 846 team-* host and Arc-only custody targets remain excluded.
+It works only after
 the private route, the enrolment record and the staff signer step.
 
 ## Stage A activation order
@@ -160,7 +163,7 @@ live step has its own journal and runs from reviewed main.
 1. **Tailnet grant.** `tag:openclaw-gateway` to `tag:gateway` TCP 2222 only
    ([policy](../tofu/tailscale/policy.hujson)). Operator apply of `tofu/tailscale`.
 2. **CA ceremony.** `scripts/openbao/staff-ceremony.sh <main SHA>` on
-   workstation-01 with Samuel's YubiKey runs configure-staff.sh, which makes
+   an admitted trusted staff client with Samuel's YubiKey runs configure-staff.sh, which makes
    the ssh-operators CA and role once. Record the public CA fingerprint.
 3. **Enable.** A pull request sets `platform_openclaw_operator_enabled: true`
    and the verified PUBLIC CA in inventory. One `platform-role-self` run at
@@ -228,7 +231,7 @@ customer role or authorize a c0test apply or restart.
 Samuel selected replacement of the whole c0test VPS on 2 December 2026.
 The replacement deletes local data, not the offsite backup bucket.
 The fresh role uses the current reviewed OpenClaw release pin.
-The initial selected release is 2026.11.13, verified against GitHub and npm.
+The reset install pin is 2026.12.1. Recheck the official stable release before installation.
 
 The newer order, "delete the backups and the c0test. fresh box" (2 December
 2026), is a separate Arc-only operation, not a change to the preserving
@@ -238,10 +241,12 @@ commands below:
   and a refresh-only plan targeted at the complete `module.gateway["c0test"]`.
   It prints the exact non-no-op address/actions, fixed shape, source and saved
   plan SHA-256; no values or secrets. It never mints, purges, writes a floor,
-  applies a plan or changes a host pin. Any unknown/incomplete/failed check,
-  unapproved dependency drift, output/type/sensitivity change or extra action
-  stops it before destruction. Missing proof is a blocker, not permission to
-  fall back to a full shared refresh.
+  applies a plan or changes a host pin. An unknown check needs separate,
+  exact-source proof. Failed or incomplete checks always stop the reset.
+  Unapproved dependency drift, output/type/sensitivity changes and extra actions
+  also stop it. Missing proof does not permit a full shared refresh.
+  The [reset proof contract](gateway-access.md#separate-c0test-fresh-reset)
+  binds actual inputs, source, state and exact dynamic check instances.
 - `c0test-reset SHA` requires its exact YubiKey wire (including inside a
   sitting). Box exclusive → shared-customers state exclusive → role shared
   locks remain held throughout; source floors and installed owner byte equality
@@ -1102,3 +1107,39 @@ only, use existing managed IAMSamuelRodda. This supersedes bot-App-only hold,
 not separate custody, grants, credential handling or runtime gates. Managed
 publisher only; preserve completed request92ff6f7e and837, no raw push/extraction.
 Separate812/813/S6/S4 contributions need their own supported source binding.
+
+
+### Fixed Haven operator-client refresh
+
+After installation/activation of the reviewed source through the existing role
+owner, Arc alone may use openbao-operator-client-haven-check SHA and
+openbao-operator-client-haven SHA. Both require full main SHA and a distinct
+exact-wire YubiKey turn consumed by installed platform-openbao BEFORE auth.
+The selector delegates; it does not spend the same turn first. RoboForge and
+Aegis, including nested sittings/jobs, are not admitted.
+
+The installed owner copies only the successfully installed immutable snapshot
+and binds its whole executable tree to a Job. The source checksum task alone
+uses a controller-local delegated context; the managed-file tasks retain the
+fixed Haven SSH context. Before Ansible can exec, the existing installed Job
+helper waits on an inherited startup pipe. Only guardian readiness plus a
+fresh owner/source check releases it; EOF or owner death before release aborts.
+Kernel parent-death signaling protects the narrow release-to-exec window.
+The existing pidfd/group guardian continues to own post-release lifetime. Its fixed Ansible method runs
+only inventory/hosts.yml, playbooks/openbao-operator-client-haven.yml and
+--limit prod-arc-haven (plus --check --diff in the check lane). No global
+Ansible child menu, raw Popen fallback, tarball or caller checkout is admitted.
+The reviewed play changes ONLY existing /usr/local/libexec/arc-operator-client.py
+(root:root0644), with SHA-256/metadata readback. It has no Agent role, handlers,
+restart, credential, host-pin, config or front-end changes. It preserves strict
+host-key checking, no host-key updates, CheckHostIP=no and no ControlMaster.
+Check mode makes no managed client update, not zero filesystem writes: source
+copies/Ansible staging and normal SSH/sudo bookkeeping still occur.
+
+An old Haven client rejecting either wire is an initial-adoption blocker, not
+permission to add raw SSH, use another host, weaken parser/source custody or
+call a candidate play. First installation remains Samuel's verified existing
+FIDO session and fixed sudo role owner described in gateway-access.md; source
+activation then requires new-owner same-SHA re-entry. Report installation,
+access, WARP and audit separately. This file refresh proves none of the latter
+three and does not authorize an unrelated rollout.

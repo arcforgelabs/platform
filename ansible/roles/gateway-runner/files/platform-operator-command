@@ -57,12 +57,12 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # row too. The pickup delivers approvals; 846 is the coordinator's protocol scope.
 # Routes with no row, so gated: 1266 stripe-cleanup-check|apply, 1184 widgets-state-key|
 # bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Arc and RoboForge open sittings
-# (RoboForge never for a job on its own box), so a gated job is theirs: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
+# (including hardware-gated own-server jobs), so a gated job is theirs: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
 # The claim spends the turn before the tool runs: admit first, and a job that stops after
 # its claim needs a new sitting.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
 # The source of a role run: a main commit, or a release tag vYYYY.M.N[-beta.K] (platform-role-self).
-ROLE_SOURCE = r"[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]{0,2}(?:-beta\.[1-9][0-9]{0,2})?"
+ROLE_SOURCE = r"[0-9a-f]{40}"
 BACKUP_RUNNER = "/usr/local/libexec/platform-runner/platform-backup-runner"
 SUPPORT_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
@@ -79,7 +79,7 @@ UNGATED = frozenset((
     "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
     "openbao.unseal-playbook", "openbao.unseal-playbook-check", "order-setup.backup-key",
     "order-setup.stripe-state-key", "order-setup.stripe-state-keys", "place-key.place", "reviewed-apply.apply",
-    "reviewed-apply.c0test-rebuild-plan", "reviewed-apply.c0test-reset-plan", "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "reviewed-plan.retire-state", "role-self.check", "role-self.run", "role-self.tools", "stack-setup.keys",
+    "reviewed-apply.c0test-rebuild-plan", "reviewed-apply.c0test-reset-plan", "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "reviewed-plan.retire-state", "stack-setup.keys",
     "stack-setup.state-key", "stack-setup.retire-read-key", "stack-setup.retire-read-key-resend", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
     "reviewed-apply.leak-guard-environment-plan", "reviewed-apply.leak-guard-environment-reconcile", "public-guard.list",
@@ -143,7 +143,39 @@ def lane_key(rows):
     return name + "." + args[0]
 
 
+def owner_go(rows):
+    """Installed operation owners spend their own exact turn."""
+    tool, *args = rows[0]
+    name = os.path.basename(tool)
+    if name in ("platform-role-self", "platform-keycloak", "platform-openbao", "platform-staff-keycloak", "platform-island", "platform-workstation", "platform-testbox", "platform-retire-worker"):
+        return True
+    if name == "platform-wazuh":
+        return args[0] in ("manager", "agents", "finish")
+    if name in ("platform-customer-gateway", "platform-maintenance-gateway", "platform-team-gateway"):
+        return args[0] not in ("health", "roboforge-binding", "roboforge-groups-inspect")
+    if name == "platform-console":
+        return args[0] == "migrate"
+    if name == "platform-gateway-widgets":
+        return args[0] not in ("reconcile", "clear-bootstrap-marker")
+    if name == "platform-order-setup":
+        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host")
+    if name == "platform-reviewed-apply":
+        # These gated runtime owners spend the exact wire themselves. The
+        # selector must not consume it before the owner sees the same window.
+        if args[0] in ("warp-profile", "leak-guard-environment-apply"):
+            return True
+        return args[0] not in ("warp-session", "seat-expiry") and not args[0].startswith("leak-guard-environment-")
+    return False
+
+
 def needs_go(rows):
+    # Own-server permission owners keep their exact hardware boundary even
+    # when their generic customer lane is otherwise no-stop. Source reuse
+    # changes neither those permissions nor credential/issuer operations.
+    if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "users":
+        return False  # account-only reconciler, not infrastructure permission
+    if owner_go(rows) and any("c235hc" in part or part.startswith("roboforge-") for part in rows[0][1:]):
+        return True
     if rows[0][:2] == (BACKUP_RUNNER, "support-receipt-1534"):
         return False
     if rows[0][0] == "/usr/local/sbin/platform-key-window" and rows[0][1] in ("--status", "--close"):
@@ -170,7 +202,7 @@ def sitting_rows(original):
 
 
 def route(original):
-    custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify) ([0-9a-f]{40})", original)
+    custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) ([0-9a-f]{40})", original)
     if custody:
         return [("/usr/local/sbin/platform-public-guard", custody[1], custody[2])]
     environment = re.fullmatch(r"1646 leak-guard-environment-(plan|apply|reconcile) ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)
@@ -256,8 +288,8 @@ def route(original):
     if closing:
         return [("/usr/local/sbin/platform-key-window", "--close", closing[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
-    # role-check runs the whole role in check mode with its diff and changes nothing. role-run, tools-run
-    # and role-check take a main commit or a release tag (docs/releasing.md, Release channels).
+    # role-check executes candidate Ansible too, so its installed owner requires hardware approval. role-run, tools-run
+    # and role-check take a resolved full commit (docs/releasing.md, Release channels).
     tools = re.fullmatch(r"(tools-run|role-check|role-run) (" + ROLE_SOURCE + ")", original)
     if tools:
         mode = {"tools-run": ("tools",), "role-check": ("check",), "role-run": ()}[tools[1]]
@@ -295,9 +327,6 @@ def route(original):
     if backup:
         return [("/usr/local/sbin/platform-order-setup", "backup-key", backup[1], backup[2])]
     # #1066: the read-only check run (--check --diff) of the test box only.
-    check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
-    if check:
-        return [("/usr/local/sbin/platform-customer-gateway", "check", "c0test", check[1])]
     receipt = re.fullmatch(r"support-receipt-1534(?: (" + SUPPORT_UUID + r"))?", original)
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
@@ -358,7 +387,7 @@ def route(original):
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
-    bao = re.fullmatch(r"openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
+    bao = re.fullmatch(r"openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
     if bao:
         return [("/usr/local/sbin/platform-openbao", *bao.groups())]
     if original == "wazuh-status":
@@ -413,26 +442,30 @@ def route(original):
 
 
 def own_box(rows):
-    """True when a row or sitting wire is reserved to Arc: RoboForge's box or the fixed environment cut."""
+    """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
+        if row[0] == "/usr/local/sbin/platform-openbao" and row[1] in ("operator-client-haven", "operator-client-haven-check"):
+            return True  # includes nested sittings: Arc only
         if row[0] == "/usr/local/sbin/platform-public-guard":
             return True
         if row[0] == "/usr/local/sbin/platform-reviewed-apply" and row[1].startswith("leak-guard-environment-"):
             return True  # #1646 environment wires, including a nested sitting, are Arc only.
+        if row[0] == "/usr/local/sbin/platform-order-setup" and row[1:3] == ("backup-key", "c235hc"):
+            return True  # Backup custody is not part of the own-server repair menu.
         if row[0] == "/usr/local/sbin/platform-team-gateway":
-            return True
-        if any("c235hc" in part or part.startswith("roboforge-") for part in row[1:]):
             return True
         if row[0] == "/usr/local/sbin/platform-key-window" and len(row) > 3:
             for encoded in row[3:]:
                 wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
-                if "c235hc" in wire or "roboforge" in wire or own_box(route(wire)):
+                if own_box(route(wire)):
                     return True
     return False
 
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("operator-client-haven", "operator-client-haven-check"):
+        return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-public-guard" or rows[0][1] == "roboforge-client-refresh":
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("leak-guard-environment-"):
@@ -452,8 +485,8 @@ def admitted(rows, account):
     if rows[0][0] == BACKUP_RUNNER:
         return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
     if account == "roboforge-operator":
-        # RoboForge runs Arc's deploy menu, but never a job that changes its own box (c235hc):
-        # its enrolment, repair, sandbox and Team gateway jobs stay with Arc.
+        # Own c235hc work is admitted through its installed hardware-gated owners.
+        # The unrelated team-* target and custody/environment routes remain Arc only.
         return not own_box(rows)
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
@@ -467,7 +500,7 @@ def takes_input(rows):
 
 def gate(wire, rows):
     """The go claim row that must pass before a YubiKey job's rows, or None."""
-    return (GO_CLAIM, go_hash(wire)) if needs_go(rows) else None
+    return (GO_CLAIM, go_hash(wire)) if needs_go(rows) and not owner_go(rows) else None
 
 
 def run_rows(rows, sink=None, claim=None):
@@ -874,7 +907,7 @@ def main():
                 print("admit: sudo refuses " + " ".join(row), file=sys.stderr)
                 return 3
             print("admit: allowed " + " ".join(row), file=sys.stderr)
-        claim = gate(original[len("admit "):], rows)
+        claim = (GO_CLAIM, go_hash(original[len("admit "):])) if needs_go(rows) else None
         if claim:
             listed = subprocess.run(["/usr/bin/sudo", "-n", "-l", *claim], env=ENV, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

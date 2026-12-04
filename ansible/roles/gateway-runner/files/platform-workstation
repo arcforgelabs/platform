@@ -59,6 +59,14 @@ JOB_KEYS = {
 VALUE = re.compile(r"[\x21-\x7e]{1,512}")
 
 
+_JOB = None
+
+def provider_run(argv, **kwargs):
+    # No environment selector admits a child. Outside main the real installed
+    # shell still refuses unless an installed context registered this call.
+    return (_JOB.run if _JOB is not None else subprocess.run)(argv, **kwargs)
+
+
 def load_role_self(path: str = ROLE_SELF):
     loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
@@ -85,7 +93,7 @@ def device_jobs(dest: str, device: str) -> list[str]:
 
 def stack_keys(dest: str, job: str, env: dict) -> tuple[str, dict]:
     stack, var, names = JOB_KEYS[job]
-    out = subprocess.run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
+    out = provider_run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
     if out.returncode:
         raise ValueError(f"platform-tofu could not read {stack}'s outputs")
     outputs = json.loads(out.stdout)
@@ -105,27 +113,32 @@ def main(argv: list[str]) -> int:
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
+        # Ordinary hardware-key sudo admission is the native operation gate;
+        # installed_source checkout below is the independent code boundary.
         # A role run alone; one run per device.
         rs.host_lock(f"workstation-{device}")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        rs.installed_source().checkout(sha, dest)
         allowed = device_jobs(dest, device)
         extra = [j for j in jobs if j not in allowed]
         if extra:
             raise ValueError(f"not a job of {device}: {', '.join(extra)}")
-        keys = dict(stack_keys(dest, job, env) for job in jobs or allowed if job in JOB_KEYS)
+        with rs.provider_job(__file__, sha, dest, argv) as context:
+            global _JOB
+            _JOB = context
+            try:
+                keys = dict(stack_keys(dest, job, env) for job in jobs or allowed if job in JOB_KEYS)
+            finally:
+                _JOB = None
     except rs.Refused as reason:
         print(f"platform-workstation: refused: {reason}", file=sys.stderr)
         return 1

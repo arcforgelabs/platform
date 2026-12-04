@@ -42,7 +42,7 @@ class Selector(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(started["journal"], f"window-{mode}")
                 self.assertEqual(started["command"], wire)
-                self.assertEqual(detach.call_args.args[2], (forced.GO_CLAIM, forced.go_hash(wire)))
+                self.assertIsNone(detach.call_args.args[2])  # The installed owner spends the exact turn.
                 # Fixture-only completion: no process was started.
                 (self.jobs / "arc-operator" / started["job"] / "exit").write_text("0")
 

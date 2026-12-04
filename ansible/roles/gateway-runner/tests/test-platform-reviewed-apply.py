@@ -250,6 +250,19 @@ class Customers(unittest.TestCase):
 class SupportOwnState(unittest.TestCase):
     """The activation may only add the existing support attachment to SSH."""
 
+    def test_installed_own_state_owner_claim_precedes_credentials_and_provider(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            owner = Path(folder) / "role-self"
+            owner.write_text("from types import SimpleNamespace\ndef installed_source(): return SimpleNamespace(snapshot=lambda sha: None)\ndef operation_requires_go(*a): return True\nclass Refused(Exception): pass\ndef require_owner_go(tool, args): raise ValueError('required YubiKey denied')\n")
+            for args in ([ra.SUPPORT_STACK, "a" * 40, "0", "1"], ["roboforge-repair-output", "a" * 40],
+                         ["hooks", ra.SUPPORT_STACK, "a" * 40], ["warp", ra.SUPPORT_STACK, "a" * 40]):
+                with self.subTest(args=args), patch.dict(ra.__dict__), patch.object(ra, "ROLE_SELF", str(owner)), \
+                        patch.object(ra.os, "geteuid", return_value=0), patch.object(ra.subprocess, "run") as run:
+                    self.assertEqual(ra.main(args), 1)
+                    run.assert_not_called()
+
     def shown(self):
         before = {"domain": "c235hc-ssh.example", "policies": [{"id": "build", "precedence": 1}]}
         after = dict(before, policies=[*before["policies"], {"id": "support", "precedence": 2}])
@@ -1065,7 +1078,7 @@ class HooksApply(unittest.TestCase):
         import contextlib, io
         with tempfile.TemporaryDirectory() as folder:
             fake = Path(folder, "platform-role-self")
-            fake.write_text("class Refused(Exception):\n    pass\nLOCK_DIR = '/x'\nROLE_LOCK = 'r'\n"
+            fake.write_text("from types import SimpleNamespace\ndef installed_source(): return SimpleNamespace(snapshot=lambda sha: None)\ndef operation_requires_go(*a): return False\ndef require_owner_go(*a): pass\nclass Refused(Exception):\n    pass\nLOCK_DIR = '/x'\nROLE_LOCK = 'r'\n"
                             "def host_lock(*a, **k):\n    raise Refused('2fb83daca178 is not newer than 8525043, the commit this host installed last')\n")
             err = io.StringIO()
             # main() sets the module's RS; patch it so the fake does not reach other tests.

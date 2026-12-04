@@ -1,0 +1,9 @@
+{# One eligibility decision shared by sudoers, SSH and the compiled UID policy. #}
+{% macro hardware(op) -%}
+{%- set ns = namespace(ok=op.name not in ['root', 'arc-operator', 'roboforge-operator', 'aegis-operator']) -%}
+{%- for key in [op.ssh_public_key | default('')] + (op.ssh_backup_keys | default([])) -%}
+{%- if not key.startswith('verify-required sk-') or '\n' in key or '\r' in key %}{% set ns.ok = false %}{% endif -%}
+{%- endfor -%}
+{{- 'yes' if ns.ok else 'no' -}}
+{%- endmacro %}
+{% if platform_ordinary_operator is defined %}{{ hardware(platform_ordinary_operator) }}{% endif %}

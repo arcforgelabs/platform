@@ -165,6 +165,13 @@ Files on prod-forge-gateway under `/etc/arcforge/secrets/platform/` are
 - `apply/github.env`: `GITHUB_APP_PERMISSIONS=administration=write,issues=write`,
   the same S3 names with write access. App tokens are minted per run, not stored.
 
+The fixed environment routes use the existing App with
+`platform:actions=read` for post-apply and reconciliation observations. Both GitHub
+environment GET endpoints require Actions read. The generic plan token lacks
+that scope. This uses the same fixed read scope as the inventory reader. It
+changes no App grant or stack credential file. Mint failure stops the check;
+there is no credential fallback.
+
 State bucket: `arcforge-platform-tfstate-github`; encryption key source:
 `secrets/tofu-state/github.sops.yaml`. No credential or entitlement change is
 included in this adoption.
@@ -377,3 +384,18 @@ adds only the same pin there. It takes a one-day fine-grained token with only
 organization Administration write on stdin, never stores it, and reads both
 organization endpoints before and after the one selected-actions write. The
 GitHub App keeps its current grants. Keep the imported repository resource.
+
+## Fergus ClawHub release environment — source only
+
+clawhub-release.tf defines clawhub-fergus-release separately from leak-guard:
+main only, IAMSamuelRodda (GitHub user 7961255) as sole reviewer, no admin
+bypass. Self review is permitted so Samuel can approve a manual run he started.
+His exact-version/tarball-digest approval is still mandatory.
+
+Review and apply this source through the admitted GitHub-stack owner before
+release use. No environment or token was created by preparing this source.
+Do not let Actions create an unprotected default. The workflow requires live
+protection and environment-secret metadata reads before the gated job starts,
+and rechecks after approval. Missing/denied reads fail closed; the current
+GITHUB_TOKEN read capability remains an acceptance blocker. No read credential
+or permissions are widened here. See extensions/README.md for release steps.

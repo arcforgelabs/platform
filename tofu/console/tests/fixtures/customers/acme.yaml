@@ -7,3 +7,7 @@ boxes:
   acme: {}
   b23456:
     agent_name: Acme sales
+    console_listed: true
+  bstaged:
+    agent_name: Not released
+    console_listed: false
