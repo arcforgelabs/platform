@@ -131,11 +131,28 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Mint repository-only Barnacle metadata-read token
+      id: preflight-token
+      # Requests existing grants; it cannot add them. No fallback.
+      # Environments:read needs owner approval and installation acceptance.
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ vars.GH_APP_ID }}
+        private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        owner: arcforgelabs
+        repositories: platform
+        permission-actions: read
+        permission-environments: read
+        skip-token-revoke: false
+    - name: Explain metadata-read credential refusal
+      if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
+      run: |
+        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        exit 1
     - name: Require existing protection and environment-only token metadata
-      # GITHUB_TOKEN might lack environment/secret metadata read permission.
-      # A 403/404 is a blocker, never permission to skip or auto-create.
+      # Before requesting approval: 403/404 is a hard blocker.
       env:
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
       run: python3 -I scripts/plugin-release/release.py preflight
 
   publish:
@@ -168,9 +185,28 @@ jobs:
     - name: Install pinned official CLI before exposing the token
       working-directory: clawhub-source
       run: bun install --frozen-lockfile
+    - name: Mint repository-only Barnacle metadata-read token
+      id: preflight-token
+      # Requests existing grants; it cannot add them. No fallback.
+      # Environments:read needs owner approval and installation acceptance.
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        app-id: ${{ vars.GH_APP_ID }}
+        private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        owner: arcforgelabs
+        repositories: platform
+        permission-actions: read
+        permission-environments: read
+        skip-token-revoke: false
+    - name: Explain metadata-read credential refusal
+      if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
+      run: |
+        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        exit 1
     - name: Recheck protection after approval
+      # Fresh job-local token; approval does not waive the metadata re-read.
       env:
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
       run: python3 -I scripts/plugin-release/release.py preflight
     - name: Verify approved bytes and package metadata (no repack)
       run: python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin fergus

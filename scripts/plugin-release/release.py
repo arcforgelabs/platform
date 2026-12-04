@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import tarfile
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ENVIRONMENT = "clawhub-fergus-release"
@@ -87,9 +88,19 @@ def github_get(path):
     token = os.environ.get('GH_TOKEN', '')
     require(bool(token), 'missing environment-read credential')
     opener = build_opener(ProxyHandler({}), NoRedirect)
-    with opener.open(Request(API + path, headers={
-        'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28'}), timeout=20) as response:
+    try:
+        response = opener.open(Request(API + path, headers={
+            'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28'}), timeout=20)
+    except HTTPError as error:
+        # Do not log response bodies or retry with a broader credential.
+        # A 404 can also conceal a permission denial.
+        raise ValueError(
+            f'GitHub metadata preflight denied (HTTP {error.code}); verify owner-approved '
+            'Barnacle Actions:read and Environments:read installation grants and the '
+            'existing protected environment/token metadata. No fallback or creation allowed.'
+        ) from None
+    with response:
         require(response.status == 200, 'GitHub preflight failed')
         raw = response.read(1024 * 1024 + 1)
         require(len(raw) <= 1024 * 1024, 'GitHub response exceeds limit')
