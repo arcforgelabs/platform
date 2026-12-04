@@ -56,6 +56,7 @@ jobs:
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      checks_c0test_native: ${{ steps.scope.outputs.checks_c0test_native }}
       roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
       roles_tool_shelf: ${{ steps.scope.outputs.roles_tool_shelf }}
       check_docs: ${{ steps.scope.outputs.check_docs }}
@@ -138,7 +139,7 @@ jobs:
         REF: ${{ github.ref }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
-        SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
+        SCOPES: '{"checks-c0test-native": ["scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**"], "roles-tool-shelf": ["ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
@@ -847,6 +848,23 @@ jobs:
           if (p.collectSecuritySensitiveChanges(["docs/handover/README.md"]).length !== 0) throw new Error("policy flags docs");
           console.log("Security review policy loads and matches.");
         '
+  checks-c0test-native:
+    needs: preflight
+    if: needs.preflight.outputs.checks_c0test_native == 'true'
+    # Existing GitHub-hosted fallback only: never route this secretless build
+    # to the box, a production Gateway or another supplier. No shared cache.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Test CI owner at its source boundaries
+      run: python3 -I .github/scripts/test-c0test-native-ci.py
+    - name: Public pinned preparation then offline native tests and reproduction
+      run: python3 -I .github/scripts/c0test-native-ci.py --work "${{ runner.temp }}/c0test-native-proof"
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
@@ -1709,6 +1727,7 @@ jobs:
     - check-additional
     - security-fast
     - checks-roles
+    - checks-c0test-native
     - checks-ui
     - checks-extensions
     - checks-bitwarden-e2e
@@ -1755,6 +1774,7 @@ jobs:
     - check-additional
     - security-fast
     - checks-roles
+    - checks-c0test-native
     - checks-ui
     - checks-extensions
     - checks-bitwarden-e2e
