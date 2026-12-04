@@ -334,7 +334,11 @@ tofu() {
             binding = {"host": "prod-gw-c235hc-01", "server_id": "bound-instance"}
             manifest = Path(work) / "hosts/prod-gw-c235hc-01/operator-enrollment.json"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text(json.dumps({"server_id": binding["server_id"], "gateway_host_key": "fixture"}))
+            manifest.write_text(json.dumps({"server_id": binding["server_id"], "gateway_host_key": "operator-key-fixture"}))
+            target_pin = Path(work) / "target-known-hosts"
+            target_pin.write_text("c235hc-ssh.arcforge.space target-key-fixture\n")
+            ssh_args = pcg.ROBOFORGE_SSH_ARGS.replace(pcg.ROBOFORGE_INSTALLED_PIN, f"UserKnownHostsFile={target_pin}")
+            observed_target_key = "target-key-fixture"
             owner = Path(work) / "ansible/roles/gateway-runner/files/platform-customer-gateway"
             owner.parent.mkdir(parents=True)
             owner.write_bytes(pcg.INSTALLED_SOURCE)
@@ -351,8 +355,11 @@ tofu() {
                 self.assertIn("StrictHostKeyChecking=yes", cmd)
                 pins = [arg.split("=", 1)[1] for arg in cmd if arg.startswith("UserKnownHostsFile=")]
                 self.assertEqual(len(pins), 1)
-                self.assertEqual(Path(pins[0]).read_text(), "c235hc-ssh.arcforge.space fixture\n")
-                self.assertEqual(Path(pins[0]).stat().st_mode & 0o777, 0o600)
+                self.assertEqual(pins, [str(target_pin)])
+                self.assertEqual(Path(pins[0]).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
+                if observed_target_key != "target-key-fixture":
+                    # Model SSH refusal before it sends the worker program.
+                    return types.SimpleNamespace(returncode=255)
                 self.assertEqual(kwargs["pass_fds"], (3, 4, 5))
                 self.assertTrue(kwargs["input"].endswith(b"report('bound-instance', b'fixed client fixture')\n"))
                 kwargs["stdout"].write(f"updated {digest}\n".encode())
@@ -364,6 +371,7 @@ tofu() {
                 )
 
             with mock.patch.object(pcg, "CLIENT_FIX_DIGEST", digest), \
+                    mock.patch.object(pcg, "ROBOFORGE_SSH_ARGS", ssh_args), \
                     mock.patch.object(pcg, "roboforge_provider_id", return_value=binding["server_id"]), \
                     mock.patch.object(pcg, "valid_roboforge_host_key", return_value=True), \
                     mock.patch.object(pcg, "pinned_c235hc_env", return_value={}), \
@@ -374,13 +382,17 @@ tofu() {
                                  {"box": "c235hc", "source": SHA, "client_source": pcg.CLIENT_FIX_SHA,
                                   "sha256": digest, "status": "updated"})
                 self.assertTrue(github.call_args.args[1].endswith("?ref=" + pcg.CLIENT_FIX_SHA))
+                observed_target_key = "operator-key-fixture"
+                with self.assertRaisesRegex(ValueError, "refused or unverified"):
+                    run()
+                self.assertEqual(Path(target_pin).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
                 response["content"] = base64.b64encode(b"unexpected bytes").decode()
                 with self.assertRaisesRegex(ValueError, "pinned #1950"):
                     run()
                 owner.write_bytes(b"different installed owner")
                 with self.assertRaisesRegex(ValueError, "owner differs"):
                     run()
-                ssh.assert_called_once()
+                self.assertEqual(ssh.call_count, 2)
 
     def test_client_refresh_replaces_only_expected_file_and_preserves_custody(self):
         worker = load("client_refresh", os.path.join(ROOT, "ansible/files/roboforge-client-refresh.py"))

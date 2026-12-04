@@ -848,11 +848,10 @@ def run_roboforge_client_refresh(dest, env, binding, sha, repo, token, github, l
         program = stream.read()
     payload = f"{program}\nreport({binding['server_id']!r}, {client!r})\n".encode()
     transport = pinned_c235hc_env(dest, env)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii") as known_hosts, tempfile.TemporaryFile() as output:
-        known_hosts.write(f"c235hc-ssh.arcforge.space {approved['gateway_host_key']}\n")
-        known_hosts.flush()
+    # The enrollment key belongs to the operator listener, not the target.
+    # Keep the target pin from the build transport owner.
+    with tempfile.TemporaryFile() as output:
         options = shlex.split(ROBOFORGE_SSH_ARGS)
-        options[options.index(ROBOFORGE_INSTALLED_PIN)] = f"UserKnownHostsFile={known_hosts.name}"
         ssh = ["/usr/bin/ssh", *options, "-o", "UpdateHostKeys=no",
                "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
                "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"]
