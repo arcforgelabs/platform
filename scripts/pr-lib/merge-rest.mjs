@@ -181,6 +181,8 @@ function readRetentionEvidence(repo, pr, head) {
   };
 }
 
+// Facts use the admitted private-read route. Raw actor authority stays strict.
+// Each request has one route. A refusal never selects another route.
 function request(repo, endpoint, paginate = false, raw = false) {
   return {
     args: apiArgs(repo, endpoint, raw ? ["--include"] : paginate ? ["--paginate", "--slurp"] : []),
@@ -200,7 +202,7 @@ function runReadSteps(steps) {
   while (!step.done) {
     const results = step.value.map(({ args, raw }) => {
       try {
-        const value = execPrGh(args, { encoding: "utf8" }, "plain");
+        const value = execPrGh(args, { encoding: "utf8" }, raw ? "plain" : "read");
         return { status: "fulfilled", value: raw ? value : JSON.parse(value) };
       } catch (reason) {
         return { status: "rejected", reason };
@@ -217,7 +219,7 @@ async function runReadStepsAsync(steps) {
     // Drain every sibling before propagating a refusal or changing authority rounds.
     const results = await Promise.allSettled(
       step.value.map(async ({ args, raw }) => {
-        const value = await execPrGhAsync(args, { encoding: "utf8" }, "plain");
+        const value = await execPrGhAsync(args, { encoding: "utf8" }, raw ? "plain" : "read");
         return raw ? value : JSON.parse(value);
       }),
     );
@@ -232,7 +234,7 @@ function* readSteps(repo, endpoint, paginate = false) {
 }
 
 function readMain(repo) {
-  return mainReference(read(repo, "/git/ref/heads/main"));
+  return mainReference(execPrGhJson(apiArgs(repo, "/git/ref/heads/main"), {}, "read"));
 }
 
 function mainReference(reference) {

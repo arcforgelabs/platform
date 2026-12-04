@@ -99,6 +99,7 @@ test('a passing required check does not require unrelated suite jobs to pass', (
   t.after(() => rmSync(root, {recursive:true,force:true}));
   const backend = `
 const args=process.argv.slice(2);if(args.shift()!=="gh")throw Error("route");
+if(process.env.OCTOPOOL_NO_FALLBACK)throw Error("private check facts require admitted reads");
 const endpoint=args.find(a=>a.startsWith("repos/"));const sha="b".repeat(40);
 const check={id:5,name:"required",head_sha:sha,app:{id:99},status:"completed",conclusion:"success",check_suite:{id:7}};
 let value;
@@ -115,7 +116,7 @@ console.log(JSON.stringify(value));
     '{rules:[{type:"required_status_checks",parameters:{required_status_checks:[{context:"required",integration_id:99}]}}]});'+
     'if(rows.length!==1||rows[0].state!=="SUCCESS")throw Error(JSON.stringify(rows));';
   const result=spawnSync(process.execPath,['--input-type=module','-e',source],{
-    encoding:'utf8',timeout:10000,env:{PATH:root+':'+process.env.PATH,HOME:root},
+    encoding:'utf8',timeout:10000,env:{PATH:root+':'+process.env.PATH,HOME:root,OCTOPOOL_NO_FALLBACK:'1'},
   });
   assert.equal(result.status,0,result.stdout+result.stderr);
 });
@@ -143,5 +144,33 @@ else throw Error('unexpected request: '+JSON.stringify(args));
     assert.equal(metadata.length,2);
     assert.deepEqual(metadata.map(call=>call.strict),route==='plain'?['1','1']:[undefined,undefined]);
     assert.ok(metadata.every(call=>call.args.includes('Cache-Control: max-age=0')));
+  });
+}
+
+for (const mode of ['checks', 'async-policy']) {
+  test('merge ' + mode + ' keeps actor authority strict and fact reads private-capable', (t) => {
+    const f = fixture(t);
+    writeFileSync(join(f.root, 'bin', 'octopool'), '#!' + process.execPath + '\n' + String.raw`
+const fs=require('node:fs');const args=process.argv.slice(2);if(args.shift()!=='gh')throw Error('route');
+const endpoint=args.find(a=>a.startsWith('repos/'));const raw=args.includes('--include');
+fs.appendFileSync(process.env.CALLS,JSON.stringify({args,strict:process.env.OCTOPOOL_NO_FALLBACK})+'\n');
+if((raw?'1':undefined)!==process.env.OCTOPOOL_NO_FALLBACK)throw Error('wrong read authority');
+const authority={id:1,node_id:'REPO',full_name:'arcforgelabs/platform',html_url:'https://github.com/arcforgelabs/platform',permissions:{push:true}};
+const sha='b'.repeat(40);let value;
+if(endpoint==='repos/arcforgelabs/platform')value=authority;
+else if(endpoint.endsWith('/git/ref/heads/main'))value={ref:'refs/heads/main',object:{type:'commit',sha:'a'.repeat(40)}};
+else if(endpoint.includes('/rules/branches/main'))value=[[]];
+else if(endpoint.endsWith('/pulls/2041'))value={number:2041,node_id:'PR',title:'Fixture',html_url:authority.html_url+'/pull/2041',base:{repo:authority,ref:'main',sha:'a'.repeat(40)},head:{sha,ref:'fixture'},state:'open',merged:false,draft:false,mergeable:true,mergeable_state:'clean',auto_merge:null};
+else throw Error(endpoint);
+console.log((raw?'HTTP/2 200 OK\r\n\r\n':'')+JSON.stringify(value));
+`, {mode:0o700});
+    const module=pathToFileURL(resolve('scripts/pr-lib/merge-rest.mjs')).href;
+    const repo={id:'REPO',nameWithOwner:'arcforgelabs/platform',url:'https://github.com/arcforgelabs/platform'};
+    const source='import {readMergePolicyAsync} from '+JSON.stringify(module)+';await readMergePolicyAsync({host:"github.com",nameWithOwner:"arcforgelabs/platform"});';
+    const result=spawnSync(process.execPath,mode==='checks'?[resolve('scripts/pr-lib/merge-rest.mjs'),'checks',JSON.stringify(repo),'2041']:['--input-type=module','-e',source],{env:{PATH:join(f.root,'bin')+':'+process.env.PATH,HOME:f.root,CALLS:join(f.root,'calls.jsonl'),OCTOPOOL_NO_FALLBACK:'1'},encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,result.stdout+result.stderr);
+    const calls=f.calls();assert.ok(calls.some(call=>!call.strict));
+    for(const call of calls)assert.equal(call.strict,call.args.includes('--include')?'1':undefined);
+    if(mode==='checks'){assert.deepEqual(JSON.parse(result.stdout),[]);assert.ok(calls.filter(call=>call.strict==='1').length>=2);}
   });
 }

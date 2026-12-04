@@ -546,7 +546,7 @@
       "path": "scripts/pr-lib/merge-rest.mjs",
       "upstreamPath": "scripts/pr-lib/merge-rest.mjs",
       "upstreamSha256": "f53bca3462f39f2ae1588202caa2d8e2328dd28db835c7519ee2e0c42cdff9d8",
-      "localSha256": "f8f796f91688769e1eb993bc35432c7acd773200c3290e92a0302287cf2268b2",
+      "localSha256": "585ddf2371ad936bdd654925dc263f46cfb460f184b78d3e8190967513fc7c8b",
       "difference": "platform-adaptation"
     },
     {
