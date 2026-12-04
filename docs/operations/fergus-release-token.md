@@ -138,8 +138,9 @@ authorized operations, not a reconciliation mechanism here.
    separately reviewed admitted owner, never inside placement.
 5. Retain durable latch custody/recovery history. A genuine attended placement
    is a separate live operation; source tests do not admit it.
-6. Release CI still needs separately approved and accepted Barnacle
-   Environments:read. That grant remains unapproved; the root runner App key
+6. Release CI needs Barnacle Environments:read on the App and installation.
+   Complete this setup within the authorized release task, without another
+   chat approval. GitHub acceptance still applies. The root runner App key
    must never be exported to solve it. Existing exact-version/artifact approval,
    leak-key proof and release holds remain. A merge/place does not publish or
    install Fergus.

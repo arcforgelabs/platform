@@ -177,7 +177,8 @@ class MetadataRead(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f'HTTP {status}') as raised:
                     release.github_get('/environments/' + release.ENVIRONMENT)
                 message = str(raised.exception)
-                self.assertIn('owner-approved Barnacle Actions:read and Environments:read', message)
+                self.assertIn('configured Barnacle Actions:read and Environments:read', message)
+                self.assertNotIn('owner-approved', message)
                 self.assertIn('No fallback or creation allowed', message)
                 self.assertNotIn('synthetic-', message)
                 build.return_value.open.assert_called_once()

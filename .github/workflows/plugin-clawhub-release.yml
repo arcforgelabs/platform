@@ -134,7 +134,7 @@ jobs:
     - name: Mint repository-only Barnacle metadata-read token
       id: preflight-token
       # Requests existing grants; it cannot add them. No fallback.
-      # Environments:read needs owner approval and installation acceptance.
+      # Environments:read must exist on the App and its installation.
       uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
       with:
         app-id: ${{ vars.GH_APP_ID }}
@@ -147,7 +147,7 @@ jobs:
     - name: Explain metadata-read credential refusal
       if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
       run: |
-        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        echo "::error::Barnacle metadata-read token unavailable. Actions:read and Environments:read must exist on the App and installation for platform; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
         exit 1
     - name: Require existing protection and environment-only token metadata
       # Before requesting approval: 403/404 is a hard blocker.
@@ -188,7 +188,7 @@ jobs:
     - name: Mint repository-only Barnacle metadata-read token
       id: preflight-token
       # Requests existing grants; it cannot add them. No fallback.
-      # Environments:read needs owner approval and installation acceptance.
+      # Environments:read must exist on the App and its installation.
       uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
       with:
         app-id: ${{ vars.GH_APP_ID }}
@@ -201,7 +201,7 @@ jobs:
     - name: Explain metadata-read credential refusal
       if: ${{ failure() && steps.preflight-token.outcome == 'failure' }}
       run: |
-        echo "::error::Barnacle metadata-read token unavailable. Owner approval and installation acceptance of Actions:read and Environments:read for platform are required; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
+        echo "::error::Barnacle metadata-read token unavailable. Actions:read and Environments:read must exist on the App and installation for platform; no grant is applied by this workflow. No fallback credential or environment creation is allowed."
         exit 1
     - name: Recheck protection after approval
       # Fresh job-local token; approval does not waive the metadata re-read.

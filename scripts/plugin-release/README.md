@@ -5,6 +5,9 @@ checks existing environment protection before requesting approval, then re-reads
 that protection and environment-secret metadata after approval. A missing or
 denied read blocks publication; the workflow never creates the environment.
 
+Keep the direct pinned [official reusable workflow](https://github.com/openclaw/clawhub/blob/9df44b87850c142bee56db44d86417be0c0f0efd/.github/workflows/package-publish.yml).
+The metadata checks below are Platform additions, not upstream requirements.
+
 ## Read credential (source only; grant not applied)
 
 Both preflight jobs use the existing Barnacle App (`GH_APP_ID` and
@@ -17,11 +20,11 @@ implicit metadata access). Its token output reaches only the local Python
 or job outputs. The App private key reaches only the pinned official action.
 `skip-token-revoke: false` keeps its post-job revocation enabled.
 
-As of 4 December 2026, the existing live Barnacle metadata has Actions:read
-but no Environments grant. The owner read-grant question aborted without an
-answer. **This source change does not authorize or apply that grant.** An
-authorized App owner must separately approve the minimum read grant and have
-it accepted for the installation before a later authorized run can succeed.
+As of 4 December 2026, live Barnacle metadata has Actions:read but no
+Environments grant. Complete the minimum read grant within the authorized
+release task, without another chat approval. GitHub still requires the App
+permission and installation acceptance. This source patch applies no live
+grant. Keep the repository selection unchanged.
 Token-creation failure has an explicit blocking diagnostic; there is no PAT,
 GITHUB_TOKEN, fallback App, gateway-root key or copied-credential fallback.
 HTTP metadata errors also fail closed without logging response bodies.
