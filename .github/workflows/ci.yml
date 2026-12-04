@@ -1775,7 +1775,7 @@ jobs:
     - checks-workstation
     - pr-failure-report
     if: ${{ always() }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification
