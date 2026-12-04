@@ -213,8 +213,13 @@ cmp -s /tmp/sops-config-used /root/sk/.sops.yaml && pass "sops got the checkout'
 echo "== 9. Real direct/root-sudo/nested-root cannot bootstrap native effects"
 install -o root -g root -m 0755 /role/files/platform-ordinary-provider /usr/local/sbin/platform-ordinary-provider
 install -o root -g root -m 0755 /role/files/platform-job-context /usr/local/libexec/platform-runner/platform-job-context
-# No provider/state credentials or selected-source receipt is needed: the actual
-# kernel root/native identity must fail BEFORE either is consulted.
+# No provider/state credentials or selected-source receipt is needed. Each
+# real root invocation must refuse before effects. A kernel without audit
+# metadata proves only that absence fails closed, not the root-identity guard.
+audit_unavailable=false
+if [ ! -r /proc/self/loginuid ] || [ ! -r /proc/self/sessionid ]; then
+  audit_unavailable=true
+fi
 for shape in direct root-sudo nested-root; do
   rm -f /tmp/fake-sops-ran-as-root
   case "$shape" in
@@ -222,17 +227,24 @@ for shape in direct root-sudo nested-root; do
     root-sudo) out="$(env -u PLATFORM_JOB_CONTEXT SUDO_USER=op SUDO_UID=1991 SSH_CONNECTION=forged sudo -n /usr/local/sbin/platform-tofu apply tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2>&1)"; code=$? ;;
     nested-root) out="$(env -u PLATFORM_JOB_CONTEXT python3 -I -c 'import subprocess,sys;sys.exit(subprocess.run(["sudo","-n","/usr/local/sbin/platform-tofu","apply","tofu/bootstrap","a"*40]).returncode)' 2>&1)"; code=$? ;;
   esac
-  if [ "$code" -ne 0 ] && grep -Eq 'requires its native sudo admission|native invoker is root' <<<"$out" && [ ! -e /tmp/fake-sops-ran-as-root ]; then
+  if [ "$code" -eq 0 ] || [ -e /tmp/fake-sops-ran-as-root ]; then
+    fail "$shape allowed native effects ($code): $out"
+  elif [ "$out" = 'ordinary provider refused: ordinary owner requires its native sudo admission' ] ||
+       [ "$out" = 'ordinary provider refused: native invoker is root or crossed a privilege transition' ]; then
     pass "$shape: real kernel native refusal before provider/credentials"
+  elif [ "$audit_unavailable" = true ] &&
+       [ "$out" = 'ordinary provider refused: native process observation unavailable or changed' ]; then
+    pass "$shape: missing kernel audit metadata refused before effects; root-identity guard not qualified"
   else
-    fail "$shape did not reach the required native-root refusal ($code): $out"
+    fail "$shape did not reach a supported native refusal ($code): $out"
   fi
 done
 # The selected ordinary_pipeline tests exercise real state-floor decisions,
 # source/mount checks and credential/environment ordering through registered
 # children. ordinary_owner covers exact-one-delete/saved-plan dispatch. Neither
-# is native SSH/sudo acceptance; the root negatives above remain actual kernel
-# identity checks. Do not restore root-flag/TTY bypasses to turn this green.
+# is native SSH/sudo acceptance. The root calls above use real processes;
+# audit-unavailable results do not qualify the root-identity guard. Do not
+# restore root-flag/TTY bypasses to turn this green.
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
