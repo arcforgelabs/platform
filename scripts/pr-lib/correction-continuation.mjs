@@ -221,11 +221,13 @@ printf '%s\\0' "$PR_HEAD" "$PR_HEAD_SHA_BEFORE" "$PREP_INCOMING_JSON_OID" "\${PR
     git("merge-base", "--is-ancestor", proofBaseline, main);
     git("verify-commit", head);
   }
-  // Match publication admission: only the exact signed native baseline is
-  // inherited history. Task commits on either merge parent still need signatures.
-  const commits = git("rev-list", `${incoming}..${head}`, ...(baseline ? [`^${baseline}`] : []));
-  for (const commit of commits.split("\n").filter(Boolean)) {
-    git("verify-commit", commit);
+  // Ordinary Platform continuation retains receipt and source checks, not signatures.
+  // Proof-only continuation still authenticates every task commit.
+  if (proofBaseline) {
+    const commits = git("rev-list", `${incoming}..${head}`, ...(baseline ? [`^${baseline}`] : []));
+    for (const commit of commits.split("\n").filter(Boolean)) {
+      git("verify-commit", commit);
+    }
   }
   return Buffer.from(
     Object.entries({
@@ -243,7 +245,7 @@ printf '%s\\0' "$PR_HEAD" "$PR_HEAD_SHA_BEFORE" "$PREP_INCOMING_JSON_OID" "\${PR
 }
 
 // Baseline proof admission composes the existing continuation owner without
-// installing its context or granting ordinary continuation a signature waiver.
+// installing its context. Ordinary Platform continuation needs no commit signatures.
 export function baselineProofContinuation(request, main, baseline, directory = ".local") {
   return validateRequest(request, main, baseline, directory);
 }
