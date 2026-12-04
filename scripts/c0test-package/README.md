@@ -17,8 +17,10 @@ The command has no pin override.
 
 The archive URL remains `null` because no release asset was selected.
 The pins record a retained artifact, not a released or installed tool.
-Do not pass ELF bytes through Ansible text lookup to name a shelf.
-Use the checked binary digests for that later integration.
+The pinned Ansible `2.21.5` preserves binary bytes in the existing shelf hash.
+`ShelfIdentity` tests its real naming tasks with every byte value.
+This corrects the earlier claim that text lookup necessarily changes ELF bytes.
+Package verification alone still does not prove installation.
 
 `VERIFIED_PACKAGE_ONLY` grants no installation or reset authority.
 U0 custody, U2 input/state correspondence and the full integration test remain separate.

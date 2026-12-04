@@ -216,6 +216,100 @@ class ToolShelf(unittest.TestCase):
         self.assertNotEqual(host.current(), a)
 
 
+class ShelfIdentity(unittest.TestCase):
+    """Run only the real naming tasks with local synthetic files and no root."""
+
+    def setUp(self):
+        if shutil.which("ansible-playbook") is None:
+            skip("ansible-playbook is required")
+        self.tmp = tempfile.TemporaryDirectory(prefix="shelf-bytes-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.asset = self.source / "tool"
+        self.item = dict(src="tool", dir="libexec", dest="test-tool", mode="0755")
+        self.result = self.root / "result.json"
+        self.config = self.root / "ansible.cfg"
+        self.config.write_text("[defaults]\nlocal_tmp = " + str(self.root / "controller-tmp")
+                               + "\nremote_tmp = " + str(self.root / "remote-tmp") + "\n")
+        self.play = self.root / "name.yml"
+        self.play.write_text("""- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_role:
+        name: gateway-runner
+        tasks_from: name-shelf
+    - ansible.builtin.copy:
+        content: '{{ {"shelf": platform_shelf} | to_json }}'
+        dest: '{{ result_file }}'
+        mode: '0600'
+""")
+
+    def name_shelf(self, check=False):
+        self.result.unlink(missing_ok=True)
+        values = dict(platform_repo_root=str(self.source),
+                      platform_tools_dir=str(self.root / "tools"),
+                      platform_shelf_tools=[self.item], platform_mint_scripts=[],
+                      result_file=str(self.result))
+        env = dict(os.environ, ANSIBLE_CONFIG=str(self.config),
+                   ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
+                   ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
+                   ANSIBLE_LOCAL_TEMP=str(self.root / "controller-tmp"),
+                   ANSIBLE_REMOTE_TEMP=str(self.root / "remote-tmp"),
+                   ANSIBLE_REMOTE_TMP=str(self.root / "remote-tmp"),
+                   ANSIBLE_HOME=str(self.root / "ansible-home"),
+                   ANSIBLE_LOG_PATH=str(self.root / "ansible.log"))
+        return subprocess.run([shutil.which("ansible-playbook"), str(self.play),
+                               "-i", "localhost,", "-c", "local", "-e", json.dumps(values)]
+                              + (["--check"] if check else []),
+                              capture_output=True, text=True, env=env, cwd=self.root)
+
+    def expected(self, data):
+        content = "libexec/test-tool 0755 " + sha256(data).hexdigest() + ";"
+        return str(self.root / "tools/releases" / sha256(content.encode()).hexdigest()[:40])
+
+    def test_utf8_retains_exact_legacy_identity(self):
+        data = "#!/bin/sh\nprintf 'hello café\n'\n\n".encode()
+        self.asset.write_bytes(data)
+        done = self.name_shelf()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(self.result.read_text())["shelf"], self.expected(data))
+
+    def test_binary_identity_uses_exact_bytes_and_changes_with_them(self):
+        names = []
+        for byte in (b"\xff", b"\xfe"):
+            data = b"\x7fELF\x00" + byte + b"\r\n\x00"
+            self.asset.write_bytes(data)
+            done = self.name_shelf()
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            name = json.loads(self.result.read_text())["shelf"]
+            self.assertEqual(name, self.expected(data))
+            names.append(name)
+        self.assertNotEqual(*names)
+
+    def test_all_byte_values_preserve_identity(self):
+        data = bytes(range(256)) * 4
+        self.asset.write_bytes(data)
+        done = self.name_shelf()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(self.result.read_text())["shelf"], self.expected(data))
+
+    def test_check_mode_computes_the_same_identity(self):
+        data = b"\x7fELF\x00\xff"
+        self.asset.write_bytes(data)
+        # The result copy is skipped in check mode; the naming assertion is real.
+        with self.play.open("a") as stream:
+            stream.write("    - ansible.builtin.assert:\n        that: platform_shelf == expected_shelf\n")
+        self.play.write_text(self.play.read_text().replace(
+            "that: platform_shelf == expected_shelf",
+            "that: platform_shelf == '" + self.expected(data) + "'"))
+        done = self.name_shelf(check=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(self.result.exists())
+
+
 class ShelfList(unittest.TestCase):
     def test_every_shelf_tool_is_in_the_repo(self):
         for item in SHELF:
