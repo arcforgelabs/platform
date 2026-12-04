@@ -119,3 +119,29 @@ console.log(JSON.stringify(value));
   });
   assert.equal(result.status,0,result.stdout+result.stderr);
 });
+
+for (const route of ['read', 'plain']) {
+  test('PR files preserve the selected ' + route + ' metadata route', (t) => {
+    const f = fixture(t);
+    writeFileSync(join(f.root, 'bin', 'octopool'), '#!' + process.execPath + '\n' + `
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS,JSON.stringify({args,strict:process.env.OCTOPOOL_NO_FALLBACK})+'\\n');
+const endpoint=args.find(a=>a.startsWith('repos/'));
+if(endpoint?.includes('/files?'))console.log(JSON.stringify([[{filename:'literal file.txt',additions:1,deletions:0,status:'added'}]]));
+else if(endpoint?.endsWith('/pulls/2039'))console.log(JSON.stringify({number:2039,head:{sha:'b'.repeat(40)}}));
+else if(args[1]==='browse')console.log('https://github.com/arcforgelabs/platform');
+else throw Error('unexpected request: '+JSON.stringify(args));
+`, {mode:0o755});
+    const result = spawnSync(process.execPath, [resolve('scripts/pr-lib/github.mjs'), route,
+      'pr','view','2039','--repo','arcforgelabs/platform','--json','number,files'], {
+      env:{PATH:join(f.root,'bin')+':'+process.env.PATH,HOME:f.root,CALLS:join(f.root,'calls.jsonl'),
+        OCTOPOOL_NO_FALLBACK:'1'},encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),{number:2039,files:[{path:'literal file.txt',additions:1,deletions:0,changeType:'ADDED'}]});
+    const metadata=f.calls().filter(call=>call.args[1]==='api');
+    assert.equal(metadata.length,2);
+    assert.deepEqual(metadata.map(call=>call.strict),route==='plain'?['1','1']:[undefined,undefined]);
+    assert.ok(metadata.every(call=>call.args.includes('Cache-Control: max-age=0')));
+  });
+}
