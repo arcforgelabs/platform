@@ -594,9 +594,33 @@ if __name__ == "__main__":
         ordinary = self.shelf / "sbin/platform-ordinary-provider"
         put(ordinary, source)
         refused = subprocess.run([sys.executable, "-I", str(ordinary), "apply", "tofu/console", SHA], input="yes\n", text=True, capture_output=True)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("native sudo", refused.stderr)
-        self.assertEqual(self.rows(), [])
+        def assert_native_refusal(result):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(result.stderr.strip(), (
+                "ordinary provider refused: ordinary owner requires its native sudo admission",
+                "ordinary provider refused: native process observation unavailable or changed"))
+            self.assertEqual(self.rows(), [])
+        # This first invocation observes the real host /proc unchanged. An
+        # auditless kernel must refuse, not be mistaken for inspected sudo.
+        assert_native_refusal(refused)
+        # Also exercise the known CI absence explicitly. Only the loginuid
+        # read is unavailable; actual owner, process/argv/source/UID checks and
+        # refusal path still run. This is not native-positive qualification.
+        auditless = """original_read_text=Path.read_text
+def auditless_read_text(path,*a,**kw):
+    if str(path).startswith('/proc/') and path.name=='loginuid':
+        raise FileNotFoundError('fixture kernel has no audit metadata')
+    return original_read_text(path,*a,**kw)
+Path.read_text=auditless_read_text
+"""
+        self.assertIn("def native_process(pid, ticks):", source)
+        put(ordinary, source.replace("def native_process(pid, ticks):",
+                                     auditless + "\ndef native_process(pid, ticks):", 1))
+        no_audit = subprocess.run([sys.executable, "-I", str(ordinary),
+                                   "apply", "tofu/console", SHA], input="yes\n", text=True, capture_output=True)
+        assert_native_refusal(no_audit)
+        self.assertEqual(no_audit.stderr.strip(),
+                         "ordinary provider refused: native process observation unavailable or changed")
         source = source.replace("def native_admission(argv):", "def native_admission(argv):\n    return # fixture native SSH/sudo boundary only")
         # Native sudo/SSH account is a separate privileged host boundary; no
         # test environment variable grants it in production.
