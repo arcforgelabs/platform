@@ -351,6 +351,11 @@
 +    echo "Platform supports GitHub evidence only; local OpenClaw builds and remote Testboxes are unavailable." >&2
 +    return 2
 +  fi
+--- upstream/scripts/pr-lib/github.mjs
++++ platform/scripts/pr-lib/github.mjs
+@@ -700 +700 @@
+-      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, "plain", true, freshOptions),
++      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, route, true, freshOptions),
 --- upstream/scripts/pr-lib/materialize-dependencies.mjs
 +++ platform/scripts/pr-lib/materialize-dependencies.mjs
 @@ -38,49 +38,2 @@

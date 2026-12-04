@@ -448,8 +448,8 @@
       "path": "scripts/pr-lib/github.mjs",
       "upstreamPath": "scripts/pr-lib/github.mjs",
       "upstreamSha256": "16e8c848b41e79387b01eefb50a015538df7e46555c7d2d20694971c3ea47d93",
-      "localSha256": "16e8c848b41e79387b01eefb50a015538df7e46555c7d2d20694971c3ea47d93",
-      "difference": "exact"
+      "localSha256": "135728bc170aa2011b073db95a1069299a57f90e953fe3da34e17e8d65afcacf",
+      "difference": "platform-adaptation"
     },
     {
       "path": "scripts/pr-lib/github.sh",

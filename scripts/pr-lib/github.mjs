@@ -697,7 +697,7 @@ function readPrRest(repo, pr, fields, route, options = {}) {
   };
   if (fields.includes("files")) {
     result.files = pageItems(
-      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, "plain", true, freshOptions),
+      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, route, true, freshOptions),
     ).map((file) => ({
       path: file.filename,
       additions: file.additions,
