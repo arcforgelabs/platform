@@ -3,17 +3,14 @@ name: OpenClaw stable
 # New boxes install the newest stable OpenClaw (Samuel, 17 November 2026,
 # card "Automatic update PR"). A box's first install uses
 # openclaw_gateway_version in ansible/roles/openclaw-gateway/defaults/main.yml;
-# after that the box's own update owns its version. Once a day this job reads
-# npm's `latest` tag for openclaw. When it is newer than the pin, it opens one
-# draft pull request that moves the pin. Nothing deploys: a merge changes only
-# what the next new box installs, and the CI bridge rule still needs Samuel's
-# "Merge N". A pull request for that version already open: nothing to do.
-# Like the labeler, it uses the bot App token when the App variables are set
-# (docs/github-alignment/github-apps.md), else GITHUB_TOKEN.
+# after that the box's own update owns its version. When npm and upstream
+# agree on a newer stable release, open a ready-for-review pin PR. The App
+# must create it so that normal PR CI runs the customer install tests.
+# Review, protected merge and deployment remain separate.
 
 on:
   schedule:
-    - cron: "37 21 * * *" # 08:07 in Adelaide (UTC+10:30)
+    - cron: "7,17,27,37,47,57 * * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -24,9 +21,9 @@ concurrency:
 
 jobs:
   pin:
+    if: github.ref == 'refs/heads/main'
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -36,21 +33,27 @@ jobs:
           sparse-checkout: |
             /ansible/roles/openclaw-gateway/defaults/main.yml
           sparse-checkout-cone-mode: false
-      - name: Compare the pin with npm's latest
+      - name: Check the published stable version
         id: pin
         run: |
           set -euo pipefail
           file=ansible/roles/openclaw-gateway/defaults/main.yml
           pinned=$(sed -n 's/^openclaw_gateway_version: \([0-9.]*\)$/\1/p' "$file")
-          latest=$(npm view openclaw dist-tags.latest)
+          latest=$(curl -fsS --max-time 20 https://registry.npmjs.org/-/package/openclaw/dist-tags | jq -er '.latest')
           re='^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}$'
           if [[ ! $pinned =~ $re || ! $latest =~ $re ]]; then
-            echo "::error::unexpected versions: pin '$pinned', npm latest '$latest'"
+            echo "::error::Expected a numeric stable pin and npm latest tag."
             exit 1
           fi
           newest=$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -n 1)
           if [[ $latest == "$pinned" || $newest == "$pinned" ]]; then
-            echo "The pin $pinned is the newest stable."
+            echo "npm does not advertise a newer version than $pinned."
+            exit 0
+          fi
+          stable=$(curl -fsS --max-time 20 https://api.github.com/repos/openclaw/openclaw/releases/latest |
+            jq -er 'select(.draft == false and .prerelease == false) | .tag_name')
+          if [[ $stable != "v$latest" ]]; then
+            echo "npm and the official stable release do not agree yet; the next check will try again."
             exit 0
           fi
           {
@@ -68,7 +71,8 @@ jobs:
           permission-pull-requests: write
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
         id: app-token-fallback
-        if: steps.pin.outputs.latest != '' && steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        if: steps.pin.outputs.latest != '' && steps.app-token.outputs.token == '' && vars.GH_APP_ID_FALLBACK != ''
+        continue-on-error: true
         with:
           app-id: ${{ vars.GH_APP_ID_FALLBACK }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
@@ -77,31 +81,62 @@ jobs:
       - name: Open the pull request
         if: steps.pin.outputs.latest != ''
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token }}
           PINNED: ${{ steps.pin.outputs.pinned }}
           LATEST: ${{ steps.pin.outputs.latest }}
         run: |
           set -euo pipefail
+          if [[ -z $GH_TOKEN ]]; then
+            echo "::error::No Platform GitHub App token. A workflow-token PR would not start unattended CI."
+            exit 1
+          fi
           file=ansible/roles/openclaw-gateway/defaults/main.yml
           branch="bot/openclaw-stable-$LATEST"
-          if gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --silent 2>/dev/null; then
-            echo "Branch $branch is there already: nothing to do."
+          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f base=main \
+            -f head="${GITHUB_REPOSITORY%/*}:$branch" -f state=all --jq '.[0].html_url // empty')
+          if [[ -n $pr ]]; then
+            echo "A PR already exists for this version: $pr"
+            exit 0
+          fi
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) != "$GITHUB_SHA" ]]; then
+            echo "main has moved; the next check will use its new head."
             exit 0
           fi
           sed -i "s/^openclaw_gateway_version: ${PINNED//./\\.}\$/openclaw_gateway_version: $LATEST/" "$file"
+          sed -i -E '/^# [0-9]+\.[0-9]+\.[0-9]+: npm latest and the official stable release,/d' "$file"
           grep -qx "openclaw_gateway_version: $LATEST" "$file"
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" --silent
-          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq .sha)
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$file" \
-            -f message="chore(gateway): new boxes install OpenClaw $LATEST" \
-            -f content="$(base64 -w0 "$file")" -f sha="$blob" -f branch="$branch" --silent
+          # Create the commit before exposing its ref. If PR creation fails, the
+          # next run can reuse the verified ref without rewriting it.
+          repo="repos/$GITHUB_REPOSITORY"
+          ref="refs/heads/$branch"
+          head=$(gh api "$repo/git/matching-refs/heads/$branch" |
+            jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -n $head ]]; then
+            expected_blob=$(git hash-object "$file")
+            if ! gh api "$repo/compare/$GITHUB_SHA...$head" |
+              jq -e --arg path "$file" --arg blob "$expected_blob" '
+                .ahead_by == 1 and (.files | length == 1) and
+                (.files[0] | .filename == $path and .status == "modified" and .sha == $blob)
+              ' >/dev/null; then
+              echo "::error::Existing branch $branch is not the expected pin-only change. No changes made."
+              exit 1
+            fi
+          else
+            base_tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
+            tree=$(jq -n --arg base "$base_tree" --arg path "$file" --rawfile content "$file" '
+                {base_tree: $base, tree: [{path: $path, type: "blob", mode: "100644", content: $content}]}
+              ' | gh api "$repo/git/trees" --input - --jq .sha)
+            head=$(gh api "$repo/git/commits" -f tree="$tree" -f "parents[]=$GITHUB_SHA" \
+              -f message="chore(gateway): new boxes install OpenClaw $LATEST" --jq .sha)
+            gh api "$repo/git/refs" -f ref="$ref" -f sha="$head" --silent
+          fi
           body=$(printf '%s\n' \
-            "OpenClaw $LATEST is npm's latest stable. The pin was $PINNED." \
+            "[OpenClaw $LATEST](https://github.com/openclaw/openclaw/releases/tag/v$LATEST) is the official stable release and npm latest. The pin was $PINNED." \
             "" \
             "This moves openclaw_gateway_version, which only a new box's first install uses. Existing boxes keep their own version and update themselves." \
             "" \
             "Before the merge: read the upstream release notes for $PINNED to $LATEST, and check the role's version notes in defaults/main.yml and tasks/identity.yml." \
             "" \
             "Opened by the OpenClaw stable workflow (.github/workflows/openclaw-stable.yml).")
-          gh pr create --draft --base main --head "$branch" \
+          gh pr create --base main --head "$branch" \
             --title "chore(gateway): new boxes install OpenClaw $LATEST" --body "$body"
