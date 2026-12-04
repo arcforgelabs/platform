@@ -1,0 +1,36 @@
+{
+  "archive_sha256": "d8b87f8b784319284f936917b9ce5c64cb0559bc31ace0695cd3a9bec642ecdb",
+  "archive_size": 34978695,
+  "component": "platform-c0test-inspect",
+  "files": {
+    "SHA256SUMS": {
+      "mode": "0644",
+      "sha256": "78cde54c5939e36af56cf309990752a15a8ad8aacd6db8e254c53ad15eac19a5",
+      "size": 338
+    },
+    "c0test-host-native.json": {
+      "mode": "0644",
+      "sha256": "af6ccb378200e9120b295fde3781d2cc74b3f9d42394f32ae51f1e935cd03662",
+      "size": 148054
+    },
+    "manifest.json": {
+      "mode": "0644",
+      "sha256": "77d6bdd0b63e39c016d00809cabf4f315490d8035f7cc0622fbbeffdf3ea5a21",
+      "size": 28160
+    },
+    "modules.txt": {
+      "mode": "0644",
+      "sha256": "a39c1ecdb3dc7513d069e5b6127bf90365cb91e8ffb37e65b296963d454b3a8a",
+      "size": 16527
+    },
+    "platform-c0test-inspect": {
+      "mode": "0755",
+      "sha256": "2d13c6de5881018ec8303e1b89de42ca5b28d6b4aedb6809d32e01078531d1dc",
+      "size": 81958760
+    }
+  },
+  "release_url": null,
+  "schema_version": 1,
+  "source_closure_sha256": "9ab61a999dbdf970987f457b495ff83bbaec628bb48fb80aa57ca625235b5c2a",
+  "source_commit": "8e8feb9cba9c36474af2363c365ecbfa5f5cc6b4"
+}
