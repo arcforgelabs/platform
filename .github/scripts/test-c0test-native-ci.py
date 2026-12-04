@@ -83,14 +83,19 @@ class PublicInputs(unittest.TestCase):
 class ScopeAndProof(unittest.TestCase):
  def setUp(self):self.workflow=(ROOT/'.github/workflows/ci.yml').read_text();self.parts=scope.split_workflow(self.workflow);self.assertIsNotNone(self.parts);self.scopes=self.parts[2];self.lane='checks-c0test-native'
  def test_native_and_owner_paths_select_lane(self):
-  for name in ['scripts/c0test-native/source-files.sha256','scripts/c0test-native/internal/c0testnative/inspect.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py']:
+  for name in ['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-files.sha256','scripts/c0test-native/internal/c0testnative/inspect.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py']:
    self.assertTrue(any(scope.regex(glob).match(name) for glob in self.scopes[self.lane]),name)
   self.assertFalse(any(scope.regex(glob).match('docs/unrelated.md') for glob in self.scopes[self.lane]))
+ def test_package_tests_run_in_existing_lane(self):
+  job=self.parts[1][self.lane]
+  self.assertIn('python3 -B -I scripts/c0test-package/test-verify.py',job)
+  self.assertIn('python3 -B -I scripts/c0test-package/verify.py',job)
+  self.assertLess(job.index('Verify reproduced package against source pins'),job.index('Retain the verified native package and proof'))
  def test_selection_requires_real_job_in_existing_gate(self):
   self.assertIn(self.lane,scope.selected_jobs(self.workflow,self.scopes,{self.lane}));gate=self.parts[1]['ci-gate'];self.assertIn('- checks-c0test-native',gate)
  def test_fingerprint_changes_for_entire_source_and_ci_owner(self):
   part=scope.lane_parts(self.workflow,self.scopes)[self.lane]
-  names=['scripts/c0test-native/source-lock.json','scripts/c0test-native/internal/c0testnative/schema.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/ci-scope.py']
+  names=['scripts/c0test-package/verify.py','scripts/c0test-package/pins.json','scripts/c0test-native/source-lock.json','scripts/c0test-native/internal/c0testnative/schema.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/ci-scope.py']
   original=[('blob1',name) for name in names];before=scope.fingerprint(self.scopes[self.lane],original,part)
   for name in names:self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],[('blob2' if p==name else h,p) for h,p in original],part),name)
   self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],original,part+'# changed owner job'))
