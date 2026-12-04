@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -39,6 +40,23 @@ OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
+    def test_refresh_real_classifier_requires_exact_owner_go_before_work(self):
+        claim = load("refresh_real_claim", os.path.join(FILES, "platform-go-claim"))
+        claim.FORCED_COMMAND = os.path.join(FILES, "platform-operator-command")
+        args = ["roboforge-client-refresh", "c235hc", SHA]
+        self.assertEqual(claim.owner_wire("platform-customer-gateway", args), "1585 roboforge-client-refresh " + SHA)
+        self.assertTrue(claim.operation_requires_go("platform-customer-gateway", args))
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        rs.operation_requires_go = claim.operation_requires_go
+        rs.require_owner_go.side_effect = ValueError("no approved sitting")
+        with self.patched(rs, work, secrets), mock.patch.object(pcg, "run_roboforge_client_refresh") as refresh:
+            self.assertEqual(pcg.main(args), 1)
+        rs.require_owner_go.assert_called_once_with("platform-customer-gateway", args)
+        self.assertEqual(rs.locks, [])
+        refresh.assert_not_called()
+
     def test_real_classifier_keeps_team_users_and_c235hc_data_users_automatic(self):
         claim = load("users_real_claim", os.path.join(FILES, "platform-go-claim"))
         claim.FORCED_COMMAND = os.path.join(FILES, "platform-operator-command")
@@ -131,7 +149,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_c235hc_root_and_nested_calls_cannot_skip_owner_hardware_gate(self):
         for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test",
                      "bubblewrap-only", "bubblewrap-audit", "roboforge-install", "roboforge-withdraw",
-                     "roboforge-groups-recover-drained"):
+                     "roboforge-groups-recover-drained", "roboforge-client-refresh"):
             rs, work, secrets = self.fake()
             rs.operation_requires_go.return_value = True
             rs.require_owner_go.side_effect = ValueError("required YubiKey denied")
@@ -406,6 +424,160 @@ tofu() {
                 with mock.patch.object(pcg.subprocess, "run", side_effect=invoke) as run:
                     self.assertEqual(pcg.run_roboforge_agent(work, {}, binding, withdraw=withdraw), 0)
                     self.assertEqual(run.call_count, 2)
+
+    def test_client_refresh_dispatch_is_main_only_and_locked(self):
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        rs.roboforge_withdrawn = mock.Mock(return_value=False)
+        rs.not_older = mock.Mock()
+        rs.resolve = mock.Mock(wraps=rs.resolve)
+        mode = pcg.CLIENT_REFRESH
+        for target, source in (("cw42km", SHA), ("c235hc", "main")):
+            with self.assertRaises(SystemExit):
+                pcg.parse([mode, target, source])
+        with self.patched(rs, work, secrets), \
+                mock.patch.object(pcg, "roboforge_binding", return_value={}), \
+                mock.patch.object(pcg, "run_roboforge_client_refresh", return_value=0) as refresh:
+            self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+            refresh.assert_called_once()
+            rs.roboforge_withdrawn.return_value = True
+            self.assertEqual(pcg.main([mode, "c235hc", SHA]), 1)
+            self.assertEqual(refresh.call_count, 1)
+        self.assertEqual(rs.resolve.call_args.kwargs, {"trains": False})
+        rs.not_older.assert_called_once()
+        self.assertEqual(rs.locks, [("customer-c235hc", False), ("openbao", False), ("gateway-role", True)] * 2)
+
+    def test_client_refresh_binds_owner_payload_and_receipt(self):
+        with tempfile.TemporaryDirectory() as work:
+            binding = {"host": "prod-gw-c235hc-01", "server_id": "bound-instance"}
+            manifest = Path(work) / "hosts/prod-gw-c235hc-01/operator-enrollment.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"server_id": binding["server_id"], "gateway_host_key": "operator-key-fixture"}))
+            target_pin = Path(work) / "target-known-hosts"
+            target_pin.write_text("c235hc-ssh.arcforge.space target-key-fixture\n")
+            ssh_args = pcg.ROBOFORGE_SSH_ARGS.replace(pcg.ROBOFORGE_INSTALLED_PIN, f"UserKnownHostsFile={target_pin}")
+            observed_target_key = "target-key-fixture"
+            owner = Path(work) / "ansible/roles/gateway-runner/files/platform-customer-gateway"
+            owner.parent.mkdir(parents=True)
+            owner.write_bytes(pcg.INSTALLED_SOURCE)
+            worker = Path(work) / "ansible/files/roboforge-client-refresh.py"
+            worker.parent.mkdir()
+            shutil.copyfile(Path(ROOT) / "ansible/files/roboforge-client-refresh.py", worker)
+            payload = b"fixed client fixture"
+            digest = hashlib.sha256(payload).hexdigest()
+            response = {"type": "file", "encoding": "base64", "content": base64.b64encode(payload).decode()}
+            github = mock.Mock(return_value=response)
+
+            def invoke(cmd, **kwargs):
+                self.assertEqual(cmd[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                pins = [arg.split("=", 1)[1] for arg in cmd if arg.startswith("UserKnownHostsFile=")]
+                self.assertEqual(len(pins), 1)
+                self.assertEqual(pins, [str(target_pin)])
+                self.assertEqual(Path(pins[0]).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
+                if observed_target_key != "target-key-fixture":
+                    # Model SSH refusal before it sends the worker program.
+                    return types.SimpleNamespace(returncode=255)
+                self.assertEqual(kwargs["pass_fds"], (3, 4, 5))
+                self.assertTrue(kwargs["input"].endswith(b"report('bound-instance', b'fixed client fixture')\n"))
+                kwargs["stdout"].write(f"updated {digest}\n".encode())
+                return types.SimpleNamespace(returncode=0)
+
+            def run():
+                return pcg.run_roboforge_client_refresh(
+                    work, {}, binding, SHA, "arcforgelabs/platform", "fixture", github, (3, 4, 5)
+                )
+
+            with mock.patch.object(pcg, "CLIENT_FIX_DIGEST", digest), \
+                    mock.patch.object(pcg, "ROBOFORGE_SSH_ARGS", ssh_args), \
+                    mock.patch.object(pcg, "roboforge_provider_id", return_value=binding["server_id"]), \
+                    mock.patch.object(pcg, "valid_roboforge_host_key", return_value=True), \
+                    mock.patch.object(pcg, "pinned_c235hc_env", return_value={}), \
+                    mock.patch.object(pcg.subprocess, "run", side_effect=invoke) as ssh, \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(run(), 0)
+                self.assertEqual(json.loads(stdout.getvalue()),
+                                 {"box": "c235hc", "source": SHA, "client_source": pcg.CLIENT_FIX_SHA,
+                                  "sha256": digest, "status": "updated"})
+                self.assertTrue(github.call_args.args[1].endswith("?ref=" + pcg.CLIENT_FIX_SHA))
+                observed_target_key = "operator-key-fixture"
+                with self.assertRaisesRegex(ValueError, "refused or unverified"):
+                    run()
+                self.assertEqual(Path(target_pin).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
+                response["content"] = base64.b64encode(b"unexpected bytes").decode()
+                with self.assertRaisesRegex(ValueError, "pinned #1950"):
+                    run()
+                owner.write_bytes(b"different installed owner")
+                with self.assertRaisesRegex(ValueError, "owner differs"):
+                    run()
+                self.assertEqual(ssh.call_count, 2)
+
+    def test_client_refresh_replaces_only_expected_file_and_preserves_custody(self):
+        worker = load("client_refresh", os.path.join(ROOT, "ansible/files/roboforge-client-refresh.py"))
+        old, new = b"pre-fix fixture", b"fixed fixture"
+        real_lstat = Path.lstat
+
+        def pretend_root(path):
+            st = real_lstat(path)
+            return types.SimpleNamespace(st_mode=st.st_mode, st_uid=0, st_gid=0, st_size=st.st_size)
+
+        with tempfile.TemporaryDirectory() as work:
+            dest = Path(work) / "libexec"
+            dest.mkdir(mode=0o755)
+            client = dest / "roboforge-operator-client.py"
+            state = Path(work) / "enrollment"
+            state.mkdir(mode=0o700)
+            (state / "enrolled").touch(mode=0o600)
+            (state / "lock").touch(mode=0o600)
+            neighbor = dest / "unrelated"
+            neighbor.write_bytes(b"leave this alone")
+            client.write_bytes(old)
+            client.chmod(0o644)
+            with mock.patch.object(worker, "CLIENT", client), mock.patch.object(worker, "ENROLLMENT", state), \
+                    mock.patch.object(worker, "OLD_SHA256", hashlib.sha256(old).hexdigest()), \
+                    mock.patch.object(worker, "NEW_SHA256", hashlib.sha256(new).hexdigest()), \
+                    mock.patch.object(worker.os, "geteuid", return_value=0), mock.patch.object(worker.os, "fchown"), \
+                    mock.patch.object(Path, "lstat", pretend_root), \
+                    mock.patch.object(worker.subprocess, "check_output") as host:
+                # /tmp is writable on the fixture host; bypass its ancestor check only.
+                trusted = worker.trusted_dir
+                with mock.patch.object(worker, "trusted_dir", side_effect=lambda p: trusted(p) if Path(work) in p.parents else None):
+                    def run(instance="bound", payload=new, actual="bound"):
+                        host.side_effect = [b"prod-gw-c235hc-01\n", actual.encode()]
+                        return worker.refresh(instance, payload)
+
+                    for kwargs in ({"actual": "other"}, {"payload": b"untrusted"}):
+                        with self.assertRaises(ValueError):
+                            run(**kwargs)
+                    for marker in ("withdrawn", "pending", "reconcile-issuer"):
+                        (state / marker).touch()
+                        with self.assertRaisesRegex(ValueError, "settled"):
+                            run()
+                        (state / marker).unlink()
+                    with (state / "lock").open() as guard:
+                        fcntl.flock(guard, fcntl.LOCK_EX)
+                        with self.assertRaises(BlockingIOError):
+                            run()
+                    self.assertEqual(client.read_bytes(), old)
+                    self.assertEqual(run(), "updated")
+                    self.assertEqual(client.read_bytes(), new)
+                    self.assertEqual(client.stat().st_mode & 0o777, 0o644)
+                    inode = client.stat().st_ino
+                    self.assertEqual(run(), "already-current")
+                    self.assertEqual(client.stat().st_ino, inode)
+                    client.write_bytes(b"newer or drifted")
+                    with self.assertRaisesRegex(ValueError, "installed version"):
+                        run()
+                    client.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        run()
+                    client.symlink_to(neighbor)
+                    with self.assertRaisesRegex(ValueError, "unsafe file"):
+                        run()
+                    self.assertEqual(neighbor.read_bytes(), b"leave this alone")
+                    self.assertEqual(set(dest.iterdir()), {client, neighbor})
+                    self.assertEqual({p.name for p in state.iterdir()}, {"lock", "enrolled"})
 
     def test_install_refuses_after_withdrawal_without_opening_source_or_transport(self):
         rs, work, secrets = self.fake(backup=None)

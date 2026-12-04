@@ -50,7 +50,7 @@ def _owner_wire(tool, args):
             return "customer-" + mode + " " + box + " " + source
         if box == "c235hc" and mode in ("bubblewrap-only", "bubblewrap-audit"):
             return "customer-" + mode + " c235hc " + source
-        if box == "c235hc" and mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw", "roboforge-groups-recover-drained"):
+        if box == "c235hc" and mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw", "roboforge-groups-recover-drained", "roboforge-client-refresh"):
             return "1585 " + mode + " " + source
     if tool == "platform-team-gateway" and len(args) == 2 and args[0] in ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup") and re.fullmatch(sha, args[1]):
         return "846 team-" + args[0] + " " + args[1]

@@ -75,6 +75,31 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(client.Refused):
                     client.request(invalid, {})
 
+    def test_client_refresh_stays_arc_only_with_owner_go(self):
+        sha = "a" * 40
+        wire = f"1585 roboforge-client-refresh {sha}"
+        for form in (wire, "sitting - - | " + wire):
+            rows = forced.commands(form)
+            self.assertTrue(forced.admitted(rows, "arc-operator"))
+            self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+            self.assertFalse(forced.admitted(rows, "aegis-operator"))
+        rows = forced.commands(wire)
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        self.assertIsNone(forced.gate(wire, rows))
+        for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+            rules = "\n".join(sudo_rows(account))
+            self.assertEqual("^roboforge-client-refresh c235hc" in rules, account == "arc-operator")
+        for form in (wire, "admit " + wire, "job-start-as arc in client-window " + wire):
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, {"machine_identity": "prod-arc-haven"})
+            with self.assertRaises(client.Refused):
+                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                patch.object(forced.subprocess, "run") as run:
+            self.assertEqual(forced.main(), 2)
+            run.assert_not_called()
+
     def test_group_wires_admit_own_server_and_recovery_requires_named_go(self):
         sha = "a" * 40
         for mode in ("groups-inspect", "groups-recover-drained"):
