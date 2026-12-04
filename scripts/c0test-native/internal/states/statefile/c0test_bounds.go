@@ -209,6 +209,11 @@ func C0TestValidateV4(src []byte) error {
 			}
 		}
 	}
+	if checks, ok := root["check_results"]; ok {
+		if c0testRawCheckResults(checks) != nil {
+			return c0testStateRefused
+		}
+	}
 	// Only after the raw constraints may the stock typed representation be read.
 	var native stateV4
 	if c0testjson.Decode(src, &native, reflect.TypeOf(stateVersionV4{})) != nil || len(native.RootOutputs) > 1024 || len(native.CheckResults) > 4096 {

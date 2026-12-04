@@ -218,3 +218,36 @@ parsing, and RawMessage fields require explicit domain guards rather than a
 claim that a replacement generic decoder alone proves them. Native cty dynamic
 JSON already uses exact type/value key switches; bounds reject duplicate keys
 before those readers. No second semantic cty/HCL evaluator is introduced.
+
+## R3 unreviewed source repairs — manual Daybreak findings
+
+M1: sealed input requires WRITE/GROW/SHRINK/SEAL first, then obtains regular
+file size/type, reads exactly that immutable bounded extent and checks EOF. Both
+FD3 and FD4 use this same boundary; pre-seal stat can never select a prefix.
+
+M2: Core and Go archive bytes are read once, pinned by SHA-256, and retained as
+immutable bytes. Tar extraction, ZIP extraction and prepared-toolchain inventory/
+bytes/mode comparison consume BytesIO over THOSE buffers, never reopen the input
+path. A same-path replacement cannot change what was authenticated. Source-only
+test-build-inputs.py stops before ANY native execution and deterministically
+replaces Core/Go paths between read/hash and extraction, including prepared-root
+comparison; it tests actual build.main with synthetic miniature archives.
+
+M3: before typed/native state normalization in either snapshot, complete pinned
+Core 1.13.1 check enums must be explicit: resource/output/check/var and
+pass/fail/error/unknown for aggregate AND object status. Canonical unknown is
+supported; future/empty/unknown-cased enums refuse rather than Core dropping
+a kind or silently coercing status. Native encode/decode switches in version4.go
+own this list. Empty/null check collections remain supported.
+
+L4: every module manifest record requires an explicitly present non-null string
+Key. The explicit empty-string root Key is supported; missing Key is not root.
+
+These bytes are UNREVIEWED. No review provider/model is invoked or substituted.
+Next review is manual Daybreak. No R3 full helper build, ELF/package, native
+process result or source-to-final-artifact pin is claimed from source probes.
+Qualified secretless CI/owner capacity must run the native regressions, build
+the actual ELF/package and generate its real binary/manifest identities. Never
+reuse R2 artifact pins for R3 or manually invent a new final artifact identity.
+All existing U0/U2, count-zero, original checks, unsupported/private-byte and
+hardware holds remain. No new live/provider/network/install/release authority.

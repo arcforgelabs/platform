@@ -13,6 +13,12 @@ def digest(b): return hashlib.sha256(b).hexdigest()
 def require(ok, message):
     if not ok: raise SystemExit(message)
 def canonical(v): return (json.dumps(v, sort_keys=True, indent=2)+'\n').encode()
+def verified_archive(path, expected, message):
+    # Retain the SAME immutable bytes we hash, never reopen a mutable pathname.
+    data=path.read_bytes()
+    require(digest(data)==expected,message)
+    return data
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('core-archive','go-archive','module-cache','build-cache','work'):
@@ -36,15 +42,15 @@ def main():
         require(f.is_file() and not f.is_symlink() and digest(f.read_bytes())==h,'source closure mismatch: '+name)
     actual={f.relative_to(HERE).as_posix() for f in HERE.rglob('*') if f.is_file() and f.name!='source-files.sha256' and '__pycache__' not in f.parts}
     require(actual==set(listed),'source closure inventory mismatch')
-    require(digest(a.core_archive.read_bytes())==lock['core_archive_sha256'],'Core archive mismatch')
-    require(digest(a.go_archive.read_bytes())==lock['go_archive_sha256'],'Go archive mismatch')
+    core_bytes=verified_archive(a.core_archive,lock['core_archive_sha256'],'Core archive mismatch')
+    go_bytes=verified_archive(a.go_archive,lock['go_archive_sha256'],'Go archive mismatch')
     require(not a.work.exists(),'work directory must not exist')
     a.work.mkdir(mode=0o700); work=a.work.resolve(); source=work/'opentofu-1.13.1'
     # Exact pinned archive; data filter also forbids extraction outside scratch.
-    with tarfile.open(a.core_archive,'r:gz') as t: t.extractall(work,filter='data')
+    with tarfile.open(fileobj=io.BytesIO(core_bytes),mode='r:gz') as t: t.extractall(work,filter='data')
     for name,key in (('go.mod','go_mod_sha256'),('go.sum','go_sum_sha256')):
         require(digest((source/name).read_bytes())==lock[key],name+' mismatch')
-    with zipfile.ZipFile(a.go_archive) as z:
+    with zipfile.ZipFile(io.BytesIO(go_bytes)) as z:
         for f in z.infolist():
             name=pathlib.PurePosixPath(f.filename)
             require(not name.is_absolute() and '..' not in name.parts,'invalid Go archive path')
@@ -72,7 +78,7 @@ def main():
     for part in ('internal/c0testnative','internal/c0testjson','cmd/platform-c0test-inspect'):
         require(not (source/part).exists(),'upstream path collision')
         shutil.copytree(HERE/part,source/part)
-    for relative in ('internal/plans/planfile/c0test_wire.go','internal/states/statefile/c0test_bounds.go'):
+    for relative in ('internal/plans/planfile/c0test_wire.go','internal/states/statefile/c0test_bounds.go','internal/states/statefile/c0test_checks.go','internal/states/statefile/c0test_checks_test.go'):
         wire=pathlib.Path(relative)
         require(not (source/wire).exists(),'upstream added path collision')
         shutil.copyfile(HERE/wire,source/wire)
@@ -94,6 +100,7 @@ def main():
     if a.test:
         env['C0TEST_TEST_HELPER']=str(binary)
         run(['test',*flags,'-ldflags='+ld,'-count=1','-v','./internal/c0testjson','./internal/c0testnative','./cmd/platform-c0test-inspect'],stdout=(work/'focused-proof.log').open('wb'),stderr=subprocess.STDOUT)
+        run(['test',*flags,'-ldflags='+ld,'-count=1','-v','-run=^TestC0TestRawCheckEnums$','./internal/states/statefile'],stdout=(work/'check-enum-proof.log').open('wb'),stderr=subprocess.STDOUT)
     # go version -m contains precisely the transitively linked module versions
     # and sums. The first line alone contains the machine-local binary path.
     info=run(['version','-m',str(binary)],capture_output=True).stdout.splitlines()[1:]

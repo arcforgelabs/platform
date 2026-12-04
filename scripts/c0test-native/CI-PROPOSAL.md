@@ -43,3 +43,11 @@ normalization and mark attachment. Never normalize/strip unsupported data to mak
 a fixture pass. Re-review the exact repaired source/artifact closure. A reused
 public toolchain is acceptable only through build.py full pinned-archive entry
 verification; this is not a cold-cache claim or installed-owner approval.
+
+R3 qualified lane: run python3 -I test-build-inputs.py (synthetic builder only),
+then actual fresh-helper TestReviewR3CheckEnumsProcess,
+TestReviewR3ExplicitManifestKeysProcess, TestSealedInputCompleteExtent and the
+statefile TestC0TestRawCheckEnums leaf. Keep the existing regressions. Bounded
+source fragments and static call-order assertions are not full native proof.
+No heavy/full build on the Gateway. No automatic review retry: next review
+requires manual Daybreak at the exact resulting source/artifact closure.

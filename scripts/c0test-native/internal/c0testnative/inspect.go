@@ -110,23 +110,32 @@ func Encryption(passphrase string) (encryption.Encryption, error) {
 }
 
 func sealed(fd int, max int) ([]byte, error) {
-	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size <= 0 || st.Size > int64(max) {
-		return nil, refused
-	}
+	// Establish immutability FIRST. Stat obtained before seals can be stale.
 	want := unix.F_SEAL_WRITE | unix.F_SEAL_GROW | unix.F_SEAL_SHRINK | unix.F_SEAL_SEAL
 	got, e := unix.FcntlInt(uintptr(fd), unix.F_GET_SEALS, 0)
 	if e != nil || got&want != want {
 		return nil, refused
 	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size <= 0 || st.Size > int64(max) {
+		return nil, refused
+	}
 	f := os.NewFile(uintptr(fd), "fixed-input")
 	defer f.Close()
-	b := make([]byte, st.Size)
-	if _, e = f.ReadAt(b, 0); e != nil {
+	b := make([]byte, int(st.Size))
+	n, e := f.ReadAt(b, 0)
+	if e != nil || n != len(b) {
+		return nil, refused
+	}
+	// No prefix-only acceptance: verify the immutable extent is fully consumed.
+	var tail [1]byte
+	n, e = f.ReadAt(tail[:], st.Size)
+	if n != 0 || e != io.EOF {
 		return nil, refused
 	}
 	return b, nil
 }
+
 func jsonBounds(b []byte) error { return c0testjson.Bounds(b) }
 
 func archiveBounds(b []byte, expected map[string][]byte) error {
