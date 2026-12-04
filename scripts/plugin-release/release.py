@@ -96,7 +96,7 @@ def github_get(path):
         # Do not log response bodies or retry with a broader credential.
         # A 404 can also conceal a permission denial.
         raise ValueError(
-            f'GitHub metadata preflight denied (HTTP {error.code}); verify owner-approved '
+            f'GitHub metadata preflight denied (HTTP {error.code}); verify configured '
             'Barnacle Actions:read and Environments:read installation grants and the '
             'existing protected environment/token metadata. No fallback or creation allowed.'
         ) from None
