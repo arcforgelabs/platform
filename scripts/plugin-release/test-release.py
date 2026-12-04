@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Offline boundary proof. Synthetic package and token; no publication or APIs."""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'scripts/plugin-release/release.py'
+spec = importlib.util.spec_from_file_location('release', SCRIPT)
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+ENV = dict(GITHUB_REPOSITORY='arcforgelabs/platform', GITHUB_REF='refs/heads/main',
+           GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40,
+           GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1')
+
+
+class Artifact(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.env = dict(os.environ, **ENV, GITHUB_STEP_SUMMARY=str(self.root / 'summary'))
+        self.pack()
+
+    def pack(self, name='@arcforgelabs/openclaw-fergus', version='0.1.4', extra=None):
+        with tarfile.open(self.root / 'fergus.tgz', 'w:gz') as out:
+            # If package lifecycle ever executes, this fixture fails loudly.
+            data = json.dumps(dict(name=name, version=version,
+                                   scripts={'prepublishOnly': 'exit 99', 'prepare': 'exit 99'})).encode()
+            member = tarfile.TarInfo('package/package.json')
+            member.size = len(data)
+            out.addfile(member, io.BytesIO(data))
+            if extra:
+                member = tarfile.TarInfo(extra)
+                member.type = tarfile.SYMTYPE
+                member.linkname = '/tmp/not-a-release-file'
+                out.addfile(member)
+
+    def run_mode(self, mode, ok=True, env=None):
+        result = subprocess.run([sys.executable, '-I', str(SCRIPT), mode, '--root', str(self.root),
+                                 '--plugin', 'fergus', '--publication', str(self.root / 'published.json')],
+                                env=env or self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result
+
+    def test_exact_same_run_tarball_and_metadata(self):
+        self.run_mode('prepare')
+        receipt = json.loads((self.root / 'approval.json').read_text())
+        self.assertEqual(receipt, dict(repository=ENV['GITHUB_REPOSITORY'], source='a' * 40,
+            ref='refs/heads/main', run='123', attempt='1', name='@arcforgelabs/openclaw-fergus',
+            version='0.1.4', source_path='extensions/fergus', artifact='clawpack-fergus',
+            tarball='fergus.tgz', tarball_sha256=hashlib.sha256((self.root / 'fergus.tgz').read_bytes()).hexdigest()))
+        self.run_mode('verify')
+        self.run_mode('prepare', False)
+        for key, value in [('GITHUB_RUN_ID', '124'), ('GITHUB_RUN_ATTEMPT', '2'),
+                           ('GITHUB_SHA', 'b' * 40), ('GITHUB_REF', 'refs/heads/topic'),
+                           ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_REPOSITORY', 'other/platform')]:
+            self.run_mode('verify', False, dict(self.env, **{key: value}))
+        with open(self.root / 'fergus.tgz', 'ab') as out:
+            out.write(b'changed')
+        self.run_mode('verify', False)
+
+    def test_reject_wrong_metadata_ambiguous_and_symlink_artifacts(self):
+        for kwargs in [dict(name='other'), dict(version='not-semver'), dict(extra='package/evil')]:
+            self.pack(**kwargs)
+            self.run_mode('prepare', False)
+        self.pack()
+        (self.root / 'second.tgz').write_bytes((self.root / 'fergus.tgz').read_bytes())
+        self.run_mode('prepare', False)
+        (self.root / 'second.tgz').unlink()
+        (self.root / 'fergus.tgz').rename(self.root / 'original')
+        (self.root / 'fergus.tgz').symlink_to(self.root / 'original')
+        self.run_mode('prepare', False)
+
+    def test_definitive_receipt_only(self):
+        self.run_mode('prepare')
+        published = dict(publicationStatus='published', name='@arcforgelabs/openclaw-fergus',
+                         version='0.1.4', commit='a' * 40, releaseId='synthetic-release')
+        for key, value in [('publicationStatus', 'pending'), ('version', '0.1.3'),
+                           ('name', 'other'), ('commit', 'b' * 40), ('releaseId', '')]:
+            (self.root / 'published.json').write_text(json.dumps(dict(published, **{key: value})))
+            self.run_mode('receipt', False)
+        (self.root / 'published.json').write_text(json.dumps(published))
+        self.run_mode('receipt')
+        receipt = json.loads((self.root / 'publication-receipt.json').read_text())
+        self.assertEqual(receipt['publication'], published)
+        self.assertEqual(receipt['attempt'], '1')
+
+
+def protected():
+    return dict(name=release.ENVIRONMENT, can_admins_bypass=False,
+        deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True),
+        protection_rules=[dict(type='required_reviewers', prevent_self_review=False,
+            reviewers=[dict(type='User', reviewer=dict(id=7961255, login='IAMSamuelRodda'))])])
+
+
+class Protection(unittest.TestCase):
+    def check(self, env=None, branches=None, secret=None):
+        def get(path):
+            if '/secrets/' in path:
+                return secret if secret is not None else dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
+            if '/deployment-branch-policies?' in path:
+                return branches if branches is not None else dict(total_count=1,
+                    branch_policies=[dict(name='main', type='branch')])
+            return env if env is not None else protected()
+        release.protection(get)
+
+    def test_exact_managed_environment(self):
+        self.check()
+
+    def test_no_implicit_default_no_other_reviewer_no_bypass(self):
+        bad = [dict(name=release.ENVIRONMENT, can_admins_bypass=True, protection_rules=[])]
+        for key, value in [('can_admins_bypass', True), ('name', 'leak-guard'),
+                           ('deployment_branch_policy', None), ('protection_rules', [])]:
+            bad.append(dict(protected(), **{key: value}))
+        for field, value in [('id', 1), ('login', 'other')]:
+            env = protected()
+            env['protection_rules'][0]['reviewers'][0]['reviewer'][field] = value
+            bad.append(env)
+        for env in bad:
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                self.check(env=env)
+        for branches in [dict(total_count=0, branch_policies=[]), dict(total_count=2,
+                         branch_policies=[dict(name='main', type='branch'), dict(name='*', type='tag')]),
+                         dict(total_count=1, branch_policies=[dict(name='main', type='tag')])]:
+            with self.assertRaises(ValueError):
+                self.check(branches=branches)
+        with self.assertRaises(ValueError):
+            self.check(secret={})
+
+    def test_denied_read_and_concurrent_change_fail_closed(self):
+        with self.assertRaises(PermissionError):
+            release.protection(lambda path: (_ for _ in ()).throw(PermissionError('synthetic 403')))
+        calls = 0
+        def get(path):
+            nonlocal calls
+            if '/secrets/' in path:
+                return dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
+            if '/deployment-branch-policies?' in path:
+                return dict(total_count=1, branch_policies=[dict(name='main', type='branch')])
+            calls += 1
+            return protected() if calls == 1 else dict(protected(), can_admins_bypass=True)
+        with self.assertRaisesRegex(ValueError, 'changed during preflight'):
+            release.protection(get)
+
+
+class Workflow(unittest.TestCase):
+    def test_release_boundary_and_exact_key_proof_coupling(self):
+        # No PyYAML dependency in this script: the owning workflow-lint lane
+        # supplies full Actions syntax/semantic checks.
+        text = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
+        validation = text.split('  validate:', 1)[1].split('  release-preflight:', 1)[0]
+        self.assertIn('dry_run: true', validation)
+        self.assertIn('package_artifact_name: clawpack-', validation)
+        self.assertNotIn('secrets:', validation)
+        self.assertIn('default: true', text)
+        self.assertIn('if: github.ref == \'refs/heads/main\'', text)
+        self.assertIn("plugin-clawhub-release.yml [${{ inputs.plugin }}]", text)
+        publish = text.split('  publish:', 1)[1]
+        self.assertIn("!inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main'", publish)
+        self.assertIn('needs: release-preflight', publish)
+        self.assertIn('name: clawhub-fergus-release', publish)
+        self.assertEqual(text.count('secrets.CLAWHUB_FERGUS_RELEASE_TOKEN'), 1)
+        upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Record', 1)[0]
+        for required in ['umask 077', 'path.chmod(0o600)', "trap 'rm -f", "path.open('x')",
+                         '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', '--wait --wait-timeout 1800',
+                         'release.py verify', 'package publish "${packs[0]}"']:
+            self.assertIn(required, upload)
+        for forbidden in ['npm ', 'npx ', 'bun install', 'package pack', 'package validate', '--version ']:
+            self.assertNotIn(forbidden, upload)
+        self.assertLess(publish.index('bun install'), publish.index('secrets.CLAWHUB'))
+        self.assertNotIn('id-token:', publish)
+        self.assertIn('Stage the self-contained payload (leak and symlink checks)', text)
+        self.assertEqual(text.count('secrets.PLATFORM_DENY_KEY'), 1)
+        guard = (ROOT / 'ansible/roles/gateway-runner/files/platform-public-guard').read_text()
+        self.assertIn(hashlib.sha256(text.encode()).hexdigest(), guard)
+        self.assertIn('PROOF_TITLE = "plugin-clawhub-release.yml [fergus] validation"', guard)
+        for path in ['extensions/fergus/scripts/stage-release.py', 'scripts/public-guard/denylist.py']:
+            self.assertIn(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), guard)
+
+
+if __name__ == '__main__':
+    unittest.main()

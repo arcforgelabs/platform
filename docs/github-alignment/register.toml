@@ -312,3 +312,15 @@ reason = "none"
 decided = 2026-11-10
 recheck_trigger = "Compatibility tag contract, external admission interfaces or a product release caller changes."
 watch = ["workflows"]
+
+[[area]]
+id = "clawhub-protected-token-release"
+title = "Protected Fergus token publication"
+upstream = "Pinned ClawHub package-publish reusable workflow supports tokens, but exposes no environment input or job environment binding."
+ours = "Keep official reusable validation always dry-run with the same-run prebuilt ClawPack; use a native Platform publish job with pinned official CLI and the main-only Samuel-reviewed Fergus environment. Source only; protection activation, metadata-read admission and token placement remain blocked."
+status = "recorded-gap"
+score = [2, 2, 2]
+phase = "Protected Fergus release"
+reason = "order"
+decided = 2026-12-04
+recheck_trigger = "ClawHub reusable workflow adds a protected environment input/job binding; retire the native adapter when the official contract fits."
