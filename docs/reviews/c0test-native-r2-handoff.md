@@ -96,3 +96,16 @@ Return approve or request_changes for the exact head. Give each finding a severi
 ## Separate work
 
 The U0 route and U2 owner changes are not part of this review. Their current source is not approved. U2 still refuses because complete source/input and state-member correspondence is absent. No release asset or installation is approved.
+
+## Verified package retention
+
+The native lane retains the tested package and proof after both builds pass.
+The pinned upload action matches the existing Platform artifact owner.
+The artifact name includes the tested GitHub SHA.
+The retention period is seven days.
+Only the package and proof file enter the artifact.
+No plans, state, credentials, caches or broad work directories enter it.
+A failed build cannot upload this success artifact.
+A missing file or failed upload fails the lane.
+This CI artifact is not a release or deployment approval.
+The install owner must select immutable source, package and manifest identities.
