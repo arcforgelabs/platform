@@ -167,5 +167,73 @@ class ManagerDropIns(unittest.TestCase):
         self.assertIn("Delegate={{ openclaw_gateway_user_manager_delegate | join(' ') }}", files['zz-openclaw-delegate.conf'])
 
 
+class FirstInstallVersion(unittest.TestCase):
+    def run_selection(self, *, existing=False, include_override=True):
+        root = Path(tempfile.mkdtemp(prefix='first-version-'))
+        self.addCleanup(shutil.rmtree, root)
+        repo = ROLE.parents[2]
+        plays = root / 'ansible/playbooks'
+        plays.mkdir(parents=True)
+        (root / 'customers').mkdir()
+        ids = ('c0test', 'c11111', 'c0tesx')
+        for box in ids:
+            (root / 'customers' / (box + '.yaml')).write_text(yaml.safe_dump({'id': box, 'login': 'arcforge'}))
+        if include_override:
+            (plays / 'host_vars').mkdir()
+            shutil.copyfile(repo / 'ansible/playbooks/host_vars/prod-gw-c0test-01.yml',
+                            plays / 'host_vars/prod-gw-c0test-01.yml')
+        # Only the process/privilege boundary is replaced. Production argv and
+        # the installed-runtime guard remain unchanged.
+        install = next(t for t in yaml.safe_load((ROLE / 'tasks/openclaw.yml').read_text())
+                       if t.get('name') == 'Install OpenClaw, first time only')
+        install.pop('become')
+        install.pop('become_user')
+        cache = root / 'cache'
+        cache.mkdir()
+        (cache / 'install.sh').write_text('printf "%s\\n" "$@" > "$RECORD"\n')
+        probe = root / 'roles/probe'
+        (probe / 'defaults').mkdir(parents=True)
+        (probe / 'tasks').mkdir()
+        shutil.copyfile(ROLE / 'defaults/main.yml', probe / 'defaults/main.yml')
+        (probe / 'tasks/main.yml').write_text(yaml.safe_dump([install]))
+        playbook = plays / 'proof.yml'
+        playbook.write_text(yaml.safe_dump([
+            {'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+             'tasks': [{'ansible.builtin.import_tasks': str(repo / 'ansible/playbooks/tasks/customer-gateway-hosts.yml')}]},
+            {'hosts': 'customer_gateways', 'connection': 'local', 'gather_facts': False,
+             'vars': {'ansible_become': False, 'ansible_connection': 'local',
+                      'openclaw_gateway_found': {'rc': 0 if existing else 1},
+                      'openclaw_gateway_home': str(root), 'openclaw_gateway_cache_dir': str(cache),
+                      'openclaw_gateway_env': {'RECORD': str(root) + '/{{ inventory_hostname }}.args'}},
+             'roles': ['probe']}]))
+        config = root / 'ansible.cfg'
+        config.write_text('[defaults]\n')
+        env = {**os.environ, 'ANSIBLE_CONFIG': str(config), 'ANSIBLE_ROLES_PATH': str(root / 'roles'),
+               'ANSIBLE_HOME': str(root / 'ansible-home'), 'ANSIBLE_LOG_PATH': str(root / 'ansible.log'),
+               'ANSIBLE_LOCAL_TEMP': str(root / 'controller-tmp'),
+               'ANSIBLE_REMOTE_TEMP': str(root / 'remote-tmp'), 'ANSIBLE_REMOTE_TMP': str(root / 'remote-tmp'),
+               'ANSIBLE_NOCOLOR': '1', 'ANSIBLE_LOCALHOST_WARNING': 'false'}
+        run = subprocess.run(['ansible-playbook', '-i', 'localhost,', str(playbook)],
+                             env=env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return {box: (root / ('prod-gw-' + box + '-01.args')).read_text().splitlines()
+                for box in ids if (root / ('prod-gw-' + box + '-01.args')).exists()}
+
+    def test_only_c0test_selects_the_verified_stock_release(self):
+        selected = self.run_selection()
+        for box, argv in selected.items():
+            self.assertEqual(argv, ['--no-onboard', '--no-prompt', '--version',
+                                    '2026.12.2' if box == 'c0test' else DEFAULTS['openclaw_gateway_version'],
+                                    '--verify'])
+        self.assertEqual(set(selected), {'c0test', 'c11111', 'c0tesx'})
+
+    def test_without_the_host_setting_c0test_uses_the_shared_pin(self):
+        selected = self.run_selection(include_override=False)
+        self.assertEqual(selected['c0test'][3], DEFAULTS['openclaw_gateway_version'])
+
+    def test_an_existing_runtime_never_calls_the_installer(self):
+        self.assertEqual(self.run_selection(existing=True), {})
+
+
 if __name__ == '__main__':
     unittest.main()
