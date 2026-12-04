@@ -1,483 +1,388 @@
 #!/usr/bin/env python3
-"""Run the repo-shipped CLI with real Git and a credential-free GitHub fixture."""
+"""Prove the native entrypoint and Platform service boundaries with isolated Git."""
 import json
-from pathlib import Path
+import hashlib
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "pr"
-ORIGIN = "https://github.com/arcforgelabs/platform"
-GATE = "platform/ci-gate"
-
-BACKEND = r"""#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-root = Path(os.environ["HOME"])
-config = json.loads((root / "fixture.json").read_text())
-args = sys.argv[1:]
-if args[:3] == ["gh", "pr", "merge"]:
-    assert os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
-    (root / "dispatch.json").write_text(json.dumps(args))
-elif args[:2] == ["gh", "api"]:
-    assert args[2:4] == ["--method", "GET"]
-    endpoint = args[-1]
-    strict = os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
-    if endpoint != "user" and endpoint != "repos/arcforgelabs/platform":
-        assert not strict, "private reads require caller-authenticated fallback"
-    if endpoint == "user":
-        if strict and not config.get("writerAuth", True):
-            sys.exit("not logged in")
-        print(json.dumps({"login": "fixture-writer",
-                          "id": config.get("writerId", 123) if strict else 123}))
-    elif endpoint == "repos/arcforgelabs/platform":
-        assert not strict, "private repository metadata is a caller-authenticated read"
-        print(json.dumps({"id": 1409878220, "full_name": "arcforgelabs/platform",
-                          "permissions": config.get("writerPermissions", {"push": True})}))
-    elif endpoint.endswith("/pulls/1"):
-        pr = config["pr"]
-        pr.update(merged=(root / "dispatch.json").exists(), merge_commit_sha="c" * 40)
-        print(json.dumps(pr))
-    elif "/actions/workflows/ci.yml/runs?" in endpoint:
-        runs = config["runs"]
-        print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
-    elif endpoint.endswith("/actions/runs/201/attempts/1/jobs?per_page=100"):
-        print(json.dumps(config["draftJobs"]))
-    elif "/actions/jobs/" in endpoint:
-        print(json.dumps(config["jobs"][endpoint.split("/")[-1]]))
-    elif "/rules/" in endpoint:
-        for page in config["rules"]:
-            print(json.dumps(page))
-    elif f'/commits/{config["pr"]["head"]["sha"]}/check-runs?' in endpoint:
-        print(json.dumps({"check_runs": []}))
-        print(json.dumps({"check_runs": config["checks"]}))
-    else:
-        sys.exit(f"unexpected endpoint: {endpoint}")
-else:
-    sys.exit(f"unexpected arguments: {args}")
-"""
+ROOT = Path(__file__).resolve().parents[2]
 
 
-class Workflow(unittest.TestCase):
+class SourceInventory(unittest.TestCase):
+    def test_copied_source_matches_the_recorded_inventory(self):
+        inventory = json.loads((ROOT / "docs/github-alignment/pr-tooling-source.json").read_text())
+        self.assertEqual(inventory["upstreamCommit"], "7433a587a800e8089a93f202eeaa844afbadc373")
+        for row in inventory["files"]:
+            with self.subTest(path=row["path"]):
+                self.assertEqual(hashlib.sha256((ROOT / row["path"]).read_bytes()).hexdigest(), row["localSha256"])
+        review = next(row for row in inventory["files"] if row["path"] == "scripts/pr-lib/review-artifacts.mjs")
+        self.assertEqual(review["difference"], "exact")
+
+
+    def test_the_export_covers_all_runtime_source_components(self):
+        inventory = json.loads((ROOT / "docs/github-alignment/pr-tooling-source.json").read_text())
+        components = set((ROOT / "scripts/pr-lib/wrapper-components.txt").read_text().splitlines())
+        components.add("scripts/pr")
+        components.update(str(path.relative_to(ROOT)) for path in (ROOT / "scripts/pr-lib").rglob("*") if path.is_file())
+        for row in inventory["files"]:
+            if row["path"].startswith(("scripts/", "src/", "packages/")):
+                self.assertIn(row["path"], components)
+
+
+class NativeWorkflow(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(prefix="platform-native-pr-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.env = {"PATH": f"{self.root}:{os.defpath}", "HOME": temp.name,
-                    "GIT_CONFIG_NOSYSTEM": "1", "OCTOPOOL_NO_FALLBACK": "1"}
+        self.owner = self.root / "owner"
+        self.owner.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.calls = self.root / "calls"
+        self.env = {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+                    "HOME": temp.name, "XDG_CACHE_HOME": str(self.root / "cache"),
+                    "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": temp.name,
+                    "OPENCLAW_PR_DEFER_CACHE_COLLECTION": "1"}
+        for name in ("gh", "octopool", "rg", "pnpm"):
+            path = self.bin / name
+            path.write_text("#!/bin/sh\nprintf '%s\\n' 'unexpected " + name + "' >> '" +
+                            str(self.calls) + "'\nexit 99\n")
+            path.chmod(0o755)
+        scripts = self.owner / "scripts"
+        scripts.mkdir()
+        shutil.copy2(ROOT / "scripts/pr", scripts / "pr")
+        for directory in ("pr-lib", "lib"):
+            shutil.copytree(ROOT / "scripts" / directory, scripts / directory,
+                            ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
+        for name in ("windows-cmd-helpers.mjs",):
+            shutil.copy2(ROOT / "scripts" / name, scripts / name)
+        inventory = (ROOT / "scripts/pr-lib/wrapper-components.txt").read_text().splitlines()
+        for name in inventory:
+            source = ROOT / name
+            if source.is_file():
+                target = self.owner / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        (self.owner / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
+        (self.owner / ".gitignore").write_text(".env\n.local/\n.worktrees/\nnode_modules\n")
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
-        (self.root / "tracked.txt").write_text("tracked content")
-        self.git("add", "tracked.txt")
-        self.git("commit", "-m", "base")
-        base = self.git("rev-parse", "HEAD")
-        self.git("commit", "--allow-empty", "-m", "reviewed")
-        self.head = self.git("rev-parse", "HEAD")
-        self.git("update-ref", "refs/pull/1/head", self.head)
-        self.git("reset", "--hard", base)
-        self.git("remote", "add", "origin", ORIGIN)
-        # Send only fetches back to this fixture's Git objects. Origin checking
-        # still uses real Git and evaluates the actual configured URL.
-        real_git = shutil.which("git")
-        git_shim = self.root / "git"
-        git_shim.write_text(f"""#!/usr/bin/env python3
-import os, sys
-args = sys.argv[1:]
-if "fetch" in args:
-    args[args.index("origin")] = os.environ["HOME"]
-os.execv({real_git!r}, ["git", *args])
-""")
-        git_shim.chmod(0o700)
-        backend = self.root / "octopool"
-        backend.write_text(BACKEND)
-        backend.chmod(0o700)
-        self.artifacts = self.root / ".git/platform-pr/1"
-        self.dispatch = self.root / "dispatch.json"
-        self.config = {
-            "writerAuth": True,
-            "pr": {"number": 1, "html_url": ORIGIN + "/pull/1", "draft": False,
-                   "state": "open", "user": {"login": "pr-author"}, "head": {"sha": self.head},
-                   "base": {"sha": base, "ref": "main",
-                            "repo": {"id": 1409878220, "full_name": "arcforgelabs/platform"}}},
-            "rules": [[{"type": "required_status_checks", "parameters": {
-                "required_status_checks": [{"context": GATE, "integration_id": 15368}]}}]],
-
-        }
-        (self.root / "body.md").write_text("Reviewed fixture")
-        self.gate_history([(2, "success")])
-
-    def save_config(self):
-        (self.root / "fixture.json").write_text(json.dumps(self.config))
+        self.git("add", ".")
+        self.git("commit", "-qm", "trusted fixture")
+        self.git("remote", "add", "origin", "https://github.com/arcforgelabs/platform.git")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, text=True,
-                                       env=self.env, stderr=subprocess.PIPE).strip()
+        return subprocess.check_output(["git", "-C", str(self.owner), *args],
+                                       env=self.env, text=True, stderr=subprocess.PIPE).strip()
 
-    def call(self, *args):
-        return subprocess.run([str(SCRIPT), *args], cwd=self.root, env=self.env, text=True,
-                              capture_output=True, timeout=15)
+    def run_cli(self, *args, caller=None, extra=None):
+        caller = caller or self.owner
+        return subprocess.run([str(caller / "scripts/pr"), *args], cwd=caller,
+                              env={**self.env, **(extra or {})}, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
-    def prepare(self):
-        result = self.call("workspace", "1")
+    def assert_no_provider(self):
+        self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else "")
+
+    def test_workspace_resolves_canonical_paths_without_provider_or_locks(self):
+        result = self.run_cli("workspace", "42")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(self.artifacts.exists())
-        result = self.call("review-init", "1")
+        data = json.loads(result.stdout)
+        self.assertEqual(data["canonicalRoot"], str(self.owner))
+        self.assertEqual(data["worktree"], str(self.owner / ".worktrees/pr-42"))
+        self.assertEqual(data["reviewJson"], str(self.owner / ".worktrees/pr-42/.local/review.json"))
+        self.assertEqual(self.git("for-each-ref", "refs/openclaw"), "")
+        self.assertFalse((self.owner / ".worktrees").exists())
+        self.assert_no_provider()
+
+    def test_workspace_resolves_an_existing_operator_symlink_without_replacing_it(self):
+        target = self.root / "worktrees"
+        target.mkdir()
+        (self.owner / ".worktrees").symlink_to(target, target_is_directory=True)
+        result = self.run_cli("workspace", "42")
         self.assertEqual(result.returncode, 0, result.stderr)
-        binding = json.loads(result.stdout)
-        evidence = {"reviewedHead": self.head, "mergeBase": binding["mergeBase"],
-                    "reviewer": "independent-reviewer", "reviewedAt": "2026-11-20T00:00:00Z",
-                    "verdict": "approve", "summary": "Reviewed exact fixture range.", "findings": []}
-        (self.root / "review.json").write_text(json.dumps(evidence))
-        result = self.call("prepare-run", "1", "--expected-head", self.head,
-                           "--review-evidence", "review.json")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["worktree"], str(target / "pr-42"))
+        self.assertTrue((self.owner / ".worktrees").is_symlink())
+        self.assert_no_provider()
 
-    def advance_head(self):
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "--allow-empty", "-m", "advanced")
-        head = self.git("rev-parse", "HEAD")
-        self.git("update-ref", "refs/pull/1/head", head)
-        self.config["pr"]["head"]["sha"] = head
-        self.save_config()
-        return head
+    def test_legacy_records_stop_new_operations_without_conversion_or_new_refs(self):
+        legacy = self.owner / ".git/platform-pr/42"
+        legacy.mkdir(parents=True)
+        intent = legacy / "merge-intent.json"
+        intent.write_text('{"uncertain":true}\n')
+        before = intent.read_bytes()
+        for command in ("review-init", "prepare-run", "merge-run", "merge-recover"):
+            result = self.run_cli(command, "42")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Legacy Platform PR records", result.stderr)
+            self.assertEqual(intent.read_bytes(), before)
+            self.assertEqual(self.git("for-each-ref", "refs/openclaw"), "")
+        self.assert_no_provider()
 
-    def merge(self):
-        return self.call("merge-run", "1", "--expected-head", self.head,
-                         "--subject", "Reviewed fixture", "--body-file", "body.md")
-
-    def refused(self, message):
-        result = self.merge()
+    def test_uncommitted_linked_wrapper_cannot_supply_landing_code(self):
+        caller = self.root / "caller"
+        self.git("worktree", "add", "-qb", "caller", str(caller), "HEAD")
+        with (caller / "scripts/pr").open("a") as handle:
+            handle.write("\n# unreviewed change\n")
+        result = self.run_cli("review-init", "42", caller=caller)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(message, result.stderr)
-        self.assertFalse(self.dispatch.exists())
-        self.assertFalse((self.artifacts / "merge-intent.json").exists())
+        self.assertIn("uncommitted changes", result.stderr)
+        self.assertEqual(self.git("for-each-ref", "refs/openclaw"), "")
+        self.assert_no_provider()
 
-    def gate_history(self, history):
-        self.config["checks"] = []
-        self.config["runs"] = []
-        self.config["jobs"] = {}
-        for number, result in history:
-            ready = result == "success"
-            common = {"head_sha": self.head, "status": "completed", "conclusion": result}
-            suite = number + 100
-            run = number + 200
-            self.config["checks"].append(dict(common, id=number, name=GATE,
-                                              app={"id": 15368}, check_suite={"id": suite}))
-            self.config["runs"].append(dict(common, id=run, run_number=number, run_attempt=1,
-                                            check_suite_id=suite, repository={"id": 1409878220},
-                                            path=".github/workflows/ci.yml", event="pull_request",
-                                            pull_requests=[{"number": 1}]))
-            self.config["jobs"][str(number)] = dict(common, id=number, run_id=run, run_attempt=1,
-                name=GATE, steps=[
-                    {"name": "Every selected lane passed", "conclusion": "success" if ready else "skipped"},
-                    {"name": "A draft pull request starts its test run when it is marked ready",
-                     "conclusion": "skipped" if ready else "failure"}])
-        self.save_config()
+    def test_ambiguous_legacy_parent_never_looks_absent(self):
+        parent = self.owner / ".git/platform-pr"
+        for kind in ("file", "dangling symlink", "unreadable directory"):
+            with self.subTest(kind=kind):
+                try:
+                    if kind == "file":
+                        parent.write_text("preserve legacy fixture\n")
+                    elif kind == "dangling symlink":
+                        parent.symlink_to(self.root / "absent-legacy-owner", target_is_directory=True)
+                    else:
+                        parent.mkdir()
+                        parent.chmod(0)
+                    result = self.run_cli("review-init", "7")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("metadata is ambiguous or unreadable", result.stderr)
+                    self.assert_no_provider()
+                finally:
+                    if kind == "unreadable directory":
+                        parent.chmod(0o700)
+                        parent.rmdir()
+                    else:
+                        parent.unlink()
 
-    def test_superseded_draft(self):
-        self.gate_history([(1559, "failure"), (1560, "success")])
-        self.prepare()
-        result = self.merge()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [1560])
+    def test_gitlink_pin_transitions_preserve_clean_and_dirty_state(self):
+        sub = self.owner / "vendor/example"
+        sub.mkdir(parents=True)
+        def sg(*args):
+            return subprocess.check_output(["git", "-C", str(sub), *args], env=self.env,
+                                           text=True, stderr=subprocess.PIPE).strip()
+        sg("init", "-b", "main")
+        sg("config", "user.name", "Fixture")
+        sg("config", "user.email", "fixture@example.invalid")
+        (sub / "file").write_text("first\n")
+        sg("add", ".")
+        sg("commit", "-qm", "first")
+        old = sg("rev-parse", "HEAD")
+        self.git("add", "vendor/example")
+        self.git("commit", "-qm", "old pin")
+        source = self.git("rev-parse", "HEAD")
+        (sub / "file").write_text("second\n")
+        sg("commit", "-qam", "second")
+        new = sg("rev-parse", "HEAD")
+        self.git("add", "vendor/example")
+        self.git("commit", "-qm", "new pin")
+        target = self.git("rev-parse", "HEAD")
+        helper = ROOT / "scripts/pr-lib/review-transition-state.mjs"
+        def validate(ok):
+            result = subprocess.run(["node", str(helper), source, target], cwd=self.owner,
+                                    env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+        validate(True)
+        sg("checkout", "-q", old)
+        validate(True)
+        (sub / "local").write_text("preserve\n")
+        validate(False)
+        self.assertEqual((sub / "local").read_text(), "preserve\n")
+        (sub / "local").unlink()
+        (sub / "file").write_text("dirty\n")
+        validate(False)
+        sg("checkout", "--", "file")
+        (sub / "file").write_text("third\n")
+        sg("commit", "-qam", "unowned pin")
+        validate(False)
+        sg("checkout", "-q", new)
+        shutil.rmtree(sub)
+        validate(True)
+        sub.mkdir()
+        validate(True)
+        (sub / "local").write_text("unowned contents\n")
+        validate(False)
 
-    def cancelled_history(self):
-        self.gate_history([(1, "failure"), (2, "success")])
-        self.config["runs"][0]["conclusion"] = "cancelled"
-        gate = self.config["jobs"]["1"]
-        names = ("preflight checks-roles checks-security-monitoring checks-ui pr-failure-report "
-                 "checks-extensions lane-pass-markers checks-ui-sign-in check-additional "
-                 "checks-workstation security-fast checks-customers-recommended-setup").split()
-        jobs = [gate] + [dict(gate, name=name, id=i, conclusion="skipped", steps=[])
-                         for i, name in enumerate(names, 10)]
-        self.config["draftJobs"] = {"total_count": len(jobs), "jobs": jobs}
-        self.save_config()
-        return jobs
+    def test_blob_to_gitlink_transition_accepts_actual_source_type(self):
+        (self.owner / "entry").write_text("blob\n")
+        self.git("add", "entry")
+        self.git("commit", "-qm", "blob")
+        source = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--cacheinfo", "160000," + source + ",entry")
+        self.git("commit", "-qm", "gitlink")
+        target = self.git("rev-parse", "HEAD")
+        helper = ROOT / "scripts/pr-lib/review-transition-state.mjs"
+        for left, right in [(source, target), (target, source)]:
+            result = subprocess.run(["node", str(helper), left, right], cwd=self.owner,
+                                    env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        (self.owner / "entry").write_text("unowned\n")
+        result = subprocess.run(["node", str(helper), source, target], cwd=self.owner,
+                                env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
 
-    def test_cancelled_draft(self):
-        self.cancelled_history()
-        self.prepare()
-        result = self.merge()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [2])
+    def test_graphql_type_change_refuses_before_dispatch(self):
+        path = self.owner / "entry"
+        path.write_text("blob\n")
+        self.git("add", "entry")
+        self.git("commit", "-qm", "blob")
+        source = self.git("rev-parse", "HEAD")
+        path.unlink()
+        path.symlink_to("other")
+        (self.owner / "ordinary").write_text("ordinary change\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "type change and ordinary edit")
+        result = subprocess.run(["bash", "-c",
+            'source "$1"; pr_git() { git "$@"; }; verify_prep_head_extends_hosted_head() { :; }; '
+            'revalidate_pr_publication() { echo unexpected >&2; return 99; }; '
+            'graphql_push_to_fork arcforgelabs/platform branch "$2" 42 observation HEAD',
+            "fixture", str(ROOT / "scripts/pr-lib/push.sh"), source], cwd=self.owner,
+            env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot preserve file-type", result.stderr)
+        self.assertNotIn("unexpected", result.stderr)
+        self.assert_no_provider()
 
-    def test_cancelled_draft_requires_complete_skipped_siblings(self):
-        self.prepare()
-        for override in ({"name": "unknown"}, {"name": GATE}, {"conclusion": "failure"},
-                         {"conclusion": "cancelled"}, {"status": "queued"}, {"run_attempt": 2},
-                         {"id": 1}, {"steps": [{"conclusion": "success"}]}):
-            with self.subTest(override=override):
-                self.cancelled_history()[1].update(override)
-                self.save_config()
-                self.refused("cancelled draft")
-        self.cancelled_history().pop()
-        self.save_config()
-        self.refused("cancelled draft")
-        self.cancelled_history()
-        self.config["runs"][1]["conclusion"] = "cancelled"
-        self.save_config()
-        self.refused("not a proven draft/ready")
-
-    def test_two_ready_successes_after_draft(self):
-        self.gate_history([(1559, "failure"), (1560, "success"), (1561, "success")])
-        self.prepare()
-        result = self.merge()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [1561])
-
-    def test_green_job_before_new_run_or_attempt(self):
-        self.prepare()
-        green = self.config["runs"][0]
-        queued = dict(green, id=999, run_number=3, check_suite_id=1010,
-                      status="queued", conclusion=None)
-        self.config["runs"].append(queued)
-        self.save_config()
-        self.refused("incomplete or ambiguous")
-        self.config["runs"].pop()
-        green["run_attempt"] += 1
-        self.save_config()
-        self.refused("job identity mismatch")
-
-    def test_unproven_draft_transition(self):
-        self.prepare()
-        for scenario in ("newer failure", "pending", "missing", "wrong PR", "other failure"):
-            with self.subTest(scenario=scenario):
-                self.gate_history([(1559, "failure"), (1560, "success")])
-                if scenario == "newer failure":
-                    self.config["runs"][0]["run_number"] = 1561
-                elif scenario == "pending":
-                    self.config["runs"][1]["status"] = "queued"
-                elif scenario == "missing":
-                    self.config["runs"].append(dict(self.config["runs"][1], run_number=1561))
-                elif scenario == "wrong PR":
-                    self.config["runs"][0]["pull_requests"] = [{"number": 2}]
+    def test_graphql_new_modes_refuse_before_dispatch(self):
+        source = self.git("rev-parse", "HEAD")
+        for mode in ("executable", "symlink"):
+            with self.subTest(mode=mode):
+                path = self.owner / mode
+                if mode == "executable":
+                    path.write_text("#!/bin/sh\n")
+                    path.chmod(0o755)
                 else:
-                    self.config["jobs"]["1559"]["steps"].append({"name": "Other", "conclusion": "failure"})
-                self.save_config()
-                self.assertNotEqual(self.merge().returncode, 0)
-                self.assertFalse(self.dispatch.exists())
-                self.assertFalse((self.artifacts / "merge-intent.json").exists())
+                    path.symlink_to("target")
+                self.git("add", mode)
+                self.git("commit", "-qm", mode)
+                result = subprocess.run(["bash", "-c",
+                    'source "$1"; pr_git() { git "$@"; }; verify_prep_head_extends_hosted_head() { :; }; '
+                    'revalidate_pr_publication() { echo unexpected >&2; return 99; }; '
+                    'graphql_push_to_fork arcforgelabs/platform branch "$2" 42 observation HEAD',
+                    "fixture", str(ROOT / "scripts/pr-lib/push.sh"), source], cwd=self.owner,
+                    env=self.env, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("only supports regular non-executable", result.stderr)
+                self.assertNotIn("unexpected", result.stderr)
+                self.assert_no_provider()
 
-    def test_linked_worktree_shares_merge_intent(self):
-        self.prepare()
-        self.assertEqual(self.merge().returncode, 0)
-        linked = self.root / "linked"
-        self.git("worktree", "add", "--detach", str(linked), "main")
-        result = subprocess.run(
-            [str(SCRIPT), "merge-run", "1", "--expected-head", self.head,
-             "--subject", "Reviewed fixture", "--body-file", str(self.root / "body.md")],
-            cwd=linked, env=self.env, text=True, capture_output=True, timeout=15)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("merge intent already exists", result.stderr)
+    def test_graphql_mode_changes_refuse_before_dispatch(self):
+        path = self.owner / "entry"
+        path.write_text("file\n")
+        self.git("add", "entry")
+        self.git("commit", "-qm", "plain file")
+        for mode in (0o755, 0o644):
+            source = self.git("rev-parse", "HEAD")
+            path.chmod(mode)
+            self.git("add", "entry")
+            self.git("commit", "-qm", "change mode")
+            result = subprocess.run(["bash", "-c",
+                'source "$1"; pr_git() { git "$@"; }; verify_prep_head_extends_hosted_head() { :; }; '
+                'graphql_push_to_fork arcforgelabs/platform branch "$2" 42 observation HEAD',
+                "fixture", str(ROOT / "scripts/pr-lib/push.sh"), source], cwd=self.owner,
+                env=self.env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot preserve file-type", result.stderr)
+            self.assert_no_provider()
 
-    def test_review_init_retains_distinct_merge_bases(self):
-        self.prepare_review_only()
-        self.config["pr"]["base"]["sha"] = self.head
-        self.save_config()
-        result = self.call("review-init", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["mergeBase"], self.head)
-        self.assertEqual(len(list(self.artifacts.glob(f"review-{self.head}-*.json"))), 2)
+    def test_graphql_payload_preserves_literal_names_and_bytes(self):
+        import base64
+        names = ["café.md", "tab\tname", "line\nname", 'quote"name', " space ", "[glob]*", ":(glob)*"]
+        deleted = ["old-" + name for name in names]
+        for name in deleted:
+            (self.owner / name).write_text("old")
+        self.git("add", ".")
+        self.git("commit", "-qm", "old files")
+        source = self.git("rev-parse", "HEAD")
+        for name in deleted:
+            (self.owner / name).unlink()
+        for name in names:
+            (self.owner / name).write_bytes(b"binary\x00bytes\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "literal files")
+        payload = self.root / "publication.json"
+        result = subprocess.run(["bash", "-c",
+            'set -eu; source "$1"; pr_git() { git "$@"; }; '
+            'verify_prep_head_extends_hosted_head() { :; }; revalidate_pr_publication() { :; }; '
+            'pr_gh_plain() { cp "$4" "$CAPTURE"; echo \'{"data":{"createCommitOnBranch":{"commit":{"oid":"fixture"}}}}\'; }; '
+            'graphql_push_to_fork arcforgelabs/platform branch "$2" 42 observation HEAD',
+            "fixture", str(ROOT / "scripts/pr-lib/push.sh"), source], cwd=self.owner,
+            env={**self.env, "CAPTURE": str(payload)}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        changes = json.loads(payload.read_text())["variables"]["input"]["fileChanges"]
+        self.assertEqual({v["path"] for v in changes["additions"]}, set(names))
+        self.assertEqual({v["path"] for v in changes["deletions"]}, set(deleted))
+        for entry in changes["additions"]:
+            self.assertEqual(base64.b64decode(entry["contents"]), b"binary\x00bytes\n")
+        self.assert_no_provider()
 
-    def test_wrong_origin(self):
-        self.prepare()
-        self.git("remote", "set-url", "origin", "https://github.com/example/wrong")
-        self.refused("untrusted Platform origin")
+    def test_graphql_blob_read_failure_refuses_inside_conditional(self):
+        source = self.git("rev-parse", "HEAD")
+        (self.owner / "entry").write_text("contents\n")
+        self.git("add", "entry")
+        self.git("commit", "-qm", "new file")
+        result = subprocess.run(["bash", "-c",
+            'source "$1"; pr_git() { if [ "$1" = cat-file ]; then printf partial; return 9; fi; git "$@"; }; '
+            'verify_prep_head_extends_hosted_head() { :; }; '
+            'revalidate_pr_publication() { echo unexpected >&2; return 99; }; '
+            'if output=$(graphql_push_to_fork arcforgelabs/platform branch "$2" 42 observation HEAD); '
+            'then echo unexpected >&2; exit 99; else exit 1; fi',
+            "fixture", str(ROOT / "scripts/pr-lib/push.sh"), source], cwd=self.owner,
+            env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read blob", result.stderr)
+        self.assertNotIn("unexpected", result.stderr)
+        self.assert_no_provider()
 
-    def test_review_ref_collision_is_not_overwritten(self):
-        target = f"refs/platform/pr-review/1/{self.head}"
-        self.git("checkout", "--detach", self.git("rev-parse", "HEAD"))
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "--allow-empty", "-m", "unrelated")
-        unrelated = self.git("rev-parse", "HEAD")
-        self.git("update-ref", target, unrelated)
-        self.git("checkout", "main")
-        result = self.call("review-init", "1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.git("rev-parse", target), unrelated)
-        self.assertFalse((self.root / ".worktrees/pr-1").exists())
+    def cleanup_fixture(self, name=None):
+        worktree = self.owner / ".worktrees/pr-42"
+        self.git("worktree", "add", "-qb", "temp/pr-42", str(worktree), "HEAD")
+        if name:
+            target = worktree / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("preserve fixture data\n")
+        lsof = self.bin / "lsof"
+        lsof.write_text("#!/bin/sh\nprintf 'p1\\0n/fixture-other\\0'\n")
+        lsof.chmod(0o755)
+        result = subprocess.run(["bash", "-c", 'source "$1"; source "${1%/*}/operation-lock.sh"; source "${1%/*}/worktree.sh"; remove_worktree_if_present "$2" false "" 42',
+                                 "cleanup-fixture", str(self.owner / "scripts/pr-lib/common.sh"), str(worktree)],
+                                cwd=self.owner, env=self.env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        return worktree, result
 
-    def test_preflight_rejects_escaping_worktree_symlink(self):
-        outside = self.root.parent / (self.root.name + "-outside")
-        outside.mkdir()
-        self.addCleanup(shutil.rmtree, outside)
-        (self.root / ".worktrees").symlink_to(outside, target_is_directory=True)
-        result = self.call("workspace", "1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("escapes the canonical repository", result.stderr)
-        self.assertFalse(self.artifacts.exists())
+    def assert_cleanup_preserves(self, name):
+        worktree, result = self.cleanup_fixture(name)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ignored contents", result.stderr)
+        self.assertEqual((worktree / name).read_text(), "preserve fixture data\n")
+        self.assertIn(str(worktree), self.git("worktree", "list", "--porcelain"))
+        self.assert_no_provider()
 
-    def test_review_init_refreshes_empty_worktree_without_checkout(self):
-        self.prepare()
-        worktree = self.root / ".worktrees/pr-1"
-        self.assertEqual(self.git("-C", str(worktree), "status", "--porcelain"), "D  tracked.txt")
-        receipts = {path: path.read_bytes() for path in self.artifacts.glob("*.json")}
-        self.assertEqual(len(receipts), 2)
-        new_head = self.advance_head()
-        result = self.call("review-init", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD"), new_head)
-        self.assertEqual({path.name for path in worktree.iterdir()}, {".git"})
-        self.assertTrue(list(self.artifacts.glob(f"review-{new_head}-*.json")))
-        self.assertFalse(list(self.artifacts.glob(f"prepared-{new_head}-*.json")))
-        for path, before in receipts.items():
-            self.assertEqual(path.read_bytes(), before)
-        self.refused("PR head changed")
+    def test_ordinary_cleanup_preserves_ignored_user_data_and_workflow_artifacts(self):
+        self.assert_cleanup_preserves(".local/user-config")
 
-    def prepare_review_only(self):
-        result = self.call("workspace", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.call("review-init", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_ordinary_cleanup_preserves_an_ignored_root_file(self):
+        self.assert_cleanup_preserves(".env")
 
-    def assert_stale_worktree_refused(self, worktree, message):
-        new_head = self.advance_head()
-        result = self.call("review-init", "1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(message, result.stderr)
-        self.assertEqual(self.git("-C", str(worktree), "rev-parse", "HEAD"), self.head)
-        self.assertFalse(list(self.artifacts.glob(f"review-{new_head}-*.json")))
+    def test_ordinary_cleanup_removes_a_clean_owned_worktree(self):
+        worktree, result = self.cleanup_fixture()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(worktree.exists())
+        self.assertNotIn(str(worktree), self.git("worktree", "list", "--porcelain"))
+        self.assert_no_provider()
 
-    def test_review_init_preserves_changed_stale_worktree(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        notes = worktree / "reviewer-notes.txt"
-        notes.write_text("keep")
-        self.assert_stale_worktree_refused(worktree, "contains local changes")
-        self.assertEqual(notes.read_text(), "keep")
-
-    def test_review_init_preserves_ignored_stale_worktree_file(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        notes = worktree / "reviewer-notes.txt"
-        (self.root / ".git/info/exclude").write_text("reviewer-notes.txt\n")
-        notes.write_text("keep")
-        self.assert_stale_worktree_refused(worktree, "contains local changes")
-        self.assertEqual(notes.read_text(), "keep")
-
-    def test_review_init_preserves_locked_stale_worktree(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        self.git("worktree", "lock", "--reason", "fixture owner at work", str(worktree))
-        self.assert_stale_worktree_refused(worktree, "not pristine")
-        self.assertIn("fixture owner at work", self.git("worktree", "list", "--porcelain"))
-
-    def test_review_init_preserves_staged_deletions_with_empty_index(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        self.git("-C", str(worktree), "restore", "--source=HEAD", "--staged", "--worktree", ".")
-        self.git("-C", str(worktree), "rm", "tracked.txt")
-        self.assertEqual({path.name for path in worktree.iterdir()}, {".git"})
-        self.assertEqual(self.git("-C", str(worktree), "ls-files"), "")
-        self.assert_stale_worktree_refused(worktree, "contains local changes")
-        self.assertEqual(self.git("-C", str(worktree), "diff", "--cached", "--name-status"),
-                         "D\ttracked.txt")
-
-    def test_review_init_refuses_replacement_worktree_even_with_old_receipt(self):
-        self.prepare_review_only()
-        worktree = self.root / ".worktrees/pr-1"
-        # This no-checkout fixture contains only .git. Replace that registration
-        # by hand; the shared receipt still describes the old head and PR.
-        self.git("worktree", "remove", "--force", str(worktree))
-        self.git("worktree", "add", "--detach", "--no-checkout", str(worktree), self.head)
-        self.assert_stale_worktree_refused(worktree, "unknown ownership")
-
-    def test_prepare_rejects_pr_author_as_reviewer(self):
-        result = self.call("workspace", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.call("review-init", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        binding = json.loads(result.stdout)
-        evidence = {"reviewedHead": self.head, "mergeBase": binding["mergeBase"],
-                    "reviewer": "pr-author", "reviewedAt": "2026-11-20T00:00:00Z",
-                    "verdict": "approve", "summary": "Self-review.", "findings": []}
-        (self.root / "review.json").write_text(json.dumps(evidence))
-        result = self.call("prepare-run", "1", "--expected-head", self.head,
-                           "--review-evidence", "review.json")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("review evidence", result.stderr)
-        self.assertFalse(list(self.artifacts.glob(f"prepared-{self.head}-*.json")))
-
-    def test_prepare_rejects_report_for_different_head(self):
-        result = self.call("workspace", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.call("review-init", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        binding = json.loads(result.stdout)
-        evidence = {"reviewedHead": "e" * 40, "mergeBase": binding["mergeBase"],
-                    "reviewer": "independent-reviewer", "reviewedAt": "2026-11-20T00:00:00Z",
-                    "verdict": "approve", "summary": "Wrong revision.", "findings": []}
-        (self.root / "review.json").write_text(json.dumps(evidence))
-        result = self.call("prepare-run", "1", "--expected-head", self.head,
-                           "--review-evidence", "review.json")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(list(self.artifacts.glob(f"prepared-{self.head}-*.json")))
-
-    def test_changed_head(self):
-        self.prepare()
-        self.config["pr"]["head"]["sha"] = "d" * 40
-        self.save_config()
-        self.refused("PR head changed")
-
-    def test_missing_required_check(self):
-        self.prepare()
-        self.config["checks"] = []
-        self.save_config()
-        self.refused("platform/ci-gate is missing")
-
-    def test_matching_name_from_wrong_app(self):
-        self.prepare()
-        self.config["checks"][0]["app"]["id"] = 987
-        self.save_config()
-        self.refused("platform/ci-gate is missing")
-
-    def test_matching_name_with_failed_conclusion(self):
-        self.prepare()
-        self.config["checks"][0]["conclusion"] = "failure"
-        self.save_config()
-        self.refused("not successful")
-
-    def test_missing_protected_writer_refuses_before_intent(self):
-        self.prepare()
-        self.config["writerAuth"] = False
-        self.save_config()
-        result = self.merge()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.dispatch.exists())
-        self.assertFalse((self.artifacts / "merge-intent.json").exists())
-
-    def test_read_only_writer_refuses_before_intent(self):
-        self.prepare()
-        self.config["writerPermissions"] = {"pull": True, "push": False}
-        self.save_config()
-        self.refused("protected Octopool writer lacks Platform repository write capability")
-        self.assertFalse((self.artifacts / "merge-intent.json").exists())
-
-    def test_mismatched_writer_identity_refuses_before_intent(self):
-        self.prepare()
-        self.config["writerId"] = 456
-        self.save_config()
-        self.refused("protected Octopool writer lacks Platform repository write capability")
-        self.assertFalse((self.artifacts / "merge-intent.json").exists())
-
-    def test_exact_head_dispatch(self):
-        self.prepare()
-        result = self.merge()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        args = json.loads(self.dispatch.read_text())
-        self.assertEqual(args[:8], ["gh", "pr", "merge", "1", "-R", "arcforgelabs/platform",
-                                   "--squash", "--match-head-commit"])
-        self.assertEqual(args[8], self.head)
-        self.assertEqual(json.loads(result.stdout)["reviewedHead"], self.head)
-        intent = json.loads((self.artifacts / "merge-intent.json").read_text())
-        self.assertEqual(intent["writer"], "fixture-writer")
-        result = self.merge()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("merge intent already exists", result.stderr)
+    def test_unsupported_product_gates_fail_before_provider_calls_or_pr_locks(self):
+        for mode in ("local", "boat", "testbox", "crabbox-aws", "unknown"):
+            result = self.run_cli("prepare-run", "42", extra={"OPENCLAW_PR_GATES_REMOTE": mode})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Platform supports GitHub evidence only", result.stderr)
+            self.assertEqual(self.git("for-each-ref", "refs/openclaw/pr-operation-locks"), "")
+        self.assert_no_provider()
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main()
