@@ -34,12 +34,16 @@ class Job(unittest.TestCase):
             config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
             seen = []
             rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
+            # Hardware is a separate boundary from this dispatch fixture.
+            rs.require_owner_go = lambda tool, args: None
             rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
             tt = types.SimpleNamespace(installation_token=lambda permissions: "private-token", github=object())
             ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
-            rs.load = lambda name, path: tt if name == "platform_github_token" else ps
+            rs.load = lambda name, path: job_context if name == "platform_job_context" else tt if name == "platform_github_token" else ps
             rs.resolve = lambda *args: "b" * 40
             rs.unpack = lambda stream, dest, tops: Path(dest, "SOURCE").write_text(tops[0])
+            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha,)))
+            job_context = types.SimpleNamespace(start=lambda *a, **kw: contextlib.nullcontext(None))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory
@@ -64,7 +68,7 @@ class Job(unittest.TestCase):
                 # account-values writes apply/console.env: it holds the console lock, and gets the owner of the OpenBao sign-in.
                 seen.clear()
                 loaded = []
-                rs.load = lambda name, path: (loaded.append((name, path)) or (tt if name == "platform_github_token" else ps))
+                rs.load = lambda name, path: (loaded.append((name, path)) or (job_context if name == "platform_job_context" else tt if name == "platform_github_token" else ps))
                 with patch.object(m, "account_values", return_value=0) as placed:
                     self.assertEqual(m.main(["account-values", "b" * 40]), 0)
                 self.assertEqual(seen, [("console", False), ("gateway-role", True)])

@@ -1,0 +1,70 @@
+# Protected Fergus release metadata preflight
+
+`plugin-clawhub-release.yml` validates with the official reusable workflow,
+checks existing environment protection before requesting approval, then re-reads
+that protection and environment-secret metadata after approval. A missing or
+denied read blocks publication; the workflow never creates the environment.
+
+## Read credential (source only; grant not applied)
+
+Both preflight jobs use the existing Barnacle App (`GH_APP_ID` and
+`GH_APP_PRIVATE_KEY`), not the platform-runner App or its gateway key. The
+official `actions/create-github-app-token` action is pinned at
+`64ab729a6294000f5aa4a4bc0b73d1f32bc45510`. Each job requests only repository
+`arcforgelabs/platform`, Actions:read and Environments:read (plus GitHub’s
+implicit metadata access). Its token output reaches only the local Python
+`preflight` step, not the reusable workflow, package code, CLI upload, artifacts
+or job outputs. The App private key reaches only the pinned official action.
+`skip-token-revoke: false` keeps its post-job revocation enabled.
+
+As of 4 December 2026, the existing live Barnacle metadata has Actions:read
+but no Environments grant. The owner read-grant question aborted without an
+answer. **This source change does not authorize or apply that grant.** An
+authorized App owner must separately approve the minimum read grant and have
+it accepted for the installation before a later authorized run can succeed.
+Token-creation failure has an explicit blocking diagnostic; there is no PAT,
+GITHUB_TOKEN, fallback App, gateway-root key or copied-credential fallback.
+HTTP metadata errors also fail closed without logging response bodies.
+
+Samuel accepted account-wide ClawHub scope and reports saving the token in
+Bitwarden under Arc Forge publishing. The label proves no scope or expiry.
+The [fixed gateway placement source](../../docs/operations/fergus-release-token.md)
+is separate from Barnacle release reads: ordinary hardware/private stdin,
+exact protection, fixed-origin whoami, sealed numeric-API PUT and a permanent
+metadata-only no-replay intent. It has not been installed or run. No credential
+retrieval, live grant, placement, dispatch or publication occurred. Release
+protection still requires the environment token metadata; protection-only
+validation is separately callable solely for placement before the secret exists.
+
+## Pinned action source contract
+
+All links below refer to the exact action revision above:
+
+- [action.yml](https://github.com/actions/create-github-app-token/blob/64ab729a6294000f5aa4a4bc0b73d1f32bc45510/action.yml)
+  declares `permission-actions` and `permission-environments` with read/write
+  levels, `repositories`, token output and the `dist/post.cjs` cleanup hook.
+- [lib/main.js](https://github.com/actions/create-github-app-token/blob/64ab729a6294000f5aa4a4bc0b73d1f32bc45510/lib/main.js)
+  passes explicit permissions and repository names to installation-token auth,
+  masks the output and retains cleanup state. It does not increase App grants.
+- [lib/post.js](https://github.com/actions/create-github-app-token/blob/64ab729a6294000f5aa4a4bc0b73d1f32bc45510/lib/post.js)
+  revokes with `DELETE /installation/token` unless skipped or already expired.
+  A revocation failure is reported by the action; this is a cleanup mechanism,
+  not evidence of live revocation from offline tests.
+
+The workflow’s entire SHA-256 is pinned by `PROOF_SOURCES` in
+`platform-public-guard`; any workflow change needs that owner hash refreshed
+and fresh review. The other two proof-source hashes are unchanged.
+
+## Focused offline proof
+
+```sh
+python3 -I scripts/plugin-release/test-release.py
+python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py
+actionlint .github/workflows/plugin-clawhub-release.yml
+zizmor --offline --config .github/zizmor.yml .github/workflows/plugin-clawhub-release.yml
+git diff --check
+```
+
+These tests cover source binding, protected environment metadata, credential
+refusal without fallback, and same-run artifact approval. They do not mint a
+real token or prove live App grants, GitHub admission, secret custody or release.

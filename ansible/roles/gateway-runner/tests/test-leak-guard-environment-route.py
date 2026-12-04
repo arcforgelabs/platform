@@ -51,7 +51,8 @@ class Route(unittest.TestCase):
             self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", f"leak-guard-environment-{mode}", SHA,
                                     *((ID,) if mode != "plan" else ()))])
             self.assertEqual(forced.needs_go(rows), mode == "apply")
-            self.assertEqual(forced.gate(wire, rows), (forced.GO_CLAIM, forced.go_hash(wire)) if mode == "apply" else None)
+            self.assertIsNone(forced.gate(wire, rows))  # installed owner consumes its turn
+            self.assertEqual(forced.owner_go(rows), mode == "apply")
             for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("roboforge-operator", False)):
                 self.assertEqual(forced.admitted(rows, account), allowed)
                 rendered = templates.get_template("openclaw-operator-sudoers.j2").render(
@@ -78,13 +79,13 @@ class Route(unittest.TestCase):
                 with self.assertRaises(ValueError): forced.commands(invalid)
                 with self.assertRaises(client.Refused): client.request(invalid, {})
 
-    def test_dispatcher_forwards_only_fixed_modes_with_clean_environment(self):
+    def test_dispatcher_selects_only_fixed_registered_environment_modes(self):
         for args in (["leak-guard-environment-plan", SHA], ["leak-guard-environment-apply", SHA, ID], ["leak-guard-environment-reconcile", SHA, ID]):
-            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed, "environment_dispatch", return_value=0) as dispatch:
                 self.assertEqual(reviewed.main(args), 0)
-                self.assertEqual(run.call_args.args[0], [reviewed.TOFU, *args])
-                self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "HOME", "LANG"})
-                self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                dispatch.assert_called_once_with(args)
+                # Actual context/clean env/saved-plan/source behavior is proved
+                # by test-platform-job-context's real main/process flow.
         for args in (["leak-guard-environment-plan", SHA, ID], ["leak-guard-environment-apply", SHA],
                      ["leak-guard-environment-apply", SHA, ID, "--other"], ["leak-guard-environment-plan", "main"]):
             with patch.object(reviewed.os, "geteuid", return_value=0), patch.object(reviewed.subprocess, "run") as run:
@@ -120,7 +121,7 @@ class Route(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(forced.main(), 5)
             self.assertEqual(run.call_count, 1)
-            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", *forced.commands(wire)[0]])
 
 class ObservationCodes(unittest.TestCase):
     """Exercise the actual private-plan parser without credentials or providers."""
@@ -1088,6 +1089,14 @@ class StrictMainSource(unittest.TestCase):
         self.config = self.base / "runner.json"
         self.config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
         self.rs.CONFIG = str(self.config)
+        snapshots = load("strict_installed_fixture", SCRIPT.parent.parent / "tests/test-approved-source.py")
+        self.installed = snapshots.SourceSnapshots()
+        self.installed.setUp()
+        self.addCleanup(self.installed.doCleanups)
+        (self.installed.source / "tofu/github").mkdir(parents=True)
+        self.installed.activate()
+        self.approved = snapshots.a
+
         self.api = []
         self.tarballs = []
         self.permissions = []
@@ -1142,7 +1151,15 @@ class StrictMainSource(unittest.TestCase):
             return stream
 
         tools = types.SimpleNamespace(github=github, installation_token=token)
-        self.rs.load = lambda name, path: tools if name == "platform_github_token" else types.SimpleNamespace(tarball=tarball)
+        def installed_helper(name, path):
+            if name == "platform_github_token": return tools
+            if name == "platform_job_context":
+                # Live transport is covered by process tests; this fixture uses
+                # the ACTUAL activated immutable store and copies/hashes.
+                return types.SimpleNamespace(authorize=lambda **kw: {"authority": {"kind":"installed", "snapshot":self.approved.snapshot(SHA)}})
+            if name == "platform_approved_source": return self.approved
+            raise AssertionError("candidate fetch is forbidden")
+        self.rs.load = installed_helper
         for p in (patch.object(self.helper, "load_role_self", return_value=self.rs),
                   patch.object(self.helper.os, "geteuid", return_value=0)):
             p.start()
@@ -1160,8 +1177,8 @@ class StrictMainSource(unittest.TestCase):
         result, dest = self.invoke(strict=False)
         self.assertEqual(result, 0)
         self.assertTrue((dest / "tofu/github").is_dir())
-        self.assertIn({"checks": "read"}, self.permissions)
-        self.assertEqual(self.tarballs, [SHA])
+        self.assertEqual(self.permissions, [])  # already installed, no candidate/release fetch
+        self.assertEqual(self.tarballs, [])
         self.api.clear(); self.tarballs.clear(); self.permissions.clear()
         dest.rename(dest.with_name("legacy-release"))
         for status in ("diverged", "behind", None):
@@ -1217,10 +1234,23 @@ def github(method,path,token):
     if '...main?' in path:return {'status':'diverged'}
     raise AssertionError('strict route attempted release fallback')
 tool=types.SimpleNamespace(github=github,installation_token=lambda permissions:'synthetic-token')
-rs.load=lambda name,path:tool if name=='platform_github_token' else types.SimpleNamespace()
+approved=load('actual_approved',files/'platform-approved-source')
+approved.SOURCES=INSTALLED_SOURCES
+original_lstat=os.lstat
+def root_metadata(path,*args,**kwargs):
+    info=original_lstat(path,*args,**kwargs); fields=list(info); fields[4]=0
+    if str(path)=='/tmp':fields[0]&=~0o022
+    return os.stat_result(fields)
+def installed_helper(name,path):
+    if name=='platform_github_token':return tool
+    if name=='platform_job_context':return types.SimpleNamespace(authorize=lambda **kw:{'authority':{'kind':'installed','snapshot':approved.snapshot(argv[0])}})
+    if name=='platform_approved_source':return approved
+    raise AssertionError('candidate fetch is forbidden')
+rs.load=installed_helper
+os.lstat=root_metadata
 with patch.object(helper,'load_role_self',return_value=rs),patch.object(helper.os,'geteuid',return_value=0):
     sys.exit(helper.main(argv))
-""")
+""".replace("INSTALLED_SOURCES", repr(str(self.installed.sources))))
         harness = self.base / "harness"
         harness.write_text('''set -euo pipefail
 base="$1"; action="$2"; workspace=""; mode="leak-guard-environment-$action"

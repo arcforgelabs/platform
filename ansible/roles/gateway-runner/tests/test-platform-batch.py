@@ -69,6 +69,10 @@ class Plan(unittest.TestCase):
         gh = FakeGitHub(paths=paths, **kw)
         return batch.plan(gh, SHA, (base, base is None), *batch.read_rules(gh, SHA))
 
+    def test_role_batch_cannot_self_declare_no_stop(self):
+        p = self.plan(["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop"}}))
+        self.assertIn("role-run", p["held"])
+
     def test_docs_only_needs_no_step(self):
         p = self.plan(["docs/tracking.md", "README.md", ".github/workflows/ci.yml"])
         self.assertEqual((p["steps"], p["unknown"], p["held"]), ([], [], []))
@@ -103,7 +107,7 @@ class Plan(unittest.TestCase):
 
     def test_a_step_outside_no_stop_or_that_deletes_is_held(self):
         p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "yubikey"}}))
-        self.assertEqual(p["held"], ["wazuh-manager"])
+        self.assertEqual(p["held"], ["role-run", "wazuh-manager-check", "wazuh-manager"])
         p = self.plan(["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop", "deletes": True}}))
         self.assertEqual(p["held"], ["role-run"])
         p = self.plan(["versions.yaml"], lanes=LANES_TEXT.replace('[job."role-self.run"]', '[job."role-self.gone"]'))
@@ -132,6 +136,37 @@ class Plan(unittest.TestCase):
                 batch.load_map(text)
 
 
+class SuccessReceipt(unittest.TestCase):
+    def test_only_private_exact_success_and_verified_install_count_not_role_pin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            receipt = Path(folder, "success")
+            pin = Path(folder, "role")
+            pin.write_text(SHA + "\n")
+            approved = mock.Mock()
+            approved.snapshot.return_value = "verified-retained-source"
+            with mock.patch.object(batch.role, "SUCCESS", str(receipt)), mock.patch.object(batch, "ROLE_REF", str(pin)), \
+                    mock.patch.object(batch.role, "installed_source", return_value=approved):
+                self.assertFalse(batch.successful_role(SHA))
+                receipt.write_text(SHA + "\n")
+                receipt.chmod(0o600)
+                original = batch.os.lstat
+                def root(path):
+                    values = list(original(path)); values[4] = 0
+                    return os.stat_result(values)
+                with mock.patch.object(batch.os, "lstat", side_effect=root):
+                    self.assertTrue(batch.successful_role(SHA))
+                    self.assertFalse(batch.successful_role(BASE))
+                    approved.verify_install.assert_called_with("verified-retained-source", SHA)
+                    pin.write_text(BASE + "\n")
+                    self.assertTrue(batch.successful_role(SHA), "a moved pin must not erase historical verified full-role success")
+                    approved.verify_install.side_effect = ValueError("installed bytes differ")
+                    self.assertFalse(batch.successful_role(SHA))
+                    approved.verify_install.side_effect = None
+                    pin.write_text(SHA + "\n")
+                    receipt.chmod(0o644)
+                    self.assertFalse(batch.successful_role(SHA))
+
+
 class Run(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -157,27 +192,40 @@ class Run(unittest.TestCase):
             code = batch.run("hubspot-cw42km", SHA, "arc-operator", gh)
         return code, out.getvalue()
 
-    def test_a_good_run_runs_each_step_once_in_order_and_moves_the_last_good_run(self):
+    def test_exact_successful_attended_runs_recover_batch_without_candidate_execution(self):
         self.good(BASE)
-        code, out = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml", "docs/x.md"]))
+        Path(batch.ROLE_REF).write_text(SHA + "\n")
+        with mock.patch.object(batch, "successful_role", return_value=True), mock.patch.object(batch, "successful_step", return_value=True):
+            code, out = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml"]))
         self.assertEqual(code, 0)
-        self.assertEqual([[os.path.basename(r[0]), *r[1:]] for r in self.calls], [
-            ["platform-role-self", SHA], ["platform-wazuh", "manager", SHA, "--check"],
-            ["platform-wazuh", "manager", SHA], ["platform-wazuh", "status"]])
+        self.assertEqual(self.calls, [])
         good = json.loads((self.state / "last-good").read_text())
-        self.assertEqual((good["commit"], good["record"]), (SHA, "hubspot-cw42km"))
-        receipt = json.loads((self.state / "receipts" / good["receipt"]).read_text())
-        self.assertEqual((receipt["from"], receipt["to"], receipt["result"], receipt["started_by"]), (BASE, SHA, "good", "arc-operator"))
-        self.assertEqual(json.loads(out)["steps"][0]["step"], "role-run")
+        self.assertEqual(good["commit"], SHA)
+        self.assertEqual(json.loads(out)["steps"], [])
 
-    def test_a_failed_step_stops_the_later_steps_and_keeps_the_last_good_run(self):
+    def test_installed_role_allows_remaining_no_stop_operations(self):
         self.good(BASE)
-        code, _ = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml"]), fail="--check")
-        self.assertEqual(code, 7)
-        self.assertEqual(len(self.calls), 2)
-        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], BASE)
-        receipt = json.loads(next((self.state / "receipts").iterdir()).read_text())
-        self.assertEqual((receipt["result"], receipt["steps"][-1]), ("failed", {"step": "wazuh-manager-check", "exit": 7, "seconds": 0}))
+        Path(batch.ROLE_REF).write_text(SHA + "\n")
+        with mock.patch.object(batch, "successful_role", return_value=True), mock.patch.object(batch, "successful_step", return_value=False):
+            code, out = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml"]))
+        self.assertEqual(code, 0)
+        self.assertEqual([row[1:] for row in self.calls], [["manager", SHA, "--check"], ["manager", SHA], ["status"]])
+        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], SHA)
+
+    def test_no_last_good_recovers_from_success_receipts_not_fabricated_state(self):
+        Path(batch.ROLE_REF).write_text(SHA + "\n")
+        with mock.patch.object(batch, "successful_role", return_value=True), mock.patch.object(batch, "successful_step", return_value=True):
+            self.assertEqual(self.run_batch(FakeGitHub())[0], 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], SHA)
+
+    def test_failed_or_absent_attended_role_does_not_recover_from_pin_alone(self):
+        Path(batch.ROLE_REF).write_text(SHA + "\n")
+        with mock.patch.object(batch, "successful_role", return_value=False):
+            with self.assertRaisesRegex(batch.Refused, "role-run"):
+                self.run_batch(FakeGitHub())
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.state / "last-good").exists())
 
     def test_unknown_files_held_steps_and_deletes_run_nothing(self):
         self.good(BASE)
@@ -192,9 +240,9 @@ class Run(unittest.TestCase):
     def test_a_role_run_outside_the_batch_makes_every_job_run(self):
         self.good(SHA, role=SHA)
         Path(batch.ROLE_REF).write_text(BASE + "\n")  # a direct role-run at an older commit
-        self.assertEqual(self.run_batch(FakeGitHub(status="identical"))[0], 0)
-        self.assertEqual([os.path.basename(r[0]) for r in self.calls],
-                         ["platform-role-self", "platform-wazuh", "platform-wazuh", "platform-wazuh"])
+        with self.assertRaisesRegex(batch.Refused, "role-run"):
+            self.run_batch(FakeGitHub(status="identical"))
+        self.assertEqual(self.calls, [])
 
     def test_after_a_role_drift_the_map_and_the_behind_check_still_hold(self):
         self.good(SHA, role=SHA)
@@ -299,7 +347,7 @@ class Repo(unittest.TestCase):
     def test_every_batch_step_is_no_stop_in_the_lane_list(self):
         lanes = tomllib.loads(LANES_TEXT)["job"]
         for step, kind in batch.LANE.items():
-            self.assertEqual(lanes[kind]["lane"], "no-stop", step)
+            self.assertEqual(lanes[kind]["lane"], "yubikey" if step == "role-run" else "no-stop", step)
             self.assertFalse(lanes[kind].get("deletes"), step)
 
     def test_the_timer_copies_upstream_and_is_off_until_an_operator_turns_it_on(self):

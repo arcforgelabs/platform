@@ -140,7 +140,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**"], "roles-tool-shelf": ["ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -897,10 +897,26 @@ jobs:
     - name: Test PR failure classification against main
       if: matrix.part == 'base'
       run: node --test scripts/ci-known-main-red.test.mjs
-    - name: Platform PR maintainer wrapper refuses unsafe landing inputs
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: matrix.part == 'base'
-      run: python3 -I scripts/github-alignment/test-pr-workflow.py
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: Install frozen PR tool dependencies without lifecycle scripts
+      if: matrix.part == 'base'
+      run: |
+        corepack enable
+        corepack pnpm install --frozen-lockfile --ignore-scripts
+    - name: Native PR workflow and Platform service contracts
+      if: matrix.part == 'base'
+      run: |
+        python3 -I scripts/github-alignment/test-pr-workflow.py
+        node --test --test-concurrency=1 test/scripts/pr-review-artifacts.node.mjs test/scripts/pr-cache-deferral.node.mjs scripts/github-alignment/test-pr-transport.mjs scripts/github-alignment/test-pr-provision.mjs scripts/github-alignment/test-pr-hosted-gates.mjs scripts/github-alignment/test-pr-watcher.mjs
+        python3 -I test/scripts/pr-cache-lifetime-process.test.py
+        python3 -I test/scripts/pr-darwin-process-identity.test.py
     - name: Install the versions.yaml Ansible core by checksum
+      env:
+        MATRIX_PART: ${{ matrix.part }}
       run: |
         # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
         # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
@@ -908,6 +924,7 @@ jobs:
         # package; otherwise fetch only the Packages indexes (no translations,
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
@@ -931,7 +948,13 @@ jobs:
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
       if: matrix.part == 'base'
-      run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        sudo install -d -m 0755 /run/sshd
+        python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
+        python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
+        python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
       if: matrix.part == 'tool-shelf'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -963,6 +986,8 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-cut.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-environment-route.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-fergus-release-token.py
+        python3 -I scripts/plugin-release/test-release.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-preflight.py
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-http.py
     - name: Org Actions pin writes only the ClawHub entry (#1644)
@@ -988,6 +1013,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
         python3 -I scripts/gateway/test-operator-client.py
+        python3 -I scripts/gateway/test-workstation-independent.py
         python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-batch.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py
@@ -1144,6 +1170,8 @@ jobs:
         # /run is noexec, like the host's: a provider must never start from it.
         docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
           -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+          -v "$PWD/ansible/roles/gateway-runner:/workspace/ansible/roles/gateway-runner:ro" \
+          -v "$PWD/scripts:/workspace/scripts:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
@@ -1793,7 +1821,7 @@ jobs:
     - checks-workstation
     - pr-failure-report
     if: ${{ always() }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification

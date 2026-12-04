@@ -18,3 +18,8 @@ __pycache__/
 
 # Workstation audits hold host facts; they stay on the forge server.
 ansible/out/
+
+# PR tools keep local evidence and dependencies out of source.
+.local/
+node_modules/
+.worktrees/

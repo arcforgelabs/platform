@@ -1,0 +1,27 @@
+---
+- name: Read ordinary operator effective SSH settings
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -T, -f, "{{ platform_ordinary_sshd_config | default('/etc/ssh/sshd_config') }}", -C, "user={{ platform_ordinary_operator.name }},host=localhost,addr=127.0.0.1"]
+  register: platform_ordinary_sshd_effective
+  changed_when: false
+  check_mode: false
+
+- name: Refuse alternate ordinary authentication or trust selection
+  ansible.builtin.assert:
+    that:
+      - "'authenticationmethods publickey' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'pubkeyauthentication yes' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'passwordauthentication no' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'kbdinteractiveauthentication no' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'authorizedkeyscommand none' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'trustedusercakeys none' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'authorizedprincipalsfile none' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'authorizedprincipalscommand none' in platform_ordinary_sshd_effective.stdout_lines"
+      - "('authorizedkeysfile /etc/arcforge/platform/ordinary-' ~ platform_ordinary_operator.name ~ '.authorized_keys') in platform_ordinary_sshd_effective.stdout_lines"
+
+- name: Refuse weakening the eligible ordinary hardware algorithm policy
+  ansible.builtin.assert:
+    that:
+      - "'pubkeyauthoptions verify-required' in platform_ordinary_sshd_effective.stdout_lines"
+      - "'pubkeyacceptedalgorithms sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com' in platform_ordinary_sshd_effective.stdout_lines"
+  when: lookup('template', role_path ~ '/templates/ordinary-operator-eligibility.j2') | trim == 'yes'

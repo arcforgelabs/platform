@@ -72,6 +72,7 @@ class Inputs(unittest.TestCase):
             rs.load = lambda name, path: tt if name == "platform_github_token" else ps
             rs.resolve = lambda github, repo, token, ref: ref
             rs.unpack = lambda stream, dest, tops: Path(dest, "SOURCE").write_text(tops[0])
+            rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha, "arcforgelabs-platform-" + sha[:7])))
             fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
             fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
             temporary_directory = tempfile.TemporaryDirectory
@@ -132,6 +133,7 @@ class Inputs(unittest.TestCase):
                     ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
                     rs.load = lambda name, path: tt if name == "platform_github_token" else ps
                     rs.resolve, rs.unpack = resolve, unpack
+                    rs.installed_source = lambda: types.SimpleNamespace(checkout=lambda sha, dest: rs.unpack(None, dest, ("arcforgelabs-platform-" + sha, "arcforgelabs-platform-" + sha[:7])))
                     fake_loader = types.SimpleNamespace(name="retire_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
                     fake_spec = importlib.util.spec_from_loader("retire_owner", loader=None)
                     temporary_directory = tempfile.TemporaryDirectory

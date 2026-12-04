@@ -78,11 +78,12 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
                 out/<commit>-*/ readable to the operator (folders 0755,
                 SOPS files 0644). Every step does this at its end too.
 
-An operator on prod-forge-gateway has no root shell, so the scripts
-cannot run from a checkout as root. This fetches the commit the way
-platform-role-self does (on main, the tarball's top directory names this
-repo and that commit) into a fresh root-owned directory, and runs one fixed
-command there. No other argument, option or path reaches the step.
+An operator has no root shell. Executable source is copied only from the
+successfully installed immutable snapshot, never a caller checkout/tarball.
+operator-client-haven[-check] requires a full main SHA and an exact Arc-only
+owner sitting before auth; it runs only the existing Haven client file play
+through the registered fixed Ansible Job method. It cannot install this route.
+No other argument, option or path reaches that step.
 
 A step that makes repo files (bootstrap: the seal key and R2 SOPS files;
 init: the recovery kit file) writes them SOPS-encrypted to
@@ -121,6 +122,7 @@ WORK = "/var/lib/platform-openbao"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 REF = re.compile(r"main|[0-9a-f]{40}")
 SOPS = re.compile(rb'^sops:|"sops":', re.M)
+CLIENT_STEPS = ("operator-client-haven", "operator-client-haven-check")
 STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
@@ -135,6 +137,7 @@ STEPS = {
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
     "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
+    "operator-client-haven": ("ansible", ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/openbao-operator-client-haven.yml", "--limit", "prod-arc-haven"]),
     "arc-keys": ("", ["scripts/openbao/put-arc-keys.sh"]),
     "handoff-clear": ("", ["scripts/openbao/clear-handoff.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
@@ -148,31 +151,49 @@ STEPS = {
     "transit-check": ("", ["scripts/openbao/transit-check.sh"]),
 }
 # The dry run of each playbook step: the same command with --check --diff.
-CHECKED = ("playbook", "raft-playbook", "unseal-playbook", "agent")
+CHECKED = ("playbook", "raft-playbook", "unseal-playbook", "agent", "operator-client-haven")
 STEPS.update({f"{s}-check": (STEPS[s][0], [*STEPS[s][1], "--check", "--diff"]) for s in CHECKED})
 
-TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
-DRILL_LABEL = ["-var", "label=prod-forge-openbao-drill"]
-DRILL_HOST = {
-    "drill-host-up": (["workspace", "select", "-or-create", "drill"], ["apply", "-input=false", *DRILL_LABEL]),
-    "drill-host-down": (["workspace", "select", "drill"], ["destroy", "-input=false", *DRILL_LABEL]),
-}
+_JOB = None
+
+
+def provider_run(argv, **kwargs):
+    return (_JOB.run if _JOB is not None else subprocess.run)(argv, **kwargs)
+
+
+TOFU = [f"{TOOLS}/sbin/platform-tofu", "tofu", "tofu/prod-forge-openbao@drill"]
+DRILL_HOST = ("drill-host-up", "drill-host-down")
 
 
 def drill_host(step: str, tree: str, env: dict) -> int:
-    """Make or delete the drill host from the commit's tree, in the drill
-    workspace only. Stops at the first failed command."""
-    select, change = DRILL_HOST[step]
-    for args in (["init", "-input=false", "-lockfile=readonly"], select):
-        rc = subprocess.run(TOFU + args, cwd=tree, env=env).returncode
-        if rc:
-            return rc
-    shown = subprocess.run(TOFU + ["workspace", "show"], cwd=tree, env=env,
-                           capture_output=True, text=True)
+    """Only the drill host, in its own state; unchanged shown plan is applied."""
+    env = dict(env, PLATFORM_TOFU_JOB="openbao-drill")
+    def run(*args, **kwargs):
+        return provider_run(TOFU + list(args), cwd=tree, env=env, **kwargs)
+    for args in (["init", "-input=false", "-lockfile=readonly"],
+                 ["workspace", "select", *( ["-or-create"] if step == "drill-host-up" else []), "drill"]):
+        done = run(*args)
+        if done.returncode:
+            return done.returncode
+    shown = run("workspace", "show", capture_output=True, text=True)
     if shown.returncode or shown.stdout.strip() != "drill":
-        print(f"platform-openbao: refused: the workspace is {shown.stdout.strip()!r}, not 'drill'", file=sys.stderr)
+        print("platform-openbao: refused: not the drill workspace", file=sys.stderr)
         return 1
-    return subprocess.run(TOFU + change, cwd=tree, env=env).returncode
+    plan = ["plan", "-input=false", *(["-destroy"] if step == "drill-host-down" else []),
+            "-var", "label=prod-forge-openbao-drill", "-out=drill.tfplan"]
+    done = run(*plan)
+    if done.returncode:
+        return done.returncode
+    shown = run("show", "-json", "drill.tfplan", capture_output=True, text=True)
+    if shown.returncode:
+        return shown.returncode
+    import json
+    changes = [c for c in json.loads(shown.stdout).get("resource_changes", [])
+               if c.get("change", {}).get("actions") != ["no-op"]]
+    action = ["create"] if step == "drill-host-up" else ["delete"]
+    if any(c.get("address") not in ("linode_instance.openbao", "linode_firewall.openbao", "tailscale_tailnet_key.join") or c.get("change", {}).get("actions") != action for c in changes):
+        raise ValueError("drill plan changes something other than the drill host")
+    return run("apply", "-input=false", "drill.tfplan").returncode
 
 
 def load_role_self(path: str = ROLE_SELF):
@@ -184,7 +205,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 def parse(argv: list[str]) -> tuple[str, str]:
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
-            or (argv[0] == "publish" and argv[1] == "main"):
+            or (argv[0] in ("publish", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -234,6 +255,8 @@ def main(argv: list[str]) -> int:
         return publish_all(sha)
     rs = load_role_self()
     try:
+        if step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
+            rs.require_owner_go("platform-openbao", argv)
         openbao_lock = rs.host_lock("openbao")  # target first: a waiter holds no role lock
         staff_write = step in ("staff", "raft-staff")
         issuer_lock = rs.host_lock("roboforge-issuer") if staff_write else None
@@ -242,9 +265,11 @@ def main(argv: list[str]) -> int:
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        sha = rs.resolve(token_tool.github, repo, token, sha)
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if step in CLIENT_STEPS
+               else rs.resolve(token_tool.github, repo, token, sha))
+        if step in CLIENT_STEPS:
+            rs.not_older(token_tool.github, repo, token, sha)
         if staff_write:
             # Old staff scripts could recreate the machine role and signer.
             rs.not_older(token_tool.github, repo, token, sha)
@@ -252,9 +277,12 @@ def main(argv: list[str]) -> int:
         dest = os.path.join(WORK, "src", sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        rs.installed_source().checkout(sha, dest)
+        if step in CLIENT_STEPS:
+            # Entire executable closure comes only from the verified installed
+            # snapshot. No token/Agent/SOPS/output-publishing environment here.
+            with rs.provider_job(__file__, sha, dest, argv) as context:
+                return context.run_haven_client(step).returncode
         if staff_write:
             rs.require_roboforge_staff_source(dest)
         out = os.path.join(WORK, "out", f"{sha}-{step}")
@@ -282,7 +310,13 @@ def main(argv: list[str]) -> int:
     if step == "raft-staff":
         env["OPENBAO_REGISTER_RAFT_CERTS"] = "1"
     if step in DRILL_HOST:
-        return drill_host(step, dest, env)
+        with rs.provider_job(__file__, sha, dest, argv) as context:
+            global _JOB
+            _JOB = context
+            try:
+                return drill_host(step, dest, env)
+            finally:
+                _JOB = None
     cwd, cmd = STEPS[step]
     inherited_locks = (openbao_lock, issuer_lock) if staff_write else ()
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env, pass_fds=inherited_locks).returncode

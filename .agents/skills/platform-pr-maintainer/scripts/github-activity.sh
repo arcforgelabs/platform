@@ -18,7 +18,7 @@ search_count() {
   local endpoint="$1" query="$2" response count
   query=$(jq -rn --arg q "$query" '$q | @uri')
   # Native gh caching also covers author/date searches the fleet shim delegates.
-  if ! response=$(gh api "search/${endpoint}?q=${query}&per_page=1" --cache 1h 2>/dev/null); then
+  if ! response=$(octopool gh api "search/${endpoint}?q=${query}&per_page=1" --cache 1h 2>/dev/null); then
     printf 'unavailable (request failed)'
     return 1
   fi
@@ -40,7 +40,7 @@ global_activity() {
   local login="$1" response
   # GraphQL may use the real CLI via the shim, but remains one aggregate request.
   # shellcheck disable=SC2016
-  if ! response=$(gh api graphql --cache 1h -f login="$login" -f from="$global_from" -f to="$global_to" \
+  if ! response=$(octopool gh api graphql --cache 1h -f login="$login" -f from="$global_from" -f to="$global_to" \
     -f query='query($login: String!, $from: DateTime!, $to: DateTime!) {
       user(login: $login) { contributionsCollection(from: $from, to: $to) {
         totalCommitContributions totalIssueContributions
@@ -124,7 +124,7 @@ for login in "$@"; do
     failed=1
     continue
   }
-  if ! profile=$(gh api "users/${login}" --cache 1h --jq '{login,name,created_at,type}' 2>/dev/null) ||
+  if ! profile=$(octopool gh api "users/${login}" --cache 1h --jq '{login,name,created_at,type}' 2>/dev/null) ||
      ! display_login=$(jq -er '.login | select(type == "string" and test("^[A-Za-z0-9_-]+(\\[bot\\])?$"))' <<<"$profile" 2>/dev/null); then
     printf '@%s (profile unavailable; account age unknown)\n' "$login"
     printf 'Activity unavailable (identity not resolved)\n'

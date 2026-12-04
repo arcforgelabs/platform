@@ -1459,7 +1459,7 @@ def window_entries(text: str, none_ok: bool = False) -> list[str]:
 
 GO_WIRE_RE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
 GO_HASH_RE = re.compile(r"[0-9a-f]{64}")
-GO_ACCOUNTS = ("arc-operator",)  # only Arc opens a sitting, so only Arc uses its turns
+GO_ACCOUNTS = ("arc-operator", "roboforge-operator")
 
 
 def go_hash(wire: str) -> str:
@@ -1492,15 +1492,44 @@ def environment_user(pid: int) -> str | None:
     return None
 
 
-def window_go_caller(pid: int, wanted: str, cmdline=None, trusted=None, root=None, user=None) -> bool:
-    """True when the asker is a root platform-go-claim for exactly this wire, started by sudo for an operator."""
+def window_go_caller(pid: int, wanted: str, cmdline=None, trusted=None, root=None, user=None, parent=None) -> bool:
+    """A root claim from an admitted sudo identity or exact installed privileged owner."""
     cmdline, trusted = cmdline or globals()["cmdline"], trusted or trusted_tool
     root, user = root or root_process, user or environment_user
+    parent = parent or parent_of
     try:
         argv = cmdline(pid)
         for index, arg in enumerate(argv[:3]):
             if os.path.basename(arg) == "platform-go-claim" and trusted(arg):
-                return argv[index + 1:] == [wanted] and root(pid) and user(pid) in GO_ACCOUNTS
+                if not root(pid):
+                    return False
+                if argv[index + 1:] == [wanted]:
+                    return user(pid) in GO_ACCOUNTS
+                if argv[index + 1:] != ["--owner", wanted]:
+                    return False
+                # Only the immediate installed root owner, with exact argv, can
+                # spend an owner turn. A caller-set environment grants nothing.
+                owner_pid = parent(pid)
+                if not root(owner_pid):
+                    return False
+                owner_argv = cmdline(owner_pid)
+                import importlib.machinery
+                import importlib.util
+                loader = importlib.machinery.SourceFileLoader("installed_go_claim", os.path.realpath(arg))
+                claim = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+                loader.exec_module(claim)
+                for pos, path in enumerate(owner_argv[:3]):
+                    name = os.path.basename(path)
+                    if not name.startswith("platform-"):
+                        continue
+                    real = os.path.realpath(path)
+                    if not re.fullmatch(r"(?:/usr/local|/opt/platform-tools/releases/[0-9a-f]{40})/sbin/" + name, real) or not trusted(path):
+                        return False
+                    if pos and owner_argv[:pos] != ["/usr/bin/python3", "-I"]:
+                        return False
+                    wire = claim.owner_wire(name, owner_argv[pos + 1:])
+                    return bool(wire and go_hash(wire) == wanted)
+                return False
     except (OSError, ValueError):
         return False
     return False

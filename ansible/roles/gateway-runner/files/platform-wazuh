@@ -208,16 +208,13 @@ def fetch(rs, ref: str) -> tuple[str, str]:
     with open(rs.CONFIG) as f:
         repo = json.load(f)["repo"]
     token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
     token = token_tool.installation_token({"contents": "read"})
     sha = rs.resolve(token_tool.github, repo, token, ref)
     os.makedirs(WORK, mode=0o700, exist_ok=True)
     dest = os.path.join(WORK, sha)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, 0o700)
-    with plan_source.tarball(repo, token, sha) as stream:
-        base = repo.replace("/", "-")
-        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    rs.installed_source().checkout(sha, dest)
     return dest, sha
 
 
@@ -350,6 +347,8 @@ def main(argv: list[str]) -> int:
     # A role run alone; one wazuh step at a time.
     rs = load_role_self()
     try:
+        if step not in ("status", "report", "shred", "alloy-pause", "seal") and rs.operation_requires_go("platform-wazuh", argv):
+            rs.require_owner_go("platform-wazuh", argv)
         rs.host_lock("wazuh")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
     except rs.Refused as reason:
@@ -373,6 +372,12 @@ def main(argv: list[str]) -> int:
         return shred()
     rs = load_role_self()
     try:
+        receipt = os.path.join(WORK, "successful-manager" + ("-check" if "--check" in argv else ""))
+        if step == "manager":
+            try:
+                os.unlink(receipt)
+            except FileNotFoundError:
+                pass
         if step == "seal":
             return seal(rs, sha)
         dest, sha = fetch(rs, sha)
@@ -390,7 +395,10 @@ def main(argv: list[str]) -> int:
     print(f"platform-wazuh: {' '.join(cmd[2:])} from main's code at {sha[:12]}", file=sys.stderr)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "SOPS_AGE_KEY_FILE": SOPS_KEY}
-    return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+    code = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+    if step == "manager" and code == 0:
+        rs.record(sha, path=receipt)
+    return code
 
 
 if __name__ == "__main__":
