@@ -6,20 +6,23 @@ Samuel for anything there.
 ## The rule
 
 There is no sudo password on the gateway, and there is no root shell.
+No named workstation is required.
+Use the [workstation-loss runbook](runbooks/workstation-loss.md) to select an existing route or recover a personal client.
+The admitted identity and physical YubiKey gates remain mandatory.
 
 - Each ordinary key-based operator account (`samuel` and `forge-agent`, `ansible/inventory/hosts.yml`)
-  has a locked password (`password: "!"`, `tasks/operators.yml`) and one SSH
-  key.
-- Agents on workstation-01 sign in as `forge-agent@prod-forge-gateway`. The
-  key is in the Bitwarden SSH agent on workstation-01. Each sign-in sends the
-  high email (Wazuh rule 100304).
+  has a locked password (`password: "!"`, `tasks/operators.yml`) and enrolled SSH keys.
+  The `samuel` entry includes its hardware backup keys.
+- The ordinary `forge-agent@prod-forge-gateway` route uses its enrolled Bitwarden signer on an admitted client.
+  Workstation-01 is one existing client, not the required execution machine.
+  Haven uses its separate certificate identity for fixed jobs; it does not need this ordinary key.
+  Each ordinary agent sign-in sends the high email (Wazuh rule 100304).
 - The repo scripts call `ssh prod-forge-gateway` with no user
   (`scripts/gateway`, `scripts/gcp`, `scripts/openbao`, `scripts/tailscale`),
   and the repo does not manage the SSH client config. So `~/.ssh/config` on
-  workstation-01 must set `User forge-agent` for `Host prod-forge-gateway`.
-  Without it the scripts try another user, and sshd refuses them. At the
-  #1106 cut-over, change this right after the gateway role run, and prove
-  both sign-ins before the old `samuel` session closes.
+  an ordinary agent client must set `User forge-agent` for `Host prod-forge-gateway`.
+  Without it the scripts try another user, and sshd refuses them.
+  Do not use that alias for the separate personal recovery profile.
 - `forge-agent` has its own home on the gateway. `platform-tofu` runs the
   caller's checkout, so make a clean checkout there before the first plan.
 - The YubiKey gate is in the operator sudo rule (`sudoers-operators.j2`). An
@@ -41,9 +44,10 @@ There is no sudo password on the gateway, and there is no root shell.
   `ControlMaster no`, `ControlPath none` and `ForwardAgent no`. A shared
   connection would let any process of the same local user open a session as
   `samuel` with no PIN, no touch and no sign-in line for Wazuh. With these
-  settings an agent cannot sign in as `samuel`. It is better that Samuel
-  signs in as `samuel` from his laptop, not from workstation-01, where the
-  agents run.
+  settings alone, local processes are not isolated.
+  Samuel uses a trusted personal client and keeps its terminal under his control.
+  No particular laptop is required.
+  Recover its resident handle from an enrolled key, not from the failed workstation.
 - sudo lets an operator run a fixed list of commands, with `NOPASSWD`, and
   nothing else. The owner of that list is
   [`sudoers-operators.j2`](../ansible/roles/gateway-runner/templates/sudoers-operators.j2)
