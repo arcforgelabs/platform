@@ -384,5 +384,43 @@ class NativeWorkflow(unittest.TestCase):
         self.assert_no_provider()
 
 
+
+class ReadySuccessionPolicy(unittest.TestCase):
+    def test_unsigned_ready_retains_exact_identity_and_review_gates(self):
+        with tempfile.TemporaryDirectory(prefix="platform-ready-") as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], text=True).strip()
+            git("init", "-q", "-b", "pr-42-prep")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "unsigned candidate")
+            head = git("rev-parse", "HEAD")
+            tree = git("rev-parse", "HEAD^{tree}")
+            self.assertNotEqual(subprocess.run(["git", "-C", directory, "verify-commit", head],
+                                               capture_output=True).returncode, 0)
+            local = root / ".local"
+            local.mkdir()
+            context = f"PR_NUMBER=42\nPR_HEAD=fixture\nPR_HEAD_SHA_BEFORE={head}\nPREP_BRANCH=pr-42-prep\nPREP_REVIEW_MODE=ready\n"
+            metadata = f"PR_NUMBER=42\nPR_HEAD=fixture\nPR_HEAD_SHA={head}\n"
+            preparation = context + f"PREP_HEAD_SHA={head}\nLOCAL_PREP_HEAD_SHA={head}\n"
+            (local / "prep-context.env").write_text(context)
+            (local / "pr-meta.env").write_text(metadata)
+            (local / "review-mode.env").write_text("REVIEW_MODE=pr\n")
+            (local / "prep.env").write_text(preparation)
+            script = """source "$1"
+pr_git() { git "$@"; }
+validate_review_artifact_data() { [ "$SCENARIO" != bad-review ]; }
+require_ready_review_recommendation() { [ "$SCENARIO" != not-ready ]; }
+pr_batch_wrapper_git() { printf 'snapshot\n'; }
+ready_workflow_review_snapshot 42 "$2" "$3" review
+"""
+            for scenario in ("unsigned", "wrong-head", "wrong-prepared-head", "bad-review", "not-ready"):
+                with self.subTest(scenario=scenario):
+                    (local / "pr-meta.env").write_text(metadata.replace(head, "b" * 40) if scenario == "wrong-head" else metadata)
+                    (local / "prep.env").write_text(preparation.replace(f"PREP_HEAD_SHA={head}", "PREP_HEAD_SHA=" + "b" * 40) if scenario == "wrong-prepared-head" else preparation)
+                    result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT / "scripts/pr-lib/review.sh"), head, tree],
+                                            cwd=root, env={**os.environ, "SCENARIO": scenario}, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, scenario == "unsigned", result.stdout + result.stderr)
+
 if __name__ == "__main__":
     unittest.main()
