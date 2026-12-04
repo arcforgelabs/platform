@@ -106,6 +106,14 @@ compiled bytes. Commit source changes and rebuild before staging. The receipt
 and payload hashes are retained in `PROVENANCE.json`; they bind the trusted
 build-job artifact, not a live Gateway test or an independent attestation.
 
+For offline stage regression proof, run `python3 -I scripts/test-stage.py`
+from this directory (also run by Platform CI). It covers rejection of invalid
+metadata and build receipts before output creation, and unsafe copied payloads
+before provenance is written. From the repository root, run
+`python3 -I scripts/plugin-release/test-release.py` for the shared release
+boundary. The release workflow's `dry_run` still builds, stages and validates;
+it prevents publication, not execution. The stage script has no dry-run mode.
+
 ## Scope
 
 Full official OpenAPI surface except `POST /disconnect` (omitted from tools).
