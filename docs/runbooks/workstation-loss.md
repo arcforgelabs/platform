@@ -32,11 +32,6 @@ The certificate route cannot replace the personal hardware SSH route for first a
 The [two-stage rollout](../gateway-access.md#first-rollout-from-a-pre-snapshot-role-owner) still applies.
 A missing approved snapshot is an activation gap, not a reason to reconnect a named laptop.
 Private approval delivery has its own owner and acceptance checks.
-Send approval content only to the owner-installed private audience.
-Keep links and codes out of agent input, history, logs, and tool results.
-The stock Telegram text route retains content and does not meet this boundary.
-The selected `arc-operator-deliver` helper needs Samuel’s independent trusted terminal.
-An agent must not execute it through a shell or node connection.
 The helper’s offline checks do not prove terminal access or real delivery.
 Do not start a second job or key window to repair a lost approval message.
 
