@@ -46,6 +46,28 @@ Keep `OPENCLAW_*` variables and `refs/openclaw/*` as upstream engine interfaces.
 They do not describe repository ownership.
 The tool package contains no OpenClaw runtime build.
 
+## Activate the workflow
+
+This workflow runs from reviewed repository source.
+It has no production daemon, gateway role installer or separate release service.
+GitHub loads the merged CI workflow for new runs.
+Use the native entrypoint from current trusted main for new PR work.
+Do not use an old checkout’s Python entrypoint.
+Do not replace another session’s checkout or active PR records.
+
+The operator host needs Git, Node 24, pnpm, jq, ripgrep, `gh`, Python 3 and stock Octopool.
+The native wrapper verifies and materializes its frozen dependency closure.
+Keep package install scripts disabled.
+No provider credentials or infrastructure deployment belong to this activation.
+A separate gateway role run would install unrelated code, not this workflow.
+
+Verify `scripts/pr workspace <pr>` before initialization.
+Verify `scripts/pr ls` on the operator host.
+Then use the ordinary protected sequence below for authorized PR work.
+An identity read with the capability header proves client negotiation only.
+Only a completed native merge proves live acceptance of that operation.
+Preserve legacy records until their original owner completes reconciliation.
+
 ## Ordinary protected landing
 
 First qualify the installed protected client for the upstream `merge-async-v1` contract.
