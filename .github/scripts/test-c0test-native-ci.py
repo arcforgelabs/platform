@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+"""Bounded offline owner/scope tests; no network, native compiler or providers."""
+import importlib.util,io,json,pathlib,tarfile,tempfile,unittest,zipfile,subprocess,sys,textwrap
+from unittest.mock import patch
+HERE=pathlib.Path(__file__).resolve().parent
+ROOT=HERE.parents[1]
+def load(name,path):
+ spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+c=load('c0test_ci',HERE/'c0test-native-ci.py');scope=load('ci_scope',HERE/'ci-scope.py')
+class Response(io.BytesIO):
+ status=200
+ def __init__(self,data,url='https://github.com/opentofu/opentofu/archive/refs/tags/v1.13.1.tar.gz',length=None):super().__init__(data);self.url=url;self.headers={'Content-Length':str(len(data) if length is None else length)}
+ def geturl(self):return self.url
+class Opener:
+ def __init__(self,response):self.response=response
+ def open(self,*args,**kw):return self.response
+class PublicInputs(unittest.TestCase):
+ def test_exact_verified_download(self):
+  data=b'public synthetic';self.assertEqual(c.download_verified('https://github.com/a',c.digest(data),Opener(Response(data))),data)
+ def test_core_safe_links_and_escape_refusal(self):
+  for target,accepted in [('source',True),('../source',True),('/outside',False),('../../outside',False)]:
+   with self.subTest(target=target),tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp);buffer=io.BytesIO()
+    with tarfile.open(fileobj=buffer,mode='w:gz') as tar:
+     item=tarfile.TarInfo('opentofu-1.13.1/dir/link');item.type=tarfile.SYMTYPE;item.linkname=target;tar.addfile(item)
+    if accepted:
+     c.unpack_core(buffer.getvalue(),root);self.assertTrue((root/'opentofu-1.13.1/dir/link').is_symlink())
+    else:
+     with self.assertRaises(c.Refused):c.unpack_core(buffer.getvalue(),root)
+     self.assertEqual(list(root.iterdir()),[])
+ def test_mismatch_refuses(self):
+  with self.assertRaises(c.Refused):c.download_verified('https://github.com/a','0'*64,Opener(Response(b'bad')))
+ def test_downloader_refuses_nonhttps_and_unapproved_host_before_open(self):
+  for url in ['http://github.com/a','https://evil.invalid/a','https://user:pass@github.com/a']:
+   with self.assertRaises(c.Refused):c.download_verified(url,'0'*64,Opener(None))
+ def test_redirect_refuses_other_host(self):
+  with self.assertRaises(c.Refused):c.PublicRedirect().redirect_request(None,None,302,'',{},'http://evil.invalid/a')
+ def test_truncated_or_oversize_refuses(self):
+  for response in [Response(b'bad',length=4),Response(b'bad',length=c.MAX_ARCHIVE+1),Response(b'bad',url='https://evil.invalid/a')]:
+   with self.assertRaises(c.Refused):c.download_verified('https://github.com/a',c.digest(b'bad'),Opener(response))
+ def test_preparation_extracts_verified_buffer_not_replaced_path(self):
+  for archive in ['core','go']:
+   with self.subTest(archive=archive),tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp);buffer=io.BytesIO()
+    if archive=='core':
+     with tarfile.open(fileobj=buffer,mode='w:gz') as tar:
+      member=tarfile.TarInfo('opentofu-1.13.1/origin');member.size=8;tar.addfile(member,io.BytesIO(b'VERIFIED'))
+    else:
+     with zipfile.ZipFile(buffer,'w') as z:
+      member=zipfile.ZipInfo('go/origin');member.external_attr=0o100644<<16;z.writestr(member,b'VERIFIED')
+    data=buffer.getvalue();path=root/'mutable';path.write_bytes(data);verified=c.download_verified('https://github.com/a',c.digest(data),Opener(Response(data)));path.write_bytes(b'REPLACED')
+    target=c.unpack_core(verified,root/'unpacked') if archive=='core' else c.unpack_go(verified,root/'unpacked','go');self.assertEqual((target/'origin').read_bytes(),b'VERIFIED')
+ def test_traversal_refuses_before_extraction(self):
+  buf=io.BytesIO()
+  with tarfile.open(fileobj=buf,mode='w:gz') as t:m=tarfile.TarInfo('../escape');m.size=1;t.addfile(m,io.BytesIO(b'x'))
+  with tempfile.TemporaryDirectory() as tmp:
+   with self.assertRaises(c.Refused):c.unpack_core(buf.getvalue(),pathlib.Path(tmp))
+ def test_module_selection_requires_existing_metadata_pin(self):
+  sums='example.org/public v1.2.3 h1:abc\nexample.org/public v1.2.3/go.mod h1:def\n';self.assertEqual(c.public_module_request(sums),[{'Path':'example.org/public','Version':'v1.2.3'}])
+  with self.assertRaises(c.Refused):c.public_module_request(sums.splitlines()[0])
+ def test_environment_selection_refuses_selfhosted_or_credentials(self):
+  env={'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Linux','RUNNER_ARCH':'X64'};c.hosted(env)
+  for change in [{'RUNNER_ENVIRONMENT':'self-hosted'},{'GH_TOKEN':'SYNTHETIC'},{'GITHUB_ACTIONS':'false'}]:
+   with self.assertRaises(c.Refused):c.hosted(env|change)
+ def test_downloaded_module_identity_hash_and_inventory_refusal(self):
+  requests=[{'Path':'example.org/public','Version':'v1.2.3'}];sums='example.org/public v1.2.3 h1:abc\nexample.org/public v1.2.3/go.mod h1:def\n'
+  entry={'Path':'example.org/public','Version':'v1.2.3','Sum':'h1:abc','GoModSum':'h1:def'};c.verify_module_download(json.dumps(entry),requests,sums)
+  for bad in [entry|{'Sum':'h1:wrong'},entry|{'GoModSum':'h1:wrong'},entry|{'Error':'synthetic refusal'},entry|{'Version':'v9.9.9'}]:
+   with self.assertRaises(c.Refused):c.verify_module_download(json.dumps(bad),requests,sums)
+  for raw in ['',json.dumps(entry)+json.dumps(entry)]:
+   with self.assertRaises(c.Refused):c.verify_module_download(raw,requests,sums)
+ def test_source_closure_rejects_substitution_and_extra_file(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=pathlib.Path(tmp);(root/'source').write_bytes(b'verified');(root/'source-files.sha256').write_text(c.digest(b'verified')+'  source\n');c.verify_source(root)
+   (root/'source').write_bytes(b'swapped')
+   with self.assertRaises(c.Refused):c.verify_source(root)
+   (root/'source').write_bytes(b'verified');(root/'extra').write_bytes(b'extra')
+   with self.assertRaises(c.Refused):c.verify_source(root)
+ def test_independent_clean_build_env_has_no_credentials_or_module_fallback(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=pathlib.Path(tmp);a=c.clean_env(root/'a',root/'go',root/'modules',False);b=c.clean_env(root/'b',root/'go',root/'modules',False)
+   self.assertNotEqual(a['GOCACHE'],b['GOCACHE']);self.assertEqual(a['GOPROXY'],'off');self.assertEqual(a['GOSUMDB'],'off');self.assertEqual(a['GOTOOLCHAIN'],'local');self.assertNotIn('GITHUB_TOKEN',a)
+class ScopeAndProof(unittest.TestCase):
+ def setUp(self):self.workflow=(ROOT/'.github/workflows/ci.yml').read_text();self.parts=scope.split_workflow(self.workflow);self.assertIsNotNone(self.parts);self.scopes=self.parts[2];self.lane='checks-c0test-native'
+ def test_native_and_owner_paths_select_lane(self):
+  for name in ['scripts/c0test-native/source-files.sha256','scripts/c0test-native/internal/c0testnative/inspect.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py']:
+   self.assertTrue(any(scope.regex(glob).match(name) for glob in self.scopes[self.lane]),name)
+  self.assertFalse(any(scope.regex(glob).match('docs/unrelated.md') for glob in self.scopes[self.lane]))
+ def test_selection_requires_real_job_in_existing_gate(self):
+  self.assertIn(self.lane,scope.selected_jobs(self.workflow,self.scopes,{self.lane}));gate=self.parts[1]['ci-gate'];self.assertIn('- checks-c0test-native',gate)
+ def test_fingerprint_changes_for_entire_source_and_ci_owner(self):
+  part=scope.lane_parts(self.workflow,self.scopes)[self.lane]
+  names=['scripts/c0test-native/source-lock.json','scripts/c0test-native/internal/c0testnative/schema.go','.github/scripts/c0test-native-ci.py','.github/scripts/test-c0test-native-ci.py','.github/scripts/ci-scope.py']
+  original=[('blob1',name) for name in names];before=scope.fingerprint(self.scopes[self.lane],original,part)
+  for name in names:self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],[('blob2' if p==name else h,p) for h,p in original],part),name)
+  self.assertNotEqual(before,scope.fingerprint(self.scopes[self.lane],original,part+'# changed owner job'))
+ def test_job_is_existing_hosted_readonly_no_reuse_or_secrets(self):
+  job=self.parts[1][self.lane];self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
+  for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
+ def test_upload_retains_only_successful_verified_package_and_proof(self):
+  job=self.parts[1][self.lane]
+  marker='    - name: Retain the verified native package and proof'
+  self.assertEqual(job.count('actions/upload-artifact@'),1)
+  build=job.index('    - name: Public pinned preparation then offline native tests and reproduction')
+  upload=job.index(marker);self.assertGreater(upload,build)
+  step=job[upload:]
+  self.assertIn('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',step)
+  self.assertIn('name: c0test-native-${{ github.sha }}',step)
+  self.assertIn('if-no-files-found: error',step);self.assertIn('retention-days: 7',step)
+  self.assertNotIn('if:',step)
+  paths=[line.strip() for line in step.split('        path: |',1)[1].split('        if-no-files-found:',1)[0].splitlines() if line.strip()]
+  self.assertEqual(paths,['${{ runner.temp }}/c0test-native-proof/build-a/platform-c0test-inspect-linux-amd64.tar.gz','${{ runner.temp }}/c0test-native-proof/proof.json'])
+ def test_actual_gate_rejects_selected_native_skip(self):
+  code=self.workflow.split('- name: Every selected lane passed',1)[1].split("python3 -I -c '",1)[1].split("\n        '\n",1)[0]
+  for state,expected in [('skipped',False),('success',True)]:
+   needs={'preflight':{'result':'success','outputs':{'selected_jobs':'["checks-c0test-native"]'}},'checks-c0test-native':{'result':state}}
+   result=subprocess.run([sys.executable,'-I','-c',textwrap.dedent(code)],env={'NEEDS':json.dumps(needs)},capture_output=True)
+   self.assertEqual(result.returncode==0,expected)
+ def test_skip_and_missing_native_proof_are_failures(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=pathlib.Path(tmp);(root/'focused-proof.log').write_text('--- SKIP: TestReviewR3CheckEnumsProcess\n');(root/'check-enum-proof.log').write_text('')
+   with self.assertRaises(c.Refused):c.verify_proof(root)
+ def test_reproduction_compares_all_actual_files_and_package(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=pathlib.Path(tmp)
+   for label in ['a','b']:
+    d=root/label/'artifact';d.mkdir(parents=True)
+    for name in ['platform-c0test-inspect','manifest.json','modules.txt','c0test-host-native.json','SHA256SUMS']:(d/name).write_bytes(name.encode())
+    (root/label/'platform-c0test-inspect-linux-amd64.tar.gz').write_bytes(b'package')
+   result=c.compare(root/'a',root/'b');self.assertEqual(len(result),6);(root/'b/artifact/modules.txt').write_bytes(b'wrong')
+   with self.assertRaises(c.Refused):c.compare(root/'a',root/'b')
+if __name__=='__main__':unittest.main(verbosity=2)
