@@ -616,8 +616,8 @@
       "path": "scripts/pr-lib/review.sh",
       "upstreamPath": "scripts/pr-lib/review.sh",
       "upstreamSha256": "e90e9f55fd962d1890db709f98f8373efaf3d4473328c93dab40bcace0e91a08",
-      "localSha256": "e90e9f55fd962d1890db709f98f8373efaf3d4473328c93dab40bcace0e91a08",
-      "difference": "exact"
+      "localSha256": "2a0df5ae5f4597dbb81fa7f2803fe14c9edbb0a200ef96dcfd443a954d6e84a5",
+      "difference": "platform-adaptation"
     },
     {
       "path": "scripts/pr-lib/worktree.sh",

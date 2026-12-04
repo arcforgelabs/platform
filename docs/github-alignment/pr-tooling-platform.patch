@@ -643,3 +643,9 @@
 @@ -87 +87 @@
 -    for (const name of ["tsx", "zod", "minimatch", "yaml"]) {
 +    for (const name of ["tsx", "zod", "minimatch", "yaml", "ws", "@openclaw/proc-safe"]) {
+--- upstream/scripts/pr-lib/review.sh
++++ platform/scripts/pr-lib/review.sh
+@@ -428 +428,2 @@
+-  pr_git verify-commit "$head" >/dev/null 2>&1 || return 1
++  # Platform does not require signed PR commits. Exact review, prepared head,
++  # hosted identity and trusted workflow source still own succession admission.

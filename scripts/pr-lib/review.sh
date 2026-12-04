@@ -425,7 +425,8 @@ ready_workflow_review_snapshot() (
     [ "$(pr_git branch --show-current)" = "$PREP_BRANCH" ] || {
     echo "READY workflow succession requires the same reviewed, prepared and hosted candidate." >&2; return 1;
   }
-  pr_git verify-commit "$head" >/dev/null 2>&1 || return 1
+  # Platform does not require signed PR commits. Exact review, prepared head,
+  # hosted identity and trusted workflow source still own succession admission.
   (
     local PR_NUMBER="" PR_HEAD="" PR_HEAD_SHA_BEFORE="" PREP_HEAD_SHA="" LOCAL_PREP_HEAD_SHA=""
     source .local/prep.env || return 1
