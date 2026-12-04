@@ -517,11 +517,9 @@ def run(mode, sha, rs):
                 or repository.get("full_name") != REPO
                 or type(repository.get("id")) is not int or repository["id"] <= 0):
             raise Refused("private Platform main source required; do not fetch public customer inputs")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         with tempfile.TemporaryDirectory(prefix="public-guard-", dir=rs.LOCK_DIR) as temporary:
             dest = Path(temporary)
-            with plan_source.tarball(REPO, token, sha) as stream:
-                rs.unpack(stream, str(dest), (f"arcforgelabs-platform-{sha}", f"arcforgelabs-platform-{sha[:7]}"))
+            rs.installed_source().checkout(sha, str(dest))
             if plain(dest / RELATIVE) != plain(Path(os.path.realpath(__file__))):
                 raise Refused("installed helper differs from selected main source")
             if mode == "list":

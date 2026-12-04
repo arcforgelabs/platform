@@ -874,6 +874,8 @@ jobs:
       if: matrix.part == 'base'
       run: python3 -I scripts/github-alignment/test-pr-workflow.py
     - name: Install the versions.yaml Ansible core by checksum
+      env:
+        MATRIX_PART: ${{ matrix.part }}
       run: |
         # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
         # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
@@ -881,6 +883,7 @@ jobs:
         # package; otherwise fetch only the Packages indexes (no translations,
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
@@ -904,7 +907,13 @@ jobs:
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
       if: matrix.part == 'base'
-      run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        sudo install -d -m 0755 /run/sshd
+        python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
+        python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
+        python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
       if: matrix.part == 'tool-shelf'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1117,6 +1126,8 @@ jobs:
         # /run is noexec, like the host's: a provider must never start from it.
         docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
           -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+          -v "$PWD/ansible/roles/gateway-runner:/workspace/ansible/roles/gateway-runner:ro" \
+          -v "$PWD/scripts:/workspace/scripts:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
@@ -1764,7 +1775,7 @@ jobs:
     - checks-workstation
     - pr-failure-report
     if: ${{ always() }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification

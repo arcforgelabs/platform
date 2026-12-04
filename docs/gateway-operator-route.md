@@ -149,7 +149,10 @@ acceptance remain activation gates owned by the delivery coordinator.
 See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
 CN/signer/account, activation order and the missing private route. Since
 26 Nov 2026 RoboForge is the deploy operator (Arc is the backup): the account
-has Arc's deploy menu, less every job on its own box c235hc. It works only after
+has the source-bound c235hc repair menu with required YubiKey approval at the
+installed privileged owners (2 December 2026), not a blanket own-server ban.
+The unrelated 846 team-* host and Arc-only custody targets remain excluded.
+It works only after
 the private route, the enrolment record and the staff signer step.
 
 ## Stage A activation order
@@ -1104,3 +1107,39 @@ only, use existing managed IAMSamuelRodda. This supersedes bot-App-only hold,
 not separate custody, grants, credential handling or runtime gates. Managed
 publisher only; preserve completed request92ff6f7e and837, no raw push/extraction.
 Separate812/813/S6/S4 contributions need their own supported source binding.
+
+
+### Fixed Haven operator-client refresh
+
+After installation/activation of the reviewed source through the existing role
+owner, Arc alone may use openbao-operator-client-haven-check SHA and
+openbao-operator-client-haven SHA. Both require full main SHA and a distinct
+exact-wire YubiKey turn consumed by installed platform-openbao BEFORE auth.
+The selector delegates; it does not spend the same turn first. RoboForge and
+Aegis, including nested sittings/jobs, are not admitted.
+
+The installed owner copies only the successfully installed immutable snapshot
+and binds its whole executable tree to a Job. The source checksum task alone
+uses a controller-local delegated context; the managed-file tasks retain the
+fixed Haven SSH context. Before Ansible can exec, the existing installed Job
+helper waits on an inherited startup pipe. Only guardian readiness plus a
+fresh owner/source check releases it; EOF or owner death before release aborts.
+Kernel parent-death signaling protects the narrow release-to-exec window.
+The existing pidfd/group guardian continues to own post-release lifetime. Its fixed Ansible method runs
+only inventory/hosts.yml, playbooks/openbao-operator-client-haven.yml and
+--limit prod-arc-haven (plus --check --diff in the check lane). No global
+Ansible child menu, raw Popen fallback, tarball or caller checkout is admitted.
+The reviewed play changes ONLY existing /usr/local/libexec/arc-operator-client.py
+(root:root0644), with SHA-256/metadata readback. It has no Agent role, handlers,
+restart, credential, host-pin, config or front-end changes. It preserves strict
+host-key checking, no host-key updates, CheckHostIP=no and no ControlMaster.
+Check mode makes no managed client update, not zero filesystem writes: source
+copies/Ansible staging and normal SSH/sudo bookkeeping still occur.
+
+An old Haven client rejecting either wire is an initial-adoption blocker, not
+permission to add raw SSH, use another host, weaken parser/source custody or
+call a candidate play. First installation remains Samuel's verified existing
+FIDO session and fixed sudo role owner described in gateway-access.md; source
+activation then requires new-owner same-SHA re-entry. Report installation,
+access, WARP and audit separately. This file refresh proves none of the latter
+three and does not authorize an unrelated rollout.

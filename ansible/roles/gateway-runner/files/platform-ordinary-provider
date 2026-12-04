@@ -1,0 +1,313 @@
+#!/usr/bin/python3 -I
+"""Internal context parent for existing ordinary hardware-key sudo commands.
+Not a certificate menu, raw provider exemption or candidate code installer.
+"""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+import hashlib
+import json
+import pwd
+import socket
+import stat
+
+POLICY = "/etc/arcforge/platform/ordinary-operators.json"
+SSH_DROPIN = "/etc/ssh/sshd_config.d/05-platform-ordinary-operators.conf"
+SSHD = "/usr/sbin/sshd"
+SSH_SESSION = "/usr/lib/openssh/sshd-session"
+SUDO = "/usr/bin/sudo"
+NATIVE_PROBE_TIMEOUT = 1
+EXCLUDED = frozenset(("root", "arc-operator", "roboforge-operator", "aegis-operator"))
+
+
+def root_file(path):
+    """No user-owned parent, symlink-selected file or writable trust source."""
+    path = Path(path)
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError("native trust path lost root custody")
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("native trust path is not a regular file")
+    return path
+
+
+def native_process(pid, ticks):
+    try:
+        start = ticks(pid)
+        rows = Path(f"/proc/{pid}/status").read_text().splitlines()
+        uid = tuple(int(value) for value in next(row for row in rows if row.startswith("Uid:")).split()[1:])
+        parent = int(next(row for row in rows if row.startswith("PPid:")).split()[1])
+        exe = os.path.realpath(f"/proc/{pid}/exe")
+        argv = [item.decode() for item in Path(f"/proc/{pid}/cmdline").read_bytes().split(bytes([0])) if item]
+        login = int(Path(f"/proc/{pid}/loginuid").read_text())
+        session = int(Path(f"/proc/{pid}/sessionid").read_text())
+        namespace = os.readlink(f"/proc/{pid}/ns/user")
+        if start is None or ticks(pid) != start:
+            raise ValueError("native process changed or exited")
+        return dict(pid=pid, ticks=start, parent=parent, uid=uid, exe=exe, argv=argv,
+                    login=login, session=session, namespace=namespace)
+    except (OSError, ValueError, StopIteration, IndexError):
+        raise ValueError("native process observation unavailable or changed") from None
+
+
+def system_sudo():
+    # The existing role selects classic sudo.ws on alternatives-based distros.
+    # Only these two classic executables qualify; sudo-rs/unknown layouts do not.
+    for name in (SUDO, "/etc/alternatives/sudo"):
+        path = Path(name)
+        if not path.is_symlink(): continue
+        for node in (path, *path.parents):
+            info = node.lstat()
+            if info.st_uid != 0 or (not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
+                raise ValueError("sudo alternative lost root custody")
+    if Path(SUDO).is_symlink():
+        if os.readlink(SUDO) != "/etc/alternatives/sudo" or os.readlink("/etc/alternatives/sudo") != "/usr/bin/sudo.ws":
+            raise ValueError("unknown sudo alternative chain; native qualification required")
+    real = os.path.realpath(SUDO)
+    if real not in ("/usr/bin/sudo", "/usr/bin/sudo.ws"):
+        raise ValueError("unknown sudo executable; native qualification required")
+    root_file(real)
+    return real
+
+
+def sudo_command(row, public, expected):
+    canonical = system_sudo()
+    if row["exe"] != canonical or row["uid"][1:] != (0, 0, 0):
+        raise ValueError("ordinary owner requires its native sudo admission")
+    tail = row["argv"][1:]
+    while tail:
+        if tail[0] in ("-n", "--non-interactive", "-H", "--set-home"):
+            tail = tail[1:]
+        elif tail[:2] in (["-u", "root"], ["-u", "0"], ["--user", "root"], ["--user", "0"]):
+            tail = tail[2:]
+        elif tail[0] in ("--user=root", "--user=0"):
+            tail = tail[1:]
+        elif tail[0] == "--":
+            tail = tail[1:]
+            break
+        else:
+            break
+    if not tail or tail[0] not in (public, "/usr/local/sbin/" + public) or tail[1:] != expected:
+        raise ValueError("sudo original command differs from ordinary operation")
+
+
+def ssh_peer(user, privileged):
+    # Only the socket shared by this real sshd session and its root monitor.
+    # Forwarded connections/user-written SSH_CONNECTION are not login evidence.
+    def sockets(pid):
+        values = set()
+        for path in Path(f"/proc/{pid}/fd").iterdir():
+            try: value = os.readlink(path)
+            except FileNotFoundError: continue
+            if value.startswith("socket:["): values.add(value[8:-1])
+        return values
+    shared = sockets(user["pid"]) & sockets(privileged["pid"])
+    found = []
+    for family, name in ((socket.AF_INET, "tcp"), (socket.AF_INET6, "tcp6")):
+        for line in Path(f'/proc/{user["pid"]}/net/{name}').read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[3] != "01" or fields[9] not in shared: continue
+            def address(value):
+                host, port = value.split(":")
+                raw = bytes.fromhex(host)
+                raw = b"".join(raw[i:i+4][::-1] for i in range(0, len(raw), 4))
+                return socket.inet_ntop(family, raw), int(port, 16)
+            local, remote = address(fields[1]), address(fields[2])
+            found.append((local, remote))
+    if len(found) != 1:
+        raise ValueError("unknown sshd connection socket shape; native qualification required")
+    return found[0]
+
+
+def native_probe(argv):
+    """Keep both local qualification commands inside the Job peer budget.
+
+    Parser/service errors are refusal, never an uncaught server-thread error.
+    Their stdout/stderr and command details are not reflected into the reply.
+    """
+    try:
+        return subprocess.run(argv, check=True, capture_output=True, text=True,
+                              env={"PATH":"/usr/bin:/bin"}, timeout=NATIVE_PROBE_TIMEOUT)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        raise ValueError("native SSH qualification command failed or timed out") from None
+
+
+def native_admission(argv):
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
+    owner = context.trusted(__file__)
+    own = context.process(os.getpid())
+    interpreter = os.path.realpath(f"/proc/{os.getpid()}/exe")
+    if interpreter != os.path.realpath("/usr/bin/python3"):
+        raise ValueError("native owner is not the fixed system Python interpreter")
+    root_file(interpreter)
+    if context.invocation(own, owner) != argv:
+        raise ValueError("not the actual installed native owner argv")
+    public = "vultr-place-keys" if argv[0] == "vultr-place-keys" else "platform-tofu"
+    expected = argv[1:] if public == "vultr-place-keys" else argv
+    pinned = []
+    def observe(pid):
+        row = native_process(pid, context.ticks)
+        pinned.append(row)
+        return row
+    caller = observe(own["parent"])
+    sudo_command(caller, public, expected)
+    parent = observe(caller["parent"])
+    # Known sudo exec/PTY monitor: zero or one same-command sudo supervisor.
+    if parent["exe"] == system_sudo():
+        sudo_command(parent, public, expected)
+        caller = parent
+        parent = observe(caller["parent"])
+    # The invoker is a kernel non-root UID, not an environment assertion.
+    uid = parent["uid"][0]
+    if uid == 0 or parent["uid"] != (uid,) * 4:
+        raise ValueError("native invoker is root or crossed a privilege transition")
+    if any(row["exe"] == system_sudo() and row["uid"][0] not in (0, uid) for row in pinned):
+        raise ValueError("sudo real UID crosses the ordinary SSH identity")
+    policy_path = root_file(POLICY)
+    policy = json.loads(policy_path.read_bytes())
+    entry = policy["eligible"].get(str(uid)) if policy.get("version") == 1 else None
+    if not entry or entry["account"] in EXCLUDED:
+        raise ValueError("invoker is not an eligible ordinary hardware account")
+    account = pwd.getpwnam(entry["account"])
+    if account.pw_uid != uid:
+        raise ValueError("native policy UID no longer names its ordinary account")
+    keys = root_file(policy_path.parent / ("ordinary-" + account.pw_name + ".authorized_keys")).read_bytes()
+    if (hashlib.sha256(keys).hexdigest() != entry["keys_sha256"] or not keys.splitlines()
+            or any(not line.startswith(b"verify-required sk-") for line in keys.splitlines())):
+        raise ValueError("native ordinary hardware key policy changed")
+    if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
+        raise ValueError("native SSH policy differs from its role publication")
+    root_file(SSHD)
+    shell = os.path.realpath(account.pw_shell)
+    if parent["exe"] == shell:
+        root_file(shell)
+        parent = observe(parent["parent"])
+    ssh_user = parent
+    # Ubuntu 26.04 packages OpenSSH 10.2's post-auth child AND privileged
+    # monitor in this fixed libexec image. sshd-auth is pre-auth only, never an
+    # eligible parent. Keep the older monolithic shape for existing 24.04.
+    # Evidence/qualification limits: tests/fixtures/native-sshd-ubuntu2604.json.
+    if ssh_user["exe"] == SSH_SESSION:
+        root_file(SSH_SESSION)
+        session_image, title = SSH_SESSION, "sshd-session: "
+    else:
+        session_image, title = SSHD, "sshd: "
+    if (ssh_user["exe"] != session_image or ssh_user["uid"] != (uid,) * 4
+            or len(ssh_user["argv"]) != 1 or not ssh_user["argv"][0].startswith(title + account.pw_name + "@")):
+        raise ValueError("not the bounded ordinary SSH session; su/nested/service/cert refused")
+    privileged = observe(ssh_user["parent"])
+    if (privileged["exe"] != session_image or privileged["uid"] != (0,) * 4
+            or privileged["argv"] != [title + account.pw_name + " [priv]"]):
+        raise ValueError("unknown sshd monitor shape; native qualification required")
+    listener = observe(privileged["parent"])
+    if (listener["exe"] != SSHD or listener["uid"] != (0,) * 4 or len(listener["argv"]) != 1
+            or not listener["argv"][0].startswith("sshd: /usr/sbin/sshd -D [listener]")):
+        raise ValueError("unknown system SSH listener shape; native qualification required")
+    root_file("/usr/bin/systemctl")
+    managed = native_probe(["/usr/bin/systemctl", "show", "ssh.service", "--property=MainPID", "--value"])
+    if managed.stdout.strip() != str(listener["pid"]):
+        raise ValueError("SSH session is not from the existing managed SSH service")
+    floor = json.loads(os.getxattr(policy_path, "user.platform-native-floor"))
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f-]{36}", floor["boot"]) or type(floor["ticks"]) is not int or floor["ticks"] < 0:
+        raise ValueError("native authentication floor is malformed")
+    if floor["boot"] == boot and min(int(ssh_user["ticks"]), int(privileged["ticks"])) <= floor["ticks"]:
+        raise ValueError("SSH authentication predates root-controlled native trust; reconnect")
+    session = ssh_user["session"]
+    own_native = observe(os.getpid())
+    for row in pinned:
+        if row is privileged or row is listener: continue  # pre-auth/service processes can retain unset audit IDs
+        if (row["login"] != uid or row["session"] != session or session == 4294967295
+                or row["namespace"] != own_native["namespace"]):
+            raise ValueError("kernel SSH audit lineage does not establish the native invoker")
+    local, remote = ssh_peer(ssh_user, privileged)
+    settings = native_probe([SSHD, "-T", "-C", f"user={account.pw_name},host={remote[0]},addr={remote[0]},laddr={local[0]},lport={local[1]}"])
+    lines = set(settings.stdout.splitlines())
+    required = {"authenticationmethods publickey", "pubkeyauthentication yes", "passwordauthentication no",
+                "kbdinteractiveauthentication no", "hostbasedauthentication no", "gssapiauthentication no",
+                "authorizedkeyscommand none", "trustedusercakeys none", "authorizedprincipalsfile none",
+                "authorizedprincipalscommand none", "pubkeyauthoptions verify-required",
+                "pubkeyacceptedalgorithms sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com",
+                "authorizedkeysfile " + str(policy_path.parent / ("ordinary-" + account.pw_name + ".authorized_keys")),
+                "usedns no"}
+    if not required <= lines:
+        raise ValueError("effective SSH authentication is not the published ordinary hardware policy")
+    # Re-observe identity and mutable trust at the final operation boundary.
+    for row in pinned:
+        current = native_process(row["pid"], context.ticks)
+        if row is listener:
+            if len(current["argv"]) != 1 or not current["argv"][0].startswith("sshd: /usr/sbin/sshd -D [listener]"):
+                raise ValueError("managed SSH listener command changed")
+            current["argv"] = row["argv"]  # only the live startup-count title may vary
+        if current != row:
+            raise ValueError("native SSH/sudo lineage changed during admission")
+    if json.loads(root_file(POLICY).read_bytes()) != policy:
+        raise ValueError("native UID policy changed during admission")
+    if hashlib.sha256(root_file(policy_path.parent / ("ordinary-" + account.pw_name + ".authorized_keys")).read_bytes()).hexdigest() != entry["keys_sha256"]:
+        raise ValueError("native keys changed during admission")
+    if json.loads(os.getxattr(policy_path, "user.platform-native-floor")) != floor:
+        raise ValueError("native authentication floor changed during admission")
+    if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
+        raise ValueError("native trust changed during admission")
+
+def main(argv):
+    if os.geteuid() != 0: raise ValueError("ordinary provider requires root admission")
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if not argv or argv[0] not in ("apply", "destroy-target", "vultr-place-keys"):
+        raise ValueError("not an ordinary provider operation")
+    native_admission(argv)
+    rs = load("ordinary_role", root + "/sbin/platform-role-self")
+    approved = rs.installed_source()
+    if argv[0] == "vultr-place-keys":
+        args = list(argv[1:])
+        placement = load("ordinary_placement", root + "/sbin/vultr-place-keys")
+        parsed = placement.parse_args(args)
+        if parsed.commit:
+            sha = parsed.commit
+        else:
+            sha = approved.selected()
+    else:
+        args = argv[1:]
+        if argv[0] == "apply" and len(args) in (2, 3): sha = args[1]
+        elif argv[0] == "destroy-target" and len(args) == 3: sha = args[2]
+        else: raise ValueError("invalid ordinary provider argv")
+        if not re.fullmatch(r"tofu/[a-z0-9][a-z0-9-]*(?:@box-[bc][0-9a-hjkmnp-tv-z]{5}|@drill)?", args[0]):
+            raise ValueError("not a stack")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha): raise ValueError("exact installed source SHA required")
+    approved.snapshot(sha)
+    context = load("ordinary_context", rs.LIBEXEC + "/platform-job-context")
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="job-", dir=WORK) as dest:
+        approved.checkout(sha, dest)
+        native_admission(argv)  # recheck after source copy, immediately before effects
+        with context.start(__file__, sha, source=dest, authority="installed") as job:
+            env = dict(PATH=rs.PATH, HOME="/root", LANG="C.UTF-8")
+            if argv[0] == "vultr-place-keys":
+                out = job.run([root + "/sbin/platform-tofu", "output", "tofu/vultr-identities"], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+                if out.returncode: return out.returncode
+                import json
+                native_admission(argv)  # local placement is the effect owner too
+                placement.main(args, outputs=json.loads(out.stdout))
+                return 0
+            return job.run([root + "/sbin/platform-tofu", *argv], cwd=dest, env=env).returncode
+
+WORK = "/var/lib/platform-ordinary-provider"
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        print("ordinary provider refused: " + (str(error) if isinstance(error, ValueError) else type(error).__name__), file=sys.stderr)
+        sys.exit(1)

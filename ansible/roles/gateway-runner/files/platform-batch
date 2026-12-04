@@ -226,18 +226,56 @@ def plan(gh, sha: str, start, rules: list[dict], lanes: dict) -> dict:
         if partial:
             raise Refused(f"GitHub lists at most {FILE_LIMIT} changed files, so some files have no check; "
                           "run the batch at an earlier commit on main first; nothing ran")
+    # Only a post-success installed-owner receipt can satisfy this step.
+    # The source floor/role pin may have moved before a failed Ansible run.
+    role_done = successful_role(sha)
+    if role_done:
+        needed.discard("role-run")
     result["steps"] = steps_for(needed)
+    if role_done:
+        result["steps"] = [step for step in result["steps"] if not successful_step(step, sha)]
     result["outside"] = [{"why": why, "count": len(paths), "paths": paths[:20]} for why, paths in outside.items()]
-    # A step runs with no go only in the no-stop lane, and never when its lane row
-    # says it deletes (deletes = true). A role run's removal of retired files is
-    # part of its no-stop lane; lanes.toml marks a real delete with its own lane.
+    # Only the source installation is held regardless of candidate lanes.
+    # Once that exact role succeeded, remaining no-stop operations use its
+    # installed source; neither metadata nor the early floor activates code.
     result["held"] = [step for step in result["steps"]
-                      if lanes.get(LANE[step], {}).get("lane") != "no-stop" or lanes.get(LANE[step], {}).get("deletes")]
+                      if step == "role-run" or (not role_done and step in ("wazuh-manager-check", "wazuh-manager")) or lanes.get(LANE[step], {}).get("lane") != "no-stop" or lanes.get(LANE[step], {}).get("deletes")]
     return result
 
 
 def read_rules(gh, sha: str):
     return load_map(gh.file(MAP, sha)), tomllib.loads(gh.file(LANES, sha)).get("job", {})
+
+
+def successful_step(step, sha):
+    paths = {"wazuh-manager": "/var/lib/platform-wazuh/successful-manager",
+             "wazuh-manager-check": "/var/lib/platform-wazuh/successful-manager-check"}
+    path = paths.get(step)
+    if path is None:
+        return False
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            return False
+        with open(path) as source:
+            return source.read() == sha + "\n"
+    except OSError:
+        return False
+
+
+def successful_role(sha):
+    try:
+        info = os.lstat(role.SUCCESS)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            return False
+        with open(role.SUCCESS) as source:
+            if source.read() != sha + "\n":
+                return False
+        approved = role.installed_source()
+        approved.verify_install(approved.snapshot(sha), sha)
+        return True
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def role_commit() -> str:

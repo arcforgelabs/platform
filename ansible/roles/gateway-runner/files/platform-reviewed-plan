@@ -250,7 +250,6 @@ def main(argv):
         if repo != REPO:
             raise rs.Refused("unexpected source repository")
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         if inspect:
             rs.resolve(token_tool.github, repo, token, sha, trains=False)
@@ -259,9 +258,7 @@ def main(argv):
         # A fresh private root-owned tree: no caller cwd, mutable cache or
         # concurrent checkout reuse. Only installed owners execute as root.
         with tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR) as dest:
-            with plan_source.tarball(repo, token, sha) as stream:
-                base = repo.replace("/", "-")
-                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            rs.installed_source().checkout(sha, dest)
             if github_inventory:
                 # Embedded installed code performs this read, never checkout
                 # code. Bind exact bytes before minting the separate read token.

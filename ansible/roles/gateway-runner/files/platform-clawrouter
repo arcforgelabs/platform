@@ -1003,14 +1003,27 @@ def admin_token(text: str) -> str:
     return value
 
 
-def access_token(dest: str, run=subprocess.run, tofu: str = PLATFORM_TOFU) -> dict:
+def access_token(dest: str, run=None, tofu: str = PLATFORM_TOFU) -> dict:
     """This gateway's Access service token, from the stack's outputs in dest.
 
     platform-tofu output runs only init and output, under the stack's lock.
     Its JSON holds the secret, so it is read from a pipe and never printed.
     """
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
-    out = run([tofu, "output", ACCESS_STACK], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if run is None:
+        rs = load_module("platform_role_self", ROLE_SELF)
+        approved = rs.installed_source()
+        sha = approved.source_identity(dest)
+        context = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
+        work = "/var/lib/platform-clawrouter/source-jobs"
+        os.makedirs(work, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="read-", dir=work) as private:
+            approved.checkout(sha, private)
+            with context.start(__file__, sha, source=private, authority="installed") as job:
+                out = job.run([tofu, "output", ACCESS_STACK], cwd=private, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    else:
+        out = run([tofu, "output", ACCESS_STACK], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     if out.returncode:
         raise Refused(f"platform-tofu could not read the outputs of {ACCESS_STACK}")
     try:
@@ -1036,19 +1049,14 @@ def load_module(name: str, path: str):
 
 @contextlib.contextmanager
 def tree_of_main():
-    """A fresh tree of main, for the meter (it has no caller that gives one)."""
+    """Compatibility name: installed approved source, never moving main code."""
     rs = load_module("platform_role_self", ROLE_SELF)
-    with open(rs.CONFIG) as f:
-        if json.load(f)["repo"] != REPO:
-            raise Refused("unexpected source repository")
-    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
-    token = token_tool.installation_token({"contents": "read"})
-    sha = rs.resolve(token_tool.github, REPO, token, "main")
-    with tempfile.TemporaryDirectory(prefix="clawrouter-", dir=rs.LOCK_DIR) as dest:
-        with plan_source.tarball(REPO, token, sha) as stream:
-            base = REPO.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    approved = rs.installed_source()
+    sha = approved.selected()
+    work = "/var/lib/platform-clawrouter/source-jobs"
+    os.makedirs(work, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="clawrouter-", dir=work) as dest:
+        approved.checkout(sha, dest)
         yield dest
 
 

@@ -2,11 +2,12 @@
 """Run the gateway-runner role on this host, from a commit on main. Root only.
 
     sudo platform-role-self [tools|check] <source>
-    <source>: main|<40-character commit on main>|beta|stable|vYYYY.M.N[-beta.K]
+    <source>: full 40-character reviewed commit (resolve release/channel first)
 
 For an operator on prod-forge-gateway (platform#150): since swap step 7
 no other host holds a root key to this one, so the role runs here, locally.
-The one argument is "main" or a commit. "main" is main's newest commit, read
+The installed entrypoint requires a full commit and its exact YubiKey wire.
+The shared resolve helper also accepts "main": main's newest commit, read
 once from GitHub's API, so an operator's saved permission rule for the
 command stays the same when main moves. A commit must be on main: GitHub's
 compare API must show main the same or ahead of it. The code is that commit's tarball, fetched
@@ -49,11 +50,12 @@ rest of the role in check mode (--check --skip-tags shelf). If that fails or
 shows any change, it stops with nothing done: that commit needs a full role
 run. Then it runs only the shelf tasks (--tags shelf).
 
-"check" runs the whole role in check mode with its diff (--check --diff) and
-changes nothing: no shelf, no installed commit. It holds the same locks as
+"check" runs the whole role in check mode with its diff (--check --diff);
+candidate code can opt out of check mode; no success receipt is written. It holds the same locks as
 "tools". Run it before a full role run and read its diff.
 
-The source follows the release channels (docs/releasing.md), as upstream
+The shared resolution helpers follow release channels (docs/releasing.md);
+role entrypoints require the resolved full commit in the sitting. As upstream
 OpenClaw installs one tagged build:
 - dev: "main" or a commit on main.
 - beta: the newest beta or stable tag; stable: the newest stable tag.
@@ -62,8 +64,12 @@ A tag must be annotated (a release, never a moving name) and its commit must
 be on main or on its train's branch release/YYYY.M.N. The source resolves to
 one commit, and every later step uses that commit.
 """
+# Role entrypoints require a full source-bound YubiKey wire, including check
+# mode: candidate Ansible can opt out of check mode. Resolution helpers below
+# are shared by other installed job owners; they do not waive this entry gate.
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -122,6 +128,26 @@ def load(name: str, path: str):
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     loader.exec_module(module)
     return module
+
+
+def provider_job(owner, sha, source, args):
+    """Bind an installed owner to bounded children using installed source only."""
+    context = load("platform_job_context", f"{LIBEXEC}/platform-job-context")
+    return context.start(owner, sha, source=source, authority="installed")
+
+
+def operation_requires_go(tool, args):
+    claim = load("platform_owner_claim", f"{TOOLS}/sbin/platform-go-claim")
+    return claim.operation_requires_go(tool, args)
+
+
+def require_owner_go(tool, args):
+    # Always installed bytes, never the requested tree or an environment grant.
+    claim = load("platform_owner_claim", f"{TOOLS}/sbin/platform-go-claim")
+    try:
+        claim.require_owner(tool, args)
+    except ValueError as reason:
+        raise Refused(str(reason)) from None
 
 
 RELEASE_BRANCH = re.compile(r"release/\d{4}\.\d{1,2}\.\d+")
@@ -197,6 +223,7 @@ def ci_gate_passed(repo: str, sha: str, checks_token=None, github=None) -> None:
 # put back a selector or tool without the YubiKey gate (#1306 step 1f). The way back
 # is a revert on main, which is newer.
 INSTALLED = f"{WORK}/installed"
+SUCCESS = f"{WORK}/successful-full-role"
 
 
 # Before this tool's first run, the role's own pin of the box user sync holds
@@ -548,10 +575,58 @@ def tools_only(target: str, cwd: str, env: dict) -> int:
 
 
 def check_only(target: str, cwd: str, env: dict) -> int:
-    say("platform-role-self: check: the whole role in check mode; nothing changes")
+    say("platform-role-self: check: the whole role in check mode; candidate code executes")
     code, recaps = run_counted([*command(target), "--check", "--diff"], cwd, env)
     changes = " ".join(f"{k}={v}" for r in recaps for k, v in r.items() if k in CLEAN) or "no recap"
     say(f"platform-role-self: check: exit {code} ({changes}); a full role run would make the changes above")
+    return code
+
+
+def installed_source():
+    return load("platform_approved_source", f"{LIBEXEC}/platform-approved-source")
+
+
+def source_digest(root):
+    digest = hashlib.sha256()
+    for folder, dirs, files in os.walk(root, followlinks=False):
+        for name in sorted(dirs + files):
+            path = os.path.join(folder, name)
+            info = os.lstat(path)
+            digest.update(os.path.relpath(path, root).encode() + b"\0")
+            digest.update(str(stat.S_IFMT(info.st_mode)).encode() + b"\0")
+            if stat.S_ISLNK(info.st_mode):
+                digest.update(os.readlink(path).encode())
+            elif stat.S_ISREG(info.st_mode):
+                digest.update(str(bool(info.st_mode & 0o111)).encode())
+                with open(path, "rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+            elif not stat.S_ISDIR(info.st_mode):
+                raise Refused("source contains a special file")
+    return digest.hexdigest()
+
+
+def finish_install(cwd, sha, full=False, expected=None):
+    # After Ansible succeeds: verify installed bytes/modes and retain the whole
+    # approved tree. Neither the floor nor current nor a sync pin proves success.
+    root = os.path.dirname(cwd)
+    if expected is None or source_digest(root) != expected:
+        raise ValueError("reviewed source changed during installation")
+    installed_source().activate(root, sha)
+    if full:
+        record(sha, path=SUCCESS)
+
+
+def full_role(target, cwd, env, sha):
+    expected = source_digest(os.path.dirname(cwd))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(SUCCESS)
+    code = subprocess.run(command(target), cwd=cwd, env=env).returncode
+    if code == 0:
+        try:
+            finish_install(cwd, sha, full=True, expected=expected)
+        except (OSError, ValueError, KeyError) as error:
+            print(f"platform-role-self: installation verification failed ({type(error).__name__}); no success receipt", file=sys.stderr)
+            return 1
     return code
 
 
@@ -560,10 +635,11 @@ def main(argv: list[str]) -> int:
         raise SystemExit("run as root")
     mode = argv[0] if len(argv) == 2 and argv[0] in ("tools", "check") else None
     tools = mode is not None
-    if len(argv) != 1 + tools or not REF.fullmatch(argv[-1]):
+    if len(argv) != 1 + tools or not SHA.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[-1]
     try:
+        require_owner_go("platform-role-self", argv)
         if tools:
             # Own lock first: a waiting full role run's marker is checked there.
             host_lock(TOOLS_LOCK)
@@ -594,7 +670,8 @@ def main(argv: list[str]) -> int:
     except (ValueError, KeyError, OSError, tarfile.TarError) as error:
         print(f"platform-role-self: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "PYTHONDONTWRITEBYTECODE": "1"}
     if mode == "check":
         print(f"platform-role-self: reviewed code at {sha[:12]}, check of the role on {target}, locally", file=sys.stderr)
         return check_only(target, os.path.join(dest, "ansible"), env)
@@ -605,8 +682,17 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"platform-role-self: reviewed code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
     if mode == "tools":
-        return tools_only(target, os.path.join(dest, "ansible"), env)
-    return subprocess.run(command(target), cwd=os.path.join(dest, "ansible"), env=env).returncode
+        expected = source_digest(dest)
+        code = tools_only(target, os.path.join(dest, "ansible"), env)
+        if not code:
+            try:
+                finish_install(os.path.join(dest, "ansible"), sha, expected=expected)
+            except (OSError, ValueError, KeyError) as error:
+                print(f"platform-role-self: installation verification failed ({type(error).__name__}); no source activation", file=sys.stderr)
+                return 1
+        return code
+    return full_role(target, os.path.join(dest, "ansible"), env, sha)
+
 
 
 if __name__ == "__main__":

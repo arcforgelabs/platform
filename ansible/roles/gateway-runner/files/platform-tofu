@@ -6,7 +6,7 @@
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
-#                                             root or an operator, interactive:
+#                                             internal registered child only:
 #                                             plan, ask, apply, from that commit
 #                                             of main, never from the checkout
 #   platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only
@@ -18,8 +18,8 @@
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
 #                                             Arc-only fixed saved-plan route (#1646)
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu output tofu/<stack>         root, from a script too, in a
-#                                             root-only tree only: init, then
+#   platform-tofu output tofu/<stack>         internal registered child only:
+#                                             approved private tree, init, then
 #                                             `tofu output -json` (mint scripts)
 #   platform-tofu roboforge-binding-input    root job; read only gateways in box-c235hc
 #   platform-tofu c0test-health-inputs       root job, reviewed root-only tree;
@@ -29,10 +29,10 @@
 #                                             `tofu output`; a sensitive value
 #                                             shows as <sensitive>
 #   platform-tofu destroy-target tofu/<stack> <address> <main commit>
-#                                             root or an operator, interactive:
+#                                             internal registered child only:
 #                                             destroy one resource only, from
 #                                             that commit of main (the
-#                                             operators' delete)
+#                                             narrow owner's delete)
 #   platform-tofu new-state-key tofu/<stack>
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
@@ -47,13 +47,13 @@
 # too, but it puts older settings back and can plan deletes. apply and
 # destroy-target never run the caller's checkout (#1306 step 1b; the idea is
 # from PR #484). Before they read any credential they fetch that commit from
-# GitHub into a new root-only folder on disk (platform-tofu-source, under
+# its verified installed snapshot into a private folder (platform-tofu-source, under
 # /var/lib/platform-tofu-source), print the commit, and run OpenTofu there.
 # A file that is only in the checkout (an override file, a local .tfvars) is
 # not used. A branch name, "main", a short commit or a commit that is not on
 # main stops the run. A commit behind the last one applied to that state
-# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). Only a
-# root caller with PLATFORM_TOFU_OLDER_COMMIT=<that commit> may go back.
+# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). The
+# caller environment cannot waive the installed owner's state floor.
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
@@ -143,6 +143,8 @@ check_path() {
   if [ -e "$LIBEXEC" ]; then trusted "$LIBEXEC"; fi
 }
 check_path
+# Never import an apparent successful admission from the environment.
+job_context_ok=0
 mode="${1:-}"
 
 tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
@@ -446,29 +448,23 @@ order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed comm
 # Root or an operator, interactive. apply and destroy-target then fetch their
 # commit of main (main_source); tofu runs in the root caller's own tree.
 root_only() {
-  # A reviewed root job with its own plan checks (platform-retire-worker,
-  # #1047) runs with no terminal. sudo's env_reset drops this name for every
-  # operator, so only root code can set it.
-  if [ "${PLATFORM_TOFU_JOB:-}" = retire-worker ] && [ "$(id -u)" = 0 ]; then
-    return 0
-  fi
-  if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ] && [ "$(id -u)" = 0 ] && [ "$order_runner_ok" = 1 ]; then
-    return 0
-  fi
-  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$(id -u)" = 0 ] && [ "$reviewed_apply_ok" = 1 ]; then
-    return 0
-  fi
-  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$(id -u)" = 0 ] && [ "$widgets_ok" = 1 ]; then
-    return 0
-  fi
-  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$(id -u)" = 0 ] && [ "$order_setup_ok" = 1 ]; then
-    return 0
-  fi
-  [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
+  # Admission below already checked the real installed owner and this exact
+  # child. Environment job names select narrower profiles; they grant nothing.
+  [ "$job_context_ok" = 1 ] || die "$mode requires its live installed job owner"
+}
+
+job_check() {
+  "$LIBEXEC/platform-job-context" check "$$" ||
+    die "no live installed parent registered this exact child/source/state/command"
 }
 
 load_env() { # <plan|apply> <stack name>
   local key value
+  # Locks can queue for an hour. Recheck the live source/plan contract after
+  # waiting and immediately before reading credentials, still in the bound cwd.
+  case "$mode" in
+    tofu|output|roboforge-binding-input|roboforge-build-transport|c0test-health-inputs) job_check ;;
+  esac
   state_passphrase "$2" "$tmp/state-passphrase"
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
@@ -669,7 +665,7 @@ main_source() { # <commit> <stack> [strict-main]; owner-selected, never a caller
   unset PLATFORM_TOFU_OLDER_COMMIT
   rm -rf -- "$SOURCE_DIR/$key."*
   src="$(mktemp -d "$SOURCE_DIR/$key.XXXXXX")"
-  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
+  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 PLATFORM_JOB_CONTEXT="${PLATFORM_JOB_CONTEXT:-}" \
     "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" "${floor[@]}" "${admission[@]}" </dev/null ||
     die "no source for $1; no credential was read and nothing ran"
   if [ -L "$src/tree/$2" ] || [ ! -d "$src/tree/$2" ]; then
@@ -2173,6 +2169,10 @@ raw() {
     unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     order_setup_ok=1
   fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = keycloak ] || [ "${PLATFORM_TOFU_JOB:-}" = openbao-drill ]; then
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+  fi
   shift
   root_only
   lock "$name"
@@ -2183,7 +2183,7 @@ raw() {
     load_env apply "$name"
   fi
   cd "$stack"
-  if [ "$1" != init ]; then box_state; fi
+  if [ "$1" != init ] && [ "$1" != workspace ]; then box_state; fi
   tofu "$@"
 }
 
@@ -2299,16 +2299,37 @@ shift || true
 # here, once, before any mode reads it: it becomes a lock file name and
 # TF_WORKSPACE. Nothing else names a workspace: a TF_WORKSPACE from the
 # caller is dropped, so the lock always is the lock of the state that runs.
+# Preserve existing ordinary sudo commands through an installed parent.
+if [[ "$mode" = apply || "$mode" = destroy-target ]] && [ -z "${PLATFORM_JOB_CONTEXT:-}" ]; then
+  trusted "$TOOLS/sbin/platform-ordinary-provider"
+  exec /usr/bin/python3 -I "$TOOLS/sbin/platform-ordinary-provider" "$mode" "$@"
+fi
 # >>> box-state-arg
 workspace=""
 unset TF_WORKSPACE
 if [[ "${1:-}" == *@* ]]; then
-  [[ "$1" =~ ^tofu/customers@(box-[bc][0-9a-hjkmnp-tv-z]{5})$ ]] ||
-    die "a state for one box is tofu/customers@box-<box id>, not '$1'"
-  workspace="${BASH_REMATCH[1]}"
-  set -- tofu/customers "${@:2}"
+  if [ "$1" = tofu/prod-forge-openbao@drill ]; then
+    workspace=drill
+    set -- tofu/prod-forge-openbao "${@:2}"
+  else
+    [[ "$1" =~ ^tofu/customers@(box-[bc][0-9a-hjkmnp-tv-z]{5})$ ]] ||
+      die "a state for one box is tofu/customers@box-<box id>, not '$1'"
+    workspace="${BASH_REMATCH[1]}"
+    set -- tofu/customers "${@:2}"
+  fi
 fi
 # <<< box-state-arg
+# Provider execution needs the live installed owner/child contract, bound
+# to exact approved source, cwd, state/workspace and argv. A root-only checkout
+# or an environment job selector alone never grants it. Sandbox readers stay
+# separate; direct interactive/candidate root invocations remain refused.
+case "$mode" in
+  tofu|output|roboforge-binding-input|roboforge-provider-id|roboforge-build-transport|c0test-health-inputs|apply|destroy-target|leak-guard-environment-plan|leak-guard-environment-apply|leak-guard-environment-reconcile)
+    trusted "$LIBEXEC/platform-job-context"
+    job_check
+    job_context_ok=1 ;;
+esac
+
 case "$mode" in
   plan) plan "$@" ;;
   warp-profile-plan) warp_profile_plan "$@" ;;
@@ -2324,6 +2345,7 @@ case "$mode" in
     [ $# -eq 0 ] && [ -z "$workspace" ] || usage
     root_tree
     # Do not pass the rest of the customer plan profile into the adapter.
+    job_check
     provider_key=""
     count=0
     while IFS='=' read -r name value || [ -n "$name" ]; do
