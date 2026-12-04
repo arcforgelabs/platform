@@ -338,6 +338,97 @@ class NativeWorkflow(unittest.TestCase):
         self.assertNotIn("unexpected", result.stderr)
         self.assert_no_provider()
 
+    def test_unsigned_merge_publication_keeps_writer_and_lease_guards(self):
+        source = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "side")
+        (self.owner / "side").write_text("side\n")
+        self.git("add", "side")
+        self.git("commit", "-qm", "side")
+        self.git("checkout", "main")
+        (self.owner / "main").write_text("main\n")
+        self.git("add", "main")
+        self.git("commit", "-qm", "main")
+        self.git("merge", "--no-ff", "-qm", "merge", "side")
+        head = self.git("rev-parse", "HEAD")
+        script = r'''source "$1"
+pr_git() {
+  if [ "$1" = push ]; then printf '%s\n' "$*" > "$DISPATCH"; else git "$@"; fi
+}
+run_prepared_correction_review() { printf '%s\n' "$BASELINE"; }
+require_proof_publication_review() { printf '%s\n' "$BASELINE"; }
+revalidate_pr_publication() { [ "$SCENARIO" != stale ]; }
+verify_correction_publication_authority() { [ "$SCENARIO" != revoked ]; }
+PREP_PUBLICATION_REVIEW_SNAPSHOT=reviewed
+PREP_PUBLICATION_PURPOSE=qualified
+[ "$SCENARIO" != proof ] || PREP_PUBLICATION_PURPOSE=proof
+PR_HEAD_OWNER=arcforgelabs PR_HEAD_REPO_NAME=platform PRHEAD_REMOTE_URL=fixture
+push_prep_head_once branch "$2" "$3" 42 observation
+'''
+        dispatch = self.root / "dispatch"
+        for scenario in ("ordinary", "proof", "stale", "revoked"):
+            with self.subTest(scenario=scenario):
+                dispatch.unlink(missing_ok=True)
+                result = subprocess.run(["bash", "-c", script, "fixture",
+                                         str(ROOT / "scripts/pr-lib/push.sh"), source, head],
+                                        cwd=self.owner, env={**self.env, "SCENARIO": scenario,
+                                        "BASELINE": source, "DISPATCH": str(dispatch)}, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, scenario == "ordinary", result.stdout + result.stderr)
+                self.assertEqual(dispatch.exists(), scenario == "ordinary")
+                if scenario == "ordinary":
+                    self.assertEqual(dispatch.read_text().strip(),
+                                     f"push --force-with-lease=refs/heads/branch:{source} fixture {head}:refs/heads/branch")
+        self.assert_no_provider()
+
+    def test_correction_continuation_keeps_receipts_and_proof_signatures(self):
+        old = self.git("rev-parse", "HEAD")
+        local = self.owner / ".local"
+        local.mkdir()
+        archive = local / "prep-evidence.fixture"
+        archive.mkdir()
+        helper = str(ROOT / "scripts/pr-lib/review-artifacts.mjs")
+        def review(sha):
+            value = json.loads(subprocess.check_output(["node", helper, "template", "42", sha], text=True))
+            value["recommendation"] = "NEEDS WORK"
+            value["findings"] = [{"id": "PIN-1", "severity": "IMPORTANT", "title": "Wrong pin",
+                                  "area": "worker", "fix": "Retain target pin."}]
+            return json.dumps(value) + "\n"
+        old_path = archive / "correction-incoming-review.json"
+        old_path.write_text(review(old))
+        old_review = self.git("hash-object", str(old_path))
+        self.git("commit", "--allow-empty", "-qm", "published correction")
+        incoming = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "retained candidate")
+        head = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        (local / "pr-meta.json").write_text(json.dumps({"number": 42, "headRefOid": incoming,
+                                                       "headRefName": "branch", "files": []}))
+        (local / "pr-meta.env").write_text(f"PR_NUMBER=42\nPR_HEAD=branch\nPR_HEAD_SHA={incoming}\n")
+        fresh_review = local / "review.json"
+        fresh_review.write_text(review(incoming))
+        review_oid = self.git("hash-object", str(fresh_review))
+        (archive / "prep-context.env").write_text(f"PR_NUMBER=42\nPR_HEAD=branch\nPR_HEAD_SHA_BEFORE={old}\nPREP_BRANCH=pr-42-prep\nPREP_REVIEW_MODE=correction\nPREP_INCOMING_JSON_OID={old_review}\n")
+        receipt = archive / "prepare-push-result.env"
+        receipt.write_text(f"PUSH_PREP_HEAD_SHA={incoming}\nPUSH_LOCAL_PREP_HEAD_SHA={incoming}\nPUSHED_FROM_SHA={old}\nPUSH_REPLACED_HOSTED_ANCESTRY=false\nPR_HEAD_SHA_AFTER_PUSH={incoming}\n")
+        receipt_oid = self.git("hash-object", str(receipt))
+        for name in ("pr-meta.json", "pr-meta.env", "review.json"):
+            shutil.copy2(local / name, archive / name)
+        script = '''import { baselineProofContinuationRequest as request, baselineProofContinuation as validate } from "./scripts/pr-lib/correction-continuation.mjs";
+const [head, tree, incoming, review, receiptOid, main] = process.argv.slice(1);
+const value = request(42, head, tree, incoming, review, "prepare-push-result.env", receiptOid, ".local/prep-evidence.fixture");
+if (process.env.SCENARIO === "tampered") value.receiptOid = "b".repeat(40);
+if (process.env.SCENARIO === "wrong_tree") value.tree = "b".repeat(40);
+process.stdout.write(validate(value, main, process.env.SCENARIO === "proof" ? main : null));
+'''
+        for scenario in ("ordinary", "proof", "tampered", "wrong_tree"):
+            with self.subTest(scenario=scenario):
+                result = subprocess.run(["node", "--input-type=module", "-e", script, head, tree,
+                                         incoming, review_oid, receipt_oid, old], cwd=self.owner,
+                                        env={**self.env, "SCENARIO": scenario}, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, scenario == "ordinary", result.stdout + result.stderr)
+                if scenario == "ordinary":
+                    self.assertIn("PREP_REVIEW_MODE='correction'", result.stdout)
+        self.assert_no_provider()
+
     def cleanup_fixture(self, name=None):
         worktree = self.owner / ".worktrees/pr-42"
         self.git("worktree", "add", "-qb", "temp/pr-42", str(worktree), "HEAD")

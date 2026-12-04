@@ -526,6 +526,16 @@
 @@ -122 +137 @@
 -    done <<< "$deleted_files"
 +    done
+@@ -302 +317 @@
+-  # GraphQL cannot preserve merge parents; the Git gate below owns unsigned permission.
++  # GraphQL cannot preserve merge parents. Ordinary Platform PR commits need no signatures.
+@@ -314,6 +328,0 @@
+-  fi
+-
+-  if ! verify_prep_commit_range_signed "$lease_sha" "$prep_head_sha" "$publication_baseline" && [ "${OPENCLAW_ALLOW_UNSIGNED_GIT_PUSH:-}" != "1" ]; then
+-    echo "Refusing git-protocol PR branch push because it can publish unsigned commits." >&2
+-    echo "Sign the prep commit, use GitHub createCommitOnBranch, or set OPENCLAW_ALLOW_UNSIGNED_GIT_PUSH=1 for an explicit manual override." >&2
+-    return 2
 --- upstream/scripts/pr-lib/review-transition-state.mjs
 +++ platform/scripts/pr-lib/review-transition-state.mjs
 @@ -200 +200,22 @@
@@ -649,3 +659,21 @@
 -  pr_git verify-commit "$head" >/dev/null 2>&1 || return 1
 +  # Platform does not require signed PR commits. Exact review, prepared head,
 +  # hosted identity and trusted workflow source still own succession admission.
+--- upstream/scripts/pr-lib/correction-continuation.mjs
++++ platform/scripts/pr-lib/correction-continuation.mjs
+@@ -224,5 +224,7 @@
+-  // Match publication admission: only the exact signed native baseline is
+-  // inherited history. Task commits on either merge parent still need signatures.
+-  const commits = git("rev-list", `${incoming}..${head}`, ...(baseline ? [`^${baseline}`] : []));
+-  for (const commit of commits.split("\n").filter(Boolean)) {
+-    git("verify-commit", commit);
++  // Ordinary Platform continuation retains receipt and source checks, not signatures.
++  // Proof-only continuation still authenticates every task commit.
++  if (proofBaseline) {
++    const commits = git("rev-list", `${incoming}..${head}`, ...(baseline ? [`^${baseline}`] : []));
++    for (const commit of commits.split("\n").filter(Boolean)) {
++      git("verify-commit", commit);
++    }
+@@ -246 +248 @@
+-// installing its context or granting ordinary continuation a signature waiver.
++// installing its context. Ordinary Platform continuation needs no commit signatures.

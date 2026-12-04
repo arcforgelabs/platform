@@ -336,8 +336,8 @@
       "path": "scripts/pr-lib/correction-continuation.mjs",
       "upstreamPath": "scripts/pr-lib/correction-continuation.mjs",
       "upstreamSha256": "3af82a5b31939114fc6d224b27152d2cd74f6fc8c0fc4328a4a4e676ed73d25b",
-      "localSha256": "3af82a5b31939114fc6d224b27152d2cd74f6fc8c0fc4328a4a4e676ed73d25b",
-      "difference": "exact"
+      "localSha256": "af61f2c7857c1f9e4cdfd087146451a2a7e27e32aa96067a4e12709a2e725e51",
+      "difference": "platform-adaptation"
     },
     {
       "path": "scripts/pr-lib/correction-review-policy.mjs",
@@ -588,7 +588,7 @@
       "path": "scripts/pr-lib/push.sh",
       "upstreamPath": "scripts/pr-lib/push.sh",
       "upstreamSha256": "ecb68908fdfcb415ac2d4ecc15112eda676bfb7309d1f1f743a091e983b88e2b",
-      "localSha256": "8849ad563f1da6c5159d75ae95e97bffb720e33800df147a9eb7da3720cec3b8",
+      "localSha256": "a5349108e31ae47bc9fa0391be5a46d1b82349f11e18b7a06f1a86b3afaa9349",
       "difference": "platform-adaptation"
     },
     {

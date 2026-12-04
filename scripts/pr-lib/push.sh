@@ -314,7 +314,7 @@ push_prep_head_once() {
     verify_prep_commit_range_signed "$lease_sha" "$prep_head_sha" "$publication_baseline" || return 1
     push_mode=git
   fi
-  # GraphQL cannot preserve merge parents; the Git gate below owns unsigned permission.
+  # GraphQL cannot preserve merge parents. Ordinary Platform PR commits need no signatures.
   if [ "$push_mode" = "auto" ] && { [ -n "$merge_commit" ] ||
     verify_prep_commit_range_signed "$lease_sha" "$prep_head_sha" "$publication_baseline"; }; then
     push_mode="git"
@@ -326,12 +326,6 @@ push_prep_head_once() {
     echo "Pushing PR branch through GitHub createCommitOnBranch so the prepared commit is verified." >&2
     graphql_push_to_fork "${PR_HEAD_OWNER}/${PR_HEAD_REPO_NAME}" "$pr_head" "$lease_sha" "$pr" "$observation" "$prep_head_sha"
     return $?
-  fi
-
-  if ! verify_prep_commit_range_signed "$lease_sha" "$prep_head_sha" "$publication_baseline" && [ "${OPENCLAW_ALLOW_UNSIGNED_GIT_PUSH:-}" != "1" ]; then
-    echo "Refusing git-protocol PR branch push because it can publish unsigned commits." >&2
-    echo "Sign the prep commit, use GitHub createCommitOnBranch, or set OPENCLAW_ALLOW_UNSIGNED_GIT_PUSH=1 for an explicit manual override." >&2
-    return 2
   fi
 
   revalidate_pr_publication "$pr" "$observation" "$pr_head" "$lease_sha" "$prep_head_sha" || return 1

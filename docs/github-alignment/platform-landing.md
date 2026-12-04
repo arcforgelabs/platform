@@ -37,7 +37,7 @@ Retire each adapter when upstream supplies the same repository-independent contr
 | Skill and references | Use Platform owners, proof commands and deployment rules. Link upstream-only references at the inspected commit. |
 | `common.sh` | Preserve all ignored contents during ordinary cleanup. The original owner must select their removal. Finalized-task inventory keeps its native role. |
 | `watch-pr-ci.mts`, `watch-pr-ci-rollup.mts` | Accept runner ID zero for unassigned queued aliases. Keep positive executed IDs. Collect REST checks per suite. |
-| `push.sh` | Refuse GraphQL file-type changes, mode changes, and non-regular additions before dispatch. This API cannot preserve those modes. |
+| `push.sh`, `correction-continuation.mjs` | Ordinary PR commits need no signatures. Keep proof-only producer checks, exact receipts, source identity and protected writer admission. Refuse GraphQL changes that cannot preserve file modes or ancestry. |
 | `merge-rest.mjs` | Read required-check results independently of optional jobs. Preserve suite identity and freshness checks. |
 | `merge-prior-ci.mjs` | Require resolved threads for admin CI admission. Unknown classic policy cannot grant a thread bypass. |
 | Tests and CI | Retain upstream native tests. Add adapter tests and Node 24 setup. Fixtures use no credentials or providers. |
