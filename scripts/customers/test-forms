@@ -106,6 +106,17 @@ removed:
         self.assertEqual(forms.check(text.replace("true", "false")), 0)
         self.assertEqual(forms.check(valid().replace("agent_name: Example\n", "boxes: {}\n")), 0)
 
+    def test_console_listing_hold_is_boolean_data(self):
+        base = valid().replace("agent_name: Example\n", "boxes:\n  b4x9tz:\n    agent_name: Staged\n    console_listed: VALUE\n")
+        for value in ("false", "true"):
+            with self.subTest(value=value):
+                self.assertEqual(forms.check(base.replace("VALUE", value)), 0)
+        for value in ("'false'", '"true"', "0", "[]", "{}", "null", "'{{ lookup(1) }}'"):
+            with self.subTest(value=value), self.assertRaises(forms.Unsupported):
+                forms.check(base.replace("VALUE", value))
+        with self.assertRaises(forms.Unsupported):
+            forms.check(base.replace("console_listed", "unknown_listing").replace("VALUE", "false"))
+
     def test_unknown_fields_wrong_types_and_paths(self):
         additions = ("ansible_connection: local\n", "users: []\n", "desktop: 'true'\n",
                      "desktop: 1\n", "instance: 02\n",

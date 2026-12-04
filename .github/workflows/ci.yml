@@ -874,6 +874,8 @@ jobs:
       if: matrix.part == 'base'
       run: python3 -I scripts/github-alignment/test-pr-workflow.py
     - name: Install the versions.yaml Ansible core by checksum
+      env:
+        MATRIX_PART: ${{ matrix.part }}
       run: |
         # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
         # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
@@ -881,7 +883,7 @@ jobs:
         # package; otherwise fetch only the Packages indexes (no translations,
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
-        if [ "${{ matrix.part }}" = base ]; then pkgs+=(openssh-server openssh-client); fi
+        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60

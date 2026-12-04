@@ -181,10 +181,28 @@ class ToolShelf(unittest.TestCase):
         host = self.host
         host.run(host.checkout(A, "same"))
         a = host.current()
+        def runtime_state():
+            return {str(path): (path.read_bytes(), path.stat().st_ino,
+                                stat.S_IMODE(path.stat().st_mode), path.stat().st_mtime_ns)
+                    for item in SHELF
+                    for path in (host.shelf(a, item), host.fixed(item))}
+        before_runtime = runtime_state()
+        receipt = host.tools / "releases" / a / "installed-tools.json"
+        before_receipt = json.loads(receipt.read_text())
+        self.assertEqual(before_receipt["source"], A)
         out = host.run(host.checkout(B, "same"))
-        # Only the box user sync's commit moves (in the config folder); no tool file.
+        # The successful-install metadata and users pin advance, but all
+        # executable bytes/inodes/modes/mtimes and the shelf selector stay put.
         changed = re.findall(r"TASK \[gateway-runner : ([^\]]+)\][^\n]*\nchanged:", out)
-        self.assertEqual(changed, ["Pin the box user sync to this role run's commit"])
+        self.assertEqual(changed, ["Record the exact installed tools for post-success source verification",
+                                   "Pin the box user sync to this role run's commit"])
+        self.assertEqual(runtime_state(), before_runtime)
+        self.assertEqual(host.current(), a)
+        after_receipt = json.loads(receipt.read_text())
+        self.assertEqual(after_receipt["source"], B)
+        self.assertEqual({k: v for k, v in before_receipt.items() if k != "source"},
+                         {k: v for k, v in after_receipt.items() if k != "source"})
+        self.assertEqual((receipt.stat().st_uid, stat.S_IMODE(receipt.stat().st_mode)), (0, 0o600))
         self.assertEqual((host.config / "box-users-sync.ref").read_text(), B + "\n")
         self.assertEqual([p.name for p in (host.tools / "releases").iterdir()], [a])
 
@@ -308,6 +326,33 @@ class ShelfList(unittest.TestCase):
                         self.assertIn("ansible.builtin.debug", guard)
                         self.assertIs(guard.get("changed_when"), True)
                         self.assertIn("ansible_check_mode", str(guard.get("when")))
+
+    def test_authentication_floor_check_mode_reports_without_stamping(self):
+        tasks = yaml.safe_load((ROLE / "tasks/operators.yml").read_text())
+        by_name = {task["name"]: task for task in tasks}
+        probe = by_name["Inspect the ordinary authentication-floor metadata"]
+        report = by_name["Report the ordinary authentication-floor refresh in check mode"]
+        stamp = by_name["Require a fresh SSH authentication after ordinary trust changes"]
+        self.assertIs(probe["check_mode"], False)
+        self.assertEqual(probe["changed_when"], "platform_ordinary_native_floor.rc == 3")
+        self.assertIn("fresh SSH authentication", report["ansible.builtin.debug"]["msg"])
+        self.assertIs(report["changed_when"], True)
+        self.assertIn("not ansible_check_mode", stamp["when"])
+        # Evaluate actual task conditions across both mode and metadata states;
+        # this is condition proof, not an execution of the root-only xattr write.
+        import jinja2
+        env = jinja2.Environment()
+        env.tests["changed"] = lambda result: result.get("changed", False)
+        for check in (False, True):
+            for native in (False, True):
+                for changed in (False, True):
+                    for rc in (0, 3):
+                        values = dict(ansible_check_mode=check, platform_ordinary_has_native=native,
+                                      platform_ordinary_native_policy=dict(changed=changed),
+                                      platform_ordinary_native_floor=dict(rc=rc))
+                        needed = native and (changed or rc == 3)
+                        self.assertEqual(bool(env.compile_expression(report["when"])(**values)), check and needed)
+                        self.assertEqual(bool(env.compile_expression(stamp["when"])(**values)), not check and needed)
 
     def test_current_moves_only_after_every_tool_is_on_the_shelf(self):
         names = [task["name"] for task in yaml.safe_load((ROLE / "tasks/shelf.yml").read_text())]

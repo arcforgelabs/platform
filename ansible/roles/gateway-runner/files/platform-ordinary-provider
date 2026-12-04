@@ -45,19 +45,22 @@ def root_file(path):
 
 
 def native_process(pid, ticks):
-    start = ticks(pid)
-    rows = Path(f"/proc/{pid}/status").read_text().splitlines()
-    uid = tuple(int(value) for value in next(row for row in rows if row.startswith("Uid:")).split()[1:])
-    parent = int(next(row for row in rows if row.startswith("PPid:")).split()[1])
-    exe = os.path.realpath(f"/proc/{pid}/exe")
-    argv = [item.decode() for item in Path(f"/proc/{pid}/cmdline").read_bytes().split(bytes([0])) if item]
-    login = int(Path(f"/proc/{pid}/loginuid").read_text())
-    session = int(Path(f"/proc/{pid}/sessionid").read_text())
-    namespace = os.readlink(f"/proc/{pid}/ns/user")
-    if start is None or ticks(pid) != start:
-        raise ValueError("native process changed or exited")
-    return dict(pid=pid, ticks=start, parent=parent, uid=uid, exe=exe, argv=argv,
-                login=login, session=session, namespace=namespace)
+    try:
+        start = ticks(pid)
+        rows = Path(f"/proc/{pid}/status").read_text().splitlines()
+        uid = tuple(int(value) for value in next(row for row in rows if row.startswith("Uid:")).split()[1:])
+        parent = int(next(row for row in rows if row.startswith("PPid:")).split()[1])
+        exe = os.path.realpath(f"/proc/{pid}/exe")
+        argv = [item.decode() for item in Path(f"/proc/{pid}/cmdline").read_bytes().split(bytes([0])) if item]
+        login = int(Path(f"/proc/{pid}/loginuid").read_text())
+        session = int(Path(f"/proc/{pid}/sessionid").read_text())
+        namespace = os.readlink(f"/proc/{pid}/ns/user")
+        if start is None or ticks(pid) != start:
+            raise ValueError("native process changed or exited")
+        return dict(pid=pid, ticks=start, parent=parent, uid=uid, exe=exe, argv=argv,
+                    login=login, session=session, namespace=namespace)
+    except (OSError, ValueError, StopIteration, IndexError):
+        raise ValueError("native process observation unavailable or changed") from None
 
 
 def system_sudo():
