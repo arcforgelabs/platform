@@ -163,7 +163,7 @@ live step has its own journal and runs from reviewed main.
 1. **Tailnet grant.** `tag:openclaw-gateway` to `tag:gateway` TCP 2222 only
    ([policy](../tofu/tailscale/policy.hujson)). Operator apply of `tofu/tailscale`.
 2. **CA ceremony.** `scripts/openbao/staff-ceremony.sh <main SHA>` on
-   workstation-01 with Samuel's YubiKey runs configure-staff.sh, which makes
+   an admitted trusted staff client with Samuel's YubiKey runs configure-staff.sh, which makes
    the ssh-operators CA and role once. Record the public CA fingerprint.
 3. **Enable.** A pull request sets `platform_openclaw_operator_enabled: true`
    and the verified PUBLIC CA in inventory. One `platform-role-self` run at
