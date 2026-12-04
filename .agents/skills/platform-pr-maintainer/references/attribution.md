@@ -7,7 +7,7 @@
 - Verified PR/issue author login, not chat user's name. Useful profile metadata: fetch once.
 
 ```bash
-gh api users/<login> --jq '{login,name,created_at,type}'
+octopool gh api users/<login> --jq '{login,name,created_at,type}'
 .agents/skills/platform-pr-maintainer/scripts/github-activity.sh <login>
 ```
 

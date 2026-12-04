@@ -2,29 +2,21 @@
 
 - Scoped publication/landing authority only. Root approval, source-trust, contributor-credit, exact-head gates remain. Ordinary ship ≠ release publication.
 
+## Platform service scope
+
+Read [Platform differences and migration](../../../../docs/github-alignment/platform-landing.md) first.
+Platform selects completed GitHub evidence. Do not request auto-merge or an OpenClaw product service.
+Upstream provider and pending-gate sections describe engine contracts, not extra Platform service grants.
+Use the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy) instead of upstream product commands.
+
 ## Checkout and source
 
-- Reuse the assigned task checkout if its physical path is within the allowed read/write scope. Check the repository, remote, worktree status, and PR base and head before editing. Preserve unrelated changes and live worktrees.
-- Run the Platform wrapper from trusted source, never from the PR under review. The implementation follows OpenClaw's `workspace` → `review-init` → `prepare-run` → `merge-run` sequence. It binds the local detached review worktree and evidence to Git objects and uses Platform's existing protected Octopool client for GitHub. The maintainer inspects the diff separately; the wrapper does not review or execute contributor code. It does not provision dependencies, rewrite or push the head, or use upstream product gates. The vendor pin is [`5fecd066`](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/scripts/pr); upstream main at [`92d147da`](https://github.com/openclaw/openclaw/blob/92d147da1552602f7636665e49dd75677b5e48d3/scripts/pr) still binds its wrapper to OpenClaw and adds recovery routes outside Platform's ordinary immediate squash scope.
-
-  ```sh
-  scripts/pr workspace "$PR"
-  scripts/pr review-init "$PR"
-  scripts/pr prepare-run "$PR" --expected-head "$REVIEWED_HEAD" --review-evidence "$REVIEW_JSON"
-  scripts/pr merge-run "$PR" --expected-head "$REVIEWED_HEAD" \
-    --subject "$INSPECTED_SUBJECT" --body-file "$ABSOLUTE_BODY_FILE"
-  ```
-
-  Check the physical preflight paths against tool scope before init. Review-init provisions a detached, unpopulated worktree; inspect the trusted Git object range with `git diff --no-ext-diff --no-textconv "$MERGE_BASE" "$REVIEWED_HEAD"` from the trusted checkout. Do not run contributor files. Save a structured independent review JSON with the exact `reviewedHead`, `mergeBase`, `reviewer`, `reviewedAt`, `verdict: "approve"`, `summary`, and `findings`; prepare-run checks the binding and rejects the PR author as reviewer. This receipt records the review, but does not establish that its author actually performed it. Use only the operator-admitted Octopool client and writer. Before creating the merge intent, merge-run requires a protected (no local fallback) identity read and confirms the writer has Platform push/maintain/admin capability; an unavailable or underprivileged writer stops before intent creation. If dispatch is uncertain, keep the merge intent in the shared repository Git-directory artifact directory and reconcile with fresh GitHub state before any retry; do not clone around it. After merge, verify main ancestry, landed content and main CI through the [Platform landing runbook](../../../../docs/github-alignment/platform-landing.md#ordinary-protected-landing).
-- If the head changes, rerun `review-init`. It advances only a worktree it created that contains just `.git` and has no index or lock. An empty index can represent staged deletions. If the worktree is unmarked or not pristine, preserve it and the receipts for the checkout owner to inspect. A separate trusted checkout can initialize a fresh review without changing the old worktree.
-
-  Treat the wrapper-created worktree as read-only. Git's worktree lock is a hold marker, not a mutex for HEAD updates. To place a hold that cannot race a wrapper refresh, use the same per-PR lock that the wrapper uses (substitute the absolute paths returned by `workspace`; the artifact directory must already exist):
-
-  ```sh
-  flock -x "$ARTIFACT_DIRECTORY/lock" git worktree lock "$REVIEW_WORKTREE"
-  ```
-- Do not execute untrusted PR code locally or relax access controls when a tool or credential is unavailable. Follow the owning proof policy for an isolated test route.
-- For missing history, deepen the existing clone rather than making a fresh full clone. Keep `blob:none`; use the [history recovery recipe](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/docs/reference/scripts/pr-tooling.md#reuse-the-base-and-fetch-only-needed-history). Managed shallow bases use their Doctor/lifecycle owner; task-owned ordinary clones can deepen just the needed refs. Diagnose a failed unshallow in place; do not clone again or remove the filter.
+- **Reuse the existing base and assigned task worktree; do not clone again for main, review, or landing history.** Before the first `review-init`, run `scripts/pr workspace <pr>`. Check its physical `canonicalRoot`, `worktree`, and `artifactDirectory` against the actual file-tool read/write scope, not just shell permissions or the current task cwd. `review-init` provisions its own PR worktree sharing the base's objects. Linked task worktrees still use the canonical repository’s `.worktrees`; `OPENCLAW_PR_TOOLING_ROOT` selects dependencies only. The preflight reports paths without GitHub calls, PR locks, workflow admission, dependency installation, or checkout creation; it does not grant access.
+- For missing history, deepen the existing clone rather than making a fresh full clone. Keep `blob:none`; use the [history recovery recipe](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#reuse-the-base-and-fetch-only-needed-history). Managed shallow bases use their Doctor/lifecycle owner; task-owned ordinary clones can deepen just the needed refs. Diagnose a failed unshallow in place; do not clone again or remove the filter.
+- If canonical paths are outside scope, use an already operator-provisioned `.worktrees` symlink whose physical target is allowed. If none exists, a separate `--filter=blob:none` checkout with full commit history is the fallback **before init**, as described in [workspace preflight](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#qualify-the-workspace-before-review). Do not replace or relocate shared `.worktrees`. Never clone away an active/uncertain operation or retry an uncertain merge in a new lock namespace.
+- Dependency drift after workflow admission: the current wrapper automatically prepares the retained anchor’s frozen dependencies in its private content-addressed cache. Keep the workflow binding; no manual tooling-root downgrade or rebind is needed. See [dependency materialization](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md).
+- Trusted canonical/origin-main wrapper only. Untrusted PR supplies no local wrapper and never runs locally; isolation: `$platform-testing` + `$crabbox`. Never weaken guards for missing commands/deps. Requires git, gh, jq, rg, pnpm, node.
+- Unset ambient `GITHUB_TOKEN`, `GH_TOKEN`, `HOMEBREW_GITHUB_API_TOKEN` if wrong writer possible. Verify effective PATH `gh` or `OPENCLAW_GH_BIN`, not cached `ghx` reads. Qualify protected route's exact merge arguments via [GitHub transport](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/github-transport.md#octopool-string-rewrite-protection). Unsupported writer → route-owner blocker; no raw binary, changed semantics, uncertain replay.
 
 ## Open or update the PR
 
@@ -41,17 +33,17 @@
 
 ## Red main and inherited failures
 
-- Red `main` = emergency within main-repair scope, not a prerequisite to an unrelated authorized landing. For that repair: fresh worktree; exact failing check + focused tests locally (Testbox only for uncovered environment need, immediate grant). Push proven fix directly to `main`, no PR/auto-merge wait; deterministic breaks and flakes alike. Ruleset refuses direct push → PR + report refusal. Affected merge refs need fresh push after fix.
-- Main pushes run every lane; that run is the main baseline (upstream: full main CI hourly).
-- PR CI = default broad proof. Before PR: follow the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy). Do not hold ready PR for broad pre-PR suites.
-- Prefer bounded local proof on a qualified, available host. Crabbox/Testbox may cover expensive checks, busy/unqualified hosts or environment gaps; acquire only when ready and capacity is granted promptly. Queue → stop task-owned allocation, use PR CI or a safe local scope; preserve uncovered requirements and secretless isolation for untrusted source. Never chain provider fallbacks.
-- Fix PR-caused failures; route unrelated/pre-existing failures through the authorized exception below, without making their repair a landing dependency. Read failure classification before attribution.
-- PR CI runs every planned job to completion. `pr-failure-report` + `platform/ci-gate` summary classify failed jobs against the newest completed main push run:
+- Repair red main within the approved repair scope. Use a fresh worktree, the exact failure, focused proof and a PR. Preserve branch rules. Rerun alone is not repair. Unrelated landings retain their own admission route.
+- Platform main pushes run all selected lanes. The newest completed main push supplies its baseline.
+- PR CI supplies broad proof. Before publication, run affected commands from the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy). Do not use upstream product commands.
+- Prefer bounded local proof or Platform CI. This source workflow cannot allocate Crabbox or Testbox services. Retain any uncovered requirement.
+- Never dispatch/rerun/re-push/update branches merely for green. Fix PR-caused failures; route unrelated/pre-existing failures through the authorized exception below, without making their repair a landing dependency. Read failure classification before attribution.
+- PR CI runs every planned job to completion. `pr-failure-report` + `platform/ci-gate` summary classify failed jobs against newest scheduled main run:
   - **pre-existing, matching failure signatures:** no further attribution. Native admin route may cite table run id + rows as evidence.
   - **pre-existing, job name only:** signatures not compared; inspect failing tests against main run before attribution.
   - **unknown** (scope differs/no comparable main job) or **new:** treat as PR-caused until shown otherwise.
 - Attributed inherited-only reds use the [authorized pre-existing-failure route](#authorized-pre-existing-failures); name failures in PR. Matching-signature evidence or a maintainer's concrete scoped attribution can establish unrelatedness as described there; the table is not the only attribution source. New/unknown failures require investigation, not silent relabeling; PR-caused failure does not select inherited-failure exception.
-- Read the exact failed run and job, fix PR-caused failures and run the affected tests locally before pushing. This repair loop does not apply to already-attributed unrelated failures.
+- For a PR-caused failure, inspect its exact job with `octopool gh run view <run-id> --log-failed`. Fix the cause. Run the affected Platform proof command. Push the complete repair once. Do not rerun failed CI only to seek green.
 - The inherited-failure exception never covers PR-caused failures, including tiny lint, type, or stale-expectation failures. Repair them before landing; promising a later main fix does not establish unrelatedness.
 
 ### Delegated CodeQL dismissal requests
@@ -62,7 +54,7 @@
 ```bash
 comment='Trusted release tooling is pinned to github.workflow_sha, uses a frozen lockfile with scripts disabled, restores but never saves its dependency cache, and has contents:read only.'
 (( ${#comment} <= 280 )) || { echo 'CodeQL dismissal comment exceeds 280 characters' >&2; exit 1; }
-gh api --method PATCH \
+OCTOPOOL_NO_FALLBACK=1 octopool gh api --method PATCH \
   repos/arcforgelabs/platform/code-scanning/alerts/<alert-number> \
   -f state=dismissed \
   -f dismissed_reason='false positive' \
@@ -74,29 +66,54 @@ gh api --method PATCH \
 
 ## Review, prepare, merge
 
-For an ordinary main-targeted PR, use the [exact-head sequence above](#checkout-and-source).
-Record the independent review and focused proof in PR Evidence. Preparation binds
-that evidence to the head; it does not assert green CI. Mark an authorized PR ready
-so required CI runs, then use `merge-run` only when that exact head passes.
-No auto-merge or administrative route is available in the wrapper.
+Main-targeted PRs: ordinary native sequence below. For attributed failed CI with land scope, select the [exception route](#authorized-pre-existing-failures) before submission; do not submit an ordinary request just to provoke a rejection.
 
-The protected client must admit the merge without an unprotected fallback.
-Private repository reads use Octopool's caller-authenticated route. The
-protected client loads its effective rewrite policy and selects the transport;
-a valid empty policy can select native GitHub CLI dispatch inside Octopool.
-Do not invoke raw GitHub CLI or require REST for ordinary landing.
-If the protected writer refuses the request, retain the intent and reconcile the
-remote state before another attempt. Do not substitute raw GitHub CLI.
+```bash
+scripts/pr review-init <pr>
+scripts/pr review-checkout-main <pr>
+scripts/pr review-checkout-pr <pr>
+scripts/pr review-artifacts-init <pr>
+# Complete .local/review.json for this exact head.
+scripts/pr review-validate-artifacts <pr>
+# Local review complete → submit with enforced GitHub gates.
+env -u OPENCLAW_PR_GATES_REMOTE OPENCLAW_TESTBOX=1 scripts/pr prepare-run <pr>
+scripts/pr merge-run <pr>
+```
 
-For an attributed failed-CI case with explicit scope, use the separate
-[Platform exception runbook](../../../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception).
-This is not an option on the wrapper.
+- `review.json` owns verdict; preserve PR identity/head stamp. Validation prints summary; no separate Markdown checklist/nit sweep. Unfinished templates keep valid enums; ready recommendation `READY FOR /prepare-pr`. After every push, rerun `review-init`; checkout alone leaves stale guard. Validate from PR-head mode. Never invent success or erase failed review condition.
+- Unresolved investigated local failure: follow [test-failure investigation](../../platform-testing/SKILL.md#test-failure-policy), retain `tests.result: "fail"` + `tests.investigatedLocalFailures`. Exact `head`; nonempty `failures`: original `failure`, actual `reproductionAttempts`, `evidence`, `remainingUncertainty`. Attempts/evidence = nonempty string arrays; failure/uncertainty = nonempty strings. Keep evidence in PR; passing replay ≠ fix. READY allowed; substantive findings, behavior, CI, security, enforced reviews remain required. Failed CI uses separate admin policy.
+- One gate mode per invocation. Old `OPENCLAW_TESTBOX=1` cleared above for this process only. Unsupported/conflicting mode fails before PR reads, locks, evidence replacement; fix env, don't repeat review/discard proof.
+- Unset `OPENCLAW_PR_GATES_REMOTE` = `github` default; explicit selector above optional. Old full local gates: `OPENCLAW_PR_GATES_REMOTE=local`. Unset remote selector + `OPENCLAW_TESTBOX=1` retains hosted mode.
+- Run `scripts/pr` from a task-owned worktree. Older wrappers can lack the origin/main anchor or reject `github` (`supported: testbox`) after taking the PR lock. Clear the orphaned lock with `scripts/pr lock-recover`, then rerun the intended mode from a worktree.
+- Preparation binds pending gates to head, no success stamps/separate scheduled Testbox proof. Merge submits one pinned squash/auto-merge; known failed required checks reject absent admin exception. GitHub waits for `platform/ci-gate` (CI + applicable security review) + required reviews. Clean mergeable PR, or UNSTABLE with only superseded same-lane runs non-passing (watcher GREEN), lands immediately.
+- Stay active through publication/review/CI/accepted auto-merge until verified merge + closeout, user pause, or concrete user-input blocker. One watcher/owner; exact PR head/checks/mergeability every two to three minutes, narrow JSON. No tight loops/repeated unchanged updates. Remote change → `merge-run` reconciliation. Watcher timeout ends observation, not task; collect result, investigate, continue/supported successor under same authority. Honor user time limits/pauses/cancellations; no automatic retry instead.
+- Inspect the exact failed run through `octopool gh run view <run-id> --log-failed`. Run only affected Platform proof commands after repair. Attributed unrelated failures retain their exception. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
+- GitHub's head precondition applies at submission only; collaborator push may retain auto-merge. Pushed head merged → `merge-recover ... --merged-head <SHA>` ([recovery](landing-recovery.md)); changed head ≠ originally approved head.
+
+Completed hosted evidence specifically needed:
+
+```bash
+env -u OPENCLAW_PR_GATES_REMOTE OPENCLAW_TESTBOX=1 scripts/pr prepare-run <pr>
+scripts/pr merge-run <pr>
+```
+
+- This completed-evidence route runs after green CI; it is not a prerequisite for the failed-CI exception below. Patch-identical recently green pre-rebase run may qualify if incorporated main context unchanged/disjoint. Overlapping/critical input changes → current-head CI. Later main drift remains merge-owned. Explicitly owner-approved reviewed fork without hosted Testbox: `OPENCLAW_PR_GATES_REMOTE=testbox`.
+
+### Explicit prior-CI admin landing
+
+- Select the evidence kind first. **Prior-success conflict repair** needs explicit operator authorization beyond ordinary land scope. **Attributed pre-existing failure** uses the scoped land instruction under [the policy below](#authorized-pre-existing-failures); it needs neither a prior green run nor renewed exception approval. The conflict-repair authorization rule does not override that route.
+- Both kinds require current `github_pending` preparation + completed exact-head review. Read [admin evidence and recovery](landing-recovery.md#explicit-prior-ci-admin-landing): schema, writer capability, security, drift, supported recovery.
+
+```bash
+node scripts/pr-lib/merge-prior-ci.mjs delta <baseline-or-prior-green-head> <prepared-head>
+scripts/pr merge-run <pr> --admin-evidence <evidence.json> --confirmed-operator-admin
+```
 
 #### Authorized pre-existing failures
 
-- **Authorization:** a scoped maintainer instruction to merge despite unrelated/pre-existing CI is sufficient human authorization for this supported exception. A standing scoped land instruction also covers the exception once every remaining failure is attributed to baseline. Do not ask for magic words such as "admin bypass" or another confirmation. A readiness question alone is not land authority.
-- **Evidence:** accept matching-signature baseline evidence or the maintainer's concrete scoped attribution of the identified failures and why they are unrelated. Record the attribution using the [Platform exception evidence requirements](landing-recovery.md#authorized-pre-existing-failures), consistent with observed head/run/jobs and unchanged source inputs; retain real artifacts and actual scoped-check results, never invent them. A bare "ignore CI" does not establish unrelatedness. Contradictory evidence, new attempts, and unidentified/new failures still require investigation; do not silently classify them as inherited.
-- **Route:** Platform’s `scripts/pr` does not implement this exception. Record the evidence in one PR comment, then one head-pinned REST squash merge, as [Platform landing P18–P20](../../../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception) says. Not ordinary passing-CI admission, not `gh pr merge --admin`. Product findings, enforced reviews, security never waived.
+- **Authorization:** a scoped maintainer instruction to merge despite unrelated/pre-existing CI is sufficient human authorization for this supported exception. A standing scoped land instruction also covers the exception once every remaining failure is attributed to baseline. Do not ask for magic words such as "admin bypass" or another confirmation. `--confirmed-operator-admin` records that existing instruction; it is not a request for new consent or a claim that the bot is an admin. A readiness question alone is not land authority.
+- **Evidence:** accept matching-signature baseline evidence or the maintainer's concrete scoped attribution of the identified failures and why they are unrelated. Record the attribution in the existing [native evidence schema](landing-recovery.md#authorized-pre-existing-failures), consistent with observed head/run/jobs and unchanged source inputs; retain real artifacts and actual scoped-check results, never invent them. A bare "ignore CI" does not establish unrelatedness. Contradictory evidence, new attempts, and unidentified/new failures still require investigation; do not silently classify them as inherited.
+- **Route:** use `--admin-evidence` + `--confirmed-operator-admin` with `github_pending`, not ordinary passing-CI admission. Keep exact-head `tests.result: "fail"` + `tests.preExistingCi` (`head`, numeric `runId`/`runAttempt`, nonempty `reason`). READY allowed; the verifier binds that same head/failed attempt. Product findings, enforced reviews, security never waived.
 - Writer needs native verified admin authority, or repository write + active org membership + live bypass for every effective CI gate ruleset. Delegated rule: active repository-owned branch ruleset, only GitHub Actions `platform/ci-gate` (integration `15368`), `current_user_can_bypass` = `always`/`pull_requests_only`. Mixed review/security policy or missing/revoked grants refuse. Bypass = capability, not human approval; no self-supplied grants, permission changes, credential substitution, bot org-admin upgrade, or broadened review/security bypass.
 - Classic branch-protection discovery is not a landing prerequisite. Do not request `/branches/main/protection`, require proof that a legacy rule is absent, or elevate the writer to inspect it. The native helper retains applicable check/review/security evidence and live CI-only bypass authority; Native per-PR required-check markers preserve other observed requirements through the existing latest-run/publisher checks; they do not prove an unreported requirement is absent. GitHub evaluates actual permissions and applicable enforcement at the exact-head merge request. A provider refusal remains a real refusal, with retained-outcome reconciliation before another attempt. No credential substitution, caller-supplied policy snapshot, or repeated approval.
 - Matching-signature table run id + rows replace extra causal attribution; still populate native evidence schema. Job-name-only → compare tests with main first. New/unknown → PR's until disproven. Never relabel failed CI green.
@@ -113,11 +130,19 @@ This is not an option on the wrapper.
 
 ### Completed-evidence follow-through
 
-- Diagnose CI with fresh, narrow check/run JSON for the exact head and inspect the failed job logs. Address substantive human/bot findings; resolve fixed conversations.
+- Diagnosis/completed-evidence path: `node scripts/watch-pr-ci.mjs <pr> <head-sha>`, narrow check/run JSON, failed logs once. Address substantive human/bot findings; resolve fixed conversations.
 - ClawSweeper advisory: no comment, score, completion, freshness prerequisite. Check live rules/review state before claiming required human approval; bypass ≠ authorization to skip enforced review.
-- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, authorized `gh pr merge --squash --match-head-commit <verified-sha>` (Platform allows squash only: `tofu/github/public-repo.tf`).
+- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, an authorized protected writer with an exact head, squash method, inspected subject and body file. Never use raw `gh`.
 
 ## Recovery and closeout
 
 - Accepted/uncertain intent, head replacement, lost response, locks, pending completion, cleanup: read [recovery and closeout](landing-recovery.md#recovery-and-closeout) before acting.
-- Never blindly retry merge, erase receipt, clear locks, or remove live-cwd worktree. Verify remote merge + main ancestry. Preserve native cleanup refusals and unknown ownership; report retained path/blocker.
+- Never blindly retry merge, erase receipt, clear locks, or remove live-cwd worktree. Verify the remote merge and that the merge commit is on the PR’s target branch. Preserve native cleanup refusals and unknown ownership; report retained path/blocker.
+
+### Receipt for an auto-merged pushed head
+
+- Read [receipt recovery](landing-recovery.md#receipt-for-an-auto-merged-pushed-head).
+
+### Replacement after confirmed retirement
+
+- Read [replacement recovery](landing-recovery.md#replacement-after-confirmed-retirement).
