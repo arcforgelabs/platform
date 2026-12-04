@@ -11,6 +11,8 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/plugin-release/release.py'
@@ -152,7 +154,79 @@ class Protection(unittest.TestCase):
             release.protection(get)
 
 
+class MetadataRead(unittest.TestCase):
+    def test_missing_credential_never_contacts_github(self):
+        with mock.patch.dict(os.environ, {'GH_TOKEN': ''}), \
+                mock.patch.object(release, 'build_opener') as build:
+            with self.assertRaisesRegex(ValueError, 'missing environment-read credential'):
+                release.github_get('/environments/' + release.ENVIRONMENT)
+            build.assert_not_called()
+
+    def test_denied_or_missing_metadata_is_safe_and_never_falls_back(self):
+        for status in (401, 403, 404, 422):
+            with self.subTest(status=status), \
+                    mock.patch.dict(os.environ, {'GH_TOKEN': 'synthetic-credential'}), \
+                    mock.patch.object(release, 'build_opener') as build:
+                build.return_value.open.side_effect = HTTPError(
+                    release.API, status, 'synthetic-private-provider-detail', {},
+                    io.BytesIO(b'synthetic-private-response'))
+                with self.assertRaisesRegex(ValueError, f'HTTP {status}') as raised:
+                    release.github_get('/environments/' + release.ENVIRONMENT)
+                message = str(raised.exception)
+                self.assertIn('owner-approved Barnacle Actions:read and Environments:read', message)
+                self.assertIn('No fallback or creation allowed', message)
+                self.assertNotIn('synthetic-', message)
+                build.return_value.open.assert_called_once()
+                request = build.return_value.open.call_args.args[0]
+                self.assertEqual(request.get_method(), 'GET')
+                self.assertEqual(request.get_header('Authorization'), 'Bearer synthetic-credential')
+
+    def test_success_reads_only_metadata_with_bounded_response(self):
+        with mock.patch.dict(os.environ, {'GH_TOKEN': 'synthetic-credential'}), \
+                mock.patch.object(release, 'build_opener') as build:
+            response = build.return_value.open.return_value
+            response.status = 200
+            response.read.return_value = b'{"name":"CLAWHUB_FERGUS_RELEASE_TOKEN"}'
+            self.assertEqual(release.github_get('/environments/' + release.ENVIRONMENT +
+                '/secrets/CLAWHUB_FERGUS_RELEASE_TOKEN'),
+                {'name': 'CLAWHUB_FERGUS_RELEASE_TOKEN'})
+            response.read.assert_called_once_with(1024 * 1024 + 1)
+            build.return_value.open.assert_called_once()
+
+
 class Workflow(unittest.TestCase):
+    def test_repo_only_revoked_metadata_token_before_and_after_approval(self):
+        text = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
+        preflight, publish = text.split('  release-preflight:', 1)[1].split('  publish:', 1)
+        self.assertNotIn('environment:', preflight)
+        self.assertIn('needs: release-preflight', publish)
+        for job in (preflight, publish):
+            with self.subTest(job='publish' if job == publish else 'preflight'):
+                mint = job.split('    - name: Mint repository-only', 1)[1].split(
+                    '    - name: Explain', 1)[0]
+                self.assertIn('actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510', mint)
+                self.assertIn('app-id: ${{ vars.GH_APP_ID }}', mint)
+                self.assertIn('private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}', mint)
+                self.assertIn('owner: arcforgelabs', mint)
+                self.assertIn('repositories: platform', mint)
+                self.assertEqual([line.strip() for line in mint.splitlines()
+                    if line.strip().startswith('permission-')],
+                    ['permission-actions: read', 'permission-environments: read'])
+                self.assertIn('skip-token-revoke: false', mint)
+                self.assertNotIn('continue-on-error:', job)
+                self.assertNotIn('github.token', job)
+                self.assertNotIn('FALLBACK', job)
+                self.assertNotIn('secrets: inherit', job)
+                self.assertIn("failure() && steps.preflight-token.outcome == 'failure'", job)
+                self.assertIn('no grant is applied by this workflow', job)
+                self.assertEqual(job.count('steps.preflight-token.outputs.token'), 1)
+                self.assertIn('GH_TOKEN: ${{ steps.preflight-token.outputs.token }}\n'
+                    '      run: python3 -I scripts/plugin-release/release.py preflight', job)
+        upload = publish.split('    - name: Upload approved', 1)[1]
+        self.assertNotIn('GH_TOKEN', upload)
+        self.assertNotIn('preflight-token', upload)
+        self.assertLess(publish.index('release.py preflight'), publish.index('secrets.CLAWHUB'))
+
     def test_release_boundary_and_exact_key_proof_coupling(self):
         # No PyYAML dependency in this script: the owning workflow-lint lane
         # supplies full Actions syntax/semantic checks.
