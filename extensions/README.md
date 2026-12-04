@@ -42,29 +42,48 @@ needs the `cryptography` package). `lib/` is build output and is not committed.
 ClawHub is the only public channel. Package names, plugin IDs and skill names
 stay as published, so installed Gateways keep updating.
 
-[`plugin-clawhub-release.yml`](../.github/workflows/plugin-clawhub-release.yml)
-publishes one plugin. It has upstream's workflow name, and it calls ClawHub's
-official reusable workflow for plugin monorepos (`openclaw/clawhub`
-`package-publish.yml`, pinned by commit).
+Use [Plugin ClawHub Release](../.github/workflows/plugin-clawhub-release.yml)
+on main. Keep **dry_run=true** for validation (the default).
 
-1. `pack`: `npm ci`, `npm test`, `npm run build --if-present`, then
-   `scripts/stage-release.py` (payload, leak and symlink checks; the leak
-   check reads the keyed-hash deny list of
-   [`scripts/public-guard`](../scripts/public-guard/README.md) and refuses
-   without its key), then
-   `clawhub package pack` makes the ClawPack.
-2. `publish`: ClawHub validates and publishes the ClawPack with
-   `source_path: extensions/<name>`.
+1. The test job installs, tests and builds without release secrets.
+2. The pack job stages the payload with the leak-guard key in its existing
+   stage step only. It packs once and saves the tarball and approval receipt.
+3. The pinned official reusable workflow always validates with dry_run=true.
+4. Only Fergus has a real publish path. Its native job uses the official
+   pinned CLI and the dedicated environment clawhub-fergus-release.
 
-Run it from Actions with `dry_run` on (the default) first. A real publish is a
-release: it needs Samuel's go each time.
+For a real release, set dry_run=false. Before approving the environment job,
+Samuel must approve the exact package name, version, source commit, run ID,
+attempt, artifact name and tarball SHA-256 in the pack summary and
+clawpack-fergus/approval.json. A previous dry-run's bytes are not this run's
+approval. A rerun has a new attempt and needs fresh preparation and approval;
+do not rerun only the publish job. No package is rebuilt after approval.
+The final job checks the same tarball and metadata, waits for publication,
+and saves clawhub-publication-fergus. A failed or uncertain publication needs
+receipt/registry reconciliation before any retry; do not dispatch again blindly.
 
-Auth is GitHub OIDC through ClawHub trusted publishing, so no token is stored.
-Before the first real publish from this repo, a ClawHub maintainer of the
-`arcforgelabs` publisher sets it once per package:
+### Setup blockers (not performed by a source merge)
 
-```bash
-clawhub package trusted-publisher set @arcforgelabs/openclaw-<name> \
-  --repository arcforgelabs/platform \
-  --workflow-filename plugin-clawhub-release.yml
-```
+The reviewed [GitHub stack](../tofu/github/clawhub-release.tf) must create the
+dedicated environment: main branch only, Samuel as sole reviewer, no admin
+bypass. Samuel may approve a run he dispatched. Auto-creation is not protection.
+The workflow reads the live rules before entering the environment and again
+after approval. Missing rules or denied metadata reads stop the release.
+
+The environment must hold CLAWHUB_FERGUS_RELEASE_TOKEN. Never use a repository
+secret, leak-guard, artifacts or outputs to relay it. No token value belongs
+in source or OpenTofu state. Placement and protection activation need their
+own admitted operational route; this source patch does neither.
+
+The job's GITHUB_TOKEN must be able to read environment protection, branch
+policies and environment-secret metadata. That permission is not established
+by this patch. A 403/404 is a release blocker, not a reason to skip preflight
+or widen credentials. Resolve the read route through its reviewed owner first.
+The token reaches only the final upload step. The CLI is installed before
+that step; a private mode-0600 config is removed on exit. The upload accepts
+the approved .tgz as data; it does not install or execute plugin code.
+
+The pinned oven-sh/setup-bun action must also be admitted by the repository
+and organization Actions policies. Those selected-action reads were refused
+by the current read route; no allowlist was changed. Treat tooling admission
+as unverified until its owner supplies a read receipt.
