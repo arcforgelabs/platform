@@ -39,7 +39,11 @@ def unpack_core(data,destination):
  with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
   members=archive.getmembers();require(len(members)<=20000,'Core member count refused');total=0;seen=set()
   for member in members:
-   require(regular_path(member.name) and member.name.split('/')[0]=='opentofu-1.13.1' and member.name not in seen and (member.isfile() or member.isdir()),'Core member refused');seen.add(member.name);total+=member.size;require(total<=MAX_EXPANDED,'Core expansion refused')
+   require(regular_path(member.name) and member.name.split('/')[0]=='opentofu-1.13.1' and member.name not in seen and (member.isfile() or member.isdir() or member.issym()),'Core member refused');seen.add(member.name);total+=member.size;require(total<=MAX_EXPANDED,'Core expansion refused')
+   if member.issym():
+    target=pathlib.PurePosixPath(member.linkname)
+    require(not target.is_absolute() and (destination/member.name).parent.joinpath(member.linkname).resolve().is_relative_to((destination/'opentofu-1.13.1').resolve()),'Core link target refused')
+   tarfile.data_filter(member,str(destination))
   archive.extractall(destination,filter='data')
  return destination/'opentofu-1.13.1'
 def unpack_go(data,destination,prefix):

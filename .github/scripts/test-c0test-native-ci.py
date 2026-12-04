@@ -17,6 +17,17 @@ class Opener:
 class PublicInputs(unittest.TestCase):
  def test_exact_verified_download(self):
   data=b'public synthetic';self.assertEqual(c.download_verified('https://github.com/a',c.digest(data),Opener(Response(data))),data)
+ def test_core_safe_links_and_escape_refusal(self):
+  for target,accepted in [('source',True),('../source',True),('/outside',False),('../../outside',False)]:
+   with self.subTest(target=target),tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp);buffer=io.BytesIO()
+    with tarfile.open(fileobj=buffer,mode='w:gz') as tar:
+     item=tarfile.TarInfo('opentofu-1.13.1/dir/link');item.type=tarfile.SYMTYPE;item.linkname=target;tar.addfile(item)
+    if accepted:
+     c.unpack_core(buffer.getvalue(),root);self.assertTrue((root/'opentofu-1.13.1/dir/link').is_symlink())
+    else:
+     with self.assertRaises(c.Refused):c.unpack_core(buffer.getvalue(),root)
+     self.assertEqual(list(root.iterdir()),[])
  def test_mismatch_refuses(self):
   with self.assertRaises(c.Refused):c.download_verified('https://github.com/a','0'*64,Opener(Response(b'bad')))
  def test_downloader_refuses_nonhttps_and_unapproved_host_before_open(self):
