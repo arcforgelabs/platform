@@ -227,6 +227,17 @@ def leak_guard_inventory(get):
     return state
 
 
+def report_failure(phase, error):
+    # Only fixed labels cross the operator capture boundary. Even exception
+    # class names can be caller-defined; never interpolate exception data.
+    label = ("missing-file" if isinstance(error, FileNotFoundError) else
+             "permission-denied" if isinstance(error, PermissionError) else
+             "subprocess-timeout" if isinstance(error, subprocess.TimeoutExpired) else
+             "operation-failed")
+    print(f"platform-reviewed-plan: phase={phase} failure={label}; reconcile before retry", file=sys.stderr)
+    return 1
+
+
 def main(argv):
     if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state", "warp-profile") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
@@ -237,82 +248,111 @@ def main(argv):
     profile = selected == "warp-profile"
     github_inventory = selected == "tofu/github"
     stack = "tofu/retire" if inspect else "tofu/customers" if profile else selected
-    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
-    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(rs)
     lock = None
+    workspace = None
+    phase = "module"
     try:
+        loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+        rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(rs)
         # Shared through source preparation AND the sandbox job. Its existing
         # owner validates this root-only directory before we create anything.
+        phase = "lock"
         lock = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        phase = "config"
         with open(rs.CONFIG) as source:
             repo = json.load(source)["repo"]
         if repo != REPO:
             raise rs.Refused("unexpected source repository")
+        phase = "token-module"
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        phase = "token"
         token = token_tool.installation_token({"contents": "read"})
+        phase = "source-resolution"
         if inspect:
             rs.resolve(token_tool.github, repo, token, sha, trains=False)
         else:
             rs.resolve(token_tool.github, repo, token, sha)
         # A fresh private root-owned tree: no caller cwd, mutable cache or
         # concurrent checkout reuse. Only installed owners execute as root.
-        with tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR) as dest:
-            rs.installed_source().checkout(sha, dest)
-            if github_inventory:
-                # Embedded installed code performs this read, never checkout
-                # code. Bind exact bytes before minting the separate read token.
-                with open(os.path.realpath(__file__), "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-reviewed-plan"), "rb") as reviewed:
+        phase = "source-workspace"
+        workspace = tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR)
+        dest = workspace.name
+        phase = "checkout"
+        rs.installed_source().checkout(sha, dest)
+        phase = "source-verification"
+        if github_inventory:
+            # Embedded installed code performs this read, never checkout
+            # code. Bind exact bytes before minting the separate read token.
+            with open(os.path.realpath(__file__), "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-reviewed-plan"), "rb") as reviewed:
+                if current.read() != reviewed.read():
+                    raise rs.Refused("installed inventory reader differs from selected source")
+            phase = "inventory-token"
+            inventory_token = token_tool.installation_token({"actions": "read"}, repo="platform")
+            try:
+                phase = "inventory"
+                state = leak_guard_inventory(inventory_fetcher(inventory_token))
+            finally:
+                del inventory_token
+            print(json.dumps({"operation": "leak-guard-app-inventory", "source": sha,
+                              "shelf": TOOLS, "repository": REPO, "result": "passed",
+                              "environment_state": state}, sort_keys=True), flush=True)
+        phase = "source-verification"
+        if inspect or profile:
+            # Do not label an old installed reader as newly reviewed source.
+            for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
+                                    ("platform-tofu", TOFU),
+                                    ("platform-tofu-sandbox", f"{TOOLS}/libexec/platform-runner/platform-tofu-sandbox")):
+                with open(installed, "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files", name), "rb") as reviewed:
                     if current.read() != reviewed.read():
-                        raise rs.Refused("installed inventory reader differs from selected source")
-                inventory_token = token_tool.installation_token({"actions": "read"}, repo="platform")
-                try:
-                    state = leak_guard_inventory(inventory_fetcher(inventory_token))
-                finally:
-                    del inventory_token
-                print(json.dumps({"operation": "leak-guard-app-inventory", "source": sha,
-                                  "shelf": TOOLS, "repository": REPO, "result": "passed",
-                                  "environment_state": state}, sort_keys=True), flush=True)
-            if inspect or profile:
-                # Do not label an old installed reader as newly reviewed source.
-                for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
-                                        ("platform-tofu", TOFU),
-                                        ("platform-tofu-sandbox", f"{TOOLS}/libexec/platform-runner/platform-tofu-sandbox")):
-                    with open(installed, "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files", name), "rb") as reviewed:
-                        if current.read() != reviewed.read():
-                            raise rs.Refused("installed reader differs from selected source")
-            print(f"platform-reviewed-plan: {stack} main source {sha}", file=sys.stderr)
-            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-            if inspect:
-                result = subprocess.run([TOFU, "retire-state"], cwd=dest, env=env,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, timeout=180)
-                if result.returncode != 0:
-                    print("platform-reviewed-plan: retirement-read-failure=" + retirement_failure(result.stderr), file=sys.stderr)
-                    raise rs.Refused("saved retirement read failed")
-                if len(result.stdout) > 65536:
-                    raise rs.Refused("saved retirement receipt too large")
-                receipt = json.loads(result.stdout)
-                if not isinstance(receipt, dict) or set(receipt) != {"entries", "state_serial"}:
-                    raise rs.Refused("invalid saved retirement receipt")
-                print(json.dumps({"operation": "retire-state-inspect", "source": sha,
-                                  "stack": stack, "state": "read", **receipt}, sort_keys=True))
-                return 0
-            command = [TOFU, "warp-profile-plan"] if profile else [TOFU, "plan", stack]
-            result = subprocess.run(command, cwd=dest, env=env,
-                                    stdin=subprocess.DEVNULL).returncode
-            if github_inventory:
-                print(json.dumps({"operation": "reviewed-plan", "source": sha,
-                                  "stack": stack, "exit_code": result}, sort_keys=True), flush=True)
-            return result
+                        raise rs.Refused("installed reader differs from selected source")
+        print(f"platform-reviewed-plan: {stack} main source {sha}", file=sys.stderr)
+        env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+        phase = "subprocess"
+        if inspect:
+            result = subprocess.run([TOFU, "retire-state"], cwd=dest, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=180)
+            phase = "receipt"
+            if result.returncode != 0:
+                print("platform-reviewed-plan: retirement-read-failure=" + retirement_failure(result.stderr), file=sys.stderr)
+                raise rs.Refused("saved retirement read failed")
+            if len(result.stdout) > 65536:
+                raise rs.Refused("saved retirement receipt too large")
+            receipt = json.loads(result.stdout)
+            if not isinstance(receipt, dict) or set(receipt) != {"entries", "state_serial"}:
+                raise rs.Refused("invalid saved retirement receipt")
+            print(json.dumps({"operation": "retire-state-inspect", "source": sha,
+                              "stack": stack, "state": "read", **receipt}, sort_keys=True))
+            return 0
+        command = [TOFU, "warp-profile-plan"] if profile else [TOFU, "plan", stack]
+        result = subprocess.run(command, cwd=dest, env=env,
+                                stdin=subprocess.DEVNULL).returncode
+        phase = "receipt"
+        if github_inventory:
+            print(json.dumps({"operation": "reviewed-plan", "source": sha,
+                              "stack": stack, "exit_code": result}, sort_keys=True), flush=True)
+        return result
     except Exception as error:
         # Source/transport errors can contain URLs or credential-bearing
         # responses. Never echo them through the operator capture. No retry.
-        print(f"platform-reviewed-plan: refused or outcome unknown ({type(error).__name__}); reconcile before retry", file=sys.stderr)
-        return 1
+        return report_failure(phase, error)
     finally:
+        cleanup_failed = False
+        if workspace is not None:
+            try:
+                workspace.cleanup()
+            except Exception as error:
+                report_failure("source-cleanup", error)
+                cleanup_failed = True
         if lock is not None:
-            os.close(lock)
+            try:
+                os.close(lock)
+            except Exception as error:
+                report_failure("lock-cleanup", error)
+                cleanup_failed = True
+        if cleanup_failed:
+            return 1
 
 
 if __name__ == "__main__":

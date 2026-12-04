@@ -23,7 +23,7 @@ import threading
 import types
 import unittest
 import urllib.request
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
@@ -309,6 +309,7 @@ class ReviewedPlanTests(unittest.TestCase):
         self.permissions = []
         self.token_repos = []
         self.rs = None
+        self.role_patch = lambda module: None
         owner = self
 
         class InstalledRole(LOADER):
@@ -331,6 +332,7 @@ class ReviewedPlanTests(unittest.TestCase):
                     module.unpack(owner.source(), dest, (repo_name.replace("/", "-") + "-" + sha, repo_name.replace("/", "-") + "-" + sha[:7]))
                 module.installed_source = lambda: types.SimpleNamespace(checkout=installed_copy)
                 owner.rs = module
+                owner.role_patch(module)
 
         for p in (patch.object(plan.importlib.machinery, "SourceFileLoader", side_effect=lambda name, path: InstalledRole(name, str(FILES / "platform-role-self"))),
                   # Root admission is synthetic; lock/path IO still runs as the
@@ -557,6 +559,103 @@ class ReviewedPlanTests(unittest.TestCase):
                 run.assert_not_called()
             self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
             self.assertFalse((self.base / "escape").exists())
+
+    def test_fixed_failure_labels_cover_preplan_boundaries_without_leaks_or_retry(self):
+        private = "synthetic-secret https://credential.invalid/private /private/secret.env"
+        errors = [
+            (lambda: FileNotFoundError(2, private, private), "missing-file"),
+            (lambda: PermissionError(13, private, private), "permission-denied"),
+            (lambda: type("synthetic_secret_class", (RuntimeError,), {})(private), "operation-failed"),
+        ]
+        phases = ("module", "module-load", "lock", "config", "token-module", "token",
+                  "source-resolution", "source-workspace", "installed-source", "checkout", "subprocess")
+        for case in phases:
+            phase = {"module-load": "module", "installed-source": "checkout"}.get(case, case)
+            for make_error, label in errors:
+                with self.subTest(case=case, label=label), contextlib.ExitStack() as patches:
+                    error = make_error()
+                    self.rs = None
+                    self.role_patch = lambda module: None
+                    fail = Mock(side_effect=error)
+                    def configure(module):
+                        if case == "module-load":
+                            fail()
+                        elif case == "installed-source":
+                            module.installed_source = fail
+                        elif phase == "lock":
+                            module.host_lock = fail
+                        elif phase == "token-module":
+                            module.load = fail
+                        elif phase == "token":
+                            module.load = lambda *args: types.SimpleNamespace(installation_token=fail)
+                        elif phase == "source-resolution":
+                            module.resolve = fail
+                        elif phase == "checkout":
+                            module.installed_source = lambda: types.SimpleNamespace(checkout=fail)
+                    self.role_patch = configure
+                    if case == "module":
+                        boundary = patches.enter_context(patch.object(plan.importlib.machinery, "SourceFileLoader", side_effect=fail))
+                    elif phase == "config":
+                        boundary = patches.enter_context(patch.object(plan, "open", side_effect=fail, create=True))
+                    elif phase == "source-workspace":
+                        boundary = patches.enter_context(patch.object(plan.tempfile, "TemporaryDirectory", side_effect=fail))
+                    run = patches.enter_context(patch.object(plan.subprocess, "run", side_effect=fail))
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        self.assertEqual(plan.main(["tofu/console", SHA]), 1)
+                    expected = f"platform-reviewed-plan: phase={phase} failure={label}; reconcile before retry\n"
+                    if phase == "subprocess":
+                        expected = f"platform-reviewed-plan: tofu/console main source {SHA}\n" + expected
+                    self.assertEqual(err.getvalue(), expected)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(run.call_count, int(phase == "subprocess"))
+                    self.assertEqual(fail.call_count, 1)
+                    self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
+                    if self.rs is not None and phase != "lock":
+                        fd = self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+                        os.close(fd)
+
+    def test_subprocess_timeout_is_fixed_and_cleans_source_and_lock(self):
+        error = subprocess.TimeoutExpired(["synthetic-secret-command"], 1,
+                                          output=b"synthetic-secret-output", stderr=b"synthetic-secret-error")
+        err = io.StringIO()
+        with patch.object(plan.subprocess, "run", side_effect=error) as run, contextlib.redirect_stderr(err):
+            self.assertEqual(plan.main(["tofu/console", SHA]), 1)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(err.getvalue(), f"platform-reviewed-plan: tofu/console main source {SHA}\n"
+                         "platform-reviewed-plan: phase=subprocess failure=subprocess-timeout; reconcile before retry\n")
+        self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
+        fd = self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+        os.close(fd)
+
+    def test_cleanup_failures_are_fixed_and_do_not_skip_lock_release(self):
+        real_cleanup = tempfile.TemporaryDirectory.cleanup
+        for phase in ("source-cleanup", "lock-cleanup"):
+            with self.subTest(phase=phase):
+                order = []
+                def cleanup(workspace):
+                    # The role lock stays held until source disposal finishes.
+                    with self.assertRaises(self.rs.Refused):
+                        self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+                    real_cleanup(workspace)
+                    order.append("source")
+                    if phase == "source-cleanup":
+                        raise FileNotFoundError(2, "synthetic-secret", "/private/synthetic-secret")
+                def close(fd):
+                    os.close(fd)
+                    order.append("lock")
+                    if phase == "lock-cleanup":
+                        raise FileNotFoundError(2, "synthetic-secret", "/private/synthetic-secret")
+                err = io.StringIO()
+                with patch.object(plan.tempfile.TemporaryDirectory, "cleanup", cleanup), patch.object(plan.os, "close", side_effect=close), patch.object(plan.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run, contextlib.redirect_stderr(err):
+                    self.assertEqual(plan.main(["tofu/console", SHA]), 1)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(order, ["source", "lock"])
+                self.assertEqual(err.getvalue(), f"platform-reviewed-plan: tofu/console main source {SHA}\n"
+                                 f"platform-reviewed-plan: phase={phase} failure=missing-file; reconcile before retry\n")
+                self.assertEqual(list(self.locks.glob("reviewed-plan-*")), [])
+                fd = self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
+                os.close(fd)
 
     def test_source_error_is_private_and_never_retried(self):
         def unavailable():
