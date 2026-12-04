@@ -107,6 +107,8 @@ def protected():
 class Protection(unittest.TestCase):
     def check(self, env=None, branches=None, secret=None):
         def get(path):
+            if path.endswith('/deployment_protection_rules'):
+                return dict(total_count=0, custom_deployment_protection_rules=[])
             if '/secrets/' in path:
                 return secret if secret is not None else dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
             if '/deployment-branch-policies?' in path:
@@ -144,6 +146,8 @@ class Protection(unittest.TestCase):
         calls = 0
         def get(path):
             nonlocal calls
+            if path.endswith('/deployment_protection_rules'):
+                return dict(total_count=0, custom_deployment_protection_rules=[])
             if '/secrets/' in path:
                 return dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
             if '/deployment-branch-policies?' in path:

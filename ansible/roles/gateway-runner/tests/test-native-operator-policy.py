@@ -59,7 +59,7 @@ class NativePolicy(unittest.TestCase):
             settings = set(self.effective(account).splitlines())
             for expected in ('authenticationmethods publickey','authorizedkeyscommand none','trustedusercakeys none','authorizedprincipalsfile none','authorizedprincipalscommand none','passwordauthentication no','kbdinteractiveauthentication no','hostbasedauthentication no','gssapiauthentication no','authorizedkeysfile /etc/arcforge/platform/ordinary-' + account + '.authorized_keys'):
                 self.assertIn(expected, settings)
-            row = next(line for line in sudo.splitlines() if line.startswith(account + ' ALL='))
+            row = next(line for line in sudo.splitlines() if line.startswith(account + ' ALL=') and 'platform-tofu plan' in line)
             self.assertEqual('platform-tofu apply' in row, account == 'fixture')
         self.assertIn('pubkeyauthoptions verify-required', self.settings)
         self.assertIn('pubkeyacceptedalgorithms sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com', self.settings)
@@ -132,8 +132,8 @@ class NativePolicy(unittest.TestCase):
                 rows[pid]['argv']=[rows[pid]['argv'][0].replace('sshd: ',fixture['title_prefix'],1)]
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo"):
-        context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
+    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False):
+        context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
             if path==custody_failure:raise ValueError("native policy path lost root custody")
@@ -151,7 +151,17 @@ class NativePolicy(unittest.TestCase):
         # this test host's installed alternatives. Real chain validation is
         # covered separately, never replaced in actual-proc negatives.
         with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
-            owner.native_admission(['apply','tofu/console',SHA])
+            owner.native_admission(['place',SHA] if fergus else ['apply','tofu/console',SHA], fergus=fergus)
+
+    def test_fixed_fergus_sibling_reuses_entire_native_hardware_lineage(self):
+        for split in (False, True):
+            rows,floor=self.model(split=split)
+            for pid in (10,11):
+                rows[pid]['argv']=['sudo','-n','/usr/local/sbin/platform-fergus-release-token','place',SHA]
+            self.admission(rows,floor,fergus=True)
+            rows[12]['uid']=(0,)*4
+            with self.assertRaisesRegex(ValueError,'root'):
+                self.admission(rows,floor,fergus=True)
 
     def test_model_positive_and_root_plain_mixed_cert_nested_su_negative(self):
         rows,floor=self.model(); self.admission(rows,floor)

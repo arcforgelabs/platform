@@ -107,17 +107,32 @@ def github_get(path):
         return json.loads(raw, object_pairs_hook=unique)
 
 
-def protection(get=github_get):
+def environment_protection(get=github_get):
     path = '/environments/' + ENVIRONMENT
     env = get(path)
     require(env.get('name') == ENVIRONMENT and env.get('can_admins_bypass') is False,
             'release environment missing or bypass enabled')
     require(env.get('deployment_branch_policy') == {
         'protected_branches': False, 'custom_branch_policies': True}, 'wrong branch protection')
-    rules = env.get('protection_rules', [])
+    rules = env.get('protection_rules')
+    require(isinstance(rules, list) and all(isinstance(r, dict) for r in rules),
+            'incomplete protection inventory')
+    types = [r.get('type') for r in rules]
+    require(all(t in {'required_reviewers', 'branch_policy', 'wait_timer'} for t in types) and
+            all(types.count(t) == 1 for t in types), 'unexpected or duplicate protection')
+    for rule in rules:
+        if rule['type'] == 'wait_timer':
+            require(set(rule) <= {'id', 'node_id', 'type', 'wait_timer'} and
+                    'wait_timer' in rule and (rule['wait_timer'] is None or
+                    type(rule['wait_timer']) is int and rule['wait_timer'] == 0),
+                    'positive or unknown wait timer')
+        elif rule['type'] == 'branch_policy':
+            require(set(rule) <= {'id', 'node_id', 'type'}, 'unknown branch rule')
+        else:
+            require(set(rule) <= {'id', 'node_id', 'type', 'prevent_self_review', 'reviewers'},
+                    'unknown review rule')
     reviewers = [r for r in rules if r.get('type') == 'required_reviewers']
-    require(len(reviewers) == 1 and all(r.get('type') in {'required_reviewers', 'branch_policy'}
-                                      for r in rules), 'missing or unexpected protection')
+    require(len(reviewers) == 1, 'missing or unexpected protection')
     review = reviewers[0]
     # Samuel can approve his manual dispatch. The exact-version/digest go is
     # still mandatory; neither dispatch nor a source merge supplies it.
@@ -128,10 +143,26 @@ def protection(get=github_get):
             review['reviewers'][0]['reviewer'].get('login') == 'IAMSamuelRodda',
             'Samuel must be the sole release reviewer')
     branches = get(path + '/deployment-branch-policies?per_page=100')
-    require(branches.get('total_count') == 1 and
+    require(type(branches.get('total_count')) is int and branches['total_count'] == 1 and
             len(branches.get('branch_policies', [])) == 1 and
             branches['branch_policies'][0].get('name') == 'main' and
             branches['branch_policies'][0].get('type') == 'branch', 'main branch only; no tags')
+    custom = get(path + '/deployment_protection_rules')
+    require(type(custom.get('total_count')) is int and custom['total_count'] == 0 and
+            custom.get('custom_deployment_protection_rules') == [],
+            'custom protection inventory must be empty')
+    require(get(path + '/deployment_protection_rules') == custom,
+            'custom protection inventory changed')
+    require(get(path + '/deployment-branch-policies?per_page=100') == branches,
+            'branch inventory changed during preflight')
+    require(get(path) == env, 'environment changed during preflight')
+    return env
+
+
+def protection(get=github_get):
+    # Release still REQUIRES the token. Placement uses only the protection check.
+    env = environment_protection(get)
+    path = '/environments/' + ENVIRONMENT
     # Metadata proves this exact environment owns the name. Do not silently
     # resolve a same-name repository secret if the environment secret is absent.
     secret = get(path + '/secrets/CLAWHUB_FERGUS_RELEASE_TOKEN')
