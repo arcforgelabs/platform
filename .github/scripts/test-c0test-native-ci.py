@@ -97,6 +97,19 @@ class ScopeAndProof(unittest.TestCase):
  def test_job_is_existing_hosted_readonly_no_reuse_or_secrets(self):
   job=self.parts[1][self.lane];self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
   for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
+ def test_upload_retains_only_successful_verified_package_and_proof(self):
+  job=self.parts[1][self.lane]
+  marker='    - name: Retain the verified native package and proof'
+  self.assertEqual(job.count('actions/upload-artifact@'),1)
+  build=job.index('    - name: Public pinned preparation then offline native tests and reproduction')
+  upload=job.index(marker);self.assertGreater(upload,build)
+  step=job[upload:]
+  self.assertIn('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',step)
+  self.assertIn('name: c0test-native-${{ github.sha }}',step)
+  self.assertIn('if-no-files-found: error',step);self.assertIn('retention-days: 7',step)
+  self.assertNotIn('if:',step)
+  paths=[line.strip() for line in step.split('        path: |',1)[1].split('        if-no-files-found:',1)[0].splitlines() if line.strip()]
+  self.assertEqual(paths,['${{ runner.temp }}/c0test-native-proof/build-a/platform-c0test-inspect-linux-amd64.tar.gz','${{ runner.temp }}/c0test-native-proof/proof.json'])
  def test_actual_gate_rejects_selected_native_skip(self):
   code=self.workflow.split('- name: Every selected lane passed',1)[1].split("python3 -I -c '",1)[1].split("\n        '\n",1)[0]
   for state,expected in [('skipped',False),('success',True)]:
