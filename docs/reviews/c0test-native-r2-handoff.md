@@ -1,4 +1,29 @@
 # c0test native inspector — manual review handoff
+
+## Current review: CI harness only
+
+Daybreak approved R3 source at db2fc418e5a269b33ad75aeaecc552793373c663.
+All 32 native source files remain unchanged from that head.
+The new CI harness is UNREVIEWED. Native source approval does not cover it.
+
+Review the delta from db2fc418 to this PR head.
+Only ci.yml and two new CI scripts add behavior.
+They prepare pinned public inputs on an existing GitHub-hosted runner.
+They run two serial offline builds and native tests, then compare complete artifacts.
+The lane has read-only permissions and no shared cache or deployment action.
+
+Author local proof: 19 owner tests and 36 existing scope tests passed.
+Actual network preparation, CI, native builds and reproducibility remain UNRUN.
+Workflow Sanity also remains unrun locally.
+No artifact pins, build success or live authority are inferred from these source tests.
+
+Return approve or request_changes for this exact CI delta.
+Check preparation pins, environment, hosted selection, offline execution, proof checks and required-gate wiring.
+Do not merge, install, run providers or access private plans.
+Keep the source approval and all unrun native proof separate.
+
+The R3 section below retains the prior source review context.
+
 ## Current candidate: R3
 
 R3 replaces R2 source after Daybreak requested four more changes.
