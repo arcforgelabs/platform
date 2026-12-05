@@ -5,6 +5,12 @@
 # else is Ansible (ansible/playbooks/gateway-runner.yml).
 hostname: ${hostname}
 preserve_hostname: false
+%{ if first_install != null ~}
+# Replacement trust is read from the authenticated provider console, not SSH.
+# Suppress the generic key dump; emit only the marked ed25519 PUBLIC key below.
+ssh:
+  emit_keys_to_console: false
+%{ endif ~}
 package_update: true
 packages:
   - nftables
@@ -101,4 +107,7 @@ write_files:
         --advertise-tags=tag:gateway
       rm -f /run/tailscale-join.key
 runcmd:
+%{ if first_install != null ~}
+  - [sh, -eu, -c, "printf '%s\n' 'ARC FORGE REPLACEMENT ED25519 HOST KEY BEGIN' > /dev/console; cat /etc/ssh/ssh_host_ed25519_key.pub > /dev/console; ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 > /dev/console; printf '%s\n' 'ARC FORGE REPLACEMENT ED25519 HOST KEY END' > /dev/console"]
+%{ endif ~}
   - [bash, /run/gateway-firstboot.sh]
