@@ -322,7 +322,9 @@ class CustomerFile(unittest.TestCase):
             r.render_file(order(), None, {"c7k2mq"}, lambda: "aaaaa")
 
     def test_a_file_a_person_wrote_is_never_edited(self):
-        own = (REPO / "customers" / "c0test.yaml").read_text()
+        # A person-owned file is synthetic, not an active provisioning input.
+        own = ("form: 1\nid: c7k2mq\ndisplay_name: Acme\n"
+               "login: arcforge\nsupport_email: support@example.com\nagent_name: Acme\n")
         _, runner, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
         changed = [
             own,
