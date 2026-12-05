@@ -242,6 +242,33 @@ class Job:
                 or path.read_text() != self.sha + "\n"):
             raise ValueError("job copy source selector differs from installed authority")
 
+    def _reset_mode(self):
+        if os.path.basename(self.owner) != "platform-reviewed-apply":
+            return None
+        args = self.owner_args
+        if args == ["c0test-reset-plan", self.sha]:
+            return args[0]
+        if (len(args) == 3 and args[0] in ("c0test-reset", "c0test-reset-view", "c0test-reset-reconcile")
+                and args[1] == self.sha and re.fullmatch(r"[0-9a-f]{64}", args[2])):
+            return args[0]
+        return None
+
+    def _reset_slots(self, path):
+        # This fixed private scratch is data, never executable source. The
+        # retained owner verifies its exact ciphertext/JSON/state before use.
+        limits = {"host.tfplan": 32 << 20, "module.tfplan": 32 << 20,
+                  "host.json": 64 << 20, "module.json": 64 << 20,
+                  "state.json": 64 << 20, "context.json": 64 << 10}
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != UID or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("reset scratch lost private directory custody")
+        for item in path.iterdir():
+            row = item.lstat()
+            if (item.name not in limits or not stat.S_ISREG(row.st_mode) or row.st_uid != UID
+                    or stat.S_IMODE(row.st_mode) != 0o600 or row.st_nlink != 1
+                    or not 0 < row.st_size <= limits[item.name]):
+                raise ValueError("reset scratch contains an unadmitted artifact")
+
     def _manifest(self, root):
         """All protected source, allowing only Tofu's specific runtime artifacts."""
         result = {}
@@ -252,6 +279,10 @@ class Job:
                 info = path.lstat()
                 if info.st_uid != UID or (not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
                     raise ValueError("job source lost custody")
+                if rel == ".c0test-reset-custody" and self._reset_mode():
+                    self._reset_slots(path)
+                    dirs.remove(name)
+                    continue
                 parts = rel.split("/")
                 tofu_cache = name == ".terraform" and parts[0] == "tofu" and len(parts) in (3, 4)
                 if tofu_cache:
@@ -383,6 +414,25 @@ class Job:
             if args != self.owner_args or mode not in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
                 raise ValueError("environment child differs from its exact mode/source/saved-plan wire")
             return
+        if mode == "c0test-reset-internal":
+            reset = self._reset_mode()
+            operations = {
+                "c0test-reset-plan": {"create", "verify", "host-show", "module-show"},
+                "c0test-reset": {"restore", "verify", "verify-applying", "host-show", "module-show", "claim", "host-apply", "done"},
+                "c0test-reset-view": {"view-init", "restore", "human-show"},
+                "c0test-reset-reconcile": {"read-consumed", "observe"},
+            }
+            if (reset is None or len(args) != 4 or args[1] not in operations[reset]
+                    or args[2] != self.sha or env.get("PLATFORM_TOFU_JOB") != "reviewed-apply"
+                    or env.get("PLATFORM_TOFU_PROFILE") != "c0test-exact-proof"):
+                raise ValueError("reset child differs from its installed owner operation")
+            if reset == "c0test-reset-plan":
+                valid_id = args[3] == "" if args[1] == "create" else re.fullmatch(r"[0-9a-f]{64}", args[3])
+            else:
+                valid_id = args[3] == self.owner_args[2]
+            if not valid_id:
+                raise ValueError("reset child plan ID differs from its exact owner wire")
+            return
         profiles = {"platform-order-runner": "order-runner", "platform-reviewed-apply": "reviewed-apply",
                     "platform-gateway-widgets": "gateway-widgets", "platform-order-setup": "order-setup",
                     "platform-retire-worker": "retire-worker"}
@@ -404,9 +454,13 @@ class Job:
                     if env.get("PLATFORM_TOFU_PROFILE") != "warp-include" or args[2:] not in commands:
                         raise ValueError("profile child differs from its fixed selected-plan flow")
                 elif env.get("PLATFORM_TOFU_PROFILE"):
-                    raise ValueError("another reviewed owner cannot borrow the profile selector")
+                    if (self._reset_mode() not in ("c0test-reset-plan", "c0test-reset")
+                            or env["PLATFORM_TOFU_PROFILE"] != "c0test-exact-proof"):
+                        raise ValueError("another reviewed owner cannot borrow the profile selector")
                 preview = self.owner_args[0] in ("count", "support-plan") or self.owner_args[0].endswith("-plan")
-                if preview and args[2] in ("apply", "state"):
+                readonly_reset_state = (self._reset_mode() == "c0test-reset-plan"
+                                        and args[2:] == ["state", "pull"])
+                if preview and args[2] in ("apply", "state") and not readonly_reset_state:
                     raise ValueError("preview owner cannot start an applying child")
             if owner == "platform-order-setup":
                 if self.owner_args[:1] != ["state-buckets"] or args[1] != "tofu/bootstrap":
@@ -756,7 +810,7 @@ class Job:
             if self.source is None or cwd != self.source:
                 raise ValueError("tofu cwd is not the job's bound source")
             if not argv[1:] or argv[1] not in ("tofu", "output", "roboforge-binding-input", "roboforge-provider-id",
-                                              "roboforge-build-transport", "c0test-health-inputs", "apply", "destroy-target",
+                                              "roboforge-build-transport", "c0test-health-inputs", "c0test-reset-internal", "apply", "destroy-target",
                                               "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
                 raise ValueError("not a bounded provider child mode")
         elif not (keycloak or haven) and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):

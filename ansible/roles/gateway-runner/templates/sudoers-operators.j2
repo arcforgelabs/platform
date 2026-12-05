@@ -18,6 +18,10 @@ Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
 {% if hardware(op) == "yes" -%}
+{% if op.name == 'samuel' -%}
+# Private actual-plan view: attended human only, never certificate/job output.
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu ^c0test-reset-view [0-9a-f]{40} [0-9a-f]{64}$
+{% endif -%}
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-fergus-release-token ^(place|reconcile) [0-9a-f]{40}$
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest != "platform-ordinary-provider" %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 

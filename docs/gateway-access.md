@@ -1366,7 +1366,7 @@ still take main; saved allow rules do not change.
 ### Separate c0test fresh reset
 
 Arc-only `c0test-reset-plan SHA` (one-sitting) and
-`c0test-reset SHA` (exact YubiKey wire) implement Samuel's scoped
+`c0test-reset SHA ID` (exact YubiKey wire) implement Samuel's scoped
 2 December deletion of c0test backup objects and old VPS 110786270 only.
 The preserving `c0test-rebuild` behavior is unchanged. The complete-module
 refresh proof, durable no-repeat phases, purge verification and first-boot
@@ -1456,3 +1456,108 @@ Before rollout, independently review the complete source patch, require CI, and
 prove the installed route with real accounts, actual fixed paths/sudo rules,
 wrong/missing/replayed source wires, ordinary paid orders/users/health and
 unchanged unrelated host refusals. A source-only patch is not deployment proof.
+
+
+#### Retained reset source integration (not live acceptance)
+
+The preview remains **c0test-reset-plan SHA**. Unchanged original63, strict host,
+root-output and full-state checks must pass before publishing a random private
+bundle ID. Host ciphertext + actual show JSON are retained before the fixed
+module refresh can overwrite reviewed.tfplan. The separately retained module
+binary is proof-only and can NEVER be the replacement apply candidate.
+R7's accepted primitive remains byte-identical; no bounds, initialized-link or
+provider/tool refusal was relaxed. A fixed private companion binds R7's exact
+manifest to crypto-tool identities, encrypted state-key configuration and SOPS
+key bytes. These secret-derived fingerprints stay private and never enter
+public receipts, logs or journal evidence.
+
+**c0test-reset SHA ID** is the only apply wire. SHA-only apply refuses without
+replanning. Arc/Haven only; the existing sitting/go claim binds this entire wire,
+so another ID is another hardware grant. No mint/go protocol change exists.
+
+**Independent actual-plan review is an external coordinator obligation, not a
+new machine-attestation policy.** Samuel may independently inspect Arc's actual
+retained plan. The coordinator must record Samuel's verdict for the full SHA
+and opaque ID in the existing Deploy journal BEFORE requesting its exact-wire
+hardware sitting. Code/source review, a successful viewer, or hardware possession
+alone does not prove inspection. Neither owner nor viewer creates an approval
+boolean or attestation. Root authorization proves exact-wire consent; it trusts
+the existing coordinator/journal workflow for human review, as other reviewed
+apply lanes do. A machine-enforced two-person verifier would require a separate
+policy/security decision; this source does not invent one or silently waive
+human review. No actual review or hardware authorization occurred in this work.
+
+Samuel's own verify-required-key account alone may run **sudo -n platform-tofu
+c0test-reset-view SHA ID** in his private, unrecorded attended terminal. All three
+TTYs and SUDO_USER=samuel are required. A fresh selected archive first rebuilds
+the pinned evaluator closure with the state encryption key and backend-only read
+credentials. It then restores and verifies the private retained custody before
+showing the fixed plan only to /dev/tty. No provider credential, provider write
+key, certificate, forced command, job or agent sudo form enters this route.
+Terminal nonrecording is a human operational prerequisite, not a
+claim this source can machine-verify. Viewing records no verdict or wire grant.
+
+Before the first floor or authority PUT, fresh retained proof, complete raw
+state, old pin and full fixed custody must still agree. A cross-bundle O_EXCL
+old-ID reservation is durably file/directory-fsynced before the one-way bundle
+claim. The companion's applying verification rechecks immutable artifacts,
+manifest, source/customer/module/template/initialized/provider/evaluator and
+crypto identities, expiry, inherited exclusive customers lock, exact reservation
+and phase. It accepts only the manifest's original floor or the selected SHA
+at the defined transition; it NEVER treats read-consumed as fresh approval.
+Owner proof revalidates current state/pin before the authority PUT and retained
+host effect. Core then pulls state and shows a sealed copy of those EXACT host
+ciphertext bytes, compares private JSON precisely and writes an independent
+O_EXCL host-attempt marker BEFORE apply. Module bytes and caller paths cannot
+select the effect. Lost/failed/timeout outcomes remain consumed forever, even
+if Core never starts. There is no replay or resumption route.
+
+After apply the unchanged strict fresh host/module proof, same-lineage serial
+advance, exact new provider ID/IP, all-root output/type/sensitivity convergence,
+purge-empty/token-revoked receipt, backup rebind, pin retirement/enrollment and
+first-boot verification remain required. Only successful completion marks the
+bundle applied. Independent review of the complete new source delta and U2's
+native/bootstrap/host integration is still required before a live cut; nonempty
+real disk masks still refuse. Fixtures do not make this deployment-ready.
+
+**c0test-reset-reconcile SHA ID** observes consumed custody and the durable
+old-ID phase without writes, retry/resume, floor rewinds, marker clearing,
+provider plans, provider token issuance or purge actions. Historical expiry and unavailable Core do not grant retry.
+Reconciliation still requires the retained successful-install snapshot and
+current installed owners. A newer source floor does not block this read-only
+path. Optional fixed observations use only existing plan read keys:
+Linode GETs for the fixed old ID and exact c0test label, and backend-only local
+initialization/state pull using only existing backend read keys and encrypted
+state configuration. No providers/modules/plugins are loaded by the state
+reader. Before any credential/key read, the current owner admits only the
+exact reviewed complete customers versions-file content identity. Unsupported
+historical HCL yields unknown, without decryption, Core or provider calls. The
+backend/encryption configuration comes from fixed current-owner literals: the
+shared customers R2 destination, PBKDF2 and AES-GCM only. Historical HCL is never
+interpreted or copied into Core. Filtered provider inventories require every
+row to have the exact requested label, unique positive integer ID, bounded
+single-page/count metadata and agreement with the direct old-ID lookup; an
+ignored filter or inconsistent/malformed row is unknown, never absence.
+A missing binary, read credential, backend or provider yields unknown,
+not permission to retry. A configured switched-key source uses the installed GET-only
+platform-stack-keys owner with its existing OpenBao Agent read token; no login,
+mint, renewal or revocation occurs. A refused switched read never falls back to
+a legacy file; only the owner's explicit not-switched exit permits that file. Fresh provider/state observations and receipt-only purge/token
+claims are distinguished. Reconcile also compares current public host pins with
+the old/new recorded pin. It never asserts fresh bucket emptiness or re-tests
+revocation with a revoked credential. It always reports retry=false,
+approved=false and evaluator_readiness=false.
+
+U2 consumes only the fixed private API:
+Proof(..., state_reader=..., state_bytes_reader=...),
+Proof.acquire_saved(host|module, bundle_id=ID, custody=..., show=...).
+The owner supplies fixed callbacks, never an operator JSON/path registrar.
+show returns actual private Core JSON bytes, not parsed floats. Captured plans
+bind ID, slot, state generation, ciphertext/JSON fds and precise correspondence.
+Proof.retained_host_copy(captured) supplies a sealed ciphertext memfd for that
+same host handle only; module/foreign/stale captures refuse. U2 owns closing
+the returned fd, native/schema/config/provider binding and both-ticket point-of-
+use validation. The reset owner closes retained originals on every exit.
+No original63 status or replacement-host mask is weakened. The effect/check
+owner changes invalidate R3's old owner_sha256 closure: exact-delta review is
+required, never silent hash repinning or reuse of unused-source acceptance.

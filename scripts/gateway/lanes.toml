@@ -113,7 +113,7 @@ control = "Arc only; exact old ID 110786270; reviewed source, continuous locks a
 lane = "yubikey"
 why = "Samuel's 2 December order: delete c0test and its backups, then fresh box; only old VPS 110786270 and backup objects"
 owner = "Samuel"
-control = "Arc-only exact wire including sitting; reserve before first mutation; no repeats; retained bucket/tunnel/firewall/shared settings; purge empty and revoked proof required"
+control = "Coordinator records Samuel actual-plan verdict for SHA+ID in Deploy journal BEFORE exact wire sitting; Arc-only runtime consent binds wire, not inspection; reserve before first mutation; no repeats; retained bucket/tunnel/firewall/shared settings; purge empty and revoked proof required"
 
 [job."reviewed-apply.c0test-rebuild-plan"]
 lane = "one-sitting"
@@ -893,3 +893,9 @@ why = "places only the protected environment deny key with a durable no-replay r
 [job."public-guard.activate"]
 lane = "yubikey"
 why = "requires placement-bound main workflow key proof and unchanged custody, list, environment and metadata; sets only LEAK_GUARD=on once"
+
+[job."reviewed-apply.c0test-reset-reconcile"]
+lane = "no-stop"
+why = "read-only consumed custody, phase and optional fixed provider/state observation; never evaluates a new plan or authorizes retry"
+owner = "Samuel"
+control = "Arc only; exact source and opaque ID; no current evaluator readiness claim"

@@ -644,18 +644,23 @@ class Reset(unittest.TestCase):
 
     def test_route_and_embedded_sitting_are_arc_only_exact_go(self):
         oc = load("reset_dispatch", FILES / "platform-operator-command")
-        for mode in ("c0test-reset-plan", "c0test-reset"):
-            rows = oc.route(mode + " " + SHA)
-            self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", mode, SHA)])
+        ident = "e" * 64
+        for mode in ("c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
+            args = [mode, SHA] + ([] if mode.endswith("-plan") else [ident])
+            rows = oc.route(" ".join(args))
+            self.assertEqual(rows, [("/usr/local/sbin/platform-reviewed-apply", *args)])
             self.assertEqual(oc.lane_key(rows), "reviewed-apply." + mode)
             self.assertEqual(oc.needs_go(rows), mode == "c0test-reset")
             self.assertTrue(oc.admitted(rows, "arc-operator"))
             for account in ("roboforge-operator", "aegis-operator"): self.assertFalse(oc.admitted(rows, account))
-        rows = oc.sitting_rows("sitting - - | c0test-reset " + SHA)
+        wire = "c0test-reset " + SHA + " " + ident
+        rows = oc.sitting_rows("sitting - - | " + wire)
         self.assertTrue(oc.admitted(rows, "arc-operator"))
         self.assertFalse(oc.admitted(rows, "roboforge-operator"))
-        for wire in ("c0test-reset main", "c0test-reset " + SHA + " extra", "other-reset " + SHA):
-            with self.assertRaises(ValueError): oc.route(wire)
+        self.assertNotEqual(oc.go_hash(wire), oc.go_hash(wire[:-1] + "f"))
+        for bad in ("c0test-reset " + SHA, "c0test-reset main", wire + " extra",
+                    "c0test-reset-view " + SHA + " " + ident):
+            with self.assertRaises(ValueError): oc.route(bad)
 
     def test_exact_proof_state_read_has_no_general_command_admission(self):
         text = (FILES / "platform-tofu").read_text()
@@ -677,121 +682,60 @@ class Reset(unittest.TestCase):
         template = (FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text()
         for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
             rendered=Template(template).render(ansible_managed="fixture",platform_cert_operator={"account":account})
-            self.assertEqual("^c0test-reset(-plan)? [0-9a-f]{40}$" in rendered, account=="arc-operator")
+            self.assertEqual("^c0test-reset(-reconcile)? [0-9a-f]{40} [0-9a-f]{64}$" in rendered, account=="arc-operator")
 
     def test_client_arc_only_even_job_wrapped_or_window_embedded(self):
         client = load("reset_client", ROOT / "scripts/gateway/operator-client.py")
-        for wire in ("c0test-reset-plan " + SHA, "c0test-reset " + SHA,
-                     "job-start in reset-record c0test-reset " + SHA,
-                     "sitting - - | c0test-reset " + SHA):
+        for wire in ("c0test-reset-plan " + SHA, "c0test-reset " + SHA + " " + "e" * 64,
+                     "c0test-reset-reconcile " + SHA + " " + "e" * 64,
+                     "job-start in reset-record c0test-reset " + SHA + " " + "e" * 64,
+                     "sitting - - | c0test-reset " + SHA + " " + "e" * 64):
             with self.subTest(wire=wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(wire, {"machine_identity": "prod-arc-haven"})
                 for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
                     with self.assertRaises(client.Refused):client.request(wire, {"machine_identity": identity})
 
-    def test_full_owner_preview_and_write_sequence_and_failures(self):
-        for mode in ("preview", "apply", "config-refusal", "authority-fail", "host-fail", "post-drift-fail", "post-address-fail", "output-fail", "purge-fail"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
-                dest=Path(directory); tools=dest/"tools"; (tools/"sbin").mkdir(parents=True)
-                selected=dest/"ansible/roles/gateway-runner/files";selected.mkdir(parents=True)
-                for name in ("platform-reviewed-apply", "platform-tofu", "platform-customer-gateway", "platform-role-self"):
-                    data=(FILES/name).read_bytes();(selected/name).write_bytes(data);(tools/"sbin"/name).write_bytes(data)
-                helpers = tools/"libexec/platform-runner"; helpers.mkdir(parents=True)
-                for name in ("platform-c0test-check-proof", "c0test-check-projection.json"):
-                    data=(FILES/name).read_bytes();(selected/name).write_bytes(data);(helpers/name).write_bytes(data)
-                (dest/"scripts/cloudflare").mkdir(parents=True)
-                data=(ROOT/"scripts/cloudflare/mint-token").read_bytes()
-                (dest/"scripts/cloudflare/mint-token").write_bytes(data);(tools/"sbin/mint-token").write_bytes(data)
-                _, saved, _, _=self.output(False)
-                effects=[]; receipts=[]; plan_calls=[]; first=self.host(); second=copy.deepcopy(first)
-                if mode == "config-refusal":
-                    host = first["resource_changes"][0]["change"]
-                    host["after"]["metadata"] = [{"user_data": "SECRET-CANARY"}]
-                    host["after"]["private_ip"] = None
-                    host["after_sensitive"] = dict(host["before_sensitive"], **{
-                        key: [False] for key in ("alerts", "backups", "capabilities", "config", "disk", "ipv4", "specs")})
-                second["timestamp"]="2026-12-02T10:24:31Z"
-                post=self.host(True)
-                post["resource_drift"]=[self.drift()]
-                post["prior_state"]={"values":{"root_module":{"resources":[{"address":ra.C0TEST_TUNNEL,
-                    "mode":"managed","values":copy.deepcopy(self.drift()["change"]["after"])}]}}}
-                if mode == "post-drift-fail": post["resource_drift"][0]["change"]["after"]["name"] = "wrong"
-                if mode == "post-address-fail":
-                    post["resource_changes"][0]["change"]["before"]["ipv4"] = []
-                    post["resource_changes"][0]["change"]["after"]["ipv4"] = []
-                plans=[first,second,post]
-                def boundary(dest,stack,*args,**kw):
-                    if args[0] == "plan": plan_calls.append(args)
-                    if args[0]=="apply":
-                        effects.append("host-apply")
-                        if mode=="host-fail": raise ra.Refused("fixture failure")
-                    if args[0] == "output" and mode == "output-fail" and "host-apply" in effects:
-                        return subprocess.CompletedProcess([], 0, stdout=json.dumps({"wrong": {}}))
-                    result=json.dumps(plans.pop(0)) if args[0]=="show" else json.dumps(saved) if args[0]=="output" else ""
-                    return subprocess.CompletedProcess([],0,stdout=result)
-                def rebind(*args,**kw):
-                    effects.append("rebind" if kw else "authority")
-                    if mode=="authority-fail":raise ra.Refused("fixture failure")
-                def purge():
-                    effects.append("purge")
-                    if mode=="purge-fail":raise ra.Refused("fixture failure")
-                    return {"verified_count":True,"empty":True,"token_revoked":True}
-                def receipt(body, **kw):
-                    receipts.append(copy.deepcopy(body))
-                    effects.append("reserve" if kw else body["phase"])
-                # The exact evaluator/ledger has its own real-Tofu suite. This
-                # harness exercises unchanged mutation/receipt boundaries; its
-                # ticket still enforces the original all-pass fixture guard.
-                ticket=types.SimpleNamespace(validate=lambda plan:ra.c0test_reset_complete(plan))
-                checks=types.SimpleNamespace(prove=lambda *a:ticket,start_context=lambda **kw:None,
-                                             acquire=lambda generate:types.SimpleNamespace(plan=generate()))
-                proof_owner=types.SimpleNamespace(Proof=lambda *a,**kw:checks)
-                source=types.SimpleNamespace(PATH="/usr/bin:/bin",load=lambda name,*a:proof_owner if name=="c0test_check_proof" else object(),record=lambda *a:effects.append("floor"))
-                with patch.multiple(ra,TOOLS=str(tools),TOFU=str(tools/"sbin/platform-tofu"),ROLE_SELF=str(tools/"sbin/platform-role-self"),RS=source,C0TEST_RESET_RECEIPT=str(dest/"receipt.json")), \
-                     patch.object(ra,"SOURCE_SHA",SHA,create=True),patch.object(ra,"c0test_pin",return_value=["old-pin"]), \
-                     patch.object(ra.shutil,"which",return_value="/installed/tofu"), \
-                     patch.object(ra,"c0test_reset_module_plan",return_value=({}, {})), \
-                     patch.object(ra,"tofu",side_effect=boundary),patch.object(ra,"c0test_reset_outputs",side_effect=lambda *a,**kw:effects.append("outputs")), \
-                     patch.object(ra,"c0test_receipt",side_effect=receipt), \
-                     patch.object(ra,"c0test_backup_rebind",side_effect=rebind),patch.object(ra,"c0test_reset_purge",side_effect=purge), \
-                     patch.object(ra,"c0test_first_boot",side_effect=lambda *a:effects.append("first-boot")):
-                    if mode == "config-refusal":
-                        with self.assertRaisesRegex(ra.Refused, "changes host configuration") as failure:
-                            ra.c0test_reset(str(dest), preview=False)
-                        self.assertNotIn("SECRET-CANARY", str(failure.exception))
-                        detail = json.loads(str(failure.exception).split(": ", 1)[1])
-                        self.assertEqual(set(detail["fields"]), {"metadata", "private_ip"})
-                        self.assertEqual(detail["private_ip"], {"before_private_ip_is_false": True,
-                            "before_private_ip_is_true": False, "after_private_ip_is_null": True})
-                        self.assertFalse(detail["metadata"]["full_user_data_equal"])
-                        for summary in detail["mask_summaries"].values():
-                            self.assertTrue(summary["before_sensitive"]["all_false"])
-                            self.assertTrue(summary["after_sensitive"]["all_false"])
-                    elif mode.endswith("fail"):
-                        with self.assertRaises(ra.Applied):ra.c0test_reset(str(dest),preview=False)
-                    else:self.assertEqual(ra.c0test_reset(str(dest),preview=mode=="preview"),0)
-                for args in plan_calls:
-                    self.assertEqual([a for a in args if a.startswith("-target=")],
-                                     ["-target=" + ra.C0TEST_HOST, "-target=" + ra.C0TEST_BUILD_TOKEN])
-                if mode == "config-refusal":
-                    self.assertEqual(effects, []); self.assertEqual(receipts, [])
-                    self.assertEqual(len(plan_calls), 1)
-                    continue
-                if mode == "apply": self.assertEqual(len(plan_calls), 3)
-                if mode=="preview":self.assertEqual(effects,["outputs"])
-                else:
-                    self.assertLess(effects.index("reserve"),effects.index("authority"))
-                    digest = hashlib.sha256(json.dumps(second, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                    self.assertEqual(receipts[0]["plan_sha256"], digest)
-                    if mode in ("post-drift-fail", "post-address-fail", "output-fail", "purge-fail", "apply"):
-                        self.assertEqual(receipts[-1]["new_id"], "220000001")
-                        self.assertIn("provider-identity-verified", effects)
-                    if "purge" in effects:self.assertLess(effects.index("host-apply"),effects.index("purge"))
-                    if mode=="purge-fail":
-                        self.assertNotIn("rebind",effects);self.assertNotIn("first-boot",effects)
-                        self.assertEqual(receipts[-1]["new_id"], "220000001")
-                    if mode=="apply":self.assertLess(effects.index("purge"),effects.index("rebind"));self.assertEqual(effects[-1],"first-boot")
+    def test_full_owner_saved_custody_separate_invocations(self):
+        # Replaces the old SHA-only replan/apply mock, whose effect path no
+        # longer exists. Actual retained wrapper+R7+owner spies live together.
+        m = load("reset_saved_owner_tests", FILES.parent / "tests/test-c0test-reset-integration.py")
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(m.Integration).run(result)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+
+    def test_denied_or_wrong_id_owner_claim_refuses_effect(self):
+        oc = load("reset_gate_dispatch", FILES / "platform-operator-command")
+        claim = load("reset_owner_claim", FILES / "platform-go-claim")
+        wire = "c0test-reset " + SHA + " " + "e" * 64
+        args = wire.split()
+        rows = oc.route(wire)
+        self.assertTrue(oc.needs_go(rows))
+        self.assertTrue(oc.owner_go(rows))
+        self.assertIsNone(oc.gate(wire, rows))  # current owner spends the wire once
+        for code in (5, 124):
+            effects = []
+            with patch.object(claim, "FORCED_COMMAND", str(FILES / "platform-operator-command")), \
+                    patch.object(claim.subprocess, "run", return_value=subprocess.CompletedProcess([], code)) as run:
+                with self.assertRaises(ValueError):
+                    claim.require_owner("platform-reviewed-apply", args)
+                    effects.append("effect")
+            self.assertEqual(effects, [])
+            self.assertEqual(run.call_args.args[0][-2:], ["--owner", oc.go_hash(wire)])
+        with patch.object(claim, "FORCED_COMMAND", str(FILES / "platform-operator-command")):
+            self.assertIsNone(claim.owner_wire("platform-reviewed-apply", ["c0test-reset", SHA]))
+            self.assertNotEqual(oc.go_hash(wire), oc.go_hash("c0test-reset " + SHA + " " + "f" * 64))
+
+    def test_human_view_is_only_samuel_verify_required_key_not_certificate(self):
+        from jinja2 import Environment, FileSystemLoader
+        template = Environment(loader=FileSystemLoader(str(FILES.parent / "templates"))).get_template("sudoers-operators.j2")
+        for name, key, allowed in (("samuel", "verify-required sk-test", True),
+                                   ("samuel", "ssh-ed25519 fixture", False),
+                                   ("forge-agent", "verify-required sk-test", False)):
+            rendered = template.render(platform_operators=[dict(name=name, ssh_public_key=key)], platform_mint_scripts=[])
+            self.assertEqual("^c0test-reset-view " in rendered, allowed)
+        with patch.dict(os.environ, {"SUDO_USER": "arc-operator"}), self.assertRaises(ra.Refused):
+            ra.c0test_reset_human()
 
 
 if __name__ == "__main__": unittest.main()

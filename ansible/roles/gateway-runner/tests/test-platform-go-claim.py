@@ -118,6 +118,17 @@ class GoClaim(unittest.TestCase):
         self.assertTrue(forced.needs_go(rows))
         self.assertIsNotNone(current_sitting("sitting - - | " + wire))
 
+    def test_reset_id_wire_keeps_owner_claim_and_read_only_modes(self):
+        sha, ident = "a" * 40, "b" * 64
+        for args, gate in ((["c0test-reset", sha, ident], True),
+                           (["c0test-reset-plan", sha], False),
+                           (["c0test-reset-reconcile", sha, ident], False)):
+            self.assertEqual(m.owner_wire("platform-reviewed-apply", args), " ".join(args))
+            self.assertEqual(m.operation_requires_go("platform-reviewed-apply", args), gate)
+        for args in (["c0test-reset", sha], ["c0test-reset", sha, "main"],
+                     ["c0test-reset-reconcile", sha], ["c0test-reset-view", sha, ident]):
+            self.assertIsNone(m.owner_wire("platform-reviewed-apply", args))
+
     def test_owner_wire_is_exact_and_cannot_be_a_generic_token(self):
         sha = "a" * 40
         self.assertEqual(m.owner_wire("platform-role-self", [sha]), "role-run " + sha)
