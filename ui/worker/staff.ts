@@ -27,6 +27,7 @@ export type StaffAction =
   | 'staff.accounts.create'
   | 'staff.boxes.build'
   | 'staff.boxes.requests.read'
+  | 'staff.boxes.requests.create'
   | 'staff.grants'
   | 'staff.accounts.rename'
   | 'staff.tickets'
@@ -63,6 +64,7 @@ const MATRIX: Record<
   'staff.accounts.create': { roles: ['admin'], stepUp: true },
   'staff.accounts.rename': { roles: ['admin'], stepUp: true },
   'staff.boxes.requests.read': { roles: ['admin'], stepUp: false },
+  'staff.boxes.requests.create': { roles: ['admin'], stepUp: false },
   'staff.boxes.build': { roles: ['admin'], stepUp: true },
   'staff.grants': { roles: ['admin'], stepUp: true },
   // Read and answer every account's support tickets (routes/tickets.ts).

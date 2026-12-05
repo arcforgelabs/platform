@@ -45,6 +45,7 @@ describe('staff roles', () => {
       'staff.boxes.build',
       'staff.grants',
       'staff.grants.read',
+      'staff.boxes.requests.create',
       'staff.roles',
       'staff.support.manage',
     ] as const)
@@ -64,6 +65,7 @@ describe('staff roles', () => {
       expect(needsStepUp(big)).toBe(true)
     expect(needsStepUp('staff.read')).toBe(false)
     expect(needsStepUp('staff.invite')).toBe(false)
+    expect(needsStepUp('staff.boxes.requests.create')).toBe(false)
   })
 
   it('reads the role live from the Arc Forge account only', async () => {

@@ -3,8 +3,7 @@ import type { ConsoleDb } from '../db'
 import { authorizeStaff } from '../staff'
 import { json, type Route } from './context'
 
-const LIST = '/api/staff/box-build-requests'
-const SUBMIT = '/api/staff/high/box-build-requests'
+const PATH = '/api/staff/box-build-requests'
 const FIELDS = 'id, account, recipient, agent_name, requested_by, requested_at'
 const REQUESTS = `SELECT ${FIELDS}, box_id, status FROM staff_box_build_requests
   LEFT JOIN staff_box_build_results ON request_id = id`
@@ -35,20 +34,22 @@ const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/
 // Intake cannot approve a plan or select a provider slot.
 export const handleBoxBuildRequests: Route = async (request, ctx) => {
   const path = ctx.url.pathname
-  if (path !== LIST && path !== SUBMIT) return null
+  if (path !== PATH) return null
   if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: 'not found' }, 404)
   await authorizeStaff(
     ctx.dir,
     ctx.staffAccount,
     ctx.identity,
-    path === LIST ? 'staff.boxes.requests.read' : 'staff.boxes.build'
+    request.method === 'GET'
+      ? 'staff.boxes.requests.read'
+      : 'staff.boxes.requests.create'
   )
-  if (request.method !== (path === LIST ? 'GET' : 'POST'))
+  if (request.method !== 'GET' && request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
 
   const db = ctx.data.system()
-  if (path === LIST) {
+  if (request.method === 'GET') {
     const rows = await db
       .prepare(`${REQUESTS} ORDER BY requested_at DESC, id DESC LIMIT 25`)
       .all<BuildRequest>()

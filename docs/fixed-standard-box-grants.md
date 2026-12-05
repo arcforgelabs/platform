@@ -8,8 +8,14 @@ and retries ten minutes after each attempt ends, including after contention
 or failure. The timer starts again after reboot. No Stripe is used. Legacy fixed grants
 do not require a Console runner token.
 
-A Staff box request is an intake record, not a grant approval. It has a request
-ID, account, recipient, agent name, requester and timestamp. The Console saves
+A Staff box request is an intake record, not a grant approval. A current Staff
+admin submits it at `POST /api/staff/box-build-requests` with the normal Staff
+session. Intake needs no fresh key check or sign-in timestamp. The old
+`/api/staff/high/box-build-requests` route no longer accepts intake. Other
+protected Staff actions keep their fresh-key check.
+
+A request has an ID, account, recipient, agent name, requester and timestamp.
+The Console saves
 it as **Awaiting review** without making an order or contacting Stripe. A
 retry of the same request ID and details returns the existing record. Do not
 treat intake as proof of a reserved slot or a running box.

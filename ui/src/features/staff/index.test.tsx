@@ -57,10 +57,7 @@ describe('Staff page', () => {
       .toBeVisible()
     await expect.element(s.getByText(/Reef .* — Awaiting review/)).toBeVisible()
     expect(writes).toEqual([
-      [
-        '/api/staff/high/box-build-requests',
-        { ...input, id: expect.any(String) },
-      ],
+      ['/api/staff/box-build-requests', { ...input, id: expect.any(String) }],
     ])
   })
 

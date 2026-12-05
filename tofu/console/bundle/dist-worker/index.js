@@ -28281,6 +28281,7 @@ var MATRIX2 = {
   "staff.accounts.create": { roles: ["admin"], stepUp: true },
   "staff.accounts.rename": { roles: ["admin"], stepUp: true },
   "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
+  "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
   "staff.boxes.build": { roles: ["admin"], stepUp: true },
   "staff.grants": { roles: ["admin"], stepUp: true },
   // Read and answer every account's support tickets (routes/tickets.ts).
@@ -29330,8 +29331,7 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 ), "handleBilling");
 
 // worker/routes/box-build-requests.ts
-var LIST3 = "/api/staff/box-build-requests";
-var SUBMIT = "/api/staff/high/box-build-requests";
+var PATH5 = "/api/staff/box-build-requests";
 var FIELDS3 = "id, account, recipient, agent_name, requested_by, requested_at";
 var REQUESTS = `SELECT ${FIELDS3}, box_id, status FROM staff_box_build_requests
   LEFT JOIN staff_box_build_results ON request_id = id`;
@@ -29348,19 +29348,19 @@ var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
 var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  if (path !== LIST3 && path !== SUBMIT) return null;
+  if (path !== PATH5) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorizeStaff(
     ctx.dir,
     ctx.staffAccount,
     ctx.identity,
-    path === LIST3 ? "staff.boxes.requests.read" : "staff.boxes.build"
+    request.method === "GET" ? "staff.boxes.requests.read" : "staff.boxes.requests.create"
   );
-  if (request.method !== (path === LIST3 ? "GET" : "POST"))
+  if (request.method !== "GET" && request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   const db = ctx.data.system();
-  if (path === LIST3) {
+  if (request.method === "GET") {
     const rows2 = await db.prepare(`${REQUESTS} ORDER BY requested_at DESC, id DESC LIMIT 25`).all();
     return json({ requests: rows2.results.map(display) });
   }
@@ -29425,7 +29425,7 @@ __name(reportStaffBoxBuild, "reportStaffBoxBuild");
 var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID3 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST4 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
+var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
 var USER = new RegExp(
   `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/(users|blocked)/${UID3}$`
 );
@@ -29490,7 +29490,7 @@ async function queueUsers(ctx, accountId, boxId) {
 __name(queueUsers, "queueUsers");
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list3 = LIST4.exec(path);
+  const list3 = LIST3.exec(path);
   const user = list3 ? null : USER.exec(path);
   if (!list3 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
@@ -29571,7 +29571,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/routes/connector.ts
 var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
+var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -29652,7 +29652,7 @@ async function change(request) {
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
-  const hit = PATH5.exec(ctx.url.pathname);
+  const hit = PATH6.exec(ctx.url.pathname);
   if (!hit) return null;
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
@@ -29771,7 +29771,7 @@ var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
 var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX6}/devices`;
-var LIST5 = new RegExp(`${BASE}$`);
+var LIST4 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
 var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
@@ -29933,7 +29933,7 @@ __name(action, "action");
 var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const m = {
-    list: LIST5.exec(path),
+    list: LIST4.exec(path),
     check: CHECK.exec(path),
     connect: CONNECT.exec(path),
     decide: DECIDE.exec(path),
@@ -31078,7 +31078,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/resizes.ts
 var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/claws/${BOX8}/resize$`);
+var PATH7 = new RegExp(`^/api/claws/${BOX8}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -31123,7 +31123,7 @@ async function latest2(db, box3) {
 }
 __name(latest2, "latest");
 var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH6.exec(ctx.url.pathname);
+  const m = PATH7.exec(ctx.url.pathname);
   if (!m) return null;
   const sizes = boxSizes(ctx.resizeSizes);
   if (!sizes.length || !ctx.data || !ctx.dir)
@@ -31435,10 +31435,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH7 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH8 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH7.exec(ctx.url.pathname);
+  const match = PATH8.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -32055,9 +32055,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/routes/ticket-access.ts
-var PATH8 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var PATH9 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH8.exec(ctx.url.pathname);
+  const m = PATH9.exec(ctx.url.pathname);
   if (!m) return null;
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const box3 = m[1];
