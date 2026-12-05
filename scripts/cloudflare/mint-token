@@ -336,9 +336,9 @@ WINDOW_JOBS = {
     "stack-keys-chatwoot-host": ("platform-stack-setup", ("keys", "chatwoot-host")),
     "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),
 }
-# Where a job tool may run from: a tool shelf, or this file's own tool folders
-# (root-owned). On the gateway the fixed paths are links into the shelf.
-WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", TOOLS + "/sbin/", TOOLS + "/libexec/platform-runner/")
+# Accept root-owned shelf tools and the fixed repair owners. The role owner
+# and go-claim stay plain files, even when this minter runs from a shelf.
+WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", "/usr/local/sbin/", "/usr/local/libexec/platform-runner/")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
