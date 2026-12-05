@@ -13,7 +13,7 @@ import tarfile
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-ENVIRONMENT = "clawhub-fergus-release"
+ENVIRONMENT = "clawhub-release"
 REVIEWER = 7961255  # IAMSamuelRodda; public GitHub user id
 API = "https://api.github.com/repos/arcforgelabs/platform"
 
@@ -165,8 +165,8 @@ def protection(get=github_get):
     path = '/environments/' + ENVIRONMENT
     # Metadata proves this exact environment owns the name. Do not silently
     # resolve a same-name repository secret if the environment secret is absent.
-    secret = get(path + '/secrets/CLAWHUB_FERGUS_RELEASE_TOKEN')
-    require(secret.get('name') == 'CLAWHUB_FERGUS_RELEASE_TOKEN', 'missing environment token metadata')
+    secret = get(path + '/secrets/CLAWHUB_RELEASE_TOKEN')
+    require(secret.get('name') == 'CLAWHUB_RELEASE_TOKEN', 'missing environment token metadata')
     require(get(path) == env, 'environment changed during preflight')
 
 

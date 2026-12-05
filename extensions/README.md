@@ -50,7 +50,7 @@ on main. Keep **dry_run=true** for validation (the default).
    stage step only. It packs once and saves the tarball and approval receipt.
 3. The pinned official reusable workflow always validates with dry_run=true.
 4. Only Fergus has a real publish path. Its native job uses the official
-   pinned CLI and the dedicated environment clawhub-fergus-release.
+   pinned CLI and the shared environment clawhub-release.
 
 For a real release, set dry_run=false. Before approving the environment job,
 Samuel must approve the exact package name, version, source commit, run ID,
@@ -64,18 +64,21 @@ receipt/registry reconciliation before any retry; do not dispatch again blindly.
 
 ### Setup blockers (not performed by a source merge)
 
-The reviewed [GitHub stack](../tofu/github/clawhub-release.tf) must create the
-dedicated environment: main branch only, Samuel as sole reviewer, no admin
+The [manual setup](../docs/operations/clawhub-release.md) configures the shared
+environment. The reviewed [GitHub stack](../tofu/github/clawhub-release.tf)
+records the same rules: main branch only, Samuel as sole reviewer, no admin
 bypass. Samuel may approve a run he dispatched. Auto-creation is not protection.
 The workflow reads the live rules before entering the environment and again
 after approval. Missing rules or denied metadata reads stop the release.
 
-The environment must hold CLAWHUB_FERGUS_RELEASE_TOKEN. Never use a repository
+The environment must hold CLAWHUB_RELEASE_TOKEN. Never use a repository
 secret, leak-guard, artifacts or outputs to relay it. No token value belongs
-in source or OpenTofu state. Placement and protection activation need their
-own admitted operational route; this source patch does neither.
+in source or OpenTofu state. Manual placement uses GitHub’s environment UI,
+not the admin gateway.
+This source patch places no credential and changes no live protection.
 
-The job's GITHUB_TOKEN must be able to read environment protection, branch
+The Barnacle App and its installation must permit reads of environment
+protection, branch
 policies and environment-secret metadata. That permission is not established
 by this patch. A 403/404 is a release blocker, not a reason to skip preflight
 or widen credentials. Resolve the read route through its reviewed owner first.

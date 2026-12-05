@@ -1,4 +1,9 @@
-# Protected Fergus token placement (source only)
+# Optional gateway token placement (source only)
+
+Manual placement through the [GitHub UI](clawhub-release.md) is the selected
+setup route. It does not require this tool or gateway activation. Do not run
+this writer alongside manual setup. Keep every existing intent and receipt.
+This source change neither installs the tool nor places a token.
 
 This change prepares source. It installs nothing, retrieves no Bitwarden item,
 places no credential, grants no App permission and publishes no package.
@@ -15,8 +20,8 @@ The installed interfaces take only a full reviewed main commit:
 - `platform-fergus-release-token reconcile <SHA>`
 
 Only numeric repository **1409878220**, `arcforgelabs/platform`, private with
-default branch `main`, environment `clawhub-fergus-release`, and secret
-`CLAWHUB_FERGUS_RELEASE_TOKEN` are admitted. No file, URL, destination, force,
+default branch `main`, environment `clawhub-release`, and secret
+`CLAWHUB_RELEASE_TOKEN` are admitted. No file, URL, destination, force,
 replacement, rotation or reset input exists. The existing public-guard deny-key
 owner and its destination are unchanged. The gateway runner App key stays in
 root custody; repository-restricted short-lived installation tokens are used

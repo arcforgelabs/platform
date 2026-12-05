@@ -161,7 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
-      name: clawhub-fergus-release
+      name: clawhub-release
       url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
     permissions:
       contents: read
@@ -214,7 +214,7 @@ jobs:
       # The only step that receives the ClawHub token. No package install,
       # pack, inspector, lifecycle scripts or plugin imports in this step.
       env:
-        CLAWHUB_RELEASE_TOKEN: ${{ secrets.CLAWHUB_FERGUS_RELEASE_TOKEN }}
+        CLAWHUB_RELEASE_TOKEN: ${{ secrets.CLAWHUB_RELEASE_TOKEN }}
       shell: bash
       run: | # zizmor: ignore[use-trusted-publishing] ClawHub trusted publishing rejects private source; this token uses a protected environment.
         set -euo pipefail
