@@ -23,10 +23,18 @@ resource "github_repository_environment_deployment_policy" "clawhub_fergus_main"
   branch_pattern = "main"
 }
 
+# Same test-only adoption switch as security-team.tf. Real plans retain import.
+variable "clawhub_release_adopt" {
+  type        = bool
+  default     = true
+  description = "Adopt the existing shared environment. Set false only in tofu test."
+}
+
 # Samuel created this shared environment through GitHub. Adopt it, never replace it.
 import {
-  to = github_repository_environment.clawhub_release
-  id = "platform:clawhub-release"
+  for_each = var.clawhub_release_adopt ? toset(["platform:clawhub-release"]) : toset([])
+  to       = github_repository_environment.clawhub_release
+  id       = each.key
 }
 
 resource "github_repository_environment" "clawhub_release" {

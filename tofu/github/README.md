@@ -393,7 +393,9 @@ reviewer, and no admin bypass. Self review is permitted for manual runs.
 The exact-version/tarball-digest approval remains mandatory.
 
 Samuel created the shared environment through GitHub. The import block adopts
-that environment without replacement. Before a stack plan, the admitted owner
+that environment without replacement. Mock tests alone disable adoption, as
+in the existing security-team tests. Real plans keep adoption enabled.
+Before a stack plan, the admitted owner
 must inventory its branch rules. If the main rule exists, import its numeric
 rule ID into github_repository_environment_deployment_policy.clawhub_main.
 Use the provider's repository:environment:rule-id import format. Do not create

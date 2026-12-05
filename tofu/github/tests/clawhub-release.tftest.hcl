@@ -31,6 +31,9 @@ run "fergus_release_requires_samuel_on_main" {
 
 run "shared_release_requires_samuel_on_main" {
   command = plan
+  variables {
+    clawhub_release_adopt = false # OpenTofu mock providers cannot import.
+  }
   plan_options {
     target = [
       github_repository_environment.clawhub_release,
