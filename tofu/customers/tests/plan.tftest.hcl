@@ -427,3 +427,13 @@ run "connect_a_computer_with_warp" {
     error_message = "No record of a customer computer's DNS lookups."
   }
 }
+
+run "retired_test_bucket_is_kept_without_a_gateway" {
+  command = plan
+  assert {
+    condition = (length(cloudflare_r2_bucket.retired_c0test) == 1 &&
+      cloudflare_r2_bucket.retired_c0test[0].name == "c0test-gw-backups" &&
+    !contains(keys(module.gateway), "c0test"))
+    error_message = "Keep the retired test bucket without a c0test Gateway."
+  }
+}

@@ -17,9 +17,8 @@ variables {
 run "no_owner_no_account" {
   command = plan
   assert {
-    condition = (length(keycloak_organization.arcforge) == 0 && length(keycloak_organization_memberships.arcforge) == 0 &&
-    length(keycloak_organization.golden_test) == 0 && length(keycloak_organization_memberships.golden_test) == 0)
-    error_message = "Without an owner neither the Arc Forge account nor the Golden Test account is made."
+    condition     = length(keycloak_organization.arcforge) == 0 && length(keycloak_organization_memberships.arcforge) == 0
+    error_message = "Without an owner the Arc Forge account is not made."
   }
 }
 
@@ -39,21 +38,6 @@ run "staff_are_the_members" {
   }
 }
 
-run "golden_test_is_c0test_with_the_owner" {
-  command = plan
-  variables { internal_account_owner = "owner@arcforge.au" }
-  assert {
-    condition = (keycloak_organization.golden_test[0].alias == "c0test" &&
-      keycloak_organization.golden_test[0].attributes.internal == "true" &&
-    keycloak_organization.golden_test[0].redirect_url == "https://platform.arcforge.au")
-    error_message = "The Golden Test account is c0test, the test box's own ID, landing on the console."
-  }
-  assert {
-    condition     = keycloak_organization_memberships.golden_test[0].members == toset(["owner@arcforge.au"])
-    error_message = "The owner is the only member this stack sets on the Golden Test account."
-  }
-}
-
 run "owner_must_be_staff" {
   command = plan
   variables { internal_account_owner = "person@example.com" }
@@ -63,5 +47,5 @@ run "owner_must_be_staff" {
 run "owner_must_be_enabled" {
   command = plan
   variables { internal_account_owner = "revoked@arcforge.au" }
-  expect_failures = [keycloak_organization.arcforge, keycloak_organization.golden_test]
+  expect_failures = [keycloak_organization.arcforge]
 }

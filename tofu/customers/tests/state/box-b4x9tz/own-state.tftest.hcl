@@ -126,3 +126,11 @@ run "a_state_with_no_box_in_the_files_plans_no_box" {
     error_message = "No box of another state is planned here."
   }
 }
+
+run "retired_bucket_stays_out_of_this_box" {
+  command = plan
+  assert {
+    condition     = length(cloudflare_r2_bucket.retired_c0test) == 0
+    error_message = "This box must not manage the retained c0test bucket."
+  }
+}

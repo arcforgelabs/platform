@@ -1101,9 +1101,6 @@ class IntegrationTests(unittest.TestCase):
         # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
         for mode in ("snapshot", "rotate-admin-token", "refresh-boxes"):
             cases.append(("1287 clawrouter-" + mode, ("/usr/local/libexec/platform-runner/platform-clawrouter", mode), False))
-        # #1515: the test box c0test's router policy and key; fixed arguments.
-        cases.append(("1287 clawrouter-ensure-box-c0test",
-                      ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"), False))
         # #1817: the router proof with c0test's own key; c0test only.
         cases.append(("1287 clawrouter-probe-c0test",
                       ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c0test"), False))
@@ -1123,7 +1120,7 @@ class IntegrationTests(unittest.TestCase):
                          patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
                         self.assertEqual(forced.main(), 0 if allowed else 2)
                         self.assertEqual(sudo.called, allowed)
-        for wire in ("1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
+        for wire in ("1287 clawrouter-ensure-box-c0test", "1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
                      "1287 clawrouter-ensure-box-c235hc", "1287 clawrouter-ensure-box-c0test " + sha, "1287 clawrouter-ensure-box-c0test team-server",
                      "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
                      "1287 clawrouter-refresh-boxes c235hc", "1287 clawrouter-probe-c235hc", "1287 clawrouter-probe c0test",
@@ -1153,7 +1150,8 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
                 client.request(wire, {})
             read.assert_not_called()
-        for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
+        for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"),
+                    ("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
                     ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
                     ("/usr/local/sbin/platform-role-self", "status", "main"), ("/usr/local/sbin/platform-role-self", "status", sha, "--activate"),
                     ("/usr/local/sbin/platform-role-self", "activate", sha),
@@ -1593,7 +1591,7 @@ class GoGate(unittest.TestCase):
             "1118 tofu-apply-vultr-identities " + sha + " 0 1": True, "1191 tofu-count-keycloak " + sha: False,
             "1196 stack-keys-clawrouter-access " + sha: False, "1196 stack-state-key-clawrouter-router " + sha: False,
             "1287 clawrouter-snapshot": False, "1287 clawrouter-rotate-admin-token": True,
-            "1287 clawrouter-ensure-box-c0test": True, "1287 clawrouter-refresh-boxes": True,
+            "1287 clawrouter-refresh-boxes": True,
             "1184 widgets-plan " + sha: False, "role-status " + sha: False,             "1585 roboforge-provider-compare " + sha: False, "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
             "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
             "1645 island-plan " + sha: False, "1645 island-probe island-probe-1 " + sha: True,

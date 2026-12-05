@@ -57,8 +57,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^retire-r
 {% endif %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, the attended admin token rotation,
-# the test box c0test's router policy and key (#1515), and the router probe with c0test's own key (#1817).
-arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|refresh-boxes|ensure-box c0test c0test personal|probe c0test)$
+# template refresh and the legacy c0test probe. The retired key-creation grant is removed.
+arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|refresh-boxes|probe c0test)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained) c235hc [0-9a-f]{40}$

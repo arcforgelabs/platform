@@ -242,3 +242,13 @@ prod-golden's resources were made by hand. Creating the same names again
 fails (the DNS records and the Access app domain exist). Rebuild it under a
 new name, or import the hand-built resources, then delete the hand-built
 ones. Both wait for Samuel.
+
+## Retired c0test bucket
+
+`retired-c0test.tf` retains the empty `c0test-gw-backups` bucket in the shared state.
+Its move changes only the saved resource address.
+The bucket keeps `prevent_destroy`.
+An own-state plan must not create or manage this bucket.
+Do not apply until the actual plan proves a move, with no bucket create or delete.
+Inspect every remaining delete and preserve all shared resources.
+The source change does not apply or reconcile saved state.
