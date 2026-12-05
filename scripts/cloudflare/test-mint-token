@@ -1574,6 +1574,47 @@ class KeyWindowTest(unittest.TestCase):
         self.assertFalse(check("/usr/local/sbin/platform-batch", ["run", "journal", sha], "role-run " + sha))
         self.assertFalse(check("/usr/local/sbin/platform-role-self", ["main"], "role-run " + sha))
 
+    def test_shelf_window_trusts_fixed_claim_and_owner_without_weakening_custody(self):
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files"
+        shelf = "/opt/platform-tools/releases/" + "a" * 40
+        claim = "/usr/local/sbin/platform-go-claim"
+        owner = "/usr/local/sbin/platform-role-self"
+        sha = "b" * 40
+        shelf_loader = importlib.machinery.SourceFileLoader("shelf_minter", os.path.join(HERE, "mint-token"))
+        shelf_mt = importlib.util.module_from_spec(importlib.util.spec_from_loader(shelf_loader.name, shelf_loader))
+        shelf_mt.__file__ = shelf + "/sbin/mint-token"
+        shelf_loader.exec_module(shelf_mt)
+        self.assertEqual(shelf_mt.TOOLS, shelf)
+        wanted = shelf_mt.go_hash("role-run " + sha)
+        child = ["/usr/bin/python3", "-I", claim, "--owner", wanted]
+        command = ["/usr/bin/python3", "-I", owner, sha]
+        original_load = importlib.machinery.SourceFileLoader.exec_module
+        original_stat = os.stat
+        def installed_fixture(loader, module):
+            if loader.name == "installed_go_claim":
+                fixture = importlib.machinery.SourceFileLoader(loader.name, str(source / "platform-go-claim"))
+                original_load(fixture, module)
+                module.FORCED_COMMAND = str(source / "platform-operator-command")
+            else:
+                original_load(loader, module)
+        def check(uid=0, mode=0o755, path=owner, args=None):
+            def installed_stat(target, *a, **k):
+                if target in (claim, path):
+                    return os.stat_result((stat.S_IFREG | mode, 0, 0, 1, uid, 0, 100, 0, 0, 0))
+                return original_stat(target, *a, **k)
+            argv = [*command[:2], path, *(args if args is not None else [sha])]
+            with unittest.mock.patch.object(mt.os, "stat", side_effect=installed_stat), \
+                 unittest.mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", new=installed_fixture):
+                return shelf_mt.window_go_caller(10, wanted, cmdline=lambda pid: child if pid == 10 else argv,
+                    parent=lambda pid: 20, root=lambda pid: True, user=lambda pid: None)
+        self.assertTrue(check())
+        self.assertFalse(check(uid=1000))
+        self.assertFalse(check(mode=0o777))
+        self.assertFalse(check(path="/tmp/platform-role-self"))
+        self.assertFalse(check(args=["c" * 40]))
+        self.assertFalse(check(args=[sha, "--extra"]))
+
     def test_go_wires_are_checked_text(self):
         import base64
         enc = lambda text: base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
