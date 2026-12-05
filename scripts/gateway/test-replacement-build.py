@@ -113,6 +113,22 @@ class InitialSetup(unittest.TestCase):
 
 
 class PlanGuard(unittest.TestCase):
+    def test_public_console_output_is_replacement_only(self):
+        template = (ROOT / 'tofu/prod-forge-gateway/cloud-init.yaml.tftpl').read_text()
+        block = template.split('runcmd:' + chr(10), 1)[1].split('%{ endif ~}', 1)[0]
+        self.assertTrue(block.startswith('%{ if first_install != null ~}'))
+        import yaml
+        command = yaml.safe_load(block.split(chr(10), 1)[1])[0]
+        self.assertEqual(command[:3], ['sh', '-eu', '-c'])
+        script = command[3]
+        self.assertIn('cat /etc/ssh/ssh_host_ed25519_key.pub > /dev/console', script)
+        self.assertIn('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 > /dev/console', script)
+        self.assertEqual(script.count('/etc/ssh/ssh_host_ed25519_key.pub'), 2)
+        self.assertNotIn('/etc/ssh/ssh_host_ed25519_key ', script)
+        for secret in ('authkey', 'user-data', 'inputs.json', 'first_install.manifest'):
+            self.assertNotIn(secret, script)
+        self.assertIn('first_install     = null', (ROOT / 'tofu/prod-forge-gateway/main.tf').read_text())
+
     def plan(self):
         host = dict(label='prod-forge-gateway-next', region='ap-southeast', type='g6-standard-2', image='linode/ubuntu26.04', backups_enabled=False)
         wall = dict(inbound_policy='DROP', outbound_policy='ACCEPT', inbound=[])

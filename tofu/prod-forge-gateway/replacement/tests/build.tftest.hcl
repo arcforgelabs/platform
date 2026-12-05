@@ -15,6 +15,16 @@ run "independent_build" {
   command = plan
   assert {
     condition = (
+      !yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).ssh.emit_keys_to_console &&
+      length(yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).runcmd) == 2 &&
+      strcontains(yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).runcmd[0][3], "cat /etc/ssh/ssh_host_ed25519_key.pub > /dev/console") &&
+      strcontains(yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).runcmd[0][3], "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 > /dev/console") &&
+      strcontains(yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).runcmd[0][3], "ARC FORGE REPLACEMENT ED25519 HOST KEY BEGIN")
+    )
+    error_message = "Emit only a marked public ed25519 key and SHA256 fingerprint on the replacement console."
+  }
+  assert {
+    condition = (
       linode_instance.replacement.label == "prod-forge-gateway-next" &&
       linode_instance.replacement.region == "ap-southeast" &&
       linode_instance.replacement.type == "g6-standard-2" &&
