@@ -14,6 +14,10 @@ The stack also makes the one Access group that every Gateway shares,
 
 ## One state for each box
 
+`c0test` is retired. Its file is removed from `customers/`.
+Its historical shared-state entry does not declare a box.
+See [retirement limits](../../customers/README.md#retired-test-box-c0test) before any shared-state cleanup.
+
 Each box has its own OpenTofu state, so two boxes build at the same time and
 an apply can change only the box of its own state. The OpenTofu workspace
 names the state:
