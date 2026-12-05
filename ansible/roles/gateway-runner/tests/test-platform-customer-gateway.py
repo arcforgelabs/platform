@@ -46,7 +46,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         args = ["roboforge-client-refresh", "c235hc", SHA]
         self.assertEqual(claim.owner_wire("platform-customer-gateway", args), "1585 roboforge-client-refresh " + SHA)
         self.assertTrue(claim.operation_requires_go("platform-customer-gateway", args))
-        rs, work, secrets = self.fake()
+        rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         rs.operation_requires_go = claim.operation_requires_go
@@ -54,7 +54,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         with self.patched(rs, work, secrets), mock.patch.object(pcg, "run_roboforge_client_refresh") as refresh:
             self.assertEqual(pcg.main(args), 1)
         rs.require_owner_go.assert_called_once_with("platform-customer-gateway", args)
-        self.assertEqual(rs.locks, [])
+        self.assertEqual(rs.locks[-1], ("gateway-role", True))
+        rs.installed_source().checkout.assert_called_once()
         refresh.assert_not_called()
 
     def test_real_classifier_keeps_team_users_and_c235hc_data_users_automatic(self):
@@ -108,12 +109,13 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         rs.installed_source().checkout.assert_called_once()
 
     def test_installed_source_does_not_waive_existing_permission_operation_key(self):
-        rs, work, secrets = self.fake()
+        rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         rs.operation_requires_go.return_value = True
         rs.require_owner_go.side_effect = ValueError("operation hardware denied")
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
             self.assertEqual(pcg.main(["roboforge-groups-recover-drained", "c235hc", SHA]), 1)
-        self.assertEqual(rs.locks, [])
+        self.assertEqual(rs.locks[-1], ("gateway-role", True))
+        rs.require_owner_go.assert_called_once()
         run.assert_not_called()
 
     def test_candidate_python_cannot_replace_the_installed_form_reader(self):
@@ -150,13 +152,14 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test",
                      "bubblewrap-only", "bubblewrap-audit", "roboforge-install", "roboforge-withdraw",
                      "roboforge-groups-recover-drained", "roboforge-client-refresh"):
-            rs, work, secrets = self.fake()
+            rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
             rs.operation_requires_go.return_value = True
             rs.require_owner_go.side_effect = ValueError("required YubiKey denied")
             with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
                 self.assertEqual(pcg.main([mode, "c235hc", SHA]), 1)
                 rs.require_owner_go.assert_called_once_with("platform-customer-gateway", [mode, "c235hc", SHA])
-                self.assertEqual(rs.locks, [])
+                self.assertEqual(rs.locks[-1], ("gateway-role", True))
+                rs.installed_source().checkout.assert_called_once()
                 run.assert_not_called()
 
     def test_groups_entry_holds_exclusive_target_and_shared_role_without_issuer_lock(self):
@@ -275,22 +278,82 @@ tofu() {
                     with self.assertRaises(ValueError):
                         adapter.unique_server(page)
 
+    def test_fixed_provider_adapter_get_host_bound_and_response_limit(self):
+        adapter = load("provider_get", os.path.join(ROOT, "scripts/vultr/roboforge-binding.py"))
+        server = "12345678-1234-1234-1234-123456789abc"
+        good = json.dumps({"bare_metals": [{"label": adapter.HOST, "id": server}],
+                           "meta": {"total": 1, "links": {"next": ""}}}).encode()
+        for status, payload, accepted in ((200, good, True), (302, good, False),
+                                          (403, good, False), (200, b"x" * (4 * 1024 * 1024 + 1), False)):
+            conn = mock.Mock()
+            conn.getresponse.return_value.status = status
+            conn.getresponse.return_value.read.return_value = payload
+            with self.subTest(status=status, size=len(payload)), \
+                    mock.patch.object(adapter.http.client, "HTTPSConnection", return_value=conn) as https:
+                if accepted:
+                    self.assertEqual(adapter.observe("fixture-key"), server)
+                else:
+                    with self.assertRaises(ValueError): adapter.observe("fixture-key")
+            https.assert_called_once_with("api.vultr.com", timeout=20)
+            conn.request.assert_called_once_with("GET", "/v2/bare-metals?per_page=500",
+                                                headers={"Authorization": "Bearer fixture-key"})
+            if status == 200: conn.getresponse.return_value.read.assert_called_once_with(4 * 1024 * 1024 + 1)
+            conn.close.assert_called_once()
+
     def test_provider_compare_fails_on_host_refusal_and_never_runs_enrollment(self):
-        for exit_code in (0, 2, 4):
-            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as dest:
-                results = [types.SimpleNamespace(returncode=0, stdout=b"12345678-1234-1234-1234-123456789abc"),
-                           types.SimpleNamespace(returncode=0, stdout=b'{"client_id":"fake","client_secret":"fake"}'),
-                           types.SimpleNamespace(returncode=exit_code)]
-                with mock.patch.object(pcg.subprocess, "run", side_effect=results) as run:
+        server = "12345678-1234-1234-1234-123456789abc"
+        for exit_code, observed in ((0, b"prod-gw-c235hc-01\n" + server.encode() + b"\n"),
+                                    (2, b""), (0, b"wrong host\n"), (0, b"x" * 256)):
+            with self.subTest(exit_code=exit_code, observed=observed), tempfile.TemporaryDirectory() as dest:
+                controller = Path(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                controller.parent.mkdir(parents=True)
+                controller.write_bytes(pcg.INSTALLED_SOURCE)
+                def ssh(argv, env):
                     if exit_code:
+                        raise ValueError("c235hc pinned host comparison failed")
+                    return observed
+                with mock.patch.object(pcg, "roboforge_provider_id", return_value=server),                         mock.patch.object(pcg, "pinned_c235hc_env", return_value={}),                         mock.patch.object(pcg, "bounded_observation", side_effect=ssh) as run:
+                    if exit_code or observed != b"prod-gw-c235hc-01\n" + server.encode() + b"\n":
                         with self.assertRaisesRegex(ValueError, "pinned host comparison failed"):
                             pcg.compare_roboforge_provider(dest, {})
                     else:
-                        pcg.compare_roboforge_provider(dest, {})
-                final_call = run.call_args
-                self.assertEqual(final_call.args[0][-1], "playbooks/roboforge-instance-check.yml")
-                self.assertIn("StrictHostKeyChecking=yes", final_call.kwargs["env"]["ANSIBLE_SSH_ARGS"])
-                self.assertEqual(os.listdir(dest), [])
+                        self.assertEqual(pcg.compare_roboforge_provider(dest, {}), server)
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[0], "/usr/bin/ssh")
+                self.assertEqual(argv[-2:], ["arcforge@c235hc-ssh.arcforge.space",
+                    "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"])
+                self.assertIn("StrictHostKeyChecking=yes", argv)
+
+    def test_bounded_observation_limits_output_timeout_and_reaps_transport(self):
+        import sys
+        # Real pipes and child groups, no SSH, disk spool, credentials or network.
+        for body, reason in (("import os; os.write(1, b'x' * 1000000)", "exceeded bound"),
+                             ("import signal; signal.pause()", "timed out"),
+                             ("import os; os.close(1); import signal; signal.pause()", "timed out"),
+                             ("import os, signal; pid=os.fork(); "
+                              "os._exit(0) if pid else signal.pause()", "timed out"),
+                             ("raise SystemExit(2)", "comparison failed"),
+                             ("import os; os.write(1, b'ok')", None)):
+            groups = []
+            killpg = os.killpg
+            def terminate(pid, sig):
+                groups.append(pid)
+                return killpg(pid, sig)
+            with mock.patch.object(pcg.os, "killpg", side_effect=terminate):
+                if reason:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        pcg.bounded_observation([sys.executable, "-I", "-c", body], {}, timeout=0.5)
+                else:
+                    self.assertEqual(pcg.bounded_observation([sys.executable, "-I", "-c", body], {}, timeout=2), b"ok")
+            self.assertEqual(len(groups), 1)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(groups[0], 0)  # wait() reaped the exact child
+
+    def test_provider_compare_rejects_source_controller_before_credentials(self):
+        with tempfile.TemporaryDirectory() as dest, mock.patch.object(pcg, "roboforge_provider_id") as provider:
+            with self.assertRaises(OSError):
+                pcg.compare_roboforge_provider(dest, {})
+            provider.assert_not_called()
 
     def test_provider_observations_identify_only_their_own_private_receipts(self):
         server = "12345678-1234-1234-1234-123456789abc"
@@ -2110,7 +2173,7 @@ tofu() {
             require_owner_go=mock.Mock(), operation_requires_go=mock.Mock(return_value=False),
             load=lambda name, path: tools, on_main=on_main,
             resolve=lambda github, repo, token, ref, trains=True: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
-            ROLE_LOCK="gateway-role", locks=[],
+            ROLE_LOCK="gateway-role", locks=[], not_older=mock.Mock(), roboforge_withdrawn=lambda: False,
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         # Separate installed shelf; specialized layouts finish before first use.

@@ -49,6 +49,10 @@ export type Claw = {
 export type Check = { at: string; state: 'ok' | 'unknown' | 'down' }
 export const CHECKS_MAX = 24
 
+// A lost response does not prove that a write failed. Reconcile before retry.
+export const WRITE_OUTCOME_UNKNOWN =
+  'No clear reply. The action may have completed. Check the current state before trying again.'
+
 export class ApiError extends Error {
   // reason: the Worker's short error word, such as 'idle' (a 401 after 1
   // hour with no use, worker/session.ts).
@@ -125,7 +129,13 @@ export async function sendJson<T = unknown>(
     body: JSON.stringify(body),
   })
   if (!res.ok) throw await apiErrorOf(res)
-  return (await res.json().catch(() => ({}))) as T
+  if (res.status === 204 || res.status === 205) return {} as T
+  try {
+    return (await res.json()) as T
+  } catch {
+    // A successful status without its result cannot confirm the write.
+    throw new Error(WRITE_OUTCOME_UNKNOWN)
+  }
 }
 
 export function useMe() {

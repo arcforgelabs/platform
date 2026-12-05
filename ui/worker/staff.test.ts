@@ -57,12 +57,12 @@ describe('staff roles', () => {
       'staff.roles',
       'staff.remove',
       'staff.accounts.create',
-      'staff.accounts.rename',
       'staff.boxes.build',
       'staff.grants',
       'staff.support.manage',
     ] as const)
       expect(needsStepUp(big)).toBe(true)
+    expect(needsStepUp('staff.accounts.rename')).toBe(false)
     expect(needsStepUp('staff.read')).toBe(false)
     expect(needsStepUp('staff.invite')).toBe(false)
     expect(needsStepUp('staff.boxes.requests.create')).toBe(false)
@@ -132,12 +132,13 @@ describe('the step-up path', () => {
     amr: string[],
     to = '/staff',
     role: Role | null = 'owner',
-    authTime: number | undefined = Math.floor(Date.now() / 1000)
+    authTime: number | undefined = Math.floor(Date.now() / 1000),
+    endpoint = 'ready'
   ) => {
     const audiences: string[] = []
     const res = await handleApi(
       new Request(
-        `${ORIGIN}/api/staff/high/ready?to=${encodeURIComponent(to)}`
+        `${ORIGIN}/api/staff/high/${endpoint}?to=${encodeURIComponent(to)}`
       ),
       e,
       {
@@ -157,6 +158,52 @@ describe('the step-up path', () => {
     )
     return { res, audiences }
   }
+
+  it('checks a protected session without redirects or effects', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const checked = await ready(
+      env('step-aud'),
+      ['hwk'],
+      '/staff',
+      'owner',
+      now,
+      'session'
+    )
+    expect(checked.audiences).toEqual(['step-aud'])
+    expect(checked.res.status).toBe(200)
+    expect(await checked.res.json()).toEqual({ ready: true })
+    expect(checked.res.headers.get('location')).toBeNull()
+    expect(checked.res.headers.get('cache-control')).toBe('no-store')
+    for (const [amr, authTime] of [
+      [['pwd'], now],
+      [['hwk'], now - 17 * 60],
+      [['hwk'], 0],
+    ] as const) {
+      const refused = await ready(
+        env('step-aud'),
+        [...amr],
+        '/staff',
+        'owner',
+        authTime,
+        'session'
+      )
+      expect(refused.res.status).toBe(403)
+      expect(await refused.res.json()).toEqual({ error: 'step-up needed' })
+      expect(refused.res.headers.get('location')).toBeNull()
+    }
+    expect(
+      (
+        await ready(
+          env('step-aud'),
+          ['hwk'],
+          '/staff',
+          'member',
+          now,
+          'session'
+        )
+      ).res.status
+    ).toBe(404)
+  })
 
   it('is closed when the step-up app is not configured', async () => {
     const { res, audiences } = await ready(env(), ['pwd', 'hwk'])

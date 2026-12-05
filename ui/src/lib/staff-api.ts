@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getJson, sendJson } from './api'
+import { WRITE_OUTCOME_UNKNOWN, apiErrorOf, getJson, sendJson } from './api'
 
 // Staff: build a box for a purchase made outside the console checkout
 // (worker/routes/adoptions.ts). The result is a normal order, which the
@@ -36,24 +36,47 @@ export type Adopted = {
 // signs in again with a security key, and comes back to the page. The
 // step-up then lasts 15 minutes.
 export const STEP_UP_NEEDED = 'step-up needed'
+export const HIGH_SIGN_IN_NEEDED = 'protected sign-in needed'
 export const stepUpHref = (back: string) =>
   `/api/staff/high/ready?to=${encodeURIComponent(back)}`
 
-// With no step-up session yet, Cloudflare Access itself answers a step-up
-// call with a redirect to its sign-in page on another origin, so fetch fails
-// with no answer to read. That too means "step-up needed".
+// Check a protected, read-only no-redirect endpoint before sending a write.
+// A redirect here needs safe sign-in navigation, not a diagnosis of key failure.
+// A fetch TypeError proves neither authentication failure nor write failure.
+export const HIGH_CONNECTION_FAILED =
+  'Could not check the connection. No action was sent. Try again when the connection works.'
+export const HIGH_OUTCOME_UNKNOWN = WRITE_OUTCOME_UNKNOWN
+
 export async function sendHigh<T>(
   method: 'POST' | 'PUT' | 'DELETE',
   path: string,
   body: unknown
-) {
+): Promise<T> {
+  let session: Response
+  try {
+    session = await fetch('/api/staff/high/session', {
+      credentials: 'same-origin',
+      redirect: 'manual',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    })
+  } catch (e) {
+    // eslint-disable-next-line preserve-caught-error
+    if (e instanceof TypeError) throw new Error(HIGH_CONNECTION_FAILED)
+    throw e
+  }
+  if (session.type === 'opaqueredirect') throw new Error(HIGH_SIGN_IN_NEEDED)
+  if (!session.ok) throw await apiErrorOf(session)
+  const checked = (await session.json().catch(() => null)) as {
+    ready?: boolean
+  } | null
+  if (checked?.ready !== true) throw new Error(HIGH_CONNECTION_FAILED)
   try {
     return await sendJson<T>(method, path, body)
   } catch (e) {
-    // The app's TypeScript library has no Error cause; the failed fetch
-    // carries nothing to keep.
+    // Never replay this write: it may already have taken effect.
     // eslint-disable-next-line preserve-caught-error
-    if (e instanceof TypeError) throw new Error(STEP_UP_NEEDED)
+    if (e instanceof TypeError) throw new Error(HIGH_OUTCOME_UNKNOWN)
     throw e
   }
 }

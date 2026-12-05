@@ -15,7 +15,8 @@ import { json, type Route } from './context'
 const BACK = /^\/[a-z0-9/-]{0,80}$/
 
 export const handleStepUp: Route = async (request, ctx) => {
-  const high = ctx.url.pathname === '/api/staff/high/ready'
+  const session = ctx.url.pathname === '/api/staff/high/session'
+  const high = session || ctx.url.pathname === '/api/staff/high/ready'
   if (!high && ctx.url.pathname !== '/api/staff/ready') return null
   if (request.method !== 'GET') return json({ error: 'not found' }, 404)
   await authorizeStaff(
@@ -24,6 +25,9 @@ export const handleStepUp: Route = async (request, ctx) => {
     ctx.identity,
     high ? 'staff.boxes.build' : 'staff.read'
   )
+  // This fixed session check must never redirect. The browser uses a
+  // manual redirect to distinguish Access sign-in from a connection fault.
+  if (session) return json({ ready: true })
   const to = ctx.url.searchParams.get('to') ?? ''
   return new Response(null, {
     status: 302,

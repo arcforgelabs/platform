@@ -444,8 +444,9 @@ SSH, the live box's APT lists, or sandbox startup.
    separate package dry-run wire: record that the exact transaction is checked
    under lock immediately before commit. The old customer check is not a plan
    for this job. Run `admit customer-bubblewrap-only c235hc SHA` without writes;
-   verify it names the expected owner and passes the sudo check. Obtain fresh
-   named go and the exact-wire device-approved sitting before starting the job.
+   verify it names the expected owner and passes the sudo check. Reuse the
+   target order and obtain the exact-wire native device approval before the job.
+   Do not ask for another go line.
 3. Retain the detached job ID, reviewed SHA and sanitized package/version result.
    An unsuccessful or unknown outcome requires reconciliation with the same job
    ID before any new approval or attempt. No customer apply or restart follows
@@ -735,7 +736,7 @@ review or approval: the coordinator still owns those gates and the journal.
    mock plans or an all-create/empty plan do not prove state absence. If the
    existing read-only evidence does not establish state existence, report that
    gap separately; do not infer it or add a state/write route. No apply follows
-   from this approval. Retain the Deploy/issue until verified.
+   from this approval. Keep the existing journal open until verified.
 
 ### Detached jobs and live output (#1170)
 
@@ -756,8 +757,9 @@ Samuel, 14 November 2026: Arc can start child sessions or subagents that work
 in parallel. So a thread gives Arc one prompt for a whole package of work,
 not one line for each job. The bundle has this shape:
 
-1. **Go.** One line: the journal or records, each with its full commit.
-   Samuel's paste of the bundle is his go for exactly the parts it names.
+1. **Order.** Link the existing target instruction and journal, with each
+   full commit. A bundle records that scope; it does not require another paste
+   or go line. Ask only when the order lacks a material target, effect or risk decision.
 2. **Parts.** Each part is small and has one scope, so one child session can
    do it in its own context: the record, the commit, the exact wires in
    order, the check numbers, and where to post the result.
@@ -1002,7 +1004,7 @@ Nonzero stops follow-ups; caller timeout/disconnect is an UNKNOWN remote outcome
 reconciliation, never automatic retry. An SSH certificate's expiry does not terminate an established job.
 
 This server-side admission is NOT a queue approval verifier or exactly-once scheduler. The existing
-queue-check still owns fresh go, job fingerprint, latest-main/changed-path check, predecessor
+queue-check still binds the existing target order, job fingerprint, latest-main/changed-path check, predecessor
 results where a queue is used; the code locks decide what runs together. Do not infer a go
 from a successful SSH login.
 

@@ -470,6 +470,8 @@ class Job:
                 stack = "tofu/bootstrap" if mode in ("bootstrap-plan", "bootstrap", "setup") else "tofu/gateway-widgets"
                 if args[1] != stack or (mode in ("plan", "bootstrap-plan") and args[2] == "apply"):
                     raise ValueError("widgets provider child differs from its owner mode/stack")
+                if mode == "plan" and env.get("PLATFORM_WIDGETS_PLAN") != "1":
+                    raise ValueError("widgets plan requires its read-only credential profile")
             if owner == "platform-retire-worker":
                 command = args[2:]
                 if args[1] != "tofu/retire" or not self.owner_args or self.owner_args[0] not in ("hooks", "connect"):

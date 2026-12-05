@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import { useSetSupport, useSupportList } from '@/lib/staff-api'
+import {
+  HIGH_OUTCOME_UNKNOWN,
+  useSetSupport,
+  useSupportList,
+} from '@/lib/staff-api'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -45,7 +49,9 @@ export function SupportPeople() {
                       <Button
                         size='sm'
                         variant='outline'
-                        disabled={set.isPending}
+                        disabled={
+                          set.isPending || error === HIGH_OUTCOME_UNKNOWN
+                        }
                         onClick={() => {
                           setError('')
                           set.mutate(

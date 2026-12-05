@@ -1,7 +1,7 @@
 // The organisation's name (Samuel, 25 Nov 2026: an organisation shows the
 // business name, never a person's name).
 //   PUT /api/accounts/:id/name        {name}  an Owner or Admin
-//   PUT /api/staff/high/accounts/:id/name  {name}  staff Admin, security key
+//   PUT /api/staff/accounts/:id/name     {name}  staff Admin
 // The name follows the same rule as a new account (routes/accounts.ts).
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
@@ -9,7 +9,7 @@ import { authorizeStaff } from '../staff'
 import { accountName } from './accounts'
 import { json, type Route } from './context'
 
-const PATH = /^\/api\/(staff\/high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/
+const PATH = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/
 
 export const handleAccountName: Route = async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname)

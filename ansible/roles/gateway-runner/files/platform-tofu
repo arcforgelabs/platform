@@ -2769,6 +2769,7 @@ case "$mode" in
     root_tree
     # Do not pass the rest of the customer plan profile into the adapter.
     job_check
+    trusted "$LIBEXEC/platform-roboforge-provider-reader"
     provider_key=""
     count=0
     while IFS='=' read -r name value || [ -n "$name" ]; do
@@ -2778,7 +2779,7 @@ case "$mode" in
       fi
     done <"$SECRETS/plan/customers.env"
     [ "$count" = 1 ] && [ -n "$provider_key" ] || die "no unique customer plan read credential"
-    python3 -I scripts/vultr/roboforge-binding.py <<<"$provider_key"
+    python3 -I "$LIBEXEC/platform-roboforge-provider-reader" <<<"$provider_key"
     ;;
   roboforge-build-transport)
     [ $# -eq 0 ] && [ -z "$workspace" ] || usage

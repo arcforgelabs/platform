@@ -55,11 +55,11 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # asks the window first, and each listed wire runs once. Every job type that is not a
 # no-stop or one-sitting row of scripts/gateway/lanes.toml is gated, a job type with no
 # row too. The pickup delivers approvals; 846 is the coordinator's protocol scope.
-# Routes with no row, so gated: 1266 stripe-cleanup-check|apply, 1184 widgets-state-key|
-# bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Arc and RoboForge open sittings
+# Routes with no row, so gated: 1266 stripe-cleanup-apply, 1184 widgets-state-key|
+# bootstrap-plan|bootstrap|mint|apply and wazuh-alloy-pause. Arc and RoboForge open sittings
 # (including hardware-gated own-server jobs), so a gated job is theirs: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
-# The claim spends the turn before the tool runs: admit first, and a job that stops after
-# its claim needs a new sitting.
+# Installed owners defer claims past safe preflight. A consumed or uncertain
+# turn is never automatically restored or replayed.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
 # The source of a role run: a main commit, or a release tag vYYYY.M.N[-beta.K] (platform-role-self).
 ROLE_SOURCE = r"[0-9a-f]{40}"
@@ -70,8 +70,8 @@ NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-tea
 UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.probe", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
-    "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
-    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
+    "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.roboforge-provider-compare", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
+    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile", "gateway-widgets.plan", "stripe-cleanup.check", "role-self.status",
     "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
@@ -131,7 +131,7 @@ def lane_key(rows):
         return "reviewed-apply.count" if args[0] == "count" else (
             "reviewed-apply.apply-" + args[0][5:] if args[0][5:] in NAMED_GO_APPLY else "reviewed-apply.apply")
     if name == "role-self":
-        return {"tools": "role-self.tools", "check": "role-self.check"}.get(args[0], "role-self.run")
+        return {"tools": "role-self.tools", "check": "role-self.check", "status": "role-self.status"}.get(args[0], "role-self.run")
     if name == "retire-worker":
         return "retire-worker.delete"
     if name == "key-window":
@@ -155,6 +155,8 @@ def owner_go(rows):
         return args[0] not in ("health", "roboforge-binding", "roboforge-groups-inspect")
     if name == "platform-console":
         return args[0] == "migrate"
+    if name == "platform-stripe-cleanup":
+        return args[0] == "apply"
     if name == "platform-gateway-widgets":
         return args[0] not in ("reconcile", "clear-bootstrap-marker")
     if name == "platform-order-setup":
@@ -174,6 +176,8 @@ def needs_go(rows):
     # changes neither those permissions nor credential/issuer operations.
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "users":
         return False  # account-only reconciler, not infrastructure permission
+    if rows[0][:2] == ("/usr/local/sbin/platform-customer-gateway", "roboforge-provider-compare"):
+        return False  # fixed installed observation, no candidate Ansible
     if owner_go(rows) and any("c235hc" in part or part.startswith("roboforge-") for part in rows[0][1:]):
         return True
     if rows[0][:2] == (BACKUP_RUNNER, "support-receipt-1534"):
@@ -293,9 +297,9 @@ def route(original):
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     # role-check executes candidate Ansible too, so its installed owner requires hardware approval. role-run, tools-run
     # and role-check take a resolved full commit (docs/releasing.md, Release channels).
-    tools = re.fullmatch(r"(tools-run|role-check|role-run) (" + ROLE_SOURCE + ")", original)
+    tools = re.fullmatch(r"(tools-run|role-check|role-run|role-status) (" + ROLE_SOURCE + ")", original)
     if tools:
-        mode = {"tools-run": ("tools",), "role-check": ("check",), "role-run": ()}[tools[1]]
+        mode = {"tools-run": ("tools",), "role-check": ("check",), "role-status": ("status",), "role-run": ()}[tools[1]]
         return [("/usr/local/sbin/platform-role-self", *mode, tools[2])]
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:

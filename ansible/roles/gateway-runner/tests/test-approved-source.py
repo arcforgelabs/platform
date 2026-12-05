@@ -140,7 +140,7 @@ sys.exit(int(Path({str(self.base / "installer-exit")!r}).read_text()) if Path({s
                        CONFIG=str(config), TARGET=str(target), WORK=str(work), INSTALLED=str(floor), SUCCESS=str(success),
                        load=helper, installed_source=lambda:a, resolve=lambda github, repo, token, sha:sha,
                        not_older=lambda *args, **kw:None, host_lock=lambda *args, **kw:None,
-                       require_owner_go=lambda *args:None, unpack=unpack,
+                       require_owner_go=lambda *args:None, validate_role_source=lambda *args:None, unpack=unpack,
                        command=lambda target:[sys.executable,"-I",str(installer)])
         # Install the real new owner, not a placeholder, so the second stage
         # loads precisely the file placed by the first stage in a fresh PID.

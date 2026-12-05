@@ -686,15 +686,62 @@ def pinned_c235hc_inventory(dest: str, server_id: str):
         yield stream.name
 
 
+def bounded_observation(argv, env, timeout=120, limit=256):
+    """Read a tiny installed-command result; kill its transport group on every exit."""
+    import selectors
+    import signal
+    import time
+    child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    observed = bytearray()
+    deadline = time.monotonic() + timeout
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(child.stdout, selectors.EVENT_READ)
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not ready.select(left):
+                    raise ValueError("c235hc pinned host comparison timed out")
+                block = os.read(child.stdout.fileno(), limit + 1 - len(observed))
+                if not block:
+                    break
+                observed.extend(block)
+                if len(observed) > limit:
+                    raise ValueError("c235hc pinned host comparison output exceeded bound")
+        try:
+            code = child.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise ValueError("c235hc pinned host comparison timed out") from None
+        if code:
+            raise ValueError("c235hc pinned host comparison failed")
+        return bytes(observed)
+    finally:
+        # Includes cloudflared children, not only ssh. Never leave a reader alive.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        child.stdout.close()
+
+
 def compare_roboforge_provider(dest: str, env: dict) -> str:
-    """Root owner only. Return success only after the pinned host comparison."""
+    """Fixed installed reader; never run a candidate playbook with the SSH key."""
+    reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+    with open(reviewed, "rb") as stream:
+        if stream.read() != INSTALLED_SOURCE:
+            raise ValueError("installed comparison owner differs from selected source")
     server_id = roboforge_provider_id(dest, env)
     run_env = pinned_c235hc_env(dest, env)
-    with pinned_c235hc_inventory(dest, server_id) as inventory:
-        result = subprocess.run(["ansible-playbook", "-i", inventory, "playbooks/roboforge-instance-check.yml"],
-                                cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-    if result.returncode:
+    import shlex
+    # Transport values are kept in the private process environment. The
+    # destination, key, host pin and two remote reads are installed literals.
+    ssh = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS),
+           "-o", "UpdateHostKeys=no", "-o", "PasswordAuthentication=no",
+           "-o", "KbdInteractiveAuthentication=no", "-T", "-i", DEPLOY_KEY,
+           "arcforge@c235hc-ssh.arcforge.space",
+           "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"]
+    observed = bounded_observation(ssh, run_env)
+    if observed != ("prod-gw-c235hc-01\n" + server_id + "\n").encode():
         raise ValueError("c235hc pinned host comparison failed")
     return server_id
 
@@ -1696,8 +1743,6 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         approved.snapshot(sha)
         tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"
         args = [mode, sha] if maintenance or team else [mode, client, sha]
-        if rs.operation_requires_go(tool, args):
-            rs.require_owner_go(tool, args)
         # A role run alone; one writing run per box, read-only runs together.
         target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
         target_fd = rs.host_lock(target, shared=mode in READ_MODES and not groups_job)  # target first: a waiter holds no role lock
@@ -1766,6 +1811,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
             check_form(dest, text)
             login = file_login(text)
+        # Locks, source custody and target prerequisites cannot spend a turn.
+        # Claim once before any selected playbook/remote protected operation.
+        if rs.operation_requires_go(tool, args):
+            rs.require_owner_go(tool, args)
         octopool = os.path.join(dest, "hosts/prod-gw-c235hc-01/octopool-only")
         if not (maintenance or team) and client == "c235hc" and mode in ("check", "apply") and os.path.lexists(octopool):
             if (not named_source or repo != "arcforgelabs/platform" or account != client

@@ -1,10 +1,16 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMe } from '@/lib/api'
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { sendJson, useMe } from '@/lib/api'
 import {
   STEP_UP_NEEDED,
-  sendHigh,
+  HIGH_SIGN_IN_NEEDED,
+  HIGH_OUTCOME_UNKNOWN,
   type StaffAccount,
+  sendHigh,
   stepUpHref,
   useAccountSearch,
   useStaffAccount,
@@ -100,17 +106,21 @@ const ROLES = ['owner', 'admin', 'member'] as const
 // error shows its message.
 export function ActionError({ error }: { error: string }) {
   if (!error) return null
-  if (error === STEP_UP_NEEDED)
+  if (error === STEP_UP_NEEDED || error === HIGH_SIGN_IN_NEEDED)
     return (
       <p role='alert' className='text-sm'>
-        This action needs your security key.{' '}
+        {error === STEP_UP_NEEDED
+          ? 'This action needs your security key.'
+          : 'Open your protected sign-in before this action.'}{' '}
         <a
           className='underline'
           href={stepUpHref('/staff')}
           target='_blank'
           rel='noopener'
         >
-          Confirm with your YubiKey
+          {error === STEP_UP_NEEDED
+            ? 'Confirm with your YubiKey'
+            : 'Check protected sign-in'}
         </a>{' '}
         in the new tab, then come back and do it again. The confirmation lasts
         15 minutes.
@@ -127,6 +137,58 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
   const people = useStaffPeople(a.account.id)
+  const client = useQueryClient()
+  // Keep protected writes in the mutation cache, not the shared alert. Ordinary
+  // invites may clear that alert and Card may unmount during a failed refetch.
+  const roleKey = ['staff-role', a.account.id]
+  const roles = useMutationState({ filters: { mutationKey: roleKey } })
+  const roleUnknown = roles.some(
+    (m) => m.error?.message === HIGH_OUTCOME_UNKNOWN
+  )
+  const rolePending = roles.some((m) => m.status === 'pending')
+  const setRole = useMutation({
+    mutationKey: roleKey,
+    // An unresolved write must outlive a card remount and normal cache GC.
+    gcTime: Infinity,
+    retry: false,
+    mutationFn: (v: { uid: string; role: string }) =>
+      sendHigh(
+        'PUT',
+        `/api/staff/high/accounts/${a.account.id}/members/${v.uid}/role`,
+        { role: v.role }
+      ),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: ['staff-account', a.account.id] }),
+    onError: (error) => {
+      if (error.message !== HIGH_OUTCOME_UNKNOWN) return
+      // Only a successful network read clears this mutation. Cached data,
+      // manual cache writes and failed refetches cannot settle the outcome.
+      const mutations = client.getMutationCache()
+      let checking = false
+      const unsubscribe = client.getQueryCache().subscribe((event) => {
+        if (
+          event.type !== 'updated' ||
+          event.query.queryKey[0] !== 'staff-account' ||
+          event.query.queryKey[1] !== a.account.id
+        )
+          return
+        if (event.action.type === 'fetch') checking = true
+        if (event.action.type === 'error') checking = false
+        if (event.action.type !== 'success' || event.action.manual || !checking)
+          return
+        checking = false
+        for (const mutation of mutations.findAll({
+          mutationKey: roleKey,
+          status: 'error',
+        })) {
+          if (mutation.state.error?.message === HIGH_OUTCOME_UNKNOWN)
+            mutations.remove(mutation)
+        }
+        setError((current) => (current === HIGH_OUTCOME_UNKNOWN ? '' : current))
+        unsubscribe()
+      })
+    },
+  })
   const [error, setError] = useState('')
   const fail = { onError: (e: Error) => setError(e.message) }
   return (
@@ -163,10 +225,11 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
                       aria-label={`Role of ${m.email}`}
                       className='rounded border bg-background px-2 py-1'
                       value={m.role}
-                      disabled={people.setRole.isPending}
+                      disabled={rolePending || roleUnknown}
                       onChange={(e) => {
+                        if (rolePending || roleUnknown) return
                         setError('')
-                        people.setRole.mutate(
+                        setRole.mutate(
                           { uid: m.uid, role: e.target.value },
                           fail
                         )
@@ -227,7 +290,7 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
             Invite
           </Button>
         </form>
-        <ActionError error={error} />
+        <ActionError error={roleUnknown ? HIGH_OUTCOME_UNKNOWN : error} />
       </Part>
       <Part title='Boxes'>
         {a.boxes.length === 0 ? (
@@ -299,8 +362,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 // A staff Admin renames the organisation (Samuel, 25 Nov 2026: it shows the
-// business name, not a person's). It needs the security key, as other big
-// staff actions do.
+// business name, not a person's). This name-only change needs the live
+// Staff-admin role, not a fresh security-key sign-in.
 function RenameAccount({
   account,
   onError,
@@ -312,7 +375,7 @@ function RenameAccount({
   const [draft, setDraft] = useState<string | null>(null)
   const rename = useMutation({
     mutationFn: (name: string) =>
-      sendHigh('PUT', `/api/staff/high/accounts/${account.id}/name`, { name }),
+      sendJson('PUT', `/api/staff/accounts/${account.id}/name`, { name }),
     onSuccess: () => {
       setDraft(null)
       onError('')

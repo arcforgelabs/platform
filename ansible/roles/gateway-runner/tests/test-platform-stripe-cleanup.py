@@ -144,7 +144,34 @@ class Owner(unittest.TestCase):
         (self.dest / sc.MANIFEST).write_text(json.dumps(self.data))
 
     def run_owner(self, mode="apply"):
-        sc.run(mode, SHA, self.dest)
+        sc.run(mode, SHA, self.dest, claim=lambda: None)
+
+    def test_check_never_reads_apply_slot_and_http_guard_rejects_write(self):
+        with patch.object(sc, "credential", return_value="synthetic") as key:
+            sc.run("check", SHA, self.dest, claim=lambda: self.fail("read claimed approval"))
+            key.assert_called_once_with("check")
+        with self.assertRaises(sc.Refused):
+            sc.Stripe("synthetic").call("POST", "products/prod_legacy", {"active": "false"})
+        self.assertFalse(self.api.writes)
+
+    def test_apply_claim_follows_get_preflight_and_precedes_write_key(self):
+        def refused():
+            self.assertTrue(self.api.calls)
+            self.assertTrue(all(method == "GET" for method, path in self.api.calls))
+            raise sc.Refused("no exact grant")
+        with patch.object(sc, "credential", return_value="synthetic") as key:
+            with self.assertRaises(sc.Refused):
+                sc.run("apply", SHA, self.dest, claim=refused)
+            key.assert_called_once_with("check")
+        self.assertFalse(self.api.writes)
+        self.assertFalse((sc.JOURNAL / "started.json").exists())
+
+    def test_credential_contract_selects_distinct_existing_slots(self):
+        reader = load("stripe_credential_contract", FILES / "platform-stripe-cleanup")
+        with patch.object(reader, "private", return_value=b"TF_VAR_stripe_api_key=rk_live_syntheticfixture00") as read:
+            reader.credential("check"); self.assertEqual(read.call_args.args, (reader.READ_KEY,))
+            reader.credential("apply"); self.assertEqual(read.call_args.args, (reader.KEY,))
+        self.assertNotEqual(sc.KEY, sc.READ_KEY)
 
     def test_check_reads_every_target_and_inventory_but_never_writes(self):
         self.run_owner("check")

@@ -219,6 +219,9 @@ platform_openclaw_operator_ca: ""
 # script, the sudo rules and the unit files name the default paths.
 platform_sbin_dir: /usr/local/sbin
 platform_shelf_tools:
+  # Fixed GET-only c235hc provider reader; never execute a job-tree adapter
+  # while it holds the provider credential. Not an operator sudo entry.
+  - {src: scripts/vultr/roboforge-binding.py, dir: libexec, dest: platform-roboforge-provider-reader, mode: "0700"}
   # Fixed ordinary hardware-only stdin route; not the generic mint-script menu.
   - {src: ansible/roles/gateway-runner/files/platform-fergus-release-token, dir: sbin, dest: platform-fergus-release-token, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-c0test-check-proof, dir: libexec, dest: platform-c0test-check-proof, mode: "0700"}

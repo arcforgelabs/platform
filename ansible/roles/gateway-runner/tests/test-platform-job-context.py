@@ -229,6 +229,63 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
                 # previous sibling's artifacts in the next installed copy.
                 (self.tree / "tofu" / stack / plan).unlink()
 
+    def test_widgets_plan_requires_read_profile_and_rejects_apply_before_provider(self):
+        self.owner = self.shelf / "sbin/platform-gateway-widgets"
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    command = [TOFU, "tofu", "tofu/gateway-widgets", "init", "-input=false", "-lockfile=readonly", "-no-color"]
+    env = {"PLATFORM_TOFU_JOB": "gateway-widgets"}
+    try: context.run(command, cwd=TREE, env=env, capture_output=True)
+    except ValueError: pass
+    else: raise AssertionError("plan started without read-only profile")
+    env["PLATFORM_WIDGETS_PLAN"] = "1"
+    result = context.run(command, cwd=TREE, env=env, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    try: context.run([TOFU, "tofu", "tofu/gateway-widgets", "apply", "-input=false", "-no-color", "widgets.tfplan"], cwd=TREE, env=env, capture_output=True)
+    except ValueError: pass
+    else: raise AssertionError("plan admitted apply")
+''', args=["plan", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init"])
+
+    def test_provider_id_uses_only_installed_adapter_before_any_candidate(self):
+        self.owner = self.shelf / "sbin/platform-customer-gateway"
+        # Source tree scripts must never receive the synthetic provider key.
+        put(self.tree / "scripts/vultr/roboforge-binding.py", "raise SystemExit('candidate must not run')\n")
+        # Refresh the fixture snapshot to include the hostile candidate as data.
+        self.store.chmod(0o700)
+        (self.store / "scripts").chmod(0o700)
+        shutil.copytree(self.tree / "scripts/vultr", self.store / "scripts/vultr")
+        for path in sorted(self.store.rglob("*"), reverse=True):
+            path.chmod(0o500 if path.is_dir() or path.stat().st_mode & 0o111 else 0o400)
+        self.store.chmod(0o500)
+        loader = importlib.machinery.SourceFileLoader("adapter_snapshot", str(self.lib / "platform-approved-source"))
+        approved = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(approved)
+        Path(str(self.store) + ".json").write_text(json.dumps({"source": SHA, "verified_install": True,
+            "tree": approved.manifest(str(self.store), immutable=True)}))
+        secrets = self.base / "secrets/plan"
+        secrets.mkdir(parents=True)
+        (secrets / "customers.env").write_text("TF_VAR_vultr_api_key=fixture-provider-key\nUNRELATED=must-not-reach-adapter\n")
+        shell = self.tofu.read_text().replace("SECRETS=/etc/arcforge/secrets/platform", "SECRETS=" + str(secrets.parent))
+        put(self.tofu, shell)
+        server = "12345678-1234-1234-1234-123456789abc"
+        put(self.lib / "platform-roboforge-provider-reader", f"import sys\nassert sys.stdin.read() == 'fixture-provider-key\\n'\nprint({server!r})\n")
+        body = '''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    result = context.run([TOFU, "roboforge-provider-id"], cwd=TREE, env={}, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.decode().strip() == "12345678-1234-1234-1234-123456789abc"
+'''
+        run = self.run_owner(body, args=["roboforge-provider-compare", "c235hc", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+        # Missing installed reader refuses, rather than falling back to the tree.
+        (self.lib / "platform-roboforge-provider-reader").unlink()
+        run = self.run_owner(body, args=["roboforge-provider-compare", "c235hc", SHA])
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("fixture-provider-key", run.stderr)
+
     def test_sibling_mains_start_the_real_context(self):
         # Replace only fetch/hardware and final effect work. The actual main,
         # shared provider_job, wrapper tofu function, helper and shell run.
@@ -276,6 +333,8 @@ def load(name, path):
                 source = source[:source.rindex('if __name__ == "__main__":')]
                 source = source.replace("if os.geteuid() != 0:", f"if os.geteuid() != {os.getuid()}:")
                 source = source.replace('SOURCE_WORK = "/var/lib/platform-order-setup"', f'SOURCE_WORK = {str(self.base / "setup-work")!r}')
+                source = source.replace('JOB = SECRETS / "gateway-widgets-job"', f'JOB = Path({str(self.base / "widgets-job")!r})')
+                source = source.replace('info.st_uid != 0', f'info.st_uid != {os.getuid()}')
                 # A real provider call from actual main must fail if main does
                 # not bind _JOB, even though all installed paths are present.
                 dispatch = (f'tofu(dest, "tofu/{stack}", "init", "-input=false", "-lockfile=readonly", "-no-color")'

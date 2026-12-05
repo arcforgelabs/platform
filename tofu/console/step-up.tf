@@ -6,11 +6,9 @@
 # minutes. The Worker checks this app's audience (STEP_UP_AUD) and the
 # security key in amr itself.
 #
-# Until console_signin (signin.tf), the same app also holds the customer
-# path /api/high (platform#819): an
-# account Owner's delete of a box needs a sign-in less than 10 minutes old.
-# There the Worker checks only the sign-in time, never the security key,
-# because the account's own sign-in rule decides the factors.
+# Customer /api/high never uses this Staff-only password-and-key app.
+# Box deletion requires console_signin: the Worker requests prompt=login
+# through the customer's normal flow and checks the original auth_time.
 #
 # Off: no app, no STEP_UP_AUD, and every staff big action answers 404.
 
@@ -45,16 +43,11 @@ resource "cloudflare_zero_trust_access_policy" "step_up" {
 resource "cloudflare_zero_trust_access_application" "step_up" {
   count = local.step_up
 
-  account_id = var.account_id
-  type       = "self_hosted"
-  name       = "Platform console staff step-up"
-  domain     = "${var.hostname}/api/staff/high"
-  # /api/high leaves Access with console_signin (signin.tf): the Worker
-  # asks Keycloak for the fresh sign-in itself (prompt=login).
-  destinations = concat(
-    [{ type = "public", uri = "${var.hostname}/api/staff/high" }],
-    var.console_signin ? [] : [{ type = "public", uri = "${var.hostname}/api/high" }],
-  )
+  account_id   = var.account_id
+  type         = "self_hosted"
+  name         = "Platform console staff step-up"
+  domain       = "${var.hostname}/api/staff/high"
+  destinations = [{ type = "public", uri = "${var.hostname}/api/staff/high" }]
 
   allowed_idps              = [local.step_up_idp]
   auto_redirect_to_identity = true
@@ -74,12 +67,12 @@ resource "cloudflare_zero_trust_access_application" "step_up" {
 # is never left with nothing to take it.
 variable "box_removals" {
   type        = bool
-  description = "Open the Owner's box delete (Delete box on the agent card). Needs staff_step_up, order_db_bound and the order runner's delete stages."
+  description = "Open the Owner's box delete (Delete box on the agent card). Needs console_signin, order_db_bound and the order runner's delete stages."
   default     = false
 
   validation {
-    condition     = !var.box_removals || (var.staff_step_up && var.order_db_bound)
-    error_message = "box_removals needs staff_step_up (the fresh sign-in app) and order_db_bound."
+    condition     = !var.box_removals || (var.console_signin && var.order_db_bound)
+    error_message = "box_removals needs console_signin (the customer fresh sign-in flow) and order_db_bound."
   }
 }
 

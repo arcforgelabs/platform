@@ -216,8 +216,24 @@ owner = "Samuel"
 control = "reviewed main, c235hc own-state output only; no provider write or host connection"
 
 [job."customer-gateway.roboforge-provider-compare"]
-lane = "yubikey"
+lane = "no-stop"
 why = "compare the fixed c235hc provider record and pinned build host; return only an observation reference"
+control = "activated source, installed controller byte match, plan-only provider credential and fixed pinned SSH reads; no candidate Ansible or enrollment"
+
+[job."stripe-cleanup.check"]
+lane = "no-stop"
+why = "GET-only fixed cleanup inventory with the Stripe plan credential; never loads the apply key"
+control = "activated source and installed owner byte match; uncertainty remains read-only"
+
+[job."role-self.status"]
+lane = "no-stop"
+why = "installed-only sanitized activation and dependency status; no source download or candidate execution"
+control = "full SHA selector, root-custodied fixed readers; missing or invalid evidence grants no activation"
+
+[job."gateway-widgets.plan"]
+lane = "no-stop"
+why = "fixed Gandalf plan using separate read-only DNS, tunnel and state credentials"
+control = "activated source, registered installed owner, enforced plan profile; no apply, bootstrap or mint"
 
 [job."customer-gateway.roboforge-install"]
 lane = "yubikey"

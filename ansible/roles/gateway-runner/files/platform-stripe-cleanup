@@ -36,6 +36,7 @@ REPO = "arcforgelabs/platform"
 OWNER = "ansible/roles/gateway-runner/files/platform-stripe-cleanup"
 MANIFEST = "ansible/roles/gateway-runner/files/stripe-cleanup-1266.json"
 KEY = Path("/etc/arcforge/secrets/platform/apply/stripe.env")
+READ_KEY = Path("/etc/arcforge/secrets/platform/plan/stripe.env")
 JOURNAL = Path("/var/lib/platform-stripe-cleanup-1266")
 OLD_URL = "https://gateway.arcforge.au/webhooks/stripe"
 NEW_URL = "https://platform.arcforge.au/webhooks/stripe"
@@ -60,11 +61,11 @@ def private(path):
         return data
 
 
-def credential():
-    lines = private(KEY).decode("utf-8").splitlines()
+def credential(mode="check"):
+    lines = private(READ_KEY if mode == "check" else KEY).decode("utf-8").splitlines()
     values = [line.split("=", 1)[1] for line in lines if line.startswith("TF_VAR_stripe_api_key=")]
     if len(values) != 1 or not re.fullmatch(r"rk_live_[A-Za-z0-9]{16,256}", values[0]):
-        raise Refused("the existing apply slot has no single restricted live Stripe key")
+        raise Refused("the selected slot has no single restricted live Stripe key")
     return values[0]
 
 
@@ -117,12 +118,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Stripe:
-    def __init__(self, key):
+    def __init__(self, key, read_only=True):
         # Ignore caller proxy environment; never redirect a credential.
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         self.key = key
+        self.read_only = read_only
 
     def call(self, method, path, body=None):
+        if self.read_only and (method != "GET" or body is not None):
+            raise Refused("read credential cannot start a write")
         request = urllib.request.Request("https://api.stripe.com/v1/" + path, method=method,
             data=urllib.parse.urlencode(body).encode() if body is not None else None,
             headers={"Authorization": "Bearer " + self.key, "Stripe-Version": "2026-10-28.endive",
@@ -299,7 +303,7 @@ def receipt(sha, mode, status, **extra):
     print(json.dumps({"deploy": 1266, "source": sha, "mode": mode, "status": status, **extra}), flush=True)
 
 
-def run(mode, sha, dest):
+def run(mode, sha, dest, claim=None):
     # Source identity includes the executing owner, not just a manifest fetched
     # from a different commit. Never execute downloaded source as root.
     if (Path(dest) / OWNER).read_bytes() != EXECUTING_OWNER.read_bytes():
@@ -309,7 +313,7 @@ def run(mode, sha, dest):
     pending = os.path.lexists(JOURNAL / "started.json") and not os.path.lexists(JOURNAL / "complete.json")
     if mode == "apply" and pending:
         raise Refused("an earlier apply is pending or uncertain; check only, reconcile on Deploy #1266; no repeat")
-    api = Stripe(credential())
+    api = Stripe(credential("check"))
     work, protected, totals = preflight(api, data)
     if mode == "check":
         receipt(sha, mode, "reconcile" if pending else "checked", changes=[{"kind": r["kind"], "id": r["id"]} for r in work], **totals)
@@ -322,6 +326,10 @@ def run(mode, sha, dest):
     if not work:
         receipt(sha, mode, "no-op")
         return
+    if claim is None:
+        raise Refused("the installed owner must claim the exact apply wire")
+    claim()
+    api = Stripe(credential("apply"), read_only=False)
     record("started.json", {"source": sha, "manifest_sha256": hashlib.sha256((Path(dest) / MANIFEST).read_bytes()).hexdigest()})
     order = {"price": 0, "product": 1, "coupon": 2, "webhook_endpoint": 3}
     for number, row in enumerate(sorted(work, key=lambda r: order[r["kind"]]), 1):
@@ -378,7 +386,7 @@ def main(argv):
         rs.resolve(tt.github, REPO, token, sha)
         with tempfile.TemporaryDirectory(prefix="stripe-cleanup-", dir=rs.LOCK_DIR) as dest:
             rs.installed_source().checkout(sha, dest)
-            run(mode, sha, dest)
+            run(mode, sha, dest, claim=lambda: rs.require_owner_go("platform-stripe-cleanup", argv))
         return 0
     except Refused as error:
         receipt(sha, mode, "stopped", reason=str(error))

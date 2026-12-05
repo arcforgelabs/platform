@@ -75,6 +75,8 @@ def _owner_wire(tool, args):
         return "1166 console-migrate " + args[1]
     if tool == "platform-gateway-widgets" and len(args) == 2 and re.fullmatch(sha, args[1]):
         return "1184 widgets-" + args[0] + " " + args[1]
+    if tool == "platform-stripe-cleanup" and len(args) == 2 and args[0] in ("check", "apply") and re.fullmatch(sha, args[1]):
+        return "1266 stripe-cleanup-" + args[0] + " " + args[1]
     if tool == "platform-island" and args and re.fullmatch(sha, args[-1]):
         return "1645 island-" + " ".join(args)
     if tool == "platform-order-setup" and len(args) == 2 and args[0] in ("place-key", "replace-key") and args[1] == "vultr-owner":
