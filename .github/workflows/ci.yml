@@ -675,6 +675,10 @@ jobs:
         tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/prod-forge-gateway validate
         tofu -chdir=tofu/prod-forge-gateway test
+        tofu -chdir=tofu/prod-forge-gateway/replacement init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-gateway/replacement validate
+        tofu -chdir=tofu/prod-forge-gateway/replacement test -json -verbose > "$RUNNER_TEMP/gateway-replacement-plan.jsonl"
+        python3 tofu/prod-forge-gateway/replacement/tests/plan-contract.py "$RUNNER_TEMP/gateway-replacement-plan.jsonl"
         tofu fmt -check -recursive tofu/prod-forge-gateway
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the prod-forge-openbao host stack
@@ -957,6 +961,7 @@ jobs:
         sudo install -d -m 0755 /run/sshd
         python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
         python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
+        python3 -I scripts/gateway/test-replacement-build.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
         python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Get the previous reviewed checkout for the offline shelf upgrade test

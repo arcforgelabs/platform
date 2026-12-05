@@ -1,5 +1,9 @@
 # prod-forge-gateway
 
+For the new bounded WIN11-BARE build, use [replacement](replacement/README.md).
+The root in this directory owns the OLD live VPS. Do not use it for that build.
+The historical swap below is not the new procedure.
+
 The admin hub, built from code. It replaces the
 hand-built Linode 95292482 (made 8 Aug 2025, never rebuilt). Samuel chose a
 fresh build on 26 Oct 2026: no old data comes across, every key is made new,

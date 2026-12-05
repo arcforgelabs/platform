@@ -10,6 +10,17 @@
     - "{{ platform_libexec_dir }}"
     - "{{ platform_config_dir }}"
 
+# Installation verification includes this fixed file even on a fresh gateway
+# with NO certificate account. Installing an inert selector grants no login,
+# CA trust, sudo command or enabled identity.
+- name: Install the fixed unprivileged command selector
+  ansible.builtin.copy:
+    src: platform-operator-command
+    dest: "{{ platform_libexec_dir }}/platform-operator-command"
+    owner: root
+    group: root
+    mode: "0755"
+
 # Credentials, root only. Names only in git; values come from the secret path
 # at the gateway egress (see the role README).
 - name: Make the credentials directories
@@ -106,6 +117,7 @@
     mode: "0600"
   with_fileglob:
     - "{{ platform_repo_root }}/secrets/tofu-state/*.sops.yaml"
+  when: platform_copy_state_passphrases | bool
 
 # The fixed list plus every address this host has, IPv4 and IPv6, from facts:
 # its public addresses and the Docker, WireGuard and tailnet interfaces.
