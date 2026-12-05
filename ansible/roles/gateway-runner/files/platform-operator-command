@@ -275,10 +275,6 @@ def route(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
-    # #1515: the router policy and key of the test box c0test, as order stage 8
-    # makes them for a paid box: its own account, the personal allowance.
-    if original == "1287 clawrouter-ensure-box-c0test":
-        return [("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal")]
     # The router proof on the test box (Deploy #1817): one short call per
     # template model with c0test's own key; no admin write.
     if original == "1287 clawrouter-probe-c0test":

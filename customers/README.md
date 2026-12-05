@@ -10,15 +10,16 @@ that adds a file is the whole request for a new Gateway (platform#117):
 ### Retired test box: c0test
 
 Samuel retired `c0test` on 5 December 2026. Its customer file is removed.
-Current source no longer declares its VPS, tunnel, access apps or backup bucket.
+Current source no longer declares its VPS, tunnel or access apps.
+The empty backup bucket has its own protected resource in the shared state.
 The ID stays reserved and must not be reused.
 The `shared_state_boxes` entry records its old state location; it does not create a box without a customer file.
 
 This source change does not delete live resources or edit retained state.
-Samuel will delete the VPS and backup objects through the provider consoles.
+Samuel confirmed VPS deletion and showed the empty bucket on 5 December 2026.
 Keep `c0test-gw-backups` itself.
 Do not run an unattended shared-state apply for this removal.
-Do not rely on the old bucket `prevent_destroy` rule after module removal.
+The bucket move in `tofu/customers/retired-c0test.tf` preserves its protection.
 Reconcile the remaining resources and state through a separate reviewed operation.
 Old installed snapshots still contain the old definition. Do not use them to recreate this box.
 

@@ -427,11 +427,15 @@ Its boxes are Arc Forge's own boxes (tofu/console `internal_boxes`); each box's
 stack takes its user list from this account's box groups when its
 `account_access` is on (tofu/work-gateway and tofu/maintenance-gateway READMEs).
 
-The same owner also gets the Golden Test account: Organization `c0test`, the
-fixed ID of the test box `customers/c0test.yaml` (login: arcforge). A purchase
-would make a new account ID, so this stack makes it. The owner is the only
-member it sets, once; after that the Owner invites people and picks the box's
-users in the console, and an apply keeps them.
+Samuel retired the Golden Test account, alias `c0test`, on 5 December 2026.
+Its Organization and membership definitions are removed.
+The staff users, Arc Forge account and owner input remain unchanged.
+Before the live delete, inspect member types and their other accounts.
+Keycloak can delete managed members when their Organization is deleted.
+Do not delete the Organization until required identities are safe.
+Preserve user identities, their sign-in rules, audit records and shared credentials.
+Source removal does not prove live deletion.
+The hardware-key operator must review the exact plan before apply.
 
 ## Public staff lifecycle and identity ownership (#727/#848)
 

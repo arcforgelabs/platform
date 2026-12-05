@@ -202,7 +202,7 @@ def request(command, config, data=None):
     # Resolve releases/channels first; the sitting always binds a full commit.
     tools = re.fullmatch(r"(tools-run|role-check|role-run|role-status) [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
-    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test|probe-c0test)", command_checked)
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|probe-c0test)", command_checked)
     # The YubiKey gate (#1306 step 1): one approval for key entries and YubiKey wires, Haven only.
     # The gateway checks that each wire is a YubiKey route; here only its form.
     head, *wires = command_checked.split(" | ")

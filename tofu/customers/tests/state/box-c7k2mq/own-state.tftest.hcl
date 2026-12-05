@@ -86,3 +86,11 @@ run "the_own_state_of_a_team_server_holds_only_that_host" {
     error_message = "A first box keeps the client ID as its name in its own state."
   }
 }
+
+run "retired_bucket_stays_out_of_this_box" {
+  command = plan
+  assert {
+    condition     = length(cloudflare_r2_bucket.retired_c0test) == 0
+    error_message = "This box must not manage the retained c0test bucket."
+  }
+}
