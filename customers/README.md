@@ -7,6 +7,21 @@ that adds a file is the whole request for a new Gateway (platform#117):
 
 ## Names (platform#514)
 
+### Retired test box: c0test
+
+Samuel retired `c0test` on 5 December 2026. Its customer file is removed.
+Current source no longer declares its VPS, tunnel, access apps or backup bucket.
+The ID stays reserved and must not be reused.
+The `shared_state_boxes` entry records its old state location; it does not create a box without a customer file.
+
+This source change does not delete live resources or edit retained state.
+Samuel will delete the VPS and backup objects through the provider consoles.
+Keep `c0test-gw-backups` itself.
+Do not run an unattended shared-state apply for this removal.
+Do not rely on the old bucket `prevent_destroy` rule after module removal.
+Reconcile the remaining resources and state through a separate reviewed operation.
+Old installed snapshots still contain the old definition. Do not use them to recreate this box.
+
 The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says
 nothing about the client. Make one with `scripts/customers/client-id new`, never by
@@ -68,7 +83,7 @@ its box.
 
 One account can hold many boxes (account model, design review Part 3). A
 version 2 file lists them under `boxes`. A file without `boxes` is version 1:
-one box named by its `id`, as above. `c0test.yaml` is version 1 and stays so.
+one box named by its `id`, as above.
 
 ```yaml
 # customers/c7k2mq.yaml  (version 2)

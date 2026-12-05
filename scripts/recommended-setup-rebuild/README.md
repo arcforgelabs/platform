@@ -1,3 +1,10 @@
+# Retired c0test target
+
+Samuel retired `c0test` on 5 December 2026.
+Its customer file is removed; `rebuild.sh` refuses without it.
+Do not restore that file or recreate the test VPS.
+The instructions below are historical, not a current deployment procedure.
+
 # recommended-setup-rebuild
 
 Rebuild the recommended OpenClaw Gateway setup on one warm test Linode and time

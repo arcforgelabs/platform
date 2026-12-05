@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import pathlib
+import subprocess
 import tempfile
 import unittest
 
@@ -32,6 +33,34 @@ class ClientId(unittest.TestCase):
             self.assertEqual(tool.new(self.dir), "c7k2mr")
         finally:
             tool.secrets.choice = real
+
+    def test_retired_c0test_has_no_creation_file_or_inventory_entry(self):
+        self.assertFalse((tool.CUSTOMERS / "c0test.yaml").exists())
+        self.assertNotIn("c0test", tool.files(tool.CUSTOMERS))
+        self.assertNotIn("c0test", {box for boxes in tool.boxes(tool.CUSTOMERS).values() for box in boxes})
+        self.assertEqual(tool.whois(tool.CUSTOMERS, "c0test"), [])
+        self.assertIn("c0test", tool.RESERVED)
+
+    def test_retired_warm_rebuild_refuses_before_any_host_work(self):
+        repo = HERE.parents[1]
+        with tempfile.TemporaryDirectory() as home:
+            output = pathlib.Path(home) / "results"
+            commands = pathlib.Path(home) / "bin"
+            commands.mkdir()
+            for name in ("ssh", "curl", "ansible-playbook"):
+                stub = commands / name
+                stub.write_text("#!/bin/sh\necho forbidden-host-work >&2\nexit 99\n")
+                stub.chmod(0o700)
+            result = subprocess.run(
+                ["/bin/bash", str(repo / "scripts/recommended-setup-rebuild/rebuild.sh"), "--out", str(output)],
+                env={"HOME": home, "PATH": str(commands) + ":/usr/bin:/bin",
+                     "TUNNEL_SERVICE_TOKEN_ID": "synthetic-not-a-token",
+                     "TUNNEL_SERVICE_TOKEN_SECRET": "synthetic-not-a-secret"},
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("missing customers/c0test.yaml", result.stderr)
+            self.assertFalse(output.exists())
+            self.assertNotIn("forbidden-host-work", result.stderr)
 
     def test_new_box_id_has_the_shape_and_is_unused(self):
         (self.dir / "cqrs00.yaml").write_text(
