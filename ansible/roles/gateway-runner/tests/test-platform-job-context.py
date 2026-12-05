@@ -41,6 +41,17 @@ def function(text, name, replacement):
     return text[:start] + replacement + text[end:]
 
 
+def stub_native_admission(source):
+    signature = "def native_admission(argv, *, fergus=False, replacement=False):"
+    if source.count(signature) != 1:
+        raise AssertionError("Expected exactly one native admission definition in fixture source")
+    stub = signature + "\n    return  # fixture native SSH/sudo boundary only"
+    replaced = source.replace(signature, stub, 1)
+    if replaced.count(stub) != 1:
+        raise AssertionError("Native admission fixture substitution did not take effect")
+    return replaced
+
+
 class JobContextTests(unittest.TestCase):
     def setUp(self):
         previous = os.umask(0o077)
@@ -680,10 +691,9 @@ Path.read_text=auditless_read_text
         assert_native_refusal(no_audit)
         self.assertEqual(no_audit.stderr.strip(),
                          "ordinary provider refused: native process observation unavailable or changed")
-        source = source.replace("def native_admission(argv, *, fergus=False):", "def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only")
+        source = stub_native_admission(source)
         # Native sudo/SSH account is a separate privileged host boundary; no
         # test environment variable grants it in production.
-        source = source.replace("    native_admission(argv)", "    pass # fixture native sudo admission only")
         put(self.shelf / "sbin/platform-ordinary-provider", source)
         # Invoke exact installed owner with a legitimate interactive form;
         # real low-level shell/source helper/provider and plan/prompt run.
@@ -797,7 +807,7 @@ def github(method, path, token):
         source = (FILES / "platform-ordinary-provider").read_text()
         source = source.replace('if os.geteuid() != 0:', f'if os.geteuid() != {os.getuid()}:')
         source = source.replace('WORK = "/var/lib/platform-ordinary-provider"', f'WORK = {str(self.base / "ordinary")!r}')
-        source = source.replace('def native_admission(argv, *, fergus=False):', 'def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only')
+        source = stub_native_admission(source)
         put(self.shelf / "sbin/platform-ordinary-provider", source)
         # Execute the private provider by pathname, not via an interpreter, so
         # executable-mount permission is part of the actual positive proof.
@@ -1136,8 +1146,7 @@ else: raise AssertionError("writable source admitted")
         ordinary = (FILES / "platform-ordinary-provider").read_text()
         ordinary = ordinary.replace('if os.geteuid() != 0:', 'if os.geteuid() != ' + str(os.getuid()) + ':')
         ordinary = ordinary.replace('WORK = "/var/lib/platform-ordinary-provider"', 'WORK = ' + repr(str(self.base / "ordinary")))
-        ordinary = ordinary.replace("    native_admission(argv)", "    pass # fixture native sudo boundary")
-        ordinary = ordinary.replace("def native_admission(argv, *, fergus=False):", "def native_admission(argv, *, fergus=False):\n    return # fixture native SSH/sudo boundary only")
+        ordinary = stub_native_admission(ordinary)
         put(self.shelf / "sbin/platform-ordinary-provider", ordinary)
         borrowed = secrets / "apply/retire.env"
         put(borrowed, "AWS_ACCESS_KEY_ID=fixture\n"); borrowed.chmod(0o600)

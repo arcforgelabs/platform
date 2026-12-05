@@ -64,6 +64,14 @@ variable "source_commit" {
     error_message = "Name the full reviewed main commit."
   }
 }
+variable "deploy" {
+  type = string
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,159}$", var.deploy))
+    error_message = "The public Deploy identifier is required."
+  }
+}
+
 variable "archive_sha256" {
   type = string
   validation {
@@ -100,7 +108,7 @@ resource "linode_instance" "replacement" {
       authkey                = var.tailscale_authkey
       gateway_ssh_public_key = var.bootstrap_public_key
       first_install = {
-        manifest = jsonencode({ source = var.source_commit, archive_sha256 = var.archive_sha256 })
+        manifest = jsonencode({ source = var.source_commit, archive_sha256 = var.archive_sha256, deploy = var.deploy })
         script   = file("${path.module}/../../../scripts/gateway/replacement-first-install")
       }
     }))

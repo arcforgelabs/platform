@@ -9,6 +9,7 @@ variables {
   tailscale_authkey    = "tskey-auth-synthetic"
   bootstrap_public_key = "ssh-ed25519 AAAASYNTHETIC test"
   source_commit        = "1111111111111111111111111111111111111111"
+  deploy               = "Deploy2059"
   archive_sha256       = "2222222222222222222222222222222222222222222222222222222222222222"
 }
 run "independent_build" {
@@ -45,7 +46,7 @@ run "independent_build" {
     condition = length([
       for f in yamldecode(base64decode(linode_instance.replacement.metadata[0].user_data)).write_files : f
       if f.path == "/etc/arcforge-first-install.json" && f.permissions == "0600" &&
-      jsondecode(f.content).source == var.source_commit && jsondecode(f.content).archive_sha256 == var.archive_sha256
+      jsondecode(f.content).source == var.source_commit && jsondecode(f.content).archive_sha256 == var.archive_sha256 && jsondecode(f.content).deploy == var.deploy
     ]) == 1
     error_message = "Pin reviewed source and archive in root-only firstboot trust."
   }

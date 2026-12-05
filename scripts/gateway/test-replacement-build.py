@@ -41,7 +41,7 @@ class InitialSetup(unittest.TestCase):
             tar.addfile(info, io.BytesIO(data))
         manifest = root / 'manifest.json'
         digest = hashlib.sha256(archive.read_bytes()).hexdigest() if digest_ok else '0' * 64
-        manifest.write_text(json.dumps(dict(source=SHA, archive_sha256=digest)))
+        manifest.write_text(json.dumps(dict(source=SHA, archive_sha256=digest, deploy="Deploy2059")))
         for name, value in [('MANIFEST', manifest), ('ARCHIVE', archive), ('WORK', root / 'work')]:
             p = mock.patch.object(b, name, value)
             p.start()
@@ -67,6 +67,7 @@ class InitialSetup(unittest.TestCase):
         root = self.fixture()
         code, owner, run = self.run_main()
         self.assertEqual(code, 0)
+        owner.load.return_value.capture_bootstrap_pin.assert_called_once_with(owner)
         owner.finish_install.assert_called_once_with(str(root/'work'/SHA/'ansible'), SHA, expected='tree')
         self.assertIn('platform_bootstrap_keep_root=true', run.call_args_list[-1].args[0])
         self.assertFalse(b.MANIFEST.exists())

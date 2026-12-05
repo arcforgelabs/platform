@@ -483,6 +483,27 @@ class RealWorkflow(unittest.TestCase):
                 self.assertNotEqual(s.fingerprint(globs, [("before", path)], part="roles"),
                                     s.fingerprint(globs, [("after", path)], part="roles"))
 
+    def test_replacement_state_inputs_independently_select_and_invalidate_roles(self):
+        _, _, scopes, _ = s.split_workflow(self.text)
+        globs = scopes["checks-roles"]
+        for path in ("tofu/prod-forge-gateway/replacement/main.tf",
+                     "tofu/prod-forge-gateway/replacement/state-backend.tf.example",
+                     "tofu/prod-forge-gateway/replacement/state-owner.py",
+                     "tofu/prod-forge-gateway/versions.tf"):
+            with self.subTest(path=path):
+                self.assertNotIn(path, s.SCRIPT_FILES)
+                self.assertTrue(any(s.regex(glob).match(path) for glob in globs))
+                self.assertNotEqual(s.fingerprint(globs, [("before", path)], part="roles"),
+                                    s.fingerprint(globs, [("after", path)], part="roles"))
+        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
+        for path in ("tofu/prod-forge-gateway/replacement/main.tf",
+                     "tofu/prod-forge-gateway/replacement/state-backend.tf.example"):
+            with self.subTest(selection=path), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(s, "changed", return_value=[path]), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                s.main()
+                self.assertIn("checks_roles=true\n", out.getvalue())
+
     def test_reset_manifest_sources_select_and_invalidate_roles(self):
         root = HERE.parents[1]
         manifest = json.loads((root / "ansible/roles/gateway-runner/files/c0test-check-projection.json").read_text())

@@ -11,6 +11,10 @@
     content: |
       # gateway-runner role: no SSH login as root. The role runs on the host.
       PermitRootLogin no
+      {% if inventory_hostname == 'prod-forge-gateway-next' %}
+      # Preserve failed public-key evidence for the one-use closure proof.
+      LogLevel VERBOSE
+      {% endif %}
     owner: root
     group: root
     mode: "0644"

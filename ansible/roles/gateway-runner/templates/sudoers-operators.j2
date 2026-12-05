@@ -16,6 +16,13 @@ Defaults!/usr/local/sbin/platform-fergus-release-token !log_input, !log_output
 {% for op in platform_operators %}
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
+{% if inventory_hostname == 'prod-forge-gateway-next' %}
+{# This isolated host gets only its setup commands; no ordinary provider menu. #}
+{% for op in platform_operators if op.name == 'samuel' and hardware(op) == 'yes' %}
+Defaults!/usr/local/sbin/platform-replacement-setup !use_pty, !log_input, !log_output
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-replacement-setup ^(approve|place|closure-proof|verify-closure) [0-9a-f]{40}$, /usr/local/sbin/platform-replacement-setup ^challenge [0-9a-f]{40} [1-9][0-9]{0\,17} [1-9][0-9]{0\,17}$, /usr/local/sbin/platform-role-self ^(status )?[0-9a-f]{40}$
+{% endfor %}
+{% else %}
 {% for op in platform_operators %}
 {% if hardware(op) == "yes" -%}
 {% if op.name == 'samuel' -%}
@@ -31,3 +38,4 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu ^c0test-reset-view [0-
 
 {% endif %}
 {% endfor %}
+{% endif %}

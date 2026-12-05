@@ -113,7 +113,7 @@ def json_bytes(raw, limit):
                       parse_constant=lambda _: need(False, 'non-finite JSON'))
 
 
-def approval(raw, now=None):
+def approval(raw, now=None, *, historical=False):
     obj = json_bytes(raw, 8192)
     need(isinstance(obj, dict) and set(obj) == FIELDS, 'approval fields')
     need(canonical(obj) == raw, 'approval must be exact canonical bytes')
@@ -128,7 +128,7 @@ def approval(raw, now=None):
     start, end = obj['issued_at'], obj['expires_at']
     need(type(start) is int and type(end) is int, 'expiry type')
     now = int(time.time()) if now is None else now
-    need(0 < end - start <= 300 and start <= now < end, 'approval expired or future')
+    need(0 < end - start <= 300 and (historical or start <= now < end), 'approval expired or future')
     return obj
 
 
@@ -154,7 +154,7 @@ class Wire:
         need(self.pos == len(self.raw), 'trailing SSH data')
 
 
-def signature_structure(armored):
+def signature_structure(armored, namespace=NAMESPACE):
     need(len(armored) <= 16384, 'SSHSIG too large')
     lines = armored.split(b'\n')
     if lines[-1] == b'':
@@ -178,7 +178,7 @@ def signature_structure(armored):
     need(0 < len(application) <= 256, 'FIDO application')
     key.end()
     need(public in tuple(base64.b64decode(k, validate=True) for k in KEYS), 'unrecognized inventory key')
-    need(outer.string() == NAMESPACE and outer.string() == b''
+    need(outer.string() == namespace and outer.string() == b''
          and outer.string() == b'sha512', 'SSHSIG namespace/reserved/hash')
     inner = Wire(outer.string())
     outer.end()
@@ -192,10 +192,10 @@ def signature_structure(armored):
     return public
 
 
-def cryptographic_verify(body, sigfile, allowedfile):
+def cryptographic_verify(body, sigfile, allowedfile, namespace=NAMESPACE, principal=PRINCIPAL):
     """OpenSSH verifies real SSHSIG crypto; caller already parsed exact sig bytes."""
     result = subprocess.run([SSH_KEYGEN, '-Y', 'verify', '-f', str(allowedfile),
-                             '-I', PRINCIPAL, '-n', NAMESPACE.decode(), '-s', str(sigfile)],
+                             '-I', principal, '-n', namespace.decode(), '-s', str(sigfile)],
                             input=body, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, timeout=15, check=False)
     need(result.returncode == 0, 'SSHSIG cryptographic verification failed')
@@ -385,6 +385,7 @@ def generate_plan(task, args):
     obj = dict(reviewed_main_sha=args.reviewed_main,
                archive_sha256=digest(task / 'source.tar'),
                bootstrap_key_sha256=hashlib.sha256((bootstrap + chr(10)).encode()).hexdigest())
+    need(re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,159}', args.deploy), 'public Deploy')
     root, _ = checked_source(task, obj)
     binary = checked_tofu(task)
     custody(task / 'inputs.json')
@@ -396,7 +397,7 @@ def generate_plan(task, args):
         [str(binary), '-chdir=' + str(root), 'init', '-input=false', '-lockfile=readonly',
          '-var-file=' + str(task / 'inputs.json'), '-backend-config=path=' + str(task / 'replacement.tfstate')],
         [str(binary), '-chdir=' + str(root), 'plan', '-input=false',
-         '-var-file=' + str(task / 'inputs.json'), '-out=' + str(task / 'build.plan')]]
+         '-var-file=' + str(task / 'inputs.json'), '-var=deploy=' + args.deploy, '-out=' + str(task / 'build.plan')]]
     for index, command in enumerate(commands):
         checked_source(task, obj)
         checked_tofu(task)
@@ -454,7 +455,8 @@ def inspect_plan(task, obj):
     guard['check'](plan)
     variables = plan.get('variables', {})
     need(variables.get('source_commit', {}).get('value') == obj['reviewed_main_sha']
-         and variables.get('archive_sha256', {}).get('value') == obj['archive_sha256'], 'plan source binding')
+         and variables.get('archive_sha256', {}).get('value') == obj['archive_sha256']
+         and variables.get('deploy', {}).get('value') == obj['deploy'], 'plan source/Deploy binding')
     bootstrap = private_read(task / 'bootstrap.pub', 8192).decode('ascii').strip()
     need(re.fullmatch('ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]+)?', bootstrap), 'bootstrap public key')
     need(hashlib.sha256((bootstrap + '\n').encode()).hexdigest() == obj['bootstrap_key_sha256']
@@ -485,13 +487,29 @@ def verify(task):
     return body, obj, executable
 
 
+def consumption(task, body, obj):
+    return canonical(dict(build_id=BUILD, task=str(task),
+                          approval_sha256=hashlib.sha256(body).hexdigest(), deploy=obj['deploy'],
+                          status='consumed-before-apply; reconcile any unknown outcome'))
+
+
 def consume(ledger, task, body, obj):
     # O_EXCL plus the enclosing lock is durable, fail-closed one-build use.
-    # A partial marker also refuses later use. Never delete this record.
-    write_new(ledger / 'consumed', canonical(dict(build_id=BUILD, task=str(task),
-              approval_sha256=hashlib.sha256(body).hexdigest(), deploy=obj['deploy'],
-              status='consumed-before-apply; reconcile any unknown outcome')))
+    write_new(ledger / 'consumed', consumption(task, body, obj))
 
+
+def continue_state(args, task, ledger):
+    body = private_read(task / 'approval.json', 8192)
+    claim = approval(body, historical=True)
+    need(private_read(ledger / 'consumed', 8192) == consumption(task, body, claim),
+         'no matching consumed build')
+    need(private_read(ledger / 'result', 8192) == canonical(dict(exit_code=0, build_id=BUILD)),
+         'no successful completed build')
+    root, _ = checked_source(task, claim)
+    module = {'__name__': 'reviewed_replacement_state'}
+    path = root / 'state-owner.py'
+    exec(compile(path.read_bytes(), str(path), 'exec'), module)
+    module['execute'](sys.modules[__name__], args, task, ledger, root, claim)
 
 def apply_once(ledger, task):
     need(not os.path.lexists(ledger / 'consumed'), 'build already consumed; reconcile same task/Deploy')
@@ -502,7 +520,7 @@ def apply_once(ledger, task):
         consume(ledger, task, body, obj)
         # No shell, arbitrary command, fallback, plan regeneration or retry.
         result = subprocess.run([str(binary), '-chdir=' + str(root), 'apply', '-input=false',
-                                 '-var-file=' + str(task / 'inputs.json'), str(task / 'build.plan')],
+                                 '-var-file=' + str(task / 'inputs.json'), '-var=deploy=' + obj['deploy'], str(task / 'build.plan')],
                                 env=env, stdout=output, stderr=subprocess.STDOUT, check=False)
     write_new(ledger / 'result', canonical(dict(exit_code=result.returncode, build_id=BUILD)))
     need(result.returncode == 0, 'apply failed; consumed remains; reconcile same task/Deploy')
@@ -532,7 +550,7 @@ def prepare(task, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='action', required=True)
-    for name in ('prepare', 'verify', 'apply'):
+    for name in ('prepare', 'verify', 'apply', 'state-prepare', 'state-seed', 'state-readback', 'state-cleanup-report'):
         cmd = sub.add_parser(name)
         cmd.add_argument('--task', type=Path, required=True)
         if name == 'prepare':
@@ -543,6 +561,9 @@ def main():
     os.umask(0o077)
     ledger, lock = runtime(args.task)
     try:
+        if args.action.startswith('state-'):
+            continue_state(args, args.task, ledger)
+            return 0
         need(not os.path.lexists(ledger / 'consumed'), 'build already consumed; reconcile same task/Deploy')
         if args.action == 'prepare':
             prepare(args.task, args)
@@ -560,6 +581,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, IndexError, UnicodeError,
-            tarfile.TarError, subprocess.SubprocessError):
+            tarfile.TarError, subprocess.SubprocessError, EOFError):
         # Never echo exception text: subprocess, JSON and paths can contain secrets.
         sys.exit('Refused. No automatic retry. Preserve task/ledger; reconcile any consumed build under the same Deploy.')
