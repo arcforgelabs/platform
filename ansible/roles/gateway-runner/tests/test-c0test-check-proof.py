@@ -24,6 +24,10 @@ loader = importlib.machinery.SourceFileLoader('c0test_proof', str(FILES / 'platf
 proof_module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(proof_module)
 MANIFEST = json.loads((FILES / 'c0test-check-projection.json').read_text())
+# The retired stack must not widen the old reset manifest.
+# Keep its exact reviewed test input for historical positive cases only.
+FROZEN_PLAN_TEST = Path(__file__).parent / 'fixtures/c0test-proof/plan.tftest.hcl'
+PLAN_TEST = 'tofu/customers/tests/plan.tftest.hcl'
 VALID = '''login: arcforge
 agent_name: Synthetic
 support_email: support@example.invalid
@@ -56,7 +60,8 @@ class ExactProof(unittest.TestCase):
         for name in [*MANIFEST['files'], *MANIFEST['test_files'], 'tofu/customers/.terraform.lock.hcl']:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((ROOT / name).read_bytes())
+            source = FROZEN_PLAN_TEST if name == PLAN_TEST else ROOT / name
+            path.write_bytes(source.read_bytes())
         (self.source / 'customers').mkdir()
         (self.source / 'customers/c0test.yaml').write_text(VALID)
         self.modules = self.source / 'tofu/customers/.terraform/modules/modules.json'
@@ -313,6 +318,7 @@ class ExactProof(unittest.TestCase):
         # module trees. Use actual 1.13.1 metadata, not a mocked init response.
         tests = self.source / 'tofu/customers/tests'
         shutil.copytree(ROOT / 'tofu/customers/tests', tests, dirs_exist_ok=True)
+        (self.source / PLAN_TEST).write_bytes(FROZEN_PLAN_TEST.read_bytes())
         # copytree preserves checkout modes, unlike the private fixture writes.
         # Keep proof inputs private even when the checkout itself is group-writable.
         for path in (tests, *tests.rglob('*')):
@@ -341,6 +347,18 @@ class ExactProof(unittest.TestCase):
         ticket = self.prove(candidate, module)
         self.assertEqual(len(ticket.ledger), 63)
         ticket.validate(candidate)
+
+    def test_retirement_source_and_test_changes_remain_refused(self):
+        # Positive historical fixtures do not admit the new retired stack.
+        path = self.source / PLAN_TEST
+        path.write_bytes((ROOT / PLAN_TEST).read_bytes())
+        with self.assertRaisesRegex(proof_module.Refused, 'loaded test bytes changed'):
+            self.proof.verify_source()
+        path.write_bytes(FROZEN_PLAN_TEST.read_bytes())
+        retired = 'tofu/customers/retired-c0test.tf'
+        (self.source / retired).write_bytes((ROOT / retired).read_bytes())
+        with self.assertRaisesRegex(proof_module.Refused, 'loaded source inventory changed'):
+            self.proof.verify_source()
 
     def test_loaded_test_bytes_and_inventory_refuse_before_and_after_ticket(self):
         candidate, module = self.pair()
