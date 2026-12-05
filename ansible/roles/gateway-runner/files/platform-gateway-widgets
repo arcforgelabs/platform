@@ -662,12 +662,26 @@ def end_earlier_bootstrap():
     raise Refused("the tokens of an earlier run are ended; run setup again")
 
 
-def run(mode, dest):
+def prepare(mode):
+    """Installed local prerequisite checks, before spending any owner wire."""
     JOB.mkdir(mode=0o700, exist_ok=True)
     info = JOB.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
         raise Refused("job custody directory is not root-private")
     pending = sorted(p.name for p in JOB.glob("*.pending"))
+    if mode == "setup" and pending == ["bootstrap.pending"]:
+        return pending
+    if mode == "finish-mint":
+        if pending != ["mint.pending"]:
+            raise Refused("finish-mint runs only when the one pending file is mint.pending")
+        return pending
+    if pending:
+        raise Refused("pending operation: reconcile on Deploy #1184 before retry")
+    return pending
+
+
+def run(mode, dest):
+    pending = prepare(mode)
     if mode == "setup" and pending == ["bootstrap.pending"]:
         end_earlier_bootstrap()
     if mode == "finish-mint":
@@ -711,9 +725,6 @@ def main(argv):
     loader.exec_module(RS)
     locks = []
     try:
-        if argv[0] not in ("reconcile", "clear-bootstrap-marker"):
-            if RS.operation_requires_go("platform-gateway-widgets", argv):
-                RS.require_owner_go("platform-gateway-widgets", argv)
         locks.append(RS.host_lock("gateway-widgets-job", lock_dir=RS.LOCK_DIR))
         locks.append(RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR))
         with open(RS.CONFIG) as source:
@@ -727,6 +738,9 @@ def main(argv):
         sha = RS.resolve(token_tool.github, REPO, token, argv[1])
         with tempfile.TemporaryDirectory(prefix="gateway-widgets-", dir=RS.LOCK_DIR) as dest:
             RS.installed_source().checkout(sha, dest)
+            prepare(argv[0])
+            if RS.operation_requires_go("platform-gateway-widgets", argv):
+                RS.require_owner_go("platform-gateway-widgets", argv)
             print(f"platform-gateway-widgets: {argv[0]} from main {sha}", file=sys.stderr)
             with RS.provider_job(__file__, sha, dest, argv) as job:
                 _JOB = job

@@ -380,7 +380,7 @@ class RoleSelfTests(unittest.TestCase):
                             ([SHA], [mock.call(rs.ROLE_LOCK)])):
             with self.subTest(argv=argv), mock.patch.object(rs.os, "geteuid", return_value=0), \
                     mock.patch.object(rs, "host_lock") as lock, \
-                    mock.patch.object(rs, "require_owner_go"), \
+                    mock.patch.object(rs, "require_owner_go"), mock.patch.object(rs, "validate_role_source"), \
                     mock.patch.object(rs, "TARGET", os.path.join(self.dest, "missing")):
                 self.assertEqual(rs.main(argv), 1)  # stops at the missing target file
                 self.assertEqual(lock.call_args_list, locks)
@@ -439,7 +439,7 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_a_check_writes_no_installed_commit(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0), mock.patch.object(rs, "host_lock"), \
-                mock.patch.object(rs, "require_owner_go"), \
+                mock.patch.object(rs, "require_owner_go"), mock.patch.object(rs, "validate_role_source"), \
                 mock.patch.object(rs, "record") as record, mock.patch.object(rs, "check_only", return_value=0) as check, \
                 mock.patch.object(rs, "TARGET", os.path.join(self.dest, "target")), \
                 mock.patch.object(rs, "CONFIG", os.path.join(self.dest, "runner.json")), \
@@ -639,15 +639,106 @@ class RoleSelfTests(unittest.TestCase):
         with self.assertRaises(OSError):
             rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
 
-    def test_installed_role_and_tools_owner_gate_precedes_locks_or_source(self):
+    def test_safe_preflight_failure_does_not_spend_any_role_wire(self):
         for args in ([SHA], ["tools", SHA], ["check", SHA]):
-            with self.subTest(args=args), mock.patch.object(rs.os, "geteuid", return_value=0), \
-                    mock.patch.object(rs, "require_owner_go", side_effect=ValueError("required YubiKey denied")) as claim, \
-                    mock.patch.object(rs, "host_lock") as lock, mock.patch.object(rs, "load") as load:
+            with self.subTest(args=args), mock.patch.object(rs.os, "geteuid", return_value=0),                     mock.patch.object(rs, "require_owner_go") as claim,                     mock.patch.object(rs, "host_lock", side_effect=rs.Refused("busy")),                     mock.patch.object(rs, "load") as load:
                 self.assertEqual(rs.main(args), 1)
-                claim.assert_called_once_with("platform-role-self", args)
-                lock.assert_not_called()
+                claim.assert_not_called()
                 load.assert_not_called()
+
+    def test_preparation_finishes_before_exact_claim_and_candidate_execution(self):
+        import json
+        for failure in ("target", "resolve", "floor", "unpack", "layout", "claim", None):
+            events = []
+            target = os.path.join(self.dest, "target")
+            config = os.path.join(self.dest, "config")
+            with open(target, "w") as f: f.write("!bad" if failure == "target" else "gw")
+            with open(config, "w") as f: json.dump({"repo": "o/r"}, f)
+            def step(name):
+                def run(*a, **k):
+                    events.append(name)
+                    if name == failure: raise rs.Refused("fixture")
+                    return SHA if name == "resolve" else 0
+                return run
+            with mock.patch.multiple(rs, TARGET=target, CONFIG=config, WORK=self.dest),                     mock.patch.object(rs.os, "geteuid", return_value=0),                     mock.patch.object(rs, "host_lock", side_effect=step("lock")),                     mock.patch.object(rs, "require_owner_go", side_effect=step("claim")),                     mock.patch.object(rs, "resolve", side_effect=step("resolve")),                     mock.patch.object(rs, "not_older", side_effect=step("floor")),                     mock.patch.object(rs, "unpack", side_effect=step("unpack")), mock.patch.object(rs, "validate_role_source", side_effect=step("layout")),                     mock.patch.object(rs, "check_only", side_effect=step("candidate")),                     mock.patch.object(rs, "load") as load:
+                load.return_value.tarball.return_value.__enter__.return_value = io.BytesIO()
+                self.assertEqual(rs.main(["check", SHA]), int(failure is not None))
+            if failure in ("target", "resolve", "floor", "unpack", "layout"):
+                self.assertNotIn("claim", events)
+            if failure:
+                self.assertNotIn("candidate", events)
+            else:
+                self.assertLess(events.index("unpack"), events.index("claim"))
+                self.assertEqual(events[-2:], ["claim", "candidate"])
+
+    def test_status_never_fetches_claims_or_runs_candidate_and_sanitizes_values(self):
+        import json
+        output = io.StringIO()
+        with mock.patch.object(rs.os, "geteuid", return_value=0),                 mock.patch.object(rs, "diagnostic_file", return_value=b"private provider failure"),                 mock.patch.object(rs, "installed_source") as approved,                 mock.patch.object(rs, "require_owner_go") as claim,                 mock.patch.object(rs, "host_lock") as lock,                 mock.patch.object(rs, "load") as load, mock.patch("sys.stdout", output):
+            approved.return_value.snapshot.side_effect = FileNotFoundError("private path")
+            self.assertEqual(rs.main(["status", SHA]), 0)
+            claim.assert_not_called(); load.assert_not_called(); lock.assert_not_called()
+        body = json.loads(output.getvalue())
+        self.assertEqual(body["activation"], "missing")
+        self.assertEqual(body["installed_floor"], "invalid")
+        self.assertNotIn("private", output.getvalue())
+
+    def test_status_never_imports_an_untrusted_or_missing_source_owner(self):
+        import json
+        for failure in (ValueError("private custody failure"),
+                        FileNotFoundError("private missing helper")):
+            output = io.StringIO()
+            def observed(path, limit=65536):
+                if path == f"{rs.LIBEXEC}/platform-approved-source":
+                    raise failure
+                return SHA.encode()
+            with self.subTest(failure=type(failure).__name__), \
+                    mock.patch.object(rs, "diagnostic_file", side_effect=observed), \
+                    mock.patch.object(rs, "installed_source") as approved, \
+                    mock.patch("sys.stdout", output):
+                self.assertEqual(rs.source_status(SHA), 0)
+                approved.assert_not_called()
+            body = json.loads(output.getvalue())
+            self.assertEqual(body["activation"], "unavailable")
+            self.assertNotEqual(body["dependencies"]["source-owner"], "present")
+            self.assertNotIn("private", output.getvalue())
+
+    def test_status_broken_installed_reader_is_sanitized_unavailable(self):
+        import json
+        for error in (AttributeError("private helper"), ImportError("private dependency"),
+                      SyntaxError("private bytes"), ValueError("private receipt")):
+            output = io.StringIO()
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(rs, "diagnostic_file", return_value=SHA.encode()), \
+                    mock.patch.object(rs, "installed_source", side_effect=error), \
+                    mock.patch("sys.stdout", output):
+                self.assertEqual(rs.source_status(SHA), 0)
+            self.assertEqual(json.loads(output.getvalue())["activation"], "unavailable")
+            self.assertNotIn("private", output.getvalue())
+
+    def test_layout_checks_data_only_and_refuses_special_or_escaped_source(self):
+        for relative in ("ansible/ansible.cfg", "ansible/playbooks/gateway-runner.yml",
+                         "ansible/inventory/hosts.yml"):
+            path = os.path.join(self.dest, relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as stream:
+                stream.write("not executable; not parsed")
+        rs.validate_role_source(self.dest)
+        fifo = os.path.join(self.dest, "special")
+        os.mkfifo(fifo)
+        with self.assertRaises(rs.Refused): rs.validate_role_source(self.dest)
+        os.unlink(fifo)
+        path = os.path.join(self.dest, "ansible/ansible.cfg")
+        os.unlink(path)
+        os.symlink("/etc/passwd", path)
+        with self.assertRaises(rs.Refused): rs.validate_role_source(self.dest)
+
+    def test_candidate_failure_outcome_stays_unknown(self):
+        import json
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output):
+            self.assertEqual(rs.execution_result(7, SHA), 7)
+        self.assertEqual(json.loads(output.getvalue())["outcome"], "unknown")
 
     def test_only_completed_full_role_writes_success_receipt_and_failure_clears_it(self):
         path = os.path.join(self.dest, "success")

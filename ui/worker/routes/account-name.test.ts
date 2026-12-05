@@ -12,12 +12,28 @@ const roles: Record<string, Role> = {
   [USER]: 'member',
 }
 
-const setup = () => {
+const setup = (initialStaffRole: Role | null = null, support = false) => {
+  let staffRole = initialStaffRole
+  const logged: unknown[][] = []
+  const audiences: string[] = []
+  const db = {
+    prepare: () => ({
+      bind: (...args: unknown[]) => ({
+        run: async () => {
+          logged.push(args)
+        },
+      }),
+    }),
+  }
   const renameAccount = vi.fn(async () => {})
   const dir = {
     roleOf: async (account: string, uid: string) =>
-      account === 'c7k2mq' ? (roles[uid] ?? null) : null,
-    inGroup: async () => false,
+      account === 'c235hc'
+        ? staffRole
+        : account === 'c7k2mq'
+          ? (roles[uid] ?? null)
+          : null,
+    inGroup: async () => support,
     accountsOf: async (uid: string) =>
       roles[uid] ? [{ id: 'c7k2mq', name: 'Eli', role: roles[uid] }] : [],
     renameAccount,
@@ -25,7 +41,8 @@ const setup = () => {
   const put = (
     uid: string,
     body: unknown,
-    path = '/api/accounts/c7k2mq/name'
+    path = '/api/accounts/c7k2mq/name',
+    origin = ORIGIN
   ) => {
     const text = JSON.stringify(body)
     return handleApi(
@@ -33,7 +50,7 @@ const setup = () => {
         method: 'PUT',
         body: text,
         headers: {
-          origin: ORIGIN,
+          origin,
           'content-type': 'application/json',
           'content-length': String(text.length),
         },
@@ -43,20 +60,36 @@ const setup = () => {
         CLAWS: { get: async () => '[]' } as unknown as KVNamespace,
         ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
         ACCESS_AUD: 'aud',
+        STEP_UP_AUD: 'high-aud',
         CONSOLE_ORIGIN: ORIGIN,
+        STAFF_ACCOUNT_ID: 'c235hc',
+        CHECKOUT_DB: db,
       } as unknown as Env,
       {
-        verify: async () => ({
-          email: 'x@example.test',
-          name: 'x',
-          uid,
-          orgs: ['c7k2mq'],
-        }),
+        verify: async (_request, options) => {
+          audiences.push(options.audience)
+          return {
+            email: 'x@example.test',
+            name: 'x',
+            uid,
+            orgs: ['c7k2mq'],
+            amr: ['hwk'],
+            authTime: Math.floor(Date.now() / 1000),
+          }
+        },
         directory: dir,
       }
     )
   }
-  return { put, renameAccount }
+  return {
+    put,
+    renameAccount,
+    logged,
+    audiences,
+    setStaffRole: (role: Role | null) => {
+      staffRole = role
+    },
+  }
 }
 
 describe('PUT /api/accounts/:id/name', () => {
@@ -95,10 +128,63 @@ describe('PUT /api/accounts/:id/name', () => {
         await put(
           OWNER,
           { name: 'Embark Earthworks' },
-          '/api/staff/high/accounts/c7k2mq/name'
+          '/api/staff/accounts/c7k2mq/name'
         )
       ).status
     )
     expect(renameAccount).not.toHaveBeenCalled()
+  })
+})
+
+describe('Staff display-name rename', () => {
+  const path = '/api/staff/accounts/c7k2mq/name'
+  it('uses the ordinary audience, checks Staff admin live and audits the actor', async () => {
+    const { put, renameAccount, logged, audiences, setStaffRole } =
+      setup('owner')
+    expect((await put(USER, { name: 'New business' }, path)).status).toBe(200)
+    expect(audiences).toEqual(['aud'])
+    expect(renameAccount.mock.calls).toEqual([['c7k2mq', 'New business']])
+    expect(logged).toEqual([
+      [
+        'c7k2mq',
+        USER,
+        'staff.account.rename',
+        'New business',
+        expect.any(Number),
+      ],
+    ])
+    setStaffRole(null)
+    expect((await put(USER, { name: 'Stale rights' }, path)).status).toBe(404)
+    expect(renameAccount).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses Support, outsiders, cross-site writes and ownership/alias fields', async () => {
+    for (const [role, support] of [
+      ['member', true],
+      [null, false],
+    ] as const) {
+      const { put, renameAccount } = setup(role, support)
+      expect([403, 404]).toContain(
+        (await put(USER, { name: 'No' }, path)).status
+      )
+      expect(renameAccount).not.toHaveBeenCalled()
+    }
+    const { put, renameAccount, logged } = setup('owner')
+    expect(
+      (await put(USER, { name: 'No' }, path, 'https://other.example')).status
+    ).toBe(403)
+    for (const body of [
+      { name: '' },
+      { name: 'Acme', alias: 'c9zzzz' },
+      { name: 'Acme', owner: USER },
+    ])
+      expect((await put(USER, body, path)).status).toBe(400)
+    // The old high path is gone; no duplicate rename endpoint remains.
+    expect(
+      (await put(USER, { name: 'No' }, '/api/staff/high/accounts/c7k2mq/name'))
+        .status
+    ).toBe(404)
+    expect(renameAccount).not.toHaveBeenCalled()
+    expect(logged).toEqual([])
   })
 })

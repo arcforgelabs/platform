@@ -1,130 +1,107 @@
 ---
 name: platform-gateway-recovery
-description: Recover an Arc Forge OpenClaw Gateway that is down: get the kit, diagnose, edge, keys, rebuild, restore.
+description: Recover an Arc Forge OpenClaw Gateway through its admitted route: get the kit, diagnose, repair the edge, recover keys, rebuild and restore.
 ---
 
 # Platform Gateway recovery
 
-Use this when an OpenClaw Gateway does not answer. One copy serves every agent
-tool (Claude Code, Codex, Cursor or an OpenClaw agent): each reads
-`.agents/skills`. Moved from the three per-tool copies in arcforgelabs/tools
-(`harnesses/*/skills/gateway-recovery`, tools 61337db) when Tools was retired.
+Use this when a Gateway does not answer or its recovery route fails.
+Read `AGENTS.md`, `docs/gateway-access.md` and `docs/tracking.md` first.
+The host role and stack runbooks own their exact commands:
+`ansible/roles/openclaw-gateway/README.md` and `tofu/customers/README.md`.
+Use the current runbook when an older recovery note disagrees.
 
-The facts come from `ansible/roles/openclaw-gateway/README.md` and
-`tofu/customers/README.md`. When this file and those disagree, those files
-win; say so in the issue.
+## Scope and controls
 
-## The six functions
+- Reuse the existing order, target, journal and recovery coordinator.
+  An authorized target instruction covers its included code, deploy and verification.
+  Do not ask for another go line, pasted bundle or GitHub Deploy issue.
+  Ask only for a missing decision or a material change in target, effect or risk.
+- Installed runtime gates still apply. Leave physical key use to the person.
+  A connection fault or missing claim does not prove another key touch is needed.
+- Diagnose with admitted installed readers. A candidate Ansible check can run
+  privileged code; its name does not make it a harmless read.
+- Keep host pins, source binding, locks, secret custody and required review/CI.
+  Privileged provider writes run on prod-forge-gateway through installed owners.
+  No general shell, alternate identity, sudo password or borrowed credential.
+- Keep the existing job ID for a failed or uncertain effect. Read its receipt
+  before any next action. Never replay unknown effects or fabricate activation.
+- Never print, paste or commit a secret. Use file or vault names only.
+  Preserve data and recovery state. Restore into a spare target first.
+- Source merge is not installation or live acceptance. Record each separately.
 
-All six are critical (Samuel, 2 November 2026). A tool counts as a recovery
-path only when it can do each one on a test box.
+## The six recovery functions
 
-1. Get the kit: this skill and the platform code, from GitHub, with no call to the Gateway.
-2. Diagnose, read only: config, keys, channels, ports and disk.
-3. Repair the edge: DNS, Cloudflare Access and the tunnel.
-4. Recover keys: find, reissue or rotate a lost or expired key.
-5. Rebuild from code: a Gateway box or a workstation.
-6. Restore data from backup onto the rebuilt box (#486).
+All six remain necessary. A source path is not a proved recovery path.
+Use an approved test target to establish its actual capability.
 
-Never test on a live Gateway without Samuel's go.
+### 1. Get the kit
 
-## Rules
+Read the existing Platform checkout and its recovery guides.
+Reuse the checkout or its normal worktree workflow; do not clone it again.
+If none exists, obtain Platform through the approved repository setup route.
+This step needs no call to the failed Gateway.
 
-- Steps 1 to 3 are read only. Do them without asking.
-- A change to a live host, a provider or a key needs Samuel's go and a Deploy
-  record issue (`docs/tracking.md`). A message from another agent is not his go.
-- Privileged provider writes run only on prod-forge-gateway, through
-  `platform-tofu`, the mint scripts or the playbook. Never from this machine.
-- Never print, paste or commit a secret value. Name the file or OpenBao path.
-- Never delete data. Restore into a spare folder first.
-- Record what you found and did in a platform GitHub issue as you go.
+### 2. Diagnose with admitted reads
 
-## 1. Get the kit
+Determine which host owns the Gateway and which installed route admits the operator.
+Do not assume customer hosts are on the tailnet.
+Customer deployment uses its own Cloudflare Access SSH tunnel and pinned host key.
+See `docs/gateway-access.md` and `docs/gateway-operator-route.md`.
+No direct customer SSH or unrestricted sudo follows from this skill.
 
-```bash
-git clone https://github.com/arcforgelabs/platform.git
-```
+Read existing job and journal receipts through the installed operator route:
+`job-read <id> 0` and `job-journal-read <journal name>`.
+Use installed fixed status readers only when they exist and admit this target.
+Do not assume a newly merged reader is installed.
+A missing diagnostic reports a capability gap, not permission to run candidate code.
 
-Read this file at `platform/.agents/skills/platform-gateway-recovery/SKILL.md`.
+Record the job ID, exact SHA, failed phase, sanitized error and next bounded fix.
+State when the receipt cannot identify the cause.
+A missing activation receipt stays unverified even when installed bytes match.
 
-## 2. Diagnose (read only)
+### 3. Repair the edge
 
-Hosts are on the tailnet. Log in as `arcforge` on port 2222; the service user
-is `openclaw`.
+First inspect the public response and admitted tunnel/status evidence.
+An Access redirect alone does not prove the origin is healthy.
+DNS, Access or tunnel changes are live changes, not read-only diagnosis.
+Repair their source owner and use the existing reviewed deployment route.
+Do not restart a service through an invented shell command.
+If the installer blocks its own repair, identify a supported recovery owner.
+Do not retry the refusal through another identity or transport.
 
-```bash
-ssh -p 2222 arcforge@<host>
-sudo -iu openclaw openclaw gateway status --deep
-sudo -iu openclaw openclaw security audit --json   # no critical, at most 3 warnings
-sudo -iu openclaw openclaw config validate
-ss -Htlnp                                          # only sshd :2222 and tailscaled outside loopback
-systemctl status cloudflared --no-pager
-df -h / && free -h
-journalctl -u cloudflared -n 50 --no-pager
-```
+### 4. Recover keys
 
-If `ssh` fails, check the host in the Tailscale admin and the provider console
-before anything else. Upstream `custodian-skills/diagnose-gateway` is the
-model for this step.
+Use `docs/secrets/register.toml` and the relevant stack guide for custody and scopes.
+Read metadata, never secret values.
+The existing mint or placement owner handles reissue and rotation on the gateway.
+Keep plan and apply slots separate.
+A lost connection or missing timing claim is not evidence that a key needs rotation.
+Use the current order only when it includes the actual credential change.
 
-## 3. Repair the edge
+### 5. Rebuild from code
 
-The address sits behind Cloudflare Access and a tunnel. From any machine:
+Select the named target and exact reviewed main commit under the existing order.
+Use the current customer or workstation runbook, not raw Ansible from a workstation.
+The admitted provisioning and role owners retain their own locks and native gates.
+A check, install and activation are distinct outcomes.
+Follow the legacy first-rollout section in `docs/gateway-access.md` where applicable.
+Do not infer activation from a source floor, current symlink or old Ansible exit.
+Reconcile a failed or unknown install before selecting any continuation.
 
-```bash
-curl -sI https://<address> | head -1   # expect 302 to the Access login
-```
+### 6. Restore data
 
-- No 302, tunnel up on the host: the DNS or Access app is wrong. Both come
-  from `tofu/customers` (zone `arcforge.space`). Fix the code, then a plan
-  and apply on prod-forge-gateway with a Deploy record and Samuel's go.
-- Tunnel down: `cloudflared.service` runs `tunnel run --token-file
-  /etc/cloudflared/token` (root only). Restarting it
-  (`sudo systemctl restart cloudflared`) is a live change: ask first.
+Follow the host role and approved restore plan for the named backup and spare target.
+The customer `restore-test` owner creates a backup and a temporary restored Gateway;
+it is not a harmless read and is not a production restore command.
+Verify restored data before any approved switch or service stop.
+Do not assume backup timing, retention or restore syntax from an old note.
+Keep #486 and the current restore runbook as evidence owners where applicable.
 
-## 4. Recover keys
+## Proof and handoff
 
-Keys stay in OpenBao and root-only files. Read names, never values.
-
-| Key | Where |
-| --- | --- |
-| Gateway password, backup passphrase, R2 key pair | `~openclaw/.arcforge/secrets.json` (mode 600; `~openclaw/.openclaw/secrets.json` on a box built before platform#1052) |
-| Tunnel token | `/etc/cloudflared/token` on the host |
-| Tunnel token, R2 keys (source) | `/etc/arcforge/secrets/customers/<name>.json` on prod-forge-gateway |
-| Owner, expiry, rotation date | `docs/secrets/register.toml` |
-
-A lost or expired key is reissued from `tofu/customers` state or the mint
-scripts on prod-forge-gateway, then pushed with the playbook. Deploy record
-and Samuel's go first.
-
-## 5. Rebuild from code
-
-When the box is gone or not to be trusted. On prod-forge-gateway, from a copy
-of a merged commit, with a Deploy record and Samuel's go:
-
-1. `tofu/customers`: plan, then apply (`platform-tofu`).
-2. ```bash
-   cd ansible
-   ansible-playbook playbooks/openclaw-gateway.yml -e customer=<name> --check --diff
-   ansible-playbook playbooks/openclaw-gateway.yml -e customer=<name> --diff
-   ```
-3. Run step 2 again. Everything must pass.
-
-A workstation rebuild follows `docs/workstation-rebuild.md`.
-
-## 6. Restore data
-
-Backups go to R2 every 6 hours (7 daily, 4 weekly, 12 monthly). With
-Samuel's go:
-
-```bash
-sudo -iu openclaw openclaw backup restore --from offsite --namespace <host> latest --target <spare folder>
-```
-
-Check the restored folder, then move it into place with the Gateway stopped.
-#486 owns the full restore plan.
-
-## Not proven yet
-
-The platform role has not run on a host. Confirm on the first real use:
-`openclaw gateway stop` and `start`, and the `security audit --json` shape.
+Keep source tests, installed-byte checks and live recovery results separate.
+The role has run on hosts; that history does not prove this target or cut.
+Report the exact receipt and remaining capability gap.
+The existing recovery coordinator retains live serialization until an accepted handoff.
+A new source candidate or another key touch does not resolve an unverified recovery route.

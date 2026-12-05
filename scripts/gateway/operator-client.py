@@ -200,7 +200,7 @@ def request(command, config, data=None):
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
     setup = setup or re.fullmatch(r"199 retire-read-key(?:-resend)? [0-9a-f]{40}", command_checked)
     # Resolve releases/channels first; the sitting always binds a full commit.
-    tools = re.fullmatch(r"(tools-run|role-check|role-run) [0-9a-f]{40}", command_checked)
+    tools = re.fullmatch(r"(tools-run|role-check|role-run|role-status) [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
     setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test|probe-c0test)", command_checked)
     # The YubiKey gate (#1306 step 1): one approval for key entries and YubiKey wires, Haven only.

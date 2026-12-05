@@ -83,12 +83,10 @@ export const handleRemovals: Route = async (request, ctx) => {
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
     const to = ctx.url.searchParams.get('to') ?? ''
     const back = BACK.test(to) && !to.startsWith('//') ? to : '/'
-    // Not fresh yet: a fresh console sign-in, then back here. Without the
-    // console sign-in, the step-up Access app in front already asked.
-    const location =
-      ctx.identity.fresh || !ctx.consoleSignIn
-        ? back
-        : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back })}`, fresh: '1' })}`
+    // Not fresh yet: the customer flow asks for their own factors.
+    const location = ctx.identity.fresh
+      ? back
+      : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back })}`, fresh: '1' })}`
     return new Response(null, {
       status: 302,
       headers: { location, 'cache-control': 'no-store' },

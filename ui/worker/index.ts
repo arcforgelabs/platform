@@ -237,13 +237,13 @@ export async function handleApi(
   // staff app (ACCESS_AUD). Every other path takes the console's own
   // Keycloak sign-in (signin.ts), so a person with no box takes no Zero
   // Trust seat.
-  // Until console_signin is on, /api/high (an Owner's fresh sign-in) is on
-  // the step-up app too, as before.
+  // Customer deletion needs the customer flow, never the Staff-only app.
   const signIn = signInOn(env)
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
   const staffPath = url.pathname.startsWith('/api/staff/')
-  const stepUpApp =
-    staffHigh || (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+  if (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+    return json({ error: 'not found' }, 404)
+  const stepUpApp = staffHigh
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
   let identity
   let signInCookie: string | undefined
@@ -377,7 +377,7 @@ async function routeApi(
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
-    removalsOpen: env.BOX_REMOVALS === 'on',
+    removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
     meAccount:

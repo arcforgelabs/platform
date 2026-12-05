@@ -3,8 +3,7 @@ import { useMe } from '@/lib/api'
 import {
   type Adopted,
   type Adoption,
-  STEP_UP_NEEDED,
-  stepUpHref,
+  HIGH_OUTCOME_UNKNOWN,
   useAdopt,
   useAdoptions,
 } from '@/lib/staff-api'
@@ -22,7 +21,7 @@ import {
 } from '@/components/ui/table'
 import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
-import { AccountSearch } from './accounts'
+import { AccountSearch, ActionError } from './accounts'
 import { BoxBuildRequests } from './box-build-requests'
 import { SupportPeople } from './support'
 import { StaffTickets } from './tickets'
@@ -60,7 +59,7 @@ export function Staff() {
   )
 }
 
-function AdoptForm() {
+export function AdoptForm() {
   const adopt = useAdopt()
   const [kind, setKind] = useState<'new' | 'existing'>('new')
   const [done, setDone] = useState<Adopted | null>(null)
@@ -70,6 +69,7 @@ function AdoptForm() {
       className='max-w-xl space-y-4 rounded-lg border p-5'
       onSubmit={(e) => {
         e.preventDefault()
+        if (error === HIGH_OUTCOME_UNKNOWN) return
         const f = new FormData(e.currentTarget)
         const v = (k: string) => String(f.get(k) ?? '').trim()
         const base = {
@@ -123,28 +123,11 @@ function AdoptForm() {
       ) : (
         <Field id='account_id' label='Account ID' hint='c…' />
       )}
-      {error === STEP_UP_NEEDED ? (
-        <p role='alert' className='text-sm'>
-          This action needs your security key.{' '}
-          <a
-            className='underline'
-            href={stepUpHref('/staff')}
-            target='_blank'
-            rel='noopener'
-          >
-            Confirm with your YubiKey
-          </a>{' '}
-          in the new tab, then come back and send this form again. The
-          confirmation lasts 15 minutes.
-        </p>
-      ) : (
-        error && (
-          <p role='alert' className='text-destructive'>
-            {error}
-          </p>
-        )
-      )}
-      <Button type='submit' disabled={adopt.isPending}>
+      <ActionError error={error} />
+      <Button
+        type='submit'
+        disabled={adopt.isPending || error === HIGH_OUTCOME_UNKNOWN}
+      >
         Link and build
       </Button>
       {done && <NextSteps done={done} />}

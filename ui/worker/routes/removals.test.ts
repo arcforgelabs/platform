@@ -107,7 +107,9 @@ const env = (): Env =>
     } as unknown as KVNamespace,
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
-    STEP_UP_AUD: 'step-up-aud',
+    CONSOLE_SIGNIN: 'on',
+    KEYCLOAK_ISSUER: 'https://accounts.example/realms/arcforge',
+    KEYCLOAK_CLIENT_SECRET: 'fixture-secret',
     BOX_REMOVALS: 'on',
     CONSOLE_ORIGIN: ORIGIN,
     CHECKOUT_DB: db,
@@ -123,8 +125,7 @@ const person = (uid: string, authAgo = 60): Identity => ({
   authTime: Math.floor(Date.now() / 1000) - authAgo,
 })
 
-// The audience each call was checked against: the step-up app on /api/high
-// until console_signin (platform#1927).
+// Test verifier injection observes the normal audience, never Staff high.
 let audiences: string[] = []
 const call = (
   method: string,
@@ -188,7 +189,7 @@ describe('POST /api/high/claws/:box/removal', () => {
     expect(await res.json()).toMatchObject({
       removal: { state: 'requested', stage: 0 },
     })
-    expect(audiences).toEqual(['step-up-aud'])
+    expect(audiences).toEqual(['aud'])
     expect(await rows()).toEqual([
       {
         box_id: 'cqrs00',
@@ -272,9 +273,22 @@ describe('GET /api/high/ready', () => {
     expect(away.headers.get('location')).toBe('/')
   })
 
-  it('goes back at once while the step-up Access app asks instead', async () => {
-    const res = await ready('/claws', person(OWNER, 20 * 60), env())
-    expect(res.headers.get('location')).toBe('/claws')
+  it('closes legacy deletion instead of using Staff-only factors', async () => {
+    const legacy = { ...env(), CONSOLE_SIGNIN: undefined }
+    const res = await ready('/claws', person(OWNER, 20 * 60), legacy)
+    expect(res.status).toBe(404)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/high/claws/cqrs00/removal',
+          person(OWNER),
+          { confirm: 'cqrs00' },
+          legacy
+        )
+      ).status
+    ).toBe(404)
+    expect(await rows()).toEqual([])
   })
 })
 

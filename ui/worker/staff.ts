@@ -62,7 +62,7 @@ const MATRIX: Record<
   'staff.support.manage': { roles: ['admin'], stepUp: true },
   'staff.remove': { roles: ['admin'], stepUp: true },
   'staff.accounts.create': { roles: ['admin'], stepUp: true },
-  'staff.accounts.rename': { roles: ['admin'], stepUp: true },
+  'staff.accounts.rename': { roles: ['admin'], stepUp: false },
   'staff.boxes.requests.read': { roles: ['admin'], stepUp: false },
   'staff.boxes.requests.create': { roles: ['admin'], stepUp: false },
   'staff.boxes.build': { roles: ['admin'], stepUp: true },

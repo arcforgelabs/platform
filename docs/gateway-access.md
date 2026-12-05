@@ -347,6 +347,34 @@ including missing/wrong/replayed entries and no-stop plan/reconcile.
 Physical admission, root installation and production identity still require
 the recorded rollout.
 
+### Stable installed diagnostics and approval boundaries
+
+`role-status FULL_SHA` selects `platform-role-self status FULL_SHA`. It uses
+installed code only. It reads no credentials, downloads no source and runs no
+Ansible. Its sanitized JSON reports the installed floor, full-role success,
+activation and fixed dependency availability. A missing activation is a result,
+not a reason to execute candidate code. Dependency `present` proves custody and
+bounded readability, not provider permission or functional readiness.
+
+Role failures report a fixed `phase` and `execution: not-started` before
+candidate execution. Once execution starts, absent success means `unknown`.
+Raw error text, paths, credentials and candidate diagnostics are not part of
+this reader. Old job output has no new phase evidence. Installing this reader
+once still needs normal hardware-approved code adoption. Later status reads
+do not require source activation or another installation.
+
+The cleanup check uses only `plan/stripe.env` and a GET-only client. It never
+loads `apply/stripe.env`. Widgets plan uses read-only DNS, tunnel and R2 state
+credentials. Bootstrap-plan still mints powerful temporary keys and stays gated.
+RoboForge comparison uses the installed fixed GET adapter and two literal SSH
+reads on the pinned c235hc host. It never runs candidate Ansible. The build SSH
+key and Access token stay in installed transport code, not a candidate playbook.
+Apply, mint, access changes and enrollment keep their native gates.
+
+Source changes prove no live credential scope. The coordinator must verify the
+actual plan slots and installed bytes before accepting these lanes. See the
+[boundary acceptance and legacy continuation gap](operations/gateway-approval-boundaries.md).
+
 ### Ordinary native admission is not ambient root
 
 The ordinary sudo and native UID policy share one all-primary-and-backup
@@ -1290,7 +1318,8 @@ sitting. A sitting that has key jobs too still has one touch.
    master read. With none (`-`), it is the device approval alone, and no key is read; the
    message then says so. Lane one-sitting.
 3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a YubiKey
-   job, the forced command first runs `platform-go-claim <hash>` (sudo). The hash is
+   job, an installed owner claims after safe preflight, before protected execution.
+   Other gated routes first run `platform-go-claim <hash>` (sudo). The hash is
    SHA-256 of `go:` and the wire. The window gives each listed wire one turn. It gives a
    turn only to a root `platform-go-claim` with exactly that hash, which sudo started for
    `arc-operator` (`SUDO_USER`). Only Arc opens a sitting, so only Arc uses its turns. Exit 5
@@ -1299,16 +1328,23 @@ sitting. A sitting that has key jobs too still has one touch.
    `scripts/gateway/lanes.toml` is gated, and so is a job type with no row. Two are not:
    the device pickup, which delivers approvals, and the 846 team routes, the
    coordinator's protocol scope. A test keeps the forced command's list the same as
-   `lanes.toml`. The routes with no row today, all gated: `1266 stripe-cleanup-check`
-   and `-apply`, `1184 widgets-state-key`, `-bootstrap-plan`, `-bootstrap`, `-mint`,
-   `-plan` and `-apply`, and `wazuh-alloy-pause`. Aegis's gated jobs (`batch-timer-on`,
+   `lanes.toml`. The routes with no row today, all gated: `1266 stripe-cleanup-apply`,
+   `1184 widgets-state-key`, `-bootstrap-plan`, `-bootstrap`, `-mint`,
+   `-apply`, and `wazuh-alloy-pause`. The fixed cleanup check, widgets plan and
+   RoboForge provider comparison have explicit no-stop rows. Aegis's gated jobs (`batch-timer-on`,
    `wazuh-alloy-pause`) wait for a sitting of their own: an Aegis claim is refused.
 5. `admit <job>` reports "yubikey: the open window lists this job" or "no open window
    lists this job". It does not refuse on that: an agent admits a job before it asks for
    the sitting.
-6. Admit first, one try. The claim uses the wire's turn before the tool starts. A job that
-   then stops (a bad SHA, a lock, a check) has used its turn and needs a new sitting. So
-   admit every job of the sitting before Arc asks for the approval.
+6. Admit first. The role owner validates locks, target, dependencies, exact source,
+   floor and source layout before its claim. Safe failures spend no turn. The
+   customer and widgets owners also validate their locks and source before claiming.
+   Stripe cleanup completes GET preflight before its apply claim and write-key read.
+   A claim still spends exactly one turn. Candidate execution, including Ansible
+   check mode, can have effects. Never replay an uncertain or consumed wire.
+   Reuse only the same unexpired wire that the window still reports unused.
+   A `not-started` receipt does not regrant a consumed turn. Other gated owners
+   retain their existing claim placement; this is not a blanket retry permission.
 
 7. No way back past the gate. `platform-role-self` records the commit of each role run
    (`/var/lib/platform-role/installed`). Until its first run writes that file, it reads the

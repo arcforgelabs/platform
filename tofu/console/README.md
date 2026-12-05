@@ -65,8 +65,13 @@ staff    -> the console Access app, now only on <hostname>/api/staff
 A Cloudflare Zero Trust seat is taken by an Access sign-in or a WARP device.
 With this on, a customer who uses only the console takes no seat; the box
 Access apps, WARP and the staff paths keep Access. `/api/high` (an Owner's
-fresh sign-in for a box delete) leaves the step-up app: the Worker asks
-Keycloak with `prompt=login` and checks `auth_time` itself.
+fresh sign-in for a box delete) never uses the Staff step-up app. The Worker asks
+Keycloak with `prompt=login` and checks `auth_time` itself. Box deletion now
+requires this customer flow (`box_removals` requires `console_signin` and
+`order_db_bound`); the legacy Access-only deletion path is closed. Defaults
+remain `console_signin = false` and `box_removals = false`. Live flag values
+were not checked. See [approval boundaries](../../ui/docs/approval-boundaries.md)
+for migration limits and the bounded strong-event reuse design.
 
 | Name | Kind | Value |
 |---|---|---|

@@ -433,6 +433,44 @@ describe('the session check', () => {
 })
 
 describe('the API and the pages', () => {
+  it('uses the customer session for deletion freshness without Staff factors or audience', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(T0)
+    try {
+      for (const amr of [['pwd'], ['pwd', 'otp'], ['hwk']]) {
+        const { session } = await signedIn({ amr })
+        const ready = await handleApi(
+          new Request(ORIGIN + '/api/high/ready?to=/claws', {
+            headers: { cookie: '__Host-af-signin=' + session },
+          }),
+          { ...env, BOX_REMOVALS: 'on', STEP_UP_AUD: undefined },
+          {
+            directory: null,
+            signIn: { now: T0, keys },
+          }
+        )
+        expect(ready.status).toBe(302)
+        expect(ready.headers.get('location')).toBe('/claws')
+      }
+      const { session } = await signedIn({
+        amr: ['pwd', 'otp'],
+        auth_time: T0 / 1000 - 20 * 60,
+      })
+      const stale = await handleApi(
+        new Request(ORIGIN + '/api/high/ready?to=/claws', {
+          headers: { cookie: '__Host-af-signin=' + session },
+        }),
+        { ...env, BOX_REMOVALS: 'on' },
+        { directory: null, signIn: { now: T0, keys } }
+      )
+      expect(stale.status).toBe(302)
+      const fresh = new URL(stale.headers.get('location')!, ORIGIN)
+      expect(fresh.pathname).toBe('/auth/sign-in')
+      expect(fresh.searchParams.get('fresh')).toBe('1')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('answers 401 with no console sign-in, and checks staff paths with Access', async () => {
     const none = await handleApi(new Request(`${ORIGIN}/api/me`), env, {
       directory: null,

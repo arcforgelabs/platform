@@ -151,14 +151,15 @@ Every command that changes the host is skipped in check mode; the config
 write shows its diff. A clean nightly `--check` means the host matches the
 code. The nightly job itself is not built yet.
 
-## Not proven yet
+## Proof and live acceptance
 
-This role has passed `ansible-lint` (production profile) and a syntax check.
 `tests/test-recommended-setup.sh` checks the recommended setup with `openclaw config
-validate` on the pinned release. The role has not run on a host. Upstream
-names the first live run must confirm: `openclaw gateway stop` and `start`,
-the config file being plain JSON, and the `security audit --json` finding
-shape.
+validate` on the pinned release. Use the current CI results for lint and syntax proof.
+The role has run on hosts; that history does not prove a new target or source cut.
+Keep the exact job receipt and installed-byte checks for each deployment.
+Confirm lifecycle behavior and the `security audit --json` result against the
+installed OpenClaw version when the approved task requires live acceptance.
+A source test or successful check mode does not prove a restore or activation.
 
 ## Many boxes per account
 

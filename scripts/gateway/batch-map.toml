@@ -34,6 +34,7 @@ paths = [
   "scripts/linode/mint-token",
   "scripts/twilio/twilio-box",
   "scripts/vultr/place-keys",
+  "scripts/vultr/roboforge-binding.py",
   "scripts/gateway/place-key",
   "scripts/staff-keycloak/**",
 ]

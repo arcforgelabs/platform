@@ -65,6 +65,8 @@ describe('Staff page', () => {
     const sent: unknown[] = []
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/staff/high/session')
+        return Response.json({ ready: true })
       if (init?.method === 'POST') paths.push(url)
       sent.push(JSON.parse(String(init?.body)))
       return Response.json(
@@ -116,18 +118,18 @@ describe('Staff page', () => {
     ])
   })
 
-  // The Worker's own answer, and the Access sign-in redirect that fetch
-  // cannot follow (no step-up session yet).
+  // Both the session check and the write enforce step-up independently.
   it.each([
     [
-      'the Worker asks',
+      'the protected session check verifies missing step-up',
       async () => Response.json({ error: 'step-up needed' }, { status: 403 }),
     ],
     [
-      'Access redirects to its sign-in',
-      async () => {
-        throw new TypeError('Failed to fetch')
-      },
+      'the write rejects an expired session after the check',
+      async (url: string) =>
+        url === '/api/staff/high/session'
+          ? Response.json({ ready: true })
+          : Response.json({ error: 'step-up needed' }, { status: 403 }),
     ],
   ])(
     'sends a staff admin to the YubiKey step-up when %s',
@@ -135,7 +137,7 @@ describe('Staff page', () => {
       // Only the step-up path answers that way: the staff session is fine.
       vi.stubGlobal('fetch', async (url: string) =>
         url.startsWith('/api/staff/high/')
-          ? answer()
+          ? answer(url)
           : Response.json({ adoptions: [] })
       )
       const s = await renderRoute('/staff', { me: staff, adoptions: [] })
@@ -248,9 +250,14 @@ describe('Staff page', () => {
     ])
   })
 
-  it('lets staff invite from the card, and an admin change a role after the step-up', async () => {
+  it('renames and invites without step-up, but still protects role changes', async () => {
     const sent: string[] = []
+    let sessionChecks = 0
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/staff/high/session') {
+        sessionChecks++
+        return Response.json({ ready: true })
+      }
       const method = init?.method ?? 'GET'
       if (method !== 'GET') {
         sent.push(`${method} ${url} ${init?.body}`)
@@ -290,6 +297,16 @@ describe('Staff page', () => {
     )
     await userEvent.click(s.getByRole('button', { name: 'Find' }))
     await userEvent.click(s.getByRole('button', { name: /Acme/ }))
+    await s.getByRole('button', { name: 'Rename', exact: true }).click()
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Organisation name', exact: true }),
+      'New business'
+    )
+    await s.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .element(s.getByRole('button', { name: 'Rename', exact: true }))
+      .toBeVisible()
+    expect(sessionChecks).toBe(0)
     await userEvent.fill(
       s.getByRole('textbox', { name: 'Invite a person' }),
       'new@acme.example'
@@ -302,7 +319,9 @@ describe('Staff page', () => {
     await expect
       .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
       .toBeVisible()
+    expect(sessionChecks).toBe(1)
     expect(sent).toEqual([
+      'PUT /api/staff/accounts/c7k2mq/name {"name":"New business"}',
       'POST /api/staff/accounts/c7k2mq/invites {"email":"new@acme.example"}',
       'PUT /api/staff/high/accounts/c7k2mq/members/33333333-3333-4333-8333-333333333333/role {"role":"admin"}',
     ])
@@ -311,6 +330,8 @@ describe('Staff page', () => {
   it('lets a staff admin make a roster member Support', async () => {
     const sent: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/staff/high/session')
+        return Response.json({ ready: true })
       sent.push(`${init?.method ?? 'GET'} ${url}`)
       return Response.json({ ok: true })
     })

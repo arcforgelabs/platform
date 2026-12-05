@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the gateway-runner role on this host, from a commit on main. Root only.
 
-    sudo platform-role-self [tools|check] <source>
+    sudo platform-role-self [tools|check|status] <source>
     <source>: full 40-character reviewed commit (resolve release/channel first)
 
 For an operator on prod-forge-gateway (platform#150): since swap step 7
@@ -586,6 +586,64 @@ def installed_source():
     return load("platform_approved_source", f"{LIBEXEC}/platform-approved-source")
 
 
+def diagnostic_file(path, limit=65536):
+    # Fixed installed paths only. No provider, candidate source or raw errors.
+    parent = os.path.dirname(path)
+    while True:
+        info = os.lstat(parent)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("diagnostic custody")
+        if parent == "/":
+            break
+        parent = os.path.dirname(parent)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("diagnostic custody")
+        value = stream.read(limit + 1)
+    if len(value) > limit:
+        raise ValueError("diagnostic bound")
+    return value
+
+
+def source_status(sha):
+    """Stable installed-only observation; missing activation is a result."""
+    def commit(path):
+        try:
+            value = diagnostic_file(path, 64).decode("ascii").strip()
+            return value if SHA.fullmatch(value) else "invalid"
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, ValueError):
+            return "unavailable"
+    result = dict(source=sha, mode="status", execution="not-started",
+                  installed_floor=commit(INSTALLED), full_role_success=commit(SUCCESS),
+                  activation="unavailable", dependencies={})
+    for name, path in (("source-owner", f"{LIBEXEC}/platform-approved-source"),
+                       ("github-reader", f"{LIBEXEC}/platform-github-token"),
+                       ("source-reader", f"{LIBEXEC}/platform-plan-source"),
+                       ("role-target", TARGET), ("runner-config", CONFIG)):
+        try:
+            diagnostic_file(path)
+            result["dependencies"][name] = "present"
+        except FileNotFoundError:
+            result["dependencies"][name] = "missing"
+        except (OSError, ValueError):
+            result["dependencies"][name] = "unavailable"
+    # Observation must not import a helper that failed the custody check.
+    if result["dependencies"]["source-owner"] == "present":
+        try:
+            installed_source().snapshot(sha)
+            result["activation"] = "verified"
+        except FileNotFoundError:
+            result["activation"] = "missing"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, SyntaxError):
+            pass
+    print(json.dumps(result, sort_keys=True), flush=True)
+    return 0
+
+
 def source_digest(root):
     digest = hashlib.sha256()
     for folder, dirs, files in os.walk(root, followlinks=False):
@@ -603,6 +661,17 @@ def source_digest(root):
             elif not stat.S_ISDIR(info.st_mode):
                 raise Refused("source contains a special file")
     return digest.hexdigest()
+
+
+def validate_role_source(root):
+    """Inspect layout as data; parsing candidate Ansible is not safe preflight."""
+    for relative in ("ansible/ansible.cfg", "ansible/playbooks/gateway-runner.yml",
+                     "ansible/inventory/hosts.yml"):
+        path = os.path.join(root, relative)
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or os.path.commonpath([root, os.path.realpath(path)]) != root:
+            raise Refused("role source layout is incomplete")
+    source_digest(root)  # Reject special files before the approval claim.
 
 
 def finish_install(cwd, sha, full=False, expected=None):
@@ -630,51 +699,77 @@ def full_role(target, cwd, env, sha):
     return code
 
 
+def execution_result(code, sha):
+    print(json.dumps(dict(source=sha, execution="started", phase="candidate-result",
+                          outcome="complete" if code == 0 else "unknown")), flush=True)
+    return code
+
+
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    mode = argv[0] if len(argv) == 2 and argv[0] in ("tools", "check") else None
+    mode = argv[0] if len(argv) == 2 and argv[0] in ("tools", "check", "status") else None
     tools = mode is not None
     if len(argv) != 1 + tools or not SHA.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[-1]
+    if mode == "status":
+        return source_status(sha)
+    phase = "lock"
     try:
-        require_owner_go("platform-role-self", argv)
         if tools:
             # Own lock first: a waiting full role run's marker is checked there.
             host_lock(TOOLS_LOCK)
             host_lock(ROLE_LOCK, shared=True)
         else:
             host_lock(ROLE_LOCK)
+        phase = "target"
         with open(TARGET) as f:
             target = f.read().strip()
         if not HOST.fullmatch(target):
             raise Refused(f"{TARGET} does not hold a host name")
+        phase = "config"
         with open(CONFIG) as f:
             repo = json.load(f)["repo"]
+        phase = "source-dependencies"
         token_tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
         plan_source = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
+        phase = "source-fetch"
         token = token_tool.installation_token({"contents": "read"})
+        phase = "source-resolve"
         sha = resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
+        phase = "source-floor"
         not_older(token_tool.github, repo, token, sha)
         dest = os.path.join(WORK, ("check-" if mode == "check" else "") + sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.mkdir(dest, 0o755)
+        phase = "source-download"
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        phase = "source-layout"
+        validate_role_source(dest)
+        # Installed preparation only. No candidate module, plugin or Ansible
+        # executes before the exact one-use owner claim. Lock/source failures
+        # therefore leave an unchanged, unexpired window entry unused.
+        phase = "approval"
+        require_owner_go("platform-role-self", argv)
     except Refused as reason:
-        print(f"platform-role-self: refused: {reason}", file=sys.stderr)
+        print(json.dumps(dict(source=sha, phase=phase, execution="not-started", status="refused")), flush=True)
         return 1
     except (ValueError, KeyError, OSError, tarfile.TarError) as error:
-        print(f"platform-role-self: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        print(json.dumps(dict(source=sha, phase=phase, execution="not-started", status="unavailable")), flush=True)
         return 1
     env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "PYTHONDONTWRITEBYTECODE": "1"}
+    # This receipt is deliberately conservative after the claim. A lost or
+    # failed execution is not proof of no effects, even for Ansible --check.
+    print(json.dumps(dict(source=sha, phase="candidate-execution", execution="started",
+                          outcome="unknown")), flush=True)
     if mode == "check":
         print(f"platform-role-self: reviewed code at {sha[:12]}, check of the role on {target}, locally", file=sys.stderr)
-        return check_only(target, os.path.join(dest, "ansible"), env)
+        return execution_result(check_only(target, os.path.join(dest, "ansible"), env), sha)
     try:
         record(sha)
     except OSError as error:
@@ -690,8 +785,8 @@ def main(argv: list[str]) -> int:
             except (OSError, ValueError, KeyError) as error:
                 print(f"platform-role-self: installation verification failed ({type(error).__name__}); no source activation", file=sys.stderr)
                 return 1
-        return code
-    return full_role(target, os.path.join(dest, "ansible"), env, sha)
+        return execution_result(code, sha)
+    return execution_result(full_role(target, os.path.join(dest, "ansible"), env, sha), sha)
 
 
 

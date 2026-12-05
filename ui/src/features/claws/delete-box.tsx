@@ -1,7 +1,17 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ApiError, type Claw, demo, sendJson } from '@/lib/api'
+import {
+  ApiError,
+  type Claw,
+  WRITE_OUTCOME_UNKNOWN,
+  demo,
+  sendJson,
+} from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,10 +24,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// The fresh sign-in (worker/routes/removals.ts): with no session on the
-// step-up app yet, Cloudflare Access answers with a redirect to its sign-in
-// page on another origin, so fetch fails with no answer to read. A 401 with
-// reason "fresh" means the last sign-in is more than 10 minutes old.
+// Only a verified 401 asks for the customer's own fresh sign-in.
+// A lost write response has an unknown outcome, not a sign-in diagnosis.
 const SIGN_IN_AGAIN = 'sign in again'
 const freshHref = (back: string) =>
   `/api/high/ready?to=${encodeURIComponent(back)}`
@@ -25,6 +33,9 @@ const freshHref = (back: string) =>
 function useDeleteBox(claw: Claw) {
   const client = useQueryClient()
   return useMutation({
+    mutationKey: ['delete-box', claw.name],
+    gcTime: Infinity,
+    retry: false,
     mutationFn: async () => {
       if (demo) return
       try {
@@ -34,14 +45,44 @@ function useDeleteBox(claw: Claw) {
           { confirm: claw.name }
         )
       } catch (e) {
-        // The failed fetch carries nothing to keep.
         // eslint-disable-next-line preserve-caught-error
-        if (e instanceof TypeError) throw new Error(SIGN_IN_AGAIN)
+        if (e instanceof TypeError) throw new Error(WRITE_OUTCOME_UNKNOWN)
         if (e instanceof ApiError && e.status === 401)
           // eslint-disable-next-line preserve-caught-error
           throw new Error(SIGN_IN_AGAIN)
         throw e
       }
+    },
+    onError: (error) => {
+      if (error.message !== WRITE_OUTCOME_UNKNOWN) return
+      // Settle uncertainty only on a fresh successful removal read. This cache
+      // subscription survives dialog close and component remount; cached null,
+      // manual cache updates and failed reads cannot unlock another delete.
+      const mutations = client.getMutationCache()
+      let checking = false
+      const unsubscribe = client.getQueryCache().subscribe((event) => {
+        if (
+          event.type !== 'updated' ||
+          event.query.queryKey[0] !== 'removal' ||
+          event.query.queryKey[1] !== claw.name
+        )
+          return
+        if (event.action.type === 'fetch') checking = true
+        if (event.action.type === 'error') checking = false
+        if (event.action.type !== 'success' || event.action.manual || !checking)
+          return
+        checking = false
+        if (event.action.data === null) {
+          for (const mutation of mutations.findAll({
+            mutationKey: ['delete-box', claw.name],
+            status: 'error',
+          })) {
+            if (mutation.state.error?.message === WRITE_OUTCOME_UNKNOWN)
+              mutations.remove(mutation)
+          }
+          unsubscribe()
+        }
+      })
     },
     onSuccess: () => {
       toast.success(
@@ -68,6 +109,15 @@ export function DeleteBox({
 }) {
   const [typed, setTyped] = useState('')
   const del = useDeleteBox(claw)
+  const deletes = useMutationState({
+    filters: { mutationKey: ['delete-box', claw.name] },
+  })
+  const unknown = deletes.some(
+    (m) => m.error?.message === WRITE_OUTCOME_UNKNOWN
+  )
+  const busy = deletes.some(
+    (m) => m.status === 'pending' || m.status === 'success'
+  )
   const signIn = del.error?.message === SIGN_IN_AGAIN
   const match = typed === claw.name
   return (
@@ -76,7 +126,7 @@ export function DeleteBox({
       onOpenChange={(next) => {
         if (!next) {
           setTyped('')
-          del.reset()
+          if (!unknown && !busy) del.reset()
         }
         onOpenChange(next)
       }}
@@ -123,11 +173,13 @@ export function DeleteBox({
               onChange={(e) => setTyped(e.target.value)}
             />
           </div>
-          {del.error && !signIn && (
-            <p role='alert' className='text-destructive'>
-              {del.error.message}
-            </p>
-          )}
+          {(unknown ||
+            (del.error && del.error.message !== WRITE_OUTCOME_UNKNOWN)) &&
+            !signIn && (
+              <p role='alert' className='text-destructive'>
+                {unknown ? WRITE_OUTCOME_UNKNOWN : del.error?.message}
+              </p>
+            )}
           {signIn && (
             <p role='alert'>
               To delete a box, sign in again first.{' '}
@@ -144,10 +196,11 @@ export function DeleteBox({
         <DialogFooter>
           <Button
             variant='destructive'
-            disabled={!match || del.isPending || del.isSuccess}
-            onClick={() =>
+            disabled={!match || busy || unknown}
+            onClick={() => {
+              if (!match || busy || unknown) return
               del.mutate(undefined, { onSuccess: () => onOpenChange(false) })
-            }
+            }}
           >
             Delete this box
           </Button>

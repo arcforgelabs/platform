@@ -698,8 +698,8 @@ run "staff_step_up_on_its_own_path" {
   }
 
   assert {
-    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high", "platform.arcforge.au/api/high"]
-    error_message = "The step-up app holds the staff path and the customer fresh sign-in path (/api/high), and nothing else."
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high"]
+    error_message = "The Staff-only step-up app never covers the customer /api/high path."
   }
 
   assert {
@@ -776,10 +776,16 @@ run "box_removals_on" {
   command = plan
 
   variables {
-    console_bundle_dir = "tests/fixtures/bundle"
-    order_db           = true
-    order_db_bound     = true
-    box_removals       = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    order_db                      = true
+    order_db_bound                = true
+    box_removals                  = true
+    console_signin                = true
+    staff_step_up                 = false
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
   }
 
   assert {
@@ -792,10 +798,17 @@ run "box_removals_need_the_order_database" {
   command = plan
 
   variables {
-    box_removals = true
+    box_removals                  = true
+    console_signin                = true
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
   }
 
-  expect_failures = [var.box_removals]
+  # Customer sign-in also refuses absent account routes when the database
+  # is unbound. Both guards must reject this configuration.
+  expect_failures = [var.box_removals, cloudflare_zero_trust_access_application.console]
 }
 
 run "box_resizes_off_until_a_size_is_locked" {
@@ -1069,4 +1082,16 @@ run "write_freeze_binds_one_plain_flag" {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_WRITE_FREEZE"]) == "true" && length(cloudflare_hyperdrive_config.console_pg) == 0
     error_message = "console_write_freeze gives the Worker CONSOLE_WRITE_FREEZE = true and nothing else."
   }
+}
+
+run "box_removals_need_customer_signin" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    box_removals       = true
+    order_db           = true
+    order_db_bound     = true
+    console_signin     = false
+  }
+  expect_failures = [var.box_removals]
 }

@@ -28279,7 +28279,7 @@ var MATRIX2 = {
   "staff.support.manage": { roles: ["admin"], stepUp: true },
   "staff.remove": { roles: ["admin"], stepUp: true },
   "staff.accounts.create": { roles: ["admin"], stepUp: true },
-  "staff.accounts.rename": { roles: ["admin"], stepUp: true },
+  "staff.accounts.rename": { roles: ["admin"], stepUp: false },
   "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
   "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
   "staff.boxes.build": { roles: ["admin"], stepUp: true },
@@ -28533,7 +28533,7 @@ __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
 // worker/routes/account-name.ts
-var PATH2 = /^\/api\/(staff\/high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
+var PATH2 = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
 var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH2.exec(ctx.url.pathname);
   if (!m) return null;
@@ -30965,7 +30965,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     if (request.method !== "GET") return json({ error: "not found" }, 404);
     const to2 = ctx.url.searchParams.get("to") ?? "";
     const back2 = BACK2.test(to2) && !to2.startsWith("//") ? to2 : "/";
-    const location = ctx.identity.fresh || !ctx.consoleSignIn ? back2 : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back2 })}`, fresh: "1" })}`;
+    const location = ctx.identity.fresh ? back2 : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back2 })}`, fresh: "1" })}`;
     return new Response(null, {
       status: 302,
       headers: { location, "cache-control": "no-store" }
@@ -31415,7 +31415,8 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/routes/step-up.ts
 var BACK3 = /^\/[a-z0-9/-]{0,80}$/;
 var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
-  const high = ctx.url.pathname === "/api/staff/high/ready";
+  const session = ctx.url.pathname === "/api/staff/high/session";
+  const high = session || ctx.url.pathname === "/api/staff/high/ready";
   if (!high && ctx.url.pathname !== "/api/staff/ready") return null;
   if (request.method !== "GET") return json({ error: "not found" }, 404);
   await authorizeStaff(
@@ -31424,6 +31425,7 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
     ctx.identity,
     high ? "staff.boxes.build" : "staff.read"
   );
+  if (session) return json({ ready: true });
   const to2 = ctx.url.searchParams.get("to") ?? "";
   return new Response(null, {
     status: 302,
@@ -33187,7 +33189,9 @@ async function handleApi(request, env, deps = {}) {
   const signIn = signInOn(env);
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX);
   const staffPath = url.pathname.startsWith("/api/staff/");
-  const stepUpApp = staffHigh || !signIn && url.pathname.startsWith(FRESH_PREFIX);
+  if (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+    return json({ error: "not found" }, 404);
+  const stepUpApp = staffHigh;
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
   let identity;
   let signInCookie;
@@ -33294,7 +33298,7 @@ async function routeApi(request, env, url, identity, deps) {
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
-    removalsOpen: env.BOX_REMOVALS === "on",
+    removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0

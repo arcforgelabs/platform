@@ -320,13 +320,14 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
 
-    def test_instance_compare_and_writes_retain_hardware_approval(self):
+    def test_instance_compare_is_read_only_and_writes_retain_hardware_approval(self):
         sha = "a" * 40
         for mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw"):
             wire = f"1585 {mode} {sha}"
             rows = forced.commands(wire)
             self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
             self.assertEqual(forced.gate(wire, rows), None)
+            self.assertEqual(forced.needs_go(rows), mode != "roboforge-provider-compare")
             self.assertTrue(forced.admitted(rows, "arc-operator"))
             self.assertFalse(forced.admitted(rows, "aegis-operator"))
             self.assertTrue(forced.admitted(rows, "roboforge-operator"))
@@ -1070,8 +1071,9 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # Role entrypoints bind the resolved full SHA, not a release tag.
         cases.append(("role-check " + sha, ("/usr/local/sbin/platform-role-self", "check", sha), True))
+        cases.append(("role-status " + sha, ("/usr/local/sbin/platform-role-self", "status", sha), True))
         for tag in ("v2026.11.1", "v2026.12.3-beta.2"):
-            for job in ("role-run", "role-check", "tools-run"):
+            for job in ("role-run", "role-check", "tools-run", "role-status"):
                 with self.assertRaises(client.Refused):
                     client.request(job + " " + tag, {})
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
@@ -1128,6 +1130,7 @@ class IntegrationTests(unittest.TestCase):
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
+                     "role-status main", "role-status " + sha + " --activate", "role-status " + sha + "\n",
                      "role-check main", "role-check beta", "role-run stable", "role-run v2026.11", "role-run v2026.11.1-rc.1",
                      "role-check v2026.11.1-beta.0", "role-run 2026.11.1", "role-check " + sha + " --diff",
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
@@ -1152,6 +1155,8 @@ class IntegrationTests(unittest.TestCase):
             read.assert_not_called()
         for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
                     ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
+                    ("/usr/local/sbin/platform-role-self", "status", "main"), ("/usr/local/sbin/platform-role-self", "status", sha, "--activate"),
+                    ("/usr/local/sbin/platform-role-self", "activate", sha),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha),
                     ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/stripe", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", "main"), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
@@ -1589,13 +1594,13 @@ class GoGate(unittest.TestCase):
             "1196 stack-keys-clawrouter-access " + sha: False, "1196 stack-state-key-clawrouter-router " + sha: False,
             "1287 clawrouter-snapshot": False, "1287 clawrouter-rotate-admin-token": True,
             "1287 clawrouter-ensure-box-c0test": True, "1287 clawrouter-refresh-boxes": True,
-            "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
+            "1184 widgets-plan " + sha: False, "role-status " + sha: False,             "1585 roboforge-provider-compare " + sha: False, "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
             "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
             "1645 island-plan " + sha: False, "1645 island-probe island-probe-1 " + sha: True,
             "1645 island-sweep island-probe-1 " + sha: True,
             # No lanes row: gated (they wait for a sitting that lists them).
-            **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")},
-            "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: True, "1047 retire-worker-hooks " + sha: True,
+            **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "apply")},
+            "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: False, "1047 retire-worker-hooks " + sha: True,
             "1166 console-migrate " + sha: False, "1166 console-runner-token " + sha: True,
             "1166 order-state-setup " + sha: True, "1166 order-stripe-state-key " + sha: False,
             "1166 order-place-key-stripe-plan": True, "1166 order-remove-key-vultr-owner": True,
@@ -1620,8 +1625,8 @@ class GoGate(unittest.TestCase):
         self.assertEqual(forced.NAMED_GO_APPLY, {k[len("reviewed-apply.apply-"):] for k, v in lanes.items()
                                                  if k.startswith("reviewed-apply.apply-") and v["lane"] == "yubikey"})
         # The routes with no lanes row, all gated: the list in the forced command's comment.
-        unlisted = {"stripe-cleanup.check", "stripe-cleanup.apply", "wazuh.alloy-pause"} | {
-            "gateway-widgets." + mode for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")}
+        unlisted = {"stripe-cleanup.apply", "wazuh.alloy-pause"} | {
+            "gateway-widgets." + mode for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "apply")}
         seen = set()
         for wire, gated in self.wires().items():
             rows = forced.commands(wire)
