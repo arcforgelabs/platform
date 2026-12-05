@@ -317,6 +317,9 @@ class RoleSelfTests(unittest.TestCase):
                     if (name == "platform-ordinary-provider" and 'tail[0] not in (public,' in code
                             and 'tail[1:] != expected' in code):
                         continue  # fixed sudo original-command identity, not a tool call
+                    if name == "mint-token" and code.startswith("WINDOW_TOOL_ROOTS = "):
+                        self.assertEqual(code.strip(), 'WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", "/usr/local/sbin/", "/usr/local/libexec/platform-runner/")')
+                        continue  # caller trust labels, not a tool invocation
                     if "PATH" in code:
                         continue  # a search path, not a tool
                     with self.subTest(file=path, line=n):
