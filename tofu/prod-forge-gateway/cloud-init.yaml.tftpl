@@ -46,6 +46,18 @@ write_files:
           udp dport 41641 accept comment "Tailscale direct connections"
         }
       }
+%{ if first_install != null ~}
+  - path: /etc/arcforge-first-install.json
+    permissions: "0600"
+    owner: root:root
+    content: |
+      ${first_install.manifest}
+  - path: /usr/local/sbin/platform-gateway-first-install
+    permissions: "0700"
+    owner: root:root
+    content: |
+      ${indent(6, first_install.script)}
+%{ endif ~}
   - path: /run/tailscale-join.key
     permissions: "0600"
     owner: root:root

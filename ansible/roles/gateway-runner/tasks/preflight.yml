@@ -7,3 +7,14 @@
       - ansible_facts.distribution == 'Ubuntu'
       - ansible_facts.service_mgr == 'systemd'
     fail_msg: versions.yaml pins linux amd64 binaries, and platform-tofu's plan unit needs systemd.
+
+- name: Restrict initial root retention to the new replacement
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-forge-gateway-next'
+      - ansible_facts.hostname == 'prod-forge-gateway-next'
+      - ansible_facts.distribution_version is version('26.04', '>=')
+      - platform_operators | length > 0
+      - platform_operators | map(attribute='name') | list == ['samuel']
+    fail_msg: Initial root retention is only for the fresh replacement with Samuel's operator trust.
+  when: platform_bootstrap_keep_root | default(false) | bool

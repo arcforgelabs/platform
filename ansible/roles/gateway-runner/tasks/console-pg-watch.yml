@@ -15,8 +15,8 @@
 - name: Start the console copy check timer
   ansible.builtin.systemd_service:
     name: platform-console-pg-watch.timer
-    enabled: true
-    state: started
+    enabled: "{{ platform_console_pg_watch_enabled }}"
+    state: "{{ 'started' if platform_console_pg_watch_enabled else 'stopped' }}"
     daemon_reload: "{{ platform_console_pg_watch_units is changed }}"
   # On a first install, check mode only predicts the new unit files, so
   # the timer does not exist yet to inspect (#1918 first-install stop).

@@ -53,6 +53,7 @@ resource "linode_instance" "gateway" {
 
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      first_install     = null # The live stack never installs a fresh-host owner.
       hostname          = var.label
       tailscale_version = var.tailscale_version
       # Tailscale's package signing key, checked with gpg --show-keys before

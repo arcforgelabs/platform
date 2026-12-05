@@ -122,6 +122,7 @@
 
 - name: Close SSH login as root
   ansible.builtin.include_tasks: root-login.yml
+  when: not (platform_bootstrap_keep_root | default(false) | bool)
 
 # The gateway's own OpenBao Agent for stack keys (docs/stack-keys.md,
 # platform#756). Its token reads stack keys only; no user is a token reader,

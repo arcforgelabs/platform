@@ -127,6 +127,11 @@ platform_operators: []
 # The box user sync timer (tasks/box-users-sync.yml). false
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
+# A new independent replacement does not import old encrypted key files.
+platform_copy_state_passphrases: true
+# Reporting timers are also off on an uncommissioned replacement.
+platform_batch_timers_enabled: true
+platform_console_pg_watch_enabled: true
 
 # The missed payment lock (tasks/billing-watch.yml). Off: only
 # the go-live journal turns it on, with a reviewed pull request that

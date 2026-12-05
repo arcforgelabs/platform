@@ -1,0 +1,117 @@
+#!/usr/bin/python3 -I
+"""ONE initial role install on a newly created replacement, never a repair route.
+
+Cloud-init installs this root-owned owner plus the reviewed archive identity.
+No CLI target/source/extra args. Failure is consumed; reconcile, do not retry.
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+
+MANIFEST = Path('/etc/arcforge-first-install.json')
+ARCHIVE = Path('/root/platform-source.tar')
+WORK = Path('/var/lib/platform-first-install')
+
+
+def private_file(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise ValueError('private root file required')
+    parent = path.parent
+    while True:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('root-controlled parent required')
+        if parent == parent.parent:
+            break
+        parent = parent.parent
+
+
+def identity(value):
+    if set(value) != {'source', 'archive_sha256'}:
+        raise ValueError('unexpected manifest')
+    if not re.fullmatch('[0-9a-f]{40}', value['source']):
+        raise ValueError('exact source required')
+    if not re.fullmatch('[0-9a-f]{64}', value['archive_sha256']):
+        raise ValueError('archive digest required')
+    return value['source']
+
+
+def fresh():
+    if os.geteuid() != 0 or socket.gethostname() != 'prod-forge-gateway-next':
+        raise ValueError('fresh replacement only')
+    for path in ('/etc/arcforge/platform', '/opt/platform-tools',
+                 '/var/lib/platform-role', '/var/lib/platform-approved-sources'):
+        if os.path.lexists(path):
+            raise ValueError('existing installation refused')
+
+
+def load_owner(path):
+    loader = importlib.machinery.SourceFileLoader('replacement_role_owner', str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    owner = importlib.util.module_from_spec(spec)
+    loader.exec_module(owner)
+    return owner
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise ValueError('no arguments accepted')
+    os.umask(0o077)
+    sys.dont_write_bytecode = True
+    fresh()
+    private_file(MANIFEST)
+    private_file(ARCHIVE)
+    value = json.loads(MANIFEST.read_text())
+    sha = identity(value)
+    with ARCHIVE.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != value['archive_sha256']:
+            raise ValueError('archive differs from firstboot trust')
+    # Atomic one-use claim before packages, extraction or role side effects.
+    # Root-controlled ancestors and a missing directory, not a reusable marker.
+    WORK.mkdir(mode=0o700)
+    source = WORK / sha
+    source.mkdir(mode=0o700)
+    with tarfile.open(ARCHIVE) as archive:
+        if archive.pax_headers.get('comment') != sha:
+            raise ValueError('git archive does not name the reviewed commit')
+        archive.extractall(source, filter='data')
+    script = source / 'scripts/gateway/replacement-first-install'
+    if script.read_bytes() != Path(__file__).read_bytes():
+        raise ValueError('firstboot owner differs from reviewed archive')
+    owner = load_owner(source / 'ansible/roles/gateway-runner/files/platform-role-self')
+    owner.validate_role_source(str(source))
+    expected = owner.source_digest(str(source))
+    env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root',
+           'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1', 'ANSIBLE_NOCOLOR': '1'}
+    owner.host_lock(owner.ROLE_LOCK)
+    Path(owner.WORK).mkdir(mode=0o700)
+    owner.record(sha)  # The normal owner floor, never a success receipt.
+    # Signed Ubuntu bootstrap Ansible; the role installs its checksum-pinned
+    # runtime. No pip or package install runs on WIN11-BARE.
+    subprocess.run(['apt-get', 'update'], check=True, env=env)
+    subprocess.run(['apt-get', 'install', '-y', 'ansible-core', 'python3-yaml'], check=True, env=env)
+    # Fixed initial-only override: keep the temporary root door until a real
+    # fresh FIDO operator login and normal owner cut can close it safely.
+    command = owner.command('prod-forge-gateway-next') + ['-e', 'platform_bootstrap_keep_root=true']
+    subprocess.run(command, cwd=source / 'ansible', env=env, check=True)
+    owner.finish_install(str(source / 'ansible'), sha, expected=expected)
+    MANIFEST.unlink()  # Absence prevents reuse; WORK remains on failures too.
+    print('Verified initial source activated. Full-role acceptance and root closure remain pending.')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.CalledProcessError):
+        sys.exit('Initial setup stopped. Preserve private evidence; do not rerun or copy receipts.')

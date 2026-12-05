@@ -228,11 +228,16 @@ class InstalledOwnerLayout(unittest.TestCase):
         tools = defaults["platform_shelf_tools"] + [
             dict(item, dir="sbin") for item in defaults["platform_mint_scripts"]]
         self.claim_item = next(item for item in tools if item["dest"] == "platform-go-claim")
-        tasks = yaml.safe_load((role / "tasks/operator-cert-identity.yml").read_text())
-        block = next(task["block"] for task in tasks if "block" in task)
-        selector = next(task["ansible.builtin.copy"] for task in block
-                        if task.get("ansible.builtin.copy", {}).get("src") == "platform-operator-command")
-        self.selector_path = self.root / selector["dest"].lstrip("/")
+        # The fixed selector is installed for every gateway, even without a
+        # certificate identity. Follow the actual role task and default path.
+        tasks = yaml.safe_load((role / "tasks/scripts.yml").read_text())
+        selector_task = next(task for task in tasks
+                             if task.get("ansible.builtin.copy", {}).get("src") == "platform-operator-command")
+        self.assertNotIn("when", selector_task)
+        selector = selector_task["ansible.builtin.copy"]
+        destination = selector["dest"].replace("{{ platform_libexec_dir }}", defaults["platform_libexec_dir"])
+        self.assertEqual(destination, "/usr/local/libexec/platform-runner/platform-operator-command")
+        self.selector_path = self.root / destination.lstrip("/")
         self.selector_path.parent.mkdir(parents=True)
         shutil.copyfile(FILES / selector["src"], self.selector_path)
         self.claim_subpath = Path("sbin" if self.claim_item["dir"] == "sbin"
