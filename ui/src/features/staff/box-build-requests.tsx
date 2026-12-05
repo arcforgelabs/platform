@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getJson } from '@/lib/api'
-import { sendHigh, STEP_UP_NEEDED, stepUpHref } from '@/lib/staff-api'
+import { getJson, sendJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -46,9 +45,9 @@ export function BoxBuildRequests() {
         if (attempt.current?.body !== body)
           attempt.current = { body, id: crypto.randomUUID() }
         try {
-          const result = await sendHigh<BuildRequest>(
+          const result = await sendJson<BuildRequest>(
             'POST',
-            '/api/staff/high/box-build-requests',
+            '/api/staff/box-build-requests',
             { ...input, id: attempt.current.id }
           )
           setSaved(result)
@@ -88,24 +87,10 @@ export function BoxBuildRequests() {
           Submit box request
         </Button>
       </fieldset>
-      {error === STEP_UP_NEEDED ? (
-        <p role='alert' className='text-sm'>
-          <a
-            className='underline'
-            href={stepUpHref('/staff')}
-            target='_blank'
-            rel='noopener'
-          >
-            Confirm with your YubiKey
-          </a>{' '}
-          and submit the form again.
+      {error && (
+        <p role='alert' className='text-destructive'>
+          {error}
         </p>
-      ) : (
-        error && (
-          <p role='alert' className='text-destructive'>
-            {error}
-          </p>
-        )
       )}
       {saved && (
         <p role='status' className='text-sm'>
