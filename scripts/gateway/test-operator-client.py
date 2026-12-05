@@ -36,6 +36,22 @@ def sudo_rows(account):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_reset_id_arities_and_human_view_are_not_generic_routes(self):
+        sha, ident = 'a' * 40, 'b' * 64
+        for mode in ('c0test-reset', 'c0test-reset-reconcile'):
+            wire = mode + ' ' + sha + ' ' + ident
+            rows = forced.commands(wire)
+            self.assertEqual(rows, [('/usr/local/sbin/platform-reviewed-apply', mode, sha, ident)])
+            self.assertEqual(forced.needs_go(rows), mode == 'c0test-reset')
+            with self.assertRaisesRegex(KeyError, 'gateway_host'):
+                client.request(wire, {'machine_identity': 'prod-arc-haven'})
+            with self.assertRaises(client.Refused):
+                client.request(wire, {'machine_identity': 'prod-gw-c235hc-01'})
+        for wire in ('c0test-reset ' + sha, 'c0test-reset-reconcile ' + sha,
+                     'c0test-reset-view ' + sha + ' ' + ident):
+            with self.assertRaises(ValueError):forced.commands(wire)
+            with self.assertRaises(client.Refused):client.request(wire, {'machine_identity': 'prod-arc-haven'})
+
     def test_public_guard_routes_are_fixed_arc_only_and_key_gated(self):
         sha = "a" * 40
         for mode in ("prepare", "list", "verify", "secret", "activate"):

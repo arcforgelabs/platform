@@ -13,6 +13,8 @@ proves neither the provider lookup nor live Access configuration.
 All input values, logs, JSON and plans stay inside the caller's private /run tree.
 The only exported artifact is an in-memory ticket bound to two exact plans.
 """
+from decimal import Decimal
+import fcntl
 import hashlib
 import json
 import os
@@ -78,6 +80,33 @@ def healthy(plan):
             and isinstance(plan.get('resource_drift', []), list), "invalid resource rows")
 
 
+def precise_saved_json(raw):
+    """Private comparison, not an exported secret-derived receipt/hash.
+
+    Preserve exact JSON numbers and distinguish boolean/null/string values.
+    The fixed custody primitive separately enforces its own strict bounds.
+    """
+    require(isinstance(raw, bytes) and 0 < len(raw) <= 64 << 20, 'saved JSON bounds')
+    def pairs(rows):
+        out = {}
+        for key, value in rows:
+            require(key not in out, 'duplicate saved JSON key')
+            out[key] = value
+        return out
+    def nonfinite(_):
+        require(False, 'nonfinite saved JSON')
+    value = json.loads(raw, parse_float=Decimal, parse_constant=nonfinite, object_pairs_hook=pairs)
+    def canonical(v):
+        if v is None: return ('null',)
+        if type(v) is bool: return ('bool', v)
+        if type(v) in (int, Decimal): return ('number', Decimal(v))
+        if type(v) is str: return ('string', v)
+        if type(v) is list: return ('list', tuple(canonical(x) for x in v))
+        require(type(v) is dict, 'unsupported saved JSON')
+        return ('object', tuple((key, canonical(v[key])) for key in sorted(v)))
+    return canonical(value)
+
+
 class Ticket:
     def __init__(self, plans, recheck, ledger):
         self._plans = {digest(p) for p in plans}
@@ -95,7 +124,7 @@ class CapturedPlan:
 
 
 class Proof:
-    def __init__(self, source, evaluator, manifest, *, state_reader=None):
+    def __init__(self, source, evaluator, manifest, *, state_reader=None, state_bytes_reader=None):
         self.source = Path(source).absolute()
         self.evaluator = str(Path(evaluator).resolve(strict=True))
         self.manifest = json.loads(safe_bytes(Path(manifest).absolute()))
@@ -107,8 +136,12 @@ class Proof:
         self.inputs = None
         self.pure = None
         self.state_reader = state_reader
+        self.state_bytes_reader = state_bytes_reader
         self.context = None
         self.acquisitions = {}
+        self.retained_checks = {}
+        self.retained_artifacts = {}
+        self.retained_fds = []
         self.evaluator_hash = hashlib.sha256(safe_bytes(Path(self.evaluator))).hexdigest()
 
     def verify_source(self):
@@ -155,6 +188,7 @@ class Proof:
         require(isinstance(state, dict) and isinstance(state.get('lineage'), str) and state['lineage']
                 and type(state.get('serial')) is int and state['serial'] >= 0, "unknown state lineage/serial")
         state = json.loads(json.dumps(state))
+        snapshot_digest = digest(state)
         # These alone are identity-keyed arrays emitted from OpenTofu maps.
         checks = state.get('check_results')
         if checks is not None:
@@ -163,7 +197,16 @@ class Proof:
                 if isinstance(check.get('objects'), list):
                     check['objects'].sort(key=lambda v: v['object_addr'])
             checks.sort(key=lambda v: (v['object_kind'], v['config_addr']))
-        return state['lineage'], state['serial'], digest(state)
+        context = state['lineage'], state['serial'], digest(state)
+        raw_reader = getattr(self, 'state_bytes_reader', None)
+        if raw_reader is not None:
+            raw = raw_reader()
+            precise_saved_json(raw)  # reject duplicate/nonfinite/oversized JSON
+            require(digest(json.loads(raw)) == snapshot_digest, 'state changed between private reads')
+            # Stricter than normalized R7 equality: formatting/order drift may
+            # refuse, but no number can be rounded through a Python float.
+            context += (hashlib.sha256(raw).digest(),)
+        return context
 
     def start_context(self, *, advance=False):
         require(self.state_reader is not None, "missing private state reader")
@@ -193,9 +236,144 @@ class Proof:
         self.acquisitions[captured] = (context, digest(plan))
         return captured
 
+    def acquire_saved(self, slot, *, bundle_id, custody, show):
+        """Internal owner-only fixed host/module acquisition; never a path API.
+
+        custody() is the fixed wrapper's R7 verification, show(slot) calls Core
+        on that same fixed slot. Neither callback is accepted on an operator
+        wire. The ciphertext and retained JSON stay private and are rechecked
+        by every ticket validation in this generation. U2 consumes this handle,
+        not a caller JSON registration or serialized ticket.
+        """
+        require(slot in ('host', 'module') and isinstance(bundle_id, str)
+                and len(bundle_id) == 64 and all(c in '0123456789abcdef' for c in bundle_id),
+                'invalid retained acquisition')
+        folder = self.source / '.c0test-reset-custody'
+        paths = [folder / (slot + suffix) for suffix in ('.tfplan', '.json')]
+        require(self.context is not None, 'unbound retained generation')
+        context = self.context
+        custody()
+        opened = []
+        def identity(s):
+            return (s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_gid, s.st_nlink,
+                    s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        def namespace(path):
+            # Walk from / with openat(O_NOFOLLOW|O_DIRECTORY), never stat a
+            # leaf through an unchecked parent. Bind directory identity, not
+            # mutable directory times (other fixed slots may be restored).
+            fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            chain = []
+            try:
+                for component in path.parent.parts[1:]:
+                    child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    os.close(fd); fd = child
+                    info = os.fstat(fd)
+                    require((info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022)
+                            or (component == 'tmp' and info.st_uid == 0 and info.st_mode & stat.S_ISVTX),
+                            'mutable retained parent')
+                    chain.append((info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
+                return fd, tuple(chain)
+            except BaseException:
+                os.close(fd); raise
+        namespaces = {}
+        try:
+            for path in paths:
+                safe_bytes(path)  # all parents: no link/mutable source input
+                parent, chain = namespace(path)
+                try: fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+                finally: os.close(parent)
+                namespaces[path] = chain
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                        and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 64 << 20,
+                        'invalid retained slot')
+                with os.fdopen(os.dup(fd), 'rb') as stream: raw = stream.read((64 << 20) + 1)
+                require(len(raw) == info.st_size, 'retained slot bounds')
+                opened.append((path, fd, info, hashlib.sha256(raw).digest(), raw))
+            def recheck():
+                require(self.context == context, 'retained generation changed')
+                # Caller supplies the CURRENT fixed ready/applying verifier;
+                # failure at exact use is never converted into fresh approval.
+                try: custody()
+                except Exception:
+                    raise Refused('c0test exact proof: current retained custody refused') from None
+                for path, fd, info, fingerprint, _ in opened:
+                    parent, chain = namespace(path)
+                    try:
+                        require(chain == namespaces[path], 'retained parent namespace changed')
+                        leaf = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                        require(identity(os.fstat(fd)) == identity(info) and identity(leaf) == identity(info),
+                                'retained slot identity changed')
+                    finally: os.close(parent)
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    with os.fdopen(os.dup(fd), 'rb') as stream: current = stream.read((64 << 20) + 1)
+                    require(hashlib.sha256(current).digest() == fingerprint and identity(os.fstat(fd)) == identity(info),
+                            'retained ciphertext changed')
+            def generate():
+                recheck()
+                actual_raw = show(slot)
+                require(precise_saved_json(actual_raw) == precise_saved_json(opened[1][4]),
+                        'retained binary/show correspondence changed')
+                actual = json.loads(actual_raw)
+                recheck(); custody()
+                return actual
+            captured = self.acquire(generate)
+            captured._retained = (bundle_id, slot, context)  # private, non-authorizing provenance
+            self.retained_checks[captured] = recheck
+            self.retained_artifacts[captured] = (bundle_id, slot, context, opened[0][1])
+            self.retained_fds.extend(row[1] for row in opened)
+            return captured
+        except BaseException:
+            for _, fd, *_ in opened: os.close(fd)
+            raise
+
+    def retained_host_copy(self, captured):
+        """Internal U2 seam: sealed ciphertext fd for THIS acquired host only.
+
+        No path/key/JSON input; module and stale/foreign captures refuse. The
+        caller owns/ closes the returned fd and must revalidate both tickets
+        at point of use. This supplies custody, not a native success verdict.
+        """
+        self.recheck()
+        self.acquired_plan(captured)
+        require(captured in self.retained_artifacts, 'missing retained host')
+        bundle_id, slot, context, original = self.retained_artifacts[captured]
+        require(slot == 'host' and context == self.context
+                and captured._retained == (bundle_id, slot, context), 'wrong retained host generation')
+        fd = os.memfd_create('c0test-retained-host', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+        try:
+            offset = 0
+            while True:
+                raw = os.pread(original, 1 << 20, offset)
+                if not raw: break
+                require(offset + len(raw) <= 32 << 20, 'retained host bounds')
+                require(os.write(fd, raw) == len(raw), 'retained host copy incomplete')
+                offset += len(raw)
+            require(offset > 0, 'empty retained host')
+            self.retained_checks[captured]()
+            self.recheck()
+            fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW
+                        | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+            os.lseek(fd, 0, os.SEEK_SET)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def close(self):
+        for fd in self.retained_fds: os.close(fd)
+        self.retained_fds.clear()
+        self.retained_checks.clear()
+        self.retained_artifacts.clear()
+        self.acquisitions.clear()
+
     def acquired_plan(self, captured):
         require(type(captured) is CapturedPlan and captured in self.acquisitions,
                 "plan not acquired in current state context")
+        if captured in self.retained_checks:
+            require(captured._retained == self.retained_artifacts[captured][:3],
+                    'retained provenance changed')
+            self.retained_checks[captured]()
         context, fingerprint = self.acquisitions[captured]
         require(context == self.context and digest(captured.plan) == fingerprint,
                 "acquired plan changed")
@@ -410,6 +588,16 @@ class Proof:
     def prove(self, candidate, module):
         require(self.context is not None, "unbound state context")
         self.recheck()
+        require(type(candidate) is CapturedPlan and type(module) is CapturedPlan,
+                "plan not acquired by this owner")
+        retained = (candidate, module)
+        if candidate in self.retained_artifacts or module in self.retained_artifacts:
+            require(candidate in self.retained_artifacts and module in self.retained_artifacts,
+                    'mixed retained/generated proof')
+            a, b = self.retained_artifacts[candidate], self.retained_artifacts[module]
+            require(a[0] == b[0] and a[1] == 'host' and b[1] == 'module' and a[2] == b[2] == self.context,
+                    'cross-bundle retained proof')
+        captured = (candidate, module)
         candidate, module = self.acquired_plan(candidate), self.acquired_plan(module)
         pure = self.evaluate(candidate)
         self.bind(module)
@@ -465,4 +653,9 @@ class Proof:
         def recheck():
             self.recheck()
             require(self.context == context, "ticket belongs to another state context")
+            # Both original handles remain authoritative, not just the plan
+            # dictionaries passed to Ticket. Includes retained fd/path/bytes,
+            # provenance and current-generation membership at EVERY use.
+            for handle in captured:
+                self.acquired_plan(handle)
         return Ticket([candidate, module], recheck, ledger)

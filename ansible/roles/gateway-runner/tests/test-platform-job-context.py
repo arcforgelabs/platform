@@ -1302,6 +1302,95 @@ def c0test_rebuild(dest,preview=False):
             self.assertEqual(run.returncode,0,run.stderr)
         self.assertEqual([r['argv'][0] for r in self.rows()],["rebuild-plan","rebuild"])
 
+    def test_reset_actual_main_exact_id_owner_claim_and_read_modes(self):
+        self.composed_claims = True
+        extra = """
+def c0test_reset(dest, preview=False, ident=None, view=False):
+    assert os.path.basename(dest) == "tree"
+    assert _JOB is not None
+    with open(EVENT_FILE, "a") as stream:
+        stream.write(json.dumps(dict(argv=["preview" if preview else "reset", ident])) + "\\n")
+    return 0
+def c0test_reset_reconcile(dest, ident):
+    assert _JOB is not None
+    with open(EVENT_FILE, "a") as stream:
+        stream.write(json.dumps(dict(argv=["reconcile", ident])) + "\\n")
+    return 0
+""".replace("EVENT_FILE", repr(str(self.events)))
+        for args in (["c0test-reset-plan", SHA], ["c0test-reset", SHA, "b"*64],
+                     ["c0test-reset-reconcile", SHA, "b"*64]):
+            result = self.actual_owner_main("platform-reviewed-apply", args, extra=extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["preview", "reset", "reconcile"])
+
+    def test_reset_reconcile_retained_installed_ancestor_keeps_trust_not_newer_floor(self):
+        original = self.owner_role_fixture
+        def role_fixture():
+            role = original()
+            with role.open("a") as stream:
+                stream.write("\ndef not_older(*a, **kw): raise Refused('newer source is installed')\n")
+            return role
+        self.owner_role_fixture = role_fixture
+        # Current tools moved forward; the older successful snapshot remains.
+        put(self.shelf / "installed-tools.json", json.dumps({"source": "c"*40}))
+        extra = """
+def c0test_reset_reconcile(dest, ident):
+    with open(EVENT_FILE, "a") as stream:
+        stream.write(json.dumps(dict(argv=["reconcile", ident])) + "\\n")
+    return 0
+def c0test_reset(*args, **kwargs):
+    raise AssertionError("old plan/apply reached effect body")
+""".replace("EVENT_FILE", repr(str(self.events)))
+        run = self.actual_owner_main("platform-reviewed-apply", ["c0test-reset-reconcile", SHA, "b"*64], extra=extra)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for args in (["c0test-reset-plan", SHA], ["c0test-reset", SHA, "b"*64]):
+            run = self.actual_owner_main("platform-reviewed-apply", args, extra=extra)
+            self.assertNotEqual(run.returncode, 0)
+        self.assertEqual([r["argv"][0] for r in self.rows()], ["reconcile"])
+        # A retained selector is not proof without its successful-install receipt.
+        Path(str(self.store) + ".json").unlink()
+        run = self.actual_owner_main("platform-reviewed-apply", ["c0test-reset-reconcile", SHA, "b"*64], extra=extra)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_reset_reconcile_still_checks_main_ancestry(self):
+        original = self.owner_role_fixture
+        def role_fixture():
+            role = original()
+            with role.open("a") as stream:
+                stream.write("\ndef resolve(*a, **kw): raise Refused('source is not main')\n")
+            return role
+        self.owner_role_fixture = role_fixture
+        extra = "\ndef c0test_reset_reconcile(*args): raise AssertionError('untrusted source reached reconcile')\n"
+        run = self.actual_owner_main("platform-reviewed-apply", ["c0test-reset-reconcile", SHA, "b"*64], extra=extra)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(self.rows(), [])
+
+    def test_reset_preview_state_pull_only_and_read_modes_no_raw_borrow(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {"PLATFORM_TOFU_JOB":"reviewed-apply", "PLATFORM_TOFU_PROFILE":"c0test-exact-proof"}
+    context._policy(["tofu", "tofu/customers", "state", "pull"], env)
+    for command in (["state", "push", "evil"], ["state", "rm", "module.gateway"],
+                    ["apply", "reviewed.tfplan"]):
+        try: context._policy(["tofu", "tofu/customers", *command], env)
+        except ValueError: pass
+        else: raise AssertionError("preview admitted mutation")
+''', args=["c0test-reset-plan", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for mode, operation in (("c0test-reset-reconcile", "observe"), ("c0test-reset-view", "view-init")):
+            run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {"PLATFORM_TOFU_JOB":"reviewed-apply", "PLATFORM_TOFU_PROFILE":"c0test-exact-proof"}
+    context._policy(["c0test-reset-internal", sys.argv[1].endswith("view") and "view-init" or "observe", SHA, "b"*64], env)
+    for args in (["tofu", "tofu/customers", "apply", "reviewed.tfplan"],
+                 ["c0test-reset-internal", "host-apply", SHA, "b"*64]):
+        try: context._policy(args, env)
+        except ValueError: pass
+        else: raise AssertionError("read-only owner admitted effect")
+''', args=[mode, SHA, "b"*64])
+            self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_openbao_actual_main_drill_saved_plan_job_shell_and_state(self):
         for mode in ("drill-host-up", "drill-host-down"):
             with self.subTest(mode=mode):
@@ -1681,6 +1770,81 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         except ValueError: pass
         else: raise AssertionError("environment owner borrowed another mode or plan ID")
 ''', args=["leak-guard-environment-apply", SHA, "b"*64])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_reset_internal_child_uses_live_peer_exact_wire_and_source(self):
+        # Replace only retained effect/custody here; R7's real wrapper is covered
+        # by test-c0test-reset-integration. Keep the real socket and shell check.
+        text = self.tofu.read_text()
+        text = function(text, "c0test_reset_internal", 'c0test_reset_internal() {\n job_check\n tofu reset-fixture "$@"\n}')
+        put(self.tofu, text)
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    env = {"PLATFORM_TOFU_JOB":"reviewed-apply", "PLATFORM_TOFU_PROFILE":"c0test-exact-proof", "PATH":"/usr/bin:/bin"}
+    args = ["c0test-reset-internal", "verify", SHA, "b"*64]
+    r = context.run([TOFU, *args], cwd=TREE, env=env, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    for wrong in (["c0test-reset-internal", "create", SHA, ""],
+                  ["c0test-reset-internal", "human-show", SHA, "b"*64],
+                  ["c0test-reset-internal", "verify", SHA, "c"*64],
+                  ["c0test-reset-internal", "verify", "c"*40, "b"*64]):
+        try: context.run([TOFU, *wrong], cwd=TREE, env=env, capture_output=True)
+        except ValueError: pass
+        else: raise AssertionError("reset operation/source/ID substituted")
+    # Copied env does not register another process with the live parent.
+    forged = dict(env, PLATFORM_JOB_CONTEXT=context.path)
+    r = subprocess.run([TOFU, *args], cwd=TREE, env=forged, capture_output=True)
+    assert r.returncode != 0
+    Path(TREE, "tofu/customers/main.tf").write_text("changed")
+    try: context.run([TOFU, *args], cwd=TREE, env=env, capture_output=True)
+    except ValueError: pass
+    else: raise AssertionError("changed reset source admitted")
+''', args=["c0test-reset", SHA, "b"*64])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.rows()[0]["argv"][:2], ["reset-fixture", "verify"])
+
+    def test_reset_scratch_is_fixed_private_data_not_source_or_generic_exemption(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    slots = Path(TREE, ".c0test-reset-custody")
+    slots.mkdir(mode=0o700)
+    leaf = slots / "host.json"
+    leaf.write_bytes(b"synthetic retained JSON"); leaf.chmod(0o600)
+    context._verify_source()
+    for kind in ("extra", "link", "hardlink", "mode", "oversize", "directory-mode"):
+        if kind == "extra": bad = slots / "plugin.py"; bad.write_text("not source")
+        elif kind == "link": bad = slots / "state.json"; bad.symlink_to(leaf)
+        elif kind == "hardlink": bad = slots / "state.json"; os.link(leaf, bad)
+        elif kind == "mode": bad = None; leaf.chmod(0o644)
+        elif kind == "oversize":
+            bad = slots / "context.json"
+            with bad.open("wb") as stream: stream.truncate((64 << 10) + 1)
+            bad.chmod(0o600)
+        else: bad = None; slots.chmod(0o755)
+        try: context._verify_source()
+        except ValueError: pass
+        else: raise AssertionError("unsafe reset scratch admitted: " + kind)
+        if bad is not None: bad.unlink()
+        else: leaf.chmod(0o600); slots.chmod(0o700)
+    context._verify_source()
+    Path(TREE, "tofu/customers/extra.tf").write_text("not scratch")
+    try: context._verify_source()
+    except ValueError: pass
+    else: raise AssertionError("source addition hidden by reset scratch")
+''', args=["c0test-reset", SHA, "b"*64])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rows(), [])
+
+    def test_non_reset_owner_cannot_use_reset_scratch_exception(self):
+        run = self.run_owner('''
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    slots = Path(TREE, ".c0test-reset-custody"); slots.mkdir(mode=0o700)
+    try: context._verify_source()
+    except ValueError: pass
+    else: raise AssertionError("ordinary owner borrowed reset data exemption")
+''')
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.rows(), [])
 

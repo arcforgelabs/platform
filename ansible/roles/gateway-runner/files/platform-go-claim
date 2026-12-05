@@ -92,7 +92,10 @@ def _owner_wire(tool, args):
                      or (len(args) == 3 and args[0] in ("leak-guard-environment-apply", "leak-guard-environment-reconcile")
                          and re.fullmatch(r"[0-9a-f]{64}", args[2])))):
             return "1646 " + " ".join(args)
-        if len(args) == 2 and args[0] in ("c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset") and re.fullmatch(sha, args[1]):
+        if len(args) == 2 and args[0] in ("c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan") and re.fullmatch(sha, args[1]):
+            return " ".join(args)
+        if (len(args) == 3 and args[0] in ("c0test-reset", "c0test-reset-reconcile")
+                and re.fullmatch(sha, args[1]) and re.fullmatch(r"[0-9a-f]{64}", args[2])):
             return " ".join(args)
         if len(args) == 3 and args[:2] == ["count", "tofu/customers@box-c235hc"] and re.fullmatch(sha, args[2]):
             return None  # canonical support-plan argv is preserved by the owner below

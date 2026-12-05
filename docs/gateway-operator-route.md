@@ -240,21 +240,26 @@ commands below:
 - `c0test-reset-plan SHA` (one-sitting) reads the fixed host replacement
   and a refresh-only plan targeted at the complete `module.gateway["c0test"]`.
   It prints the exact non-no-op address/actions, fixed shape, source and saved
-  plan SHA-256; no values or secrets. It never mints, purges, writes a floor,
+  random opaque saved ID; no values, artifact hashes or secrets. It never mints, purges, writes a floor,
   applies a plan or changes a host pin. An unknown check needs separate,
   exact-source proof. Failed or incomplete checks always stop the reset.
   Unapproved dependency drift, output/type/sensitivity changes and extra actions
   also stop it. Missing proof does not permit a full shared refresh.
   The [reset proof contract](gateway-access.md#separate-c0test-fresh-reset)
   binds actual inputs, source, state and exact dynamic check instances.
-- `c0test-reset SHA` requires its exact YubiKey wire (including inside a
+- `c0test-reset SHA ID` requires its exact YubiKey wire (including inside a
   sitting). Box exclusive → shared-customers state exclusive → role shared
   locks remain held throughout; source floors and installed owner byte equality
   precede provider credentials. A root-only exclusive attempt reservation is
   durable before the first same-body writer authority PUT. Unknown effects
   retain that receipt and job; no automatic retry, purge or replacement.
 
-The reset applies only the validated saved delete-then-create host plan for
+The coordinator must first record Samuel's independent actual-plan verdict for
+this SHA and opaque ID in the Deploy journal, then request the exact-wire
+hardware sitting. Root consent binds the wire, not inspection; no new machine
+attestation or caller boolean substitutes for the recorded human review. See
+[retained reset integration](gateway-access.md#retained-reset-source-integration-not-live-acceptance).
+The downstream sequence applies only the retained delete-then-create host plan for
 Linode `110786270`, at its existing address and approved shape. The old host
 is gone before the purge; the fresh stock image has no backup timer, and no
 customer role runs before the purge verifies empty. Thus the old timer cannot

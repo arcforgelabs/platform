@@ -136,3 +136,15 @@
     owner: root
     group: root
     mode: "0644"
+
+# R7 fixed private custody anchor; never create/evict/clear individual records.
+- name: Make c0test reset custody directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /var/lib/platform-tofu-c0test-reset
+    - /var/lib/platform-tofu-c0test-reset/plans

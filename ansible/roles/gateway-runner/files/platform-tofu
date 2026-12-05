@@ -903,7 +903,7 @@ LEAK_GUARD_STATE
 # Private saved plans for #1646. Only fixed environment modes below call this.
 # The immutable manifest binds the binary plan, source, shelf, state and floor.
 # The separate durable status is claimed BEFORE any effect; unknown is never retried.
-# Unused preparatory variant: no dispatcher, install, reviewer or effect consumer.
+# R7 primitive retained unchanged; fixed root-owner-only dispatcher below.
 # Fixed owner slots only; this is custody, NEVER actual-plan approval.
 # Keep the older leak-guard format/ID/receipts unchanged. Its path-based IO and
 # digest-derived IDs cannot safely be shared with this fd-checked reset format.
@@ -2294,6 +2294,422 @@ new_state_key() {
     --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
 }
 
+
+# Private companion: R7 definitions reused without changing its accepted body.
+c0test_reset_runtime() {
+  python3 -I - "$@" "$src/tree" "$SELF" "${PLATFORM_TOFU_STATE_LOCK:-}" "$LOCK_DIR" <<'C0TEST_RESET_RUNTIME'
+import sys
+with open(sys.argv[-3], 'rb') as wrapper:
+    own = wrapper.read(4 << 20).decode()
+code = own.split("<<'C0TEST_RESET_RECORD'", 1)[1].split('\nC0TEST_RESET_RECORD', 1)[0]
+code = code.split('operation_guards = new_guards()', 1)[0]
+exec(compile(code, '<fixed-R7-definitions>', 'exec'))
+import subprocess, shutil
+# Reuse definitions from the installed wrapper, NOT R7's operation/transition
+# program. R7 itself remains byte-identical. No caller source or paths supplied.
+op, sha, shelf, floor, ident, source, tool, lock_fd, lock_dir = sys.argv[1:]
+# C0TEST_R7_LIBRARY is loaded by the fixed shell owner before this fragment.
+g = new_guards()
+try:
+    require(op in ('runtime-create','runtime-verify','verify-applying','effect-apply','effect-done'))
+    require(re.fullmatch(r'[0-9a-f]{40}',sha) and re.fullmatch(r'[0-9a-f]{64}',ident))
+    require(tool == shelf + '/sbin/platform-tofu')
+    lock_fd=int(lock_fd); lock_meta=meta(lock_fd)
+    held_customers_lock(lock_fd,lock_dir,lock_meta)
+    root=directory(ROOT);fcntl.flock(root,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    same_locked_root(root)
+    folder=subdir(root,ident)
+    require(set(os.listdir(folder)) == set(SLOTS)|{'manifest.json','status'})
+    manifest_raw=read_at(folder,'manifest.json',MANIFEST_LIMIT,guards=g)
+    body=strict(manifest_raw)
+    require(type(body) is dict and set(body)=={'schema','id','source','shelf','floor','created','expires','artifacts','state_fingerprint','binding'})
+    require(type(body['schema']) is int and body['schema']==1 and body['id']==ident)
+    require(body['source']==sha and body['shelf']==shelf)
+    require(type(body['floor']) is str and re.fullmatch(r'(?:[0-9a-f]{40})?',body['floor']) is not None)
+    require(type(body['created']) is int and type(body['expires']) is int
+            and 0<=body['created']<=int(time.time()) and body['expires']==body['created']+3600)
+    if op!='effect-done':require(int(time.time())<body['expires'])
+    values, hashes, state_hash=artifacts(folder,g)
+    require(body['artifacts']==hashes and body['state_fingerprint']==state_hash)
+    acquired=directory(source+'/.c0test-reset-custody',True,g)
+    require(artifacts(acquired,g)[1:]==(hashes,state_hash))
+    require(current_binding(source,shelf,tool,g)==body['binding'])
+    status=read_at(folder,'status',16,guards=g)
+    if op.startswith('runtime-'):
+        require(status==b'ready\n' and floor==body['floor'])
+    else:
+        require(status==b'applying\n' and floor in (body['floor'],sha))
+        # The only authority continuation is the already durable fixed old-ID
+        # reservation. Never use read-consumed as a fresh readiness approval.
+        rd=directory('/var/lib/platform-c0test-reset')
+        receipt=strict(read_at(rd,'110786270.json',64<<10,guards=g))
+        require(receipt.get('source')==sha and receipt.get('bundle_id')==ident
+                and receipt.get('old_id')=='110786270')
+        phases=('authority-preflight-unknown','host-apply-unknown') if op!='effect-done' else ('first-boot-verified',)
+        if op=='effect-done':require(floor==sha)
+        require(receipt.get('phase') in phases)
+        require(receipt.get('old_pin')==strict(values['context.json'])['old_pin'])
+    # Root fixed crypto tools/config inputs. Digests are PRIVATE only. Capture
+    # alias target and bytes; retain parent/file fds until point of use. No keys
+    # or environment values leave this root process.
+    runtime={}
+    for name in ('sops','age-plugin-yubikey','openssl','python3'):
+        alias=shutil.which(name)
+        require(type(alias) is str and alias.startswith('/'))
+        parent=directory(os.path.dirname(alias),False,g);os.close(parent)
+        path=os.path.realpath(alias,strict=True)
+        parent=directory(os.path.dirname(path),False,g)
+        runtime[name]=dict(path=path,sha256=read_at(parent,os.path.basename(path),256<<20,False,True,guards=g))
+        os.close(parent)
+    for path in ('/etc/arcforge/platform/tofu-state/customers.sops.yaml','/etc/arcforge/secrets/sops/platform.agekey'):
+        parent=directory(os.path.dirname(path),False,g)
+        runtime[path]=read_at(parent,os.path.basename(path),4<<20,False,True,guards=g)
+        os.close(parent)
+    parent=directory(os.path.dirname(ROOT))
+    if op=='runtime-create':
+        for name in ('bindings','attempts'):
+            if name not in os.listdir(parent):os.mkdir(name,0o700,dir_fd=parent);os.fsync(parent)
+    bindings=subdir(parent,'bindings')
+    attempts=subdir(parent,'attempts')
+    expected=dict(schema=1,id=ident,manifest=digest(manifest_raw),runtime=runtime)
+    if op=='runtime-create':
+        write_new(bindings,ident,encode(expected));os.fsync(bindings)
+    else:
+        require(strict(read_at(bindings,ident,64<<10,guards=g))==expected)
+    def recheck():
+        check_guards(g);held_customers_lock(lock_fd,lock_dir,lock_meta)
+        same_locked_root(root);same_record(root,ident,folder)
+        same_record(parent,'bindings',bindings);same_record(parent,'attempts',attempts)
+        require((int(time.time())<body['expires']) or op=='effect-done')
+        live='/var/lib/platform-tofu-applied/customers'
+        try:
+            parent_floor=directory(os.path.dirname(live),False)
+            now_floor=read_at(parent_floor,'customers',64).decode().strip();os.close(parent_floor)
+        except FileNotFoundError:now_floor=''
+        require(now_floor==floor)
+    recheck()
+    if op=='effect-apply':
+        require(floor==sha and receipt['phase']=='host-apply-unknown')
+        # Core sees a sealed copy of the exact retained ciphertext and never
+        # gets an apply candidate from module proof or a pathname supplied by caller.
+        fd=os.memfd_create('c0test-reset-host',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)
+        try:
+            raw=values['host.tfplan'];offset=0
+            while offset<len(raw):offset+=os.write(fd,raw[offset:])
+            os.lseek(fd,0,os.SEEK_SET)
+            fcntl.fcntl(fd,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL)
+            evaluator=body['binding']['evaluator']['path']
+            def core(*args):
+                r=subprocess.run([evaluator,*args],stdin=subprocess.DEVNULL,capture_output=True,
+                                 pass_fds=(fd,),timeout=1800)
+                require(r.returncode==0 and len(r.stdout)<=64<<20)
+                return r.stdout
+            require(core('state','pull')==values['state.json'])
+            require(canonical(strict(core('show','-json','/proc/self/fd/'+str(fd))))==canonical(strict(values['host.json'])))
+            recheck()
+            # Independent one-use effect marker; consumed forever even if Core
+            # never starts, fails, times out or its result is lost. No retry route.
+            write_new(attempts,ident+'.host-attempt',b'consumed\n');os.fsync(attempts)
+            recheck()
+            # No child key/env/config can select a different workspace or plan.
+            require(os.environ.get('TF_WORKSPACE','')=='')
+            core('apply','-input=false','-no-color','/proc/self/fd/'+str(fd))
+        finally:os.close(fd)
+    elif op=='effect-done':
+        # Completion never admits a write or retry. Current private state was
+        # advanced/proved by the owner; R7's original artifacts stay immutable.
+        require(read_at(attempts,ident+'.host-attempt',16)==b'consumed\n')
+        write_new(folder,'status.new',b'applied\n');os.fsync(folder)
+        check_evaluator(g);held_customers_lock(lock_fd,lock_dir,lock_meta)
+        same_locked_root(root);same_record(root,ident,folder)
+        os.replace('status.new','status',src_dir_fd=folder,dst_dir_fd=folder);os.fsync(folder)
+except Exception:
+    sys.exit('platform-tofu: reset point-of-use refused; retained attempt cannot be retried')
+finally:
+    close_guards(g)
+C0TEST_RESET_RUNTIME
+}
+
+# Fixed read-only observation; no runtime/evaluator admission prerequisite.
+c0test_reset_observe() {
+  python3 -I - "$@" "$src/tree" "$SELF" "${PLATFORM_TOFU_STATE_LOCK:-}" "$LOCK_DIR" <<'C0TEST_RESET_OBSERVE'
+import sys
+with open(sys.argv[-3], 'rb') as wrapper:
+    own = wrapper.read(4 << 20).decode()
+code = own.split("<<'C0TEST_RESET_RECORD'", 1)[1].split('\nC0TEST_RESET_RECORD', 1)[0]
+code = code.split('operation_guards = new_guards()', 1)[0]
+exec(compile(code, '<fixed-R7-definitions>', 'exec'))
+import http.client, tempfile, subprocess, shutil
+# Fixed read owner: no mint commands, provider writes, arbitrary paths, state
+# writes, lock PUTs, apply, plan, or provider plugins. All failures become UNKNOWN.
+sha, ident, source, tool, lock_fd, lock_dir = sys.argv[1:]
+result=dict(provider_observed=False,provider='unavailable',old_host='unknown',replacement='unknown',
+            state_observed=False,state='unavailable',state_id='unknown',state_advanced=False,
+            output_id_matches=False,output_ips_match=False,purge='unverified',token='unverified')
+try:
+    require(re.fullmatch(r'[0-9a-f]{40}',sha) and re.fullmatch(r'[0-9a-f]{64}',ident))
+    lock_fd=int(lock_fd);held_customers_lock(lock_fd,lock_dir,meta(lock_fd))
+    receipt_dir=directory('/var/lib/platform-c0test-reset')
+    receipt=strict(read_at(receipt_dir,'110786270.json',64<<10))
+    require(receipt.get('source')==sha and receipt.get('bundle_id')==ident and receipt.get('old_id')=='110786270')
+    folder=directory(ROOT+'/'+ident)
+    baseline=strict(read_at(folder,'state.json',64<<20))
+    if receipt.get('purge',{}).get('empty') is True:result['purge']='receipt-empty'
+    if receipt.get('purge',{}).get('token_revoked') is True:result['token']='receipt-revoked'
+    new_id=receipt.get('new_id','')
+    require(type(new_id) is str and (new_id=='' or re.fullmatch(r'[1-9][0-9]{0,19}',new_id)))
+    # Historical HCL is NOT current read authority. Recognize only this exact
+    # reviewed complete versions file BEFORE reading any credentials. Unknown
+    # sources return unknown observations, without evaluating/decrypting them.
+    versions = directory(source+'/tofu/customers',False)
+    historical = read_at(versions,'versions.tf',1<<20,False)
+    os.close(versions)
+    require(hashlib.sha256(historical).hexdigest() == '8cda0c487c02dbda71a2684d0f73661e4e7c6dee87b1cd37176b0df55195ba52')
+    # Reuse the installed GET-only stack-key reader and its existing Agent
+    # token. It does not login/mint/renew/revoke anything. A switched refusal
+    # has NO legacy fallback. Exit 3 alone explicitly permits the legacy file.
+    keys={};raw=None
+    if os.path.lexists('/etc/arcforge/platform/stack-key-sources.json'):
+        helper_dir=directory(tool.removesuffix('/sbin/platform-tofu')+'/libexec/platform-runner',False)
+        read_at(helper_dir,'platform-stack-keys',4<<20,False)
+        helper=tool.removesuffix('/sbin/platform-tofu')+'/libexec/platform-runner/platform-stack-keys'
+        allowed_lines=[line for line in own.splitlines() if line.startswith("ALLOWED='")]
+        require(len(allowed_lines)==1 and allowed_lines[0].endswith("'"))
+        allowed=allowed_lines[0][len("ALLOWED='"):-1]
+        loaded=subprocess.run([helper,'plan','customers',allowed],stdin=subprocess.DEVNULL,capture_output=True,timeout=180,
+                              env={'PATH':os.environ['PATH'],'LANG':'C.UTF-8'})
+        require(loaded.returncode in (0,3) and len(loaded.stdout)<=131072)
+        if loaded.returncode==0:raw=loaded.stdout
+    if raw is None:
+        keydir=directory('/etc/arcforge/secrets/platform/plan',False)
+        raw=read_at(keydir,'customers.env',1<<20)
+    if raw:
+        for line in raw.decode().splitlines():
+            if not line or line.startswith('#'):continue
+            key,sep,value=line.partition('=')
+            if key not in ('TF_VAR_linode_token','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'):continue
+            require(sep and key not in keys and value and value.isprintable())
+            keys[key]=value
+    if 'TF_VAR_linode_token' in keys:
+        try:
+            def get(path,filtered=False):
+                conn=http.client.HTTPSConnection('api.linode.com',timeout=20)
+                headers={'Authorization':'Bearer '+keys['TF_VAR_linode_token']}
+                if filtered:headers['X-Filter']='{"label":"prod-gw-c0test-01"}'
+                try:
+                    conn.request('GET',path,headers=headers)
+                    response=conn.getresponse();raw=response.read((4<<20)+1)
+                    require(len(raw)<=4<<20)
+                    if response.status==404:return None
+                    require(response.status==200)
+                    return strict(raw)
+                finally:conn.close()
+            old=get('/v4/linode/instances/110786270')
+            def valid_row(row):
+                require(type(row) is dict and row.get('label')=='prod-gw-c0test-01'
+                        and type(row.get('id')) is int and 0 < row['id'] <= 99999999999999999999)
+                return row['id']
+            if old is not None:require(valid_row(old)==110786270)
+            rows=get('/v4/linode/instances?page_size=100',True)
+            require(type(rows) is dict and type(rows.get('pages')) is int and rows['pages']==1
+                    and type(rows.get('page')) is int and rows['page']==1
+                    and type(rows.get('results')) is int and 0<=rows['results']<=100
+                    and type(rows.get('data')) is list and rows['results']==len(rows['data']))
+            ids=[valid_row(row) for row in rows['data']]
+            require(len(ids)==len(set(ids)))
+            # A 404/direct present response must agree with the filtered list.
+            require((110786270 in ids)==(old is not None))
+            matches=[row for row in rows['data'] if row['id']!=110786270]
+            require(len(matches)<=1)
+            result.update(provider_observed=True,provider='observed',old_host='absent' if old is None else 'present',
+                          replacement='absent' if not matches else ('matches-receipt' if new_id and str(matches[0]['id'])==new_id else 'unbound-present'))
+        except Exception:pass
+    if all(k in keys for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY')):
+        try:
+            # Fixed CURRENT owner literals, not source HCL or caller config.
+            # Only fixed shared customers R2 + PBKDF2/AES-GCM; no provider /
+            # external key command / workspace / endpoint selection available.
+            backend='backend "s3" {\n    bucket = "arcforge-platform-tfstate-customers"\n    key    = "terraform.tfstate"\n    # The own state of a box: boxes/box-<box id>/terraform.tfstate, with its\n    # own lock file (main.tf, One state for each box).\n    workspace_key_prefix = "boxes"\n    region               = "auto"\n    endpoints = {\n      s3 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"\n    }\n    use_path_style              = true\n    skip_credentials_validation = true\n    skip_region_validation      = true\n    skip_requesting_account_id  = true\n    skip_metadata_api_check     = true\n    skip_s3_checksum            = true\n    use_lockfile                = true\n  }'
+            encryption='encryption {\n    key_provider "pbkdf2" "state" {\n      passphrase = var.state_passphrase\n    }\n\n    method "aes_gcm" "state" {\n      keys = key_provider.pbkdf2.state\n    }\n\n    state {\n      method   = method.aes_gcm.state\n      enforced = true\n    }\n\n    plan {\n      method   = method.aes_gcm.state\n      enforced = true\n    }\n  }'
+            evaluator=shutil.which('tofu');require(evaluator)
+            env={'PATH':os.environ['PATH'],'HOME':'/nonexistent','TF_IN_AUTOMATION':'1','TF_INPUT':'0',
+                 'AWS_ACCESS_KEY_ID':keys['AWS_ACCESS_KEY_ID'],'AWS_SECRET_ACCESS_KEY':keys['AWS_SECRET_ACCESS_KEY'],
+                 'AWS_EC2_METADATA_DISABLED':'true'}
+            key=subprocess.run(['sops','decrypt','--extract','["passphrase"]','/etc/arcforge/platform/tofu-state/customers.sops.yaml'],
+                 env={**env,'SOPS_AGE_KEY_FILE':'/etc/arcforge/secrets/sops/platform.agekey'},capture_output=True,timeout=30,stdin=subprocess.DEVNULL)
+            require(key.returncode==0 and 0<len(key.stdout)<=64<<10)
+            env['TF_VAR_state_passphrase']=key.stdout.decode().rstrip('\n')
+            with tempfile.TemporaryDirectory(prefix='c0test-observe-state-') as temp:
+                os.chmod(temp,0o700)
+                config='terraform {\n'+backend+'\n'+encryption+'\n}\nvariable "state_passphrase" {\n type=string\n sensitive=true\n}\n'
+                f=os.open(temp+'/backend.tf',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                with os.fdopen(f,'w') as stream:stream.write(config)
+                init=subprocess.run([evaluator,'init','-input=false','-get=false','-no-color'],cwd=temp,env=env,
+                                    stdin=subprocess.DEVNULL,capture_output=True,timeout=120)
+                require(init.returncode==0)
+                pulled=subprocess.run([evaluator,'state','pull'],cwd=temp,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=60)
+                require(pulled.returncode==0 and 0<len(pulled.stdout)<=64<<20)
+                state=strict(pulled.stdout)
+            require(type(state.get('serial')) is int and type(state.get('lineage')) is str)
+            hosts=[i.get('attributes',{}) for r in state.get('resources',[]) if r.get('module')=='module.gateway["c0test"].module.host'
+                   and r.get('type')=='linode_instance' and r.get('name')=='gateway' for i in r.get('instances',[]) if not i.get('deposed')]
+            require(len(hosts)<=1)
+            actual=str(hosts[0].get('id')) if hosts else ''
+            require(actual=='' or re.fullmatch(r'[1-9][0-9]{0,19}',actual))
+            output=state.get('outputs',{}).get('gateways',{}).get('value',{}).get('c0test',{})
+            result.update(state_observed=True,state='observed',state_id='absent' if not actual else ('old' if actual=='110786270' else ('matches-receipt' if new_id and actual==new_id else 'unbound-replacement')),
+                state_advanced=state['lineage']==baseline['lineage'] and state['serial']>baseline['serial'],
+                output_id_matches=bool(actual) and output.get('linode_id')==actual,
+                output_ips_match=bool(hosts) and sorted(output.get('public_ips',[]))==sorted([*hosts[0].get('ipv4',[]),str(hosts[0].get('ipv6','')).split('/')[0]]))
+        except Exception:pass
+except Exception:
+    # Even broken observation is not a capability/refusal-to-resume decision.
+    pass
+print(json.dumps(result,sort_keys=True))
+C0TEST_RESET_OBSERVE
+}
+
+# Fixed reset owner interface. No sudo/certificate entry; no caller path/stack.
+# The R7 primitive above is byte-for-byte unchanged.
+c0test_reset_internal() { # operation sha id (empty only for create)
+  [ $# -eq 3 ] && [ -z "$workspace" ] || usage
+  [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] &&
+    [ "${PLATFORM_TOFU_PROFILE:-}" = c0test-exact-proof ] || die "reset owner required"
+  local op="$1" sha="$2" ident="$3" src shelf floor metadata
+  local -a fields
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || usage
+  if [ "$op" = create ]; then [ -z "$ident" ] || usage
+  else [[ "$ident" =~ ^[0-9a-f]{64}$ ]] || usage; fi
+  case "$op" in create|verify|claim|done|restore|read-consumed|observe|verify-applying|host-show|module-show|host-apply|human-show|view-init) ;; *) usage ;; esac
+  job_check
+  root_tree
+  [ "$(basename "$(pwd -P)")" = tree ] || die "fixed reset tree required"
+  src="$(dirname "$(pwd -P)")"
+  shelf="${SELF%/sbin/platform-tofu}"
+  floor="$(cat /var/lib/platform-tofu-applied/customers 2>/dev/null || true)"
+  # R7 checks the inherited exclusive lock without acquiring/converting it.
+  if [ "$op" = restore ] || [ "$op" = read-consumed ]; then
+    metadata="$(python3 -I - "$ident" "$src/tree" "$op" <<'C0TEST_RESET_RESTORE'
+import json, os, stat, sys
+
+def require(v):
+    if not v: raise ValueError()
+
+def directory(path):
+    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+    for name in path.strip('/').split('/'):
+        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        os.close(fd); fd = child
+        s = os.fstat(fd)
+        require(s.st_uid == 0 and s.st_gid == 0 and not s.st_mode & 0o022)
+    return fd
+
+def read(fd, name, limit):
+    child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+    try:
+        s = os.fstat(child)
+        require(stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_uid == s.st_gid == 0
+                and stat.S_IMODE(s.st_mode) == 0o600 and 0 < s.st_size <= limit)
+        with os.fdopen(os.dup(child), 'rb') as stream: raw = stream.read(limit + 1)
+        require(len(raw) == s.st_size and (os.fstat(child).st_mtime_ns, os.fstat(child).st_ctime_ns, os.fstat(child).st_size) == (s.st_mtime_ns, s.st_ctime_ns, s.st_size))
+        return raw
+    finally: os.close(child)
+try:
+    ident, source, op = sys.argv[1:]
+    root = directory('/var/lib/platform-tofu-c0test-reset/plans/' + ident)
+    if op == 'read-consumed':
+        body = json.loads(read(root, 'manifest.json', 2 << 20))
+        require(body['id'] == ident)
+        for field in ('source','shelf','floor'):
+            require(type(body[field]) is str and '\n' not in body[field])
+        print('\n'.join(body[k] for k in ('source','shelf','floor')) + '\nend')
+    else:
+        dest = directory(source)
+        os.mkdir('.c0test-reset-custody', 0o700, dir_fd=dest)
+        slots = os.open('.c0test-reset-custody', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dest)
+        for name, limit in {'host.tfplan':32<<20,'module.tfplan':32<<20,'host.json':64<<20,
+                            'module.json':64<<20,'state.json':64<<20,'context.json':64<<10}.items():
+            raw = read(root, name, limit)
+            out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=slots)
+            with os.fdopen(out, 'wb') as stream:
+                require(stream.write(raw) == len(raw)); stream.flush(); os.fsync(stream.fileno())
+        os.fsync(slots); os.fsync(dest)
+except Exception:
+    sys.exit('platform-tofu: reset restore refused; no effect or retry granted')
+C0TEST_RESET_RESTORE
+)" || return 1
+    if [ "$op" = restore ]; then
+      c0test_reset_saved_record verify "$sha" "$shelf" "$floor" "$ident"
+      c0test_reset_runtime runtime-verify "$sha" "$shelf" "$floor" "$ident"
+      return
+    fi
+    mapfile -t fields <<<"$metadata"
+    [ "${#fields[@]}" = 4 ] && [ "${fields[3]}" = end ] && [ "${fields[0]}" = "$sha" ] || die "consumed reset source differs"
+    c0test_reset_saved_record read-consumed "$sha" "${fields[1]}" "${fields[2]}" "$ident"
+    return
+  fi
+  case "$op" in
+    view-init)
+      # Recreate the exact fresh-tree evaluator closure without loading any
+      # provider credential. Only the read-only backend key and state
+      # encryption passphrase are available to init.
+      role_shared
+      no_apply_running customers
+      while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+      unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+      state_passphrase customers "$tmp/state-passphrase"
+      TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
+      credentials plan customers "$tmp/backend.env" backend-only
+      while IFS='=' read -r name value; do export "$name=$value"; done <"$tmp/backend.env"
+      export TF_VAR_state_passphrase TF_IN_AUTOMATION=1
+      cd tofu/customers
+      tofu init -input=false -lockfile=readonly -no-color >/dev/null ;;
+    observe) c0test_reset_observe "$sha" "$ident" ;;
+    create)
+      ident="$(c0test_reset_saved_record create "$sha" "$shelf" "$floor" "")" || return 1
+      c0test_reset_runtime runtime-create "$sha" "$shelf" "$floor" "$ident" || return 1
+      printf '%s\n' "$ident" ;;
+    verify|claim)
+      c0test_reset_runtime runtime-verify "$sha" "$shelf" "$floor" "$ident" || return 1
+      c0test_reset_saved_record "$op" "$sha" "$shelf" "$floor" "$ident" ;;
+    verify-applying) c0test_reset_runtime verify-applying "$sha" "$shelf" "$floor" "$ident" ;;
+    done) c0test_reset_runtime effect-done "$sha" "$shelf" "$floor" "$ident" ;;
+    host-show|module-show|host-apply|human-show)
+      if [ "$op" = host-apply ]; then
+        c0test_reset_runtime verify-applying "$sha" "$shelf" "$floor" "$ident" || return 1
+      else
+        c0test_reset_saved_record verify "$sha" "$shelf" "$floor" "$ident" || return 1
+        c0test_reset_runtime runtime-verify "$sha" "$shelf" "$floor" "$ident" || return 1
+      fi
+      role_shared
+      no_apply_running customers
+      while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+      unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+      if [ "$op" = host-apply ]; then
+        load_env apply customers
+      else
+        # Showing retained bytes requires only the state encryption key, never
+        # provider write credentials or a token mint.
+        state_passphrase customers "$tmp/state-passphrase"
+        TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
+        export TF_VAR_state_passphrase TF_IN_AUTOMATION=1
+      fi
+      cd tofu/customers
+      case "$op" in
+        host-show) tofu show -json ../../.c0test-reset-custody/host.tfplan ;;
+        module-show) tofu show -json ../../.c0test-reset-custody/module.tfplan ;;
+        human-show)
+          [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || die "attended Samuel terminal required"
+          tofu show -no-color ../../.c0test-reset-custody/host.tfplan >/dev/tty 2>/dev/tty
+          c0test_reset_saved_record verify "$sha" "$shelf" "$floor" "$ident" ;;
+        host-apply)
+          # Review verdict belongs to coordinator's Deploy journal BEFORE the
+          # exact-ID hardware sitting; that gate does not prove inspection.
+          c0test_reset_runtime effect-apply "$sha" "$shelf" "$floor" "$ident" ;;
+      esac ;;
+  esac
+}
+
 shift || true
 # tofu/customers@box-<box id>: the own state of one box. The name is checked
 # here, once, before any mode reads it: it becomes a lock file name and
@@ -2338,6 +2754,13 @@ case "$mode" in
   leak-guard-environment-plan) leak_guard_environment plan "$@" ;;
   leak-guard-environment-apply) leak_guard_environment apply "$@" ;;
   leak-guard-environment-reconcile) leak_guard_environment reconcile "$@" ;;
+  c0test-reset-view)
+    [ $# -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] && [[ "$2" =~ ^[0-9a-f]{64}$ ]] || usage
+    [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || die "attended Samuel terminal required"
+    rmdir "$tmp"
+    exec "${SELF%/platform-tofu}/platform-reviewed-apply" c0test-reset-view "$@"
+    ;;
+  c0test-reset-internal) c0test_reset_internal "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;
   roboforge-binding-input) roboforge_binding_input "$@" ;;

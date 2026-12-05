@@ -7,7 +7,10 @@
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
-    platform-reviewed-apply c0test-reset-plan|c0test-reset <full reviewed main SHA>
+    platform-reviewed-apply c0test-reset-plan <full reviewed main SHA>
+    platform-reviewed-apply c0test-reset <full reviewed main SHA> <saved opaque id>
+    platform-reviewed-apply c0test-reset-reconcile <full reviewed main SHA> <consumed opaque id>
+    platform-reviewed-apply c0test-reset-view <full reviewed main SHA> <saved opaque id> (attended human only)
     platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc YubiKey)
     platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
@@ -79,6 +82,7 @@ that the journal can name exact counts.
 Values are never printed. Errors print only their type.
 """
 import contextlib
+from decimal import Decimal
 import importlib.machinery
 import importlib.util
 import json
@@ -547,7 +551,8 @@ def checked_profile_plan(plan: dict, *, full=False) -> tuple[int, list]:
 C0TEST_HOST = 'module.gateway["c0test"].module.host.linode_instance.gateway'
 C0TEST_OLD_ID = "110786270"
 C0TEST_SSH = "c0test-ssh.arcforge.space"
-C0TEST_RECEIPT = "/var/lib/platform-c0test-rebuild/110786270.json"
+C0TEST_REBUILD_RECEIPT = "/var/lib/platform-c0test-rebuild/110786270.json"
+C0TEST_RECEIPT = C0TEST_REBUILD_RECEIPT
 C0TEST_KNOWN_HOSTS = "/root/.ssh/known_hosts"
 
 
@@ -692,8 +697,13 @@ def c0test_outputs(dest: str, before: dict, expected: dict, *, apply: bool) -> N
 def c0test_receipt(body: dict, *, first=False) -> None:
     folder = os.path.dirname(C0TEST_RECEIPT)
     os.makedirs(folder, mode=0o700, exist_ok=True)
+    parent = os.open(os.path.dirname(folder), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
     info = os.lstat(folder)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_mode & 0o077:
         raise Refused("c0test recovery folder is not root-only")
     if first:
         fd = os.open(C0TEST_RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -707,6 +717,11 @@ def c0test_receipt(body: dict, *, first=False) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(stream.name, C0TEST_RECEIPT)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def c0test_first_boot(dest: str, new_id: str, old_pin: list[str], receipt: dict, customer) -> None:
@@ -829,7 +844,7 @@ def c0test_rebuild(dest: str, *, preview: bool) -> int:
         with open(running, "rb") as actual, open(os.path.join(dest, relative), "rb") as selected:
             if actual.read() != selected.read():
                 raise Refused("installed rebuild owner differs from reviewed source")
-    if os.path.lexists(C0TEST_RECEIPT):
+    if os.path.lexists(C0TEST_REBUILD_RECEIPT) or os.path.lexists(C0TEST_RESET_RECEIPT):
         raise Refused("c0test rebuild was already attempted; reconcile its private receipt")
     old_pin = c0test_pin()
     if not old_pin:
@@ -1301,9 +1316,7 @@ def c0test_reset_outputs(dest: str, before: dict, expected: dict, *, apply: bool
         proof = checks.prove(host, captured)
     plan = captured.plan if checks is not None else captured
     changed = c0test_reset_output_check(plan, before, expected, saved, proof=proof)
-    print("platform-reviewed-apply: c0test reset targeted output proof " +
-          hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest() +
-          f"; {len(plan.get('resource_drift') or [])} connection metadata drift rows; gateways " +
+    print("platform-reviewed-apply: c0test reset targeted output proof; gateways " +
           ("exact ID/IP update" if changed else "unchanged") + "; all other outputs/types/sensitivity unchanged", file=sys.stderr)
     if changed:
         if not apply:
@@ -1368,10 +1381,149 @@ def c0test_reset_purge() -> dict:
     return {k: body[k] for k in ("c0test_backups_purge", "deleted", "empty", "token_revoked")}
 
 
-def c0test_reset(dest: str, *, preview: bool) -> int:
-    global C0TEST_RECEIPT, RESET_PROOF_MODE
+
+# Reset custody owns only fixed slots in the verified root job tree. No public
+# path, JSON-registration, review-boolean or ticket-deserialization API exists.
+def c0test_reset_record(dest, operation, ident="", *, attended=False):
+    if _JOB is None:
+        raise Refused("reset custody requires its live installed job")
+    env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8",
+           "PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_PROFILE": "c0test-exact-proof",
+           "PLATFORM_TOFU_STATE_LOCK": str(STATE_LOCK)}
+    if attended:
+        c0test_reset_human()
+        env["SUDO_USER"] = "samuel"
+    result = _JOB.run([TOFU, "c0test-reset-internal", operation, SOURCE_SHA, ident], cwd=dest,
+                            env=env, pass_fds=(STATE_LOCK,),
+                            stdin=None if attended else subprocess.DEVNULL,
+                            stdout=None if attended else subprocess.PIPE,
+                            stderr=None if attended else subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("fixed reset custody operation refused")
+    return result.stdout
+
+
+def c0test_reset_slot(dest, name, raw):
+    if name not in ("host.tfplan", "module.tfplan", "host.json", "module.json", "state.json", "context.json"):
+        raise Refused("invalid reset slot")
+    folder = os.path.join(dest, ".c0test-reset-custody")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
+            raise Refused("reset slots are not root-private")
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        with os.fdopen(fd, "wb") as stream:
+            if stream.write(raw) != len(raw):
+                raise Refused("reset slot write incomplete")
+            stream.flush(); os.fsync(stream.fileno())
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def c0test_reset_retain(dest, slot, shown):
+    # Acquire ciphertext BEFORE the shared output filename is overwritten.
+    # No caller can supply another path or apply the proof/module slot.
+    path = os.path.join(dest, "tofu/customers", PLAN)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
+                or info.st_gid != 0 or info.st_mode & 0o077 or not 0 < info.st_size <= 32 << 20):
+            raise Refused("reset acquired binary is not private")
+        with os.fdopen(os.dup(fd), "rb") as stream: raw = stream.read((32 << 20) + 1)
+        if len(raw) != info.st_size or os.fstat(fd).st_mtime_ns != info.st_mtime_ns:
+            raise Refused("reset acquired binary changed")
+        actual_json = tofu(dest, "tofu/customers", "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout
+        if not isinstance(actual_json, bytes) or json.loads(actual_json) != shown:
+            raise Refused("reset show changed while retaining binary")
+        after = os.fstat(fd)
+        named = os.stat(path, follow_symlinks=False)
+        if ((after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                or (named.st_dev, named.st_ino) != (info.st_dev, info.st_ino)):
+            raise Refused("reset binary changed during retained show")
+        c0test_reset_slot(dest, slot + ".tfplan", raw)
+        c0test_reset_slot(dest, slot + ".json", actual_json)
+    finally:
+        os.close(fd)
+
+
+def c0test_reset_human():
+    # This is Samuel's existing verify-required-key account, never an agent
+    # certificate, job, redirected/model terminal or recorded runner stream.
+    if os.environ.get("SUDO_USER") != "samuel" or not all(os.isatty(fd) for fd in (0, 1, 2)):
+        raise Refused("attended independent human terminal required")
+
+
+# Independent actual-plan review is an EXTERNAL coordinator obligation:
+# Samuel's verdict must bind SHA+ID in the Deploy journal BEFORE exact-wire
+# hardware consent. The root route proves wire consent, NOT plan inspection.
+# Neither the viewer nor this owner creates a review boolean/attestation.
+
+
+def c0test_reset_reconcile(dest, ident):
+    # Old-shelf/expired consumed observation never starts Core/init/proof or
+    # emits a new readiness claim. Unknown phases never authorize replay.
+    global RESET_PROOF_MODE
     RESET_PROOF_MODE = True
-    C0TEST_RECEIPT = C0TEST_RESET_RECEIPT
+    try:
+        observed = json.loads(c0test_reset_record(dest, "read-consumed", ident))
+    except Refused:
+        # Initial authoritative reservation may outlive a crash BEFORE R7 claim.
+        # That is consumed, not ready, regardless of subordinate bundle status.
+        observed = dict(custody="unverified", status="consumed-unknown")
+    receipt = c0test_reset_private_receipt()
+    if receipt.get("bundle_id") != ident or receipt.get("source") != SOURCE_SHA:
+        raise Refused("consumed reset reservation differs")
+    phases = {"authority-preflight-unknown", "host-apply-unknown", "provider-identity-verified",
+              "provider-replaced", "purge-unknown", "backups-purged", "backup-address-verified",
+              "old-pin-retired", "new-pin-enrolled", "first-boot-verified"}
+    phase = receipt.get("phase")
+    # Read-only observations cannot change custody/authorization/replay state.
+    facts = {}
+    try:
+        facts = json.loads(c0test_reset_record(dest, "observe", ident))
+    except Exception:
+        pass
+    # Only a fixed sanitized schema may leave the private read owner.
+    enums = dict(provider={'observed','unavailable'}, old_host={'present','absent','unknown'},
+                 replacement={'absent','matches-receipt','unbound-present','unknown'},
+                 state={'observed','unavailable'},state_id={'old','absent','matches-receipt','unbound-replacement','unknown'},
+                 purge={'receipt-empty','unverified'}, token={'receipt-revoked','unverified'})
+    safe = {k: facts[k] for k, choices in enums.items() if type(facts.get(k)) is str and facts[k] in choices}
+    for k in ('provider_observed','state_observed','state_advanced','output_id_matches','output_ips_match'):
+        safe[k] = facts.get(k) is True
+    try:
+        pins = c0test_pin()
+    except Exception:
+        pins = None
+    safe['pin'] = ('unavailable' if pins is None else
+                   ('old' if pins and pins == receipt.get('old_pin') else
+                   'recorded-new' if pins and pins == receipt.get('new_pin') else 'absent' if not pins else 'unbound'))
+    print(json.dumps(dict(operation="c0test-reset-reconcile", source=SOURCE_SHA, id=ident,
+                         custody=observed["custody"], status=observed["status"], observations=safe,
+                         phase=phase if phase in phases else "consumed-unknown", retry=False,
+                         approved=False, provider_observed=safe['provider_observed'], evaluator_readiness=False), sort_keys=True))
+    return 0
+
+
+def c0test_reset_private_receipt():
+    path = C0TEST_RESET_RECEIPT
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
+                or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 64 << 10):
+            raise Refused("reset receipt custody refused")
+        with os.fdopen(os.dup(fd), "rb") as stream: return json.load(stream)
+    finally:
+        os.close(fd)
+
+def c0test_reset_owner_check(dest: str) -> None:
+    """Bind every installed reset/view owner to the selected immutable source."""
     with open(os.path.realpath(__file__), "rb") as running:
         if running.read() != INSTALLED_SOURCE:
             raise Refused("reset owner changed since load; execute the selected immutable shelf")
@@ -1387,6 +1539,29 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
         with open(running, "rb") as actual, open(os.path.join(dest, relative), "rb") as selected:
             if actual.read() != selected.read():
                 raise Refused("installed reset owner differs from reviewed source")
+
+
+def c0test_reset_view(dest: str, ident: str) -> int:
+    """Show the retained plan through its state-key-only custody owner."""
+    c0test_reset_owner_check(dest)
+    if os.path.lexists(C0TEST_RESET_RECEIPT) or os.path.lexists(C0TEST_REBUILD_RECEIPT):
+        raise Refused("c0test replacement already attempted; reconcile its private receipt")
+    c0test_reset_human()
+    # A selected source archive is fresh: rebuild only the evaluator closure,
+    # then restore and verify the private retained custody before showing it.
+    c0test_reset_record(dest, "view-init", ident)
+    c0test_reset_record(dest, "restore", ident)
+    c0test_reset_record(dest, "human-show", ident, attended=True)
+    # Viewing does not create a review assertion or hardware authorization.
+    return 0
+
+
+def c0test_reset(dest: str, *, preview: bool, ident: str | None = None, view=False) -> int:
+    global C0TEST_RECEIPT, RESET_PROOF_MODE
+    RESET_PROOF_MODE = True
+    C0TEST_RECEIPT = C0TEST_RESET_RECEIPT
+    c0test_reset_owner_check(dest)
+    customer_path = f"{TOOLS}/sbin/platform-customer-gateway"
     if os.path.lexists(C0TEST_RECEIPT) or os.path.lexists("/var/lib/platform-c0test-rebuild/110786270.json"):
         raise Refused("c0test replacement already attempted; reconcile its private receipt")
     proof_owner = RS.load("c0test_check_proof", f"{TOOLS}/libexec/platform-runner/platform-c0test-check-proof")
@@ -1396,118 +1571,187 @@ def c0test_reset(dest: str, *, preview: bool) -> int:
     evaluator = shutil.which("tofu", path=RS.PATH)
     if evaluator is None:
         raise Refused("installed OpenTofu evaluator is missing")
+    def private_state_raw():
+        raw = tofu(dest, "tofu/customers", "state", "pull", out=subprocess.PIPE, quiet=True).stdout
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= 64 << 20:
+            raise Refused("reset private state bounds")
+        return raw
     def private_state():
-        return json.loads(tofu(dest, "tofu/customers", "state", "pull", out=subprocess.PIPE, quiet=True).stdout)
+        return json.loads(private_state_raw())
     checks = proof_owner.Proof(dest, evaluator, f"{TOOLS}/libexec/platform-runner/c0test-check-projection.json",
-                               state_reader=private_state)
-    old_pin = c0test_pin()
-    if not old_pin:
-        raise Refused("the existing c0test host pin is missing")
-    customer = RS.load("c0test_reset_customer", customer_path)
-    stack = "tofu/customers"
-    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL)
-    checks.start_context()
-    saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
-    # The build policy depends on this shared managed token, outside the
-    # host target graph. Explicit targeting supplies candidate after evidence;
-    # the existing validator still refuses any mutation except the host.
-    args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}",
-            f"-target={C0TEST_HOST}", f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
-    def host_plan(replace):
-        return checks.acquire(lambda: generate_host_plan(replace))
-    def generate_host_plan(replace):
-        selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}",
-                                         f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
-        tofu(dest, stack, *selected, out=subprocess.DEVNULL, quiet=True)
-        shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
-        if not replace:
-            # Record a verified provider identity before any later drift,
-            # address, output or first-boot check can stop reconciliation.
-            identity = c0test_rebuild_check(shown, replacement=False)
-            receipt.update(new_id=identity, phase="provider-identity-verified")
+                               state_reader=private_state, state_bytes_reader=private_state_raw)
+    try:
+        old_pin = c0test_pin()
+        if not old_pin:
+            raise Refused("the existing c0test host pin is missing")
+        customer = RS.load("c0test_reset_customer", customer_path)
+        stack = "tofu/customers"
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL, quiet=True)
+        checks.start_context()
+        initial_state_raw = private_state_raw()
+        initial_state = json.loads(initial_state_raw)
+        saved = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
+        # The build policy depends on this shared managed token, outside the
+        # host target graph. Explicit targeting supplies candidate after evidence;
+        # the existing validator still refuses any mutation except the host.
+        args = ("plan", "-input=false", "-no-color", f"-replace={C0TEST_HOST}",
+                f"-target={C0TEST_HOST}", f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
+        def host_plan(replace):
+            return checks.acquire(lambda: generate_host_plan(replace))
+        def generate_host_plan(replace):
+            selected = args if replace else ("plan", "-input=false", "-no-color", f"-target={C0TEST_HOST}",
+                                             f"-target={C0TEST_BUILD_TOKEN}", f"-out={PLAN}")
+            tofu(dest, stack, *selected, out=subprocess.DEVNULL, quiet=True)
+            shown = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True).stdout)
+            if not replace:
+                # Record a verified provider identity before any later drift,
+                # address, output or first-boot check can stop reconciliation.
+                identity = c0test_rebuild_check(shown, replacement=False)
+                receipt.update(new_id=identity, phase="provider-identity-verified")
+                c0test_receipt(receipt)
+            return shown
+        if preview:
+            # Each retained binary is sealed before the next plan overwrites PLAN.
+            shown_plan = host_plan(True)
+            shown = shown_plan.plan
+            c0test_reset_retain(dest, "host", shown)
+            prepared = c0test_reset_module_plan(dest, checks=checks)
+            c0test_reset_retain(dest, "module", prepared[1].plan)
+            ticket = checks.prove(shown_plan, prepared[1])
+            c0test_reset_host_check(shown, replacement=True, proof=ticket)
+            old_ips = c0test_backup_addresses(shown)
+            c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
+            c0test_reset_outputs(dest, saved, saved, apply=False, checks=checks,
+                                 host=shown_plan, prepared=prepared, proof=ticket)
+            current_state = private_state()
+            if current_state != initial_state or current_state.get("outputs") != prepared[0]:
+                raise Refused("full state/root snapshot changed during reset acquisition")
+            context = dict(schema=1, target="c0test", scope="reset+purge", stack=stack,
+                           workspace="default", old_id=C0TEST_OLD_ID,
+                           old_ips=[ip.split("/")[0] for ip in old_ips], old_pin=old_pin,
+                           proof_schema=1, capabilities=["host-binary", "module-proof-binary", "private-json", "full-state"])
+            # Preserve original private bytes; never round full state via json.dumps.
+            with open(os.path.join(dest, ".c0test-reset-custody/module.json"), "rb") as stream:
+                module_exact = json.load(stream, parse_float=Decimal)
+            state_exact = json.loads(initial_state_raw, parse_float=Decimal)
+            if module_exact.get("prior_state", {}).get("values", {}).get("outputs") != state_exact.get("outputs"):
+                raise Refused("reset precise root output snapshot differs")
+            c0test_reset_slot(dest, "state.json", initial_state_raw)
+            c0test_reset_slot(dest, "context.json", json.dumps(context, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+            ticket.validate(shown)
+            # R7 has fixed capacity/expiry; publication occurs only after guards.
+            ident = c0test_reset_record(dest, "create").decode("ascii").strip()
+            if not re.fullmatch(r"[0-9a-f]{64}", ident):
+                raise Refused("invalid reset bundle selector")
+        else:
+            if not ident or not re.fullmatch(r"[0-9a-f]{64}", ident):
+                raise Refused("reset requires a saved opaque ID; never replan apply")
+            c0test_reset_record(dest, "restore", ident)
+            # R7 verifies copied slots, source/tools/floor/expiry/lock. Bind CURRENT
+            # whole state and pin too, rather than merely comparing saved JSON.
+            slots = os.path.join(dest, ".c0test-reset-custody")
+            with open(os.path.join(slots, "state.json"), "rb") as stream: retained_state_raw = stream.read()
+            retained_state = json.loads(retained_state_raw)
+            with open(os.path.join(slots, "context.json"), "rb") as stream: context = json.load(stream)
+            if retained_state_raw != initial_state_raw or retained_state != initial_state or context["old_pin"] != old_pin:
+                raise Refused("reset current state or old pin changed")
+        consumed = False
+        def custody():
+            c0test_reset_record(dest, "verify-applying" if consumed else "verify", ident)
+        def show_saved(slot):
+            return c0test_reset_record(dest, slot + "-show", ident)
+        replacement_plan = checks.acquire_saved("host", bundle_id=ident, custody=custody, show=show_saved)
+        module_plan = checks.acquire_saved("module", bundle_id=ident, custody=custody, show=show_saved)
+        proof = replacement_plan.plan
+        ticket = checks.prove(replacement_plan, module_plan)
+        c0test_reset_host_check(proof, replacement=True, proof=ticket)
+        old_ips = c0test_backup_addresses(proof)
+        if context["old_ips"] != [ip.split("/")[0] for ip in old_ips] or c0test_pin() != old_pin:
+            raise Refused("reset saved identity/address/pin changed")
+        c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
+        prepared = initial_state["outputs"], module_plan
+        c0test_reset_outputs(dest, saved, saved, apply=False, checks=checks,
+                             host=replacement_plan, prepared=prepared, proof=ticket)
+        ticket.validate(proof); custody()
+        print(json.dumps({"operation": "c0test-reset", "source": SOURCE_SHA, "id": ident,
+              "actions": [{"address": C0TEST_HOST, "actions": ["delete", "create"]}],
+              "shape": "ap-southeast/g6-standard-2/linode/ubuntu26.04", "old_provider_id": C0TEST_OLD_ID,
+              "other_resource_actions": 0, "backups": "purge objects only after old host is deleted; retain bucket",
+              "restore": False, "actual_plan_review": "external-journal-prerequisite"}, sort_keys=True))
+        if preview:
+            print("platform-reviewed-apply: retained preview only; nothing applied, minted, purged or pinned", file=sys.stderr)
+            return 0
+        if view:
+            raise Refused("reset viewer must use its state-key-only entry point")
+        # Coordinator obtains actual-plan verdict in Deploy journal BEFORE asking
+        # for this exact SHA+ID sitting. The already claimed hardware wire enforces
+        # consent but cannot verify that inspection. Do not assert reviewed=true.
+        ticket.validate(proof); custody()
+        if c0test_pin() != old_pin or private_state() != initial_state:
+            raise Refused("reset context changed at first-effect boundary")
+        receipt = {"source": SOURCE_SHA, "bundle_id": ident, "old_id": C0TEST_OLD_ID, "old_pin": old_pin,
+                   "phase": "authority-preflight-unknown"}
+        # Cross-bundle old-ID reservation is authoritative and durable FIRST.
+        # A crash before/within the subordinate claim still forbids every bundle.
+        c0test_receipt(receipt, first=True)
+        c0test_reset_record(dest, "claim", ident)
+        consumed = True
+        ticket.validate(proof); custody()
+        if c0test_pin() != old_pin or private_state() != initial_state:
+            raise Refused("reset context changed after durable claim")
+        RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers"))
+        floor_dir = os.open(APPLIED_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(floor_dir)
+        finally:
+            os.close(floor_dir)
+        try:
+            ticket.validate(proof); custody()
+            if c0test_pin() != old_pin or private_state_raw() != initial_state_raw:
+                raise Refused("reset context changed before authority PUT")
+            c0test_backup_rebind(old_ips)
+            receipt["phase"] = "host-apply-unknown"
             c0test_receipt(receipt)
-        return shown
-    shown_plan = host_plan(True)
-    shown = shown_plan.plan
-    # Obtain BOTH actual saved plans before attempting check validation.
-    prepared = c0test_reset_module_plan(dest, checks=checks)
-    ticket = checks.prove(shown_plan, prepared[1])
-    c0test_reset_host_check(shown, replacement=True, proof=ticket)
-    old_ips = c0test_backup_addresses(shown)
-    c0test_gateway_output(saved, C0TEST_OLD_ID, old_ips)
-    # Exercise the same complete-module read boundary before any write. A full
-    # shared refresh is intentionally not part of this new reset operation.
-    c0test_reset_outputs(dest, saved, saved, apply=False, checks=checks,
-                         host=shown_plan, prepared=prepared, proof=ticket)
-    # Reconstruct the narrow host binary LAST. Neither proof can be applied
-    # instead of that exact semantic-equality-checked replacement plan.
-    replacement_plan = host_plan(True)
-    proof = replacement_plan.plan
-    ticket = checks.prove(replacement_plan, prepared[1])
-    c0test_reset_host_check(proof, replacement=True, proof=ticket)
-    ips = c0test_backup_addresses(proof)
-    if c0test_reset_semantics(proof) != c0test_reset_semantics(shown) or ips != old_ips:
-        raise Refused("c0test reset replacement plan changed during preflight")
-    print(json.dumps({"operation": "c0test-reset", "source": SOURCE_SHA,
-          "actions": [{"address": C0TEST_HOST, "actions": ["delete", "create"]}],
-          "plan_sha256": hashlib.sha256(json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-          "shape": "ap-southeast/g6-standard-2/linode/ubuntu26.04", "old_provider_id": C0TEST_OLD_ID,
-          "other_resource_actions": 0, "backups": "purge objects only after old host is deleted; retain bucket",
-          "restore": False}, sort_keys=True))
-    if preview:
-        print("platform-reviewed-apply: preview only; nothing applied, minted, purged or pinned", file=sys.stderr)
+            ticket.validate(proof); custody()
+            if c0test_pin() != old_pin or private_state_raw() != initial_state_raw:
+                raise Refused("reset context changed before retained host apply")
+            c0test_reset_record(dest, "host-apply", ident)
+            checks.start_context(advance=True)
+            after_plan = host_plan(False)
+            after = after_plan.plan
+            prepared = c0test_reset_module_plan(dest, checks=checks)
+            ticket = checks.prove(after_plan, prepared[1])
+            new_id = c0test_reset_host_check(after, replacement=False, proof=ticket)
+            new_ips = c0test_backup_addresses(after)
+            if new_ips == old_ips:
+                raise Refused("c0test replacement has not proved new public addresses")
+            receipt.update(new_id=new_id, new_ips=new_ips, phase="provider-replaced")
+            c0test_receipt(receipt)
+            expected = json.loads(json.dumps(saved))
+            expected["c0test"].update(linode_id=new_id, public_ips=[ip.split("/")[0] for ip in new_ips])
+            current = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
+            if current not in (saved, expected):
+                raise Refused("c0test host apply changed an unapproved output")
+            c0test_reset_outputs(dest, current, expected, apply=True, checks=checks, host=after_plan,
+                                 host_plan=lambda: host_plan(False), prepared=prepared)
+            receipt["phase"] = "purge-unknown"
+            c0test_receipt(receipt)
+            # Old host is gone; the stock fresh image has no backup writer timer.
+            # Nothing enrolls the role before the final empty-bucket proof.
+            receipt["purge"] = c0test_reset_purge()
+            receipt["phase"] = "backups-purged"
+            c0test_receipt(receipt)
+            c0test_backup_rebind(old_ips, new_id=new_id, new_ips=new_ips)
+            receipt["phase"] = "backup-address-verified"
+            c0test_receipt(receipt)
+            c0test_first_boot(dest, new_id, old_pin, receipt, customer)
+            c0test_reset_record(dest, "done", ident)
+        except Exception as error:
+            raise Applied(f"c0test reset stopped ({type(error).__name__}); retain phase and reconcile, never repeat") from None
+        print(f"platform-reviewed-apply: c0test new VPS {new_id}; backups verified empty and purge token revoked; outputs and first boot verified; fresh role pending", file=sys.stderr)
         return 0
-    receipt = {"source": SOURCE_SHA, "old_id": C0TEST_OLD_ID, "old_pin": old_pin,
-               "plan_sha256": hashlib.sha256(json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-               "phase": "authority-preflight-unknown"}
-    # Reserve before the identical-body PUT: even its uncertain response must
-    # not permit a duplicate request. No attempt marker is ever auto-cleared.
-    c0test_receipt(receipt, first=True)
-    directory = os.open(os.path.dirname(C0TEST_RECEIPT), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(directory)
     finally:
-        os.close(directory)
-    RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers"))
-    try:
-        c0test_backup_rebind(old_ips)
-        receipt["phase"] = "host-apply-unknown"
-        c0test_receipt(receipt)
-        ticket.validate(proof)
-        tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
-        checks.start_context(advance=True)
-        after_plan = host_plan(False)
-        after = after_plan.plan
-        prepared = c0test_reset_module_plan(dest, checks=checks)
-        ticket = checks.prove(after_plan, prepared[1])
-        new_id = c0test_reset_host_check(after, replacement=False, proof=ticket)
-        new_ips = c0test_backup_addresses(after)
-        if new_ips == old_ips:
-            raise Refused("c0test replacement has not proved new public addresses")
-        receipt.update(new_id=new_id, new_ips=new_ips, phase="provider-replaced")
-        c0test_receipt(receipt)
-        expected = json.loads(json.dumps(saved))
-        expected["c0test"].update(linode_id=new_id, public_ips=[ip.split("/")[0] for ip in new_ips])
-        current = json.loads(tofu(dest, stack, "output", "-json", "gateways", out=subprocess.PIPE, quiet=True).stdout)
-        if current not in (saved, expected):
-            raise Refused("c0test host apply changed an unapproved output")
-        c0test_reset_outputs(dest, current, expected, apply=True, checks=checks, host=after_plan,
-                             host_plan=lambda: host_plan(False), prepared=prepared)
-        receipt["phase"] = "purge-unknown"
-        c0test_receipt(receipt)
-        # Old host is gone; the stock fresh image has no backup writer timer.
-        # Nothing enrolls the role before the final empty-bucket proof.
-        receipt["purge"] = c0test_reset_purge()
-        receipt["phase"] = "backups-purged"
-        c0test_receipt(receipt)
-        c0test_backup_rebind(old_ips, new_id=new_id, new_ips=new_ips)
-        receipt["phase"] = "backup-address-verified"
-        c0test_receipt(receipt)
-        c0test_first_boot(dest, new_id, old_pin, receipt, customer)
-    except Exception as error:
-        raise Applied(f"c0test reset stopped ({type(error).__name__}); retain phase and reconcile, never repeat") from None
-    print(f"platform-reviewed-apply: c0test new VPS {new_id}; backups verified empty and purge token revoked; outputs and first boot verified; fresh role pending", file=sys.stderr)
-    return 0
+        checks.close()
 
 
 def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
@@ -2196,8 +2440,10 @@ def main(argv: list[str]) -> int:
     rebuild = (len(argv) == 2 and argv[0] in ("c0test-rebuild-plan", "c0test-rebuild")
                and re.fullmatch(r"[0-9a-f]{40}", argv[1]))
     rebuild_preview = bool(rebuild and argv[0] == "c0test-rebuild-plan")
-    reset = (len(argv) == 2 and argv[0] in ("c0test-reset-plan", "c0test-reset")
-             and re.fullmatch(r"[0-9a-f]{40}", argv[1]))
+    reset = (len(argv) == 2 and argv[0] == "c0test-reset-plan"
+             and re.fullmatch(r"[0-9a-f]{40}", argv[1])) or (len(argv) == 3
+             and argv[0] in ("c0test-reset", "c0test-reset-reconcile", "c0test-reset-view")
+             and re.fullmatch(r"[0-9a-f]{40}", argv[1]) and re.fullmatch(r"[0-9a-f]{64}", argv[2]))
     reset_preview = bool(reset and argv[0] == "c0test-reset-plan")
     repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
@@ -2263,22 +2509,29 @@ def main(argv: list[str]) -> int:
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
         RS.resolve(token_tool.github, REPO, token, sha)
-        if own_state(stack) or profile or rebuild or reset:
+        if (own_state(stack) or profile or rebuild or reset) and not (reset and argv[0] == "c0test-reset-reconcile"):
             os.makedirs(APPLIED_DIR, mode=0o700, exist_ok=True)
             st = os.lstat(APPLIED_DIR)
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
                 raise Refused("state floor directory is not root-only")
             floor = os.path.join(APPLIED_DIR, stack.removeprefix("tofu/"))
-            RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
+            if not (reset and argv[0] == "c0test-reset-reconcile"):
+                RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
             RS.not_older(token_tool.github, REPO, token, sha)
         work = APPLIED_DIR + "-jobs"
         os.makedirs(work, mode=0o700, exist_ok=True)
         info = os.lstat(work)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
             raise Refused("reviewed source jobs directory is not root-only")
-        with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=work) as dest:
+        with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=work) as job_dir:
+            dest = os.path.join(job_dir, "tree")
+            os.mkdir(dest, 0o700)
             approved_profile.checkout(sha, dest)
+            if reset and argv[0] == "c0test-reset-view":
+                c0test_reset_human()
             _JOB = start_provider_job(RS, sha, dest)
+            if reset and argv[0] == "c0test-reset-reconcile":
+                return c0test_reset_reconcile(dest, argv[2])
             print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
             if profile:
                 for name, installed in (("platform-reviewed-apply", os.path.realpath(__file__)), ("platform-tofu", TOFU),
@@ -2288,8 +2541,11 @@ def main(argv: list[str]) -> int:
                         if current.read() != reviewed.read():
                             raise Refused("installed profile owner differs from selected source")
                 return run_profile(dest)
+            if reset and argv[0] == "c0test-reset-view":
+                return c0test_reset_view(dest, argv[2])
             if reset:
-                return c0test_reset(dest, preview=reset_preview)
+                return c0test_reset(dest, preview=reset_preview, ident=argv[2] if len(argv) == 3 else None,
+                                    view=False)
             if rebuild:
                 return c0test_rebuild(dest, preview=rebuild_preview)
             if repair:
@@ -2299,13 +2555,15 @@ def main(argv: list[str]) -> int:
         print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the journal", file=sys.stderr)
         return 1
     except Refused as refused:
-        print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
+        print("platform-reviewed-apply: reset admission refused; no effect or retry granted" if reset else
+              f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
         # platform-role-self's own refusals (not_older, resolve) are its fixed
         # sentences with commits only: print them like ours (#1867 05c).
         if RS is not None and isinstance(error, RS.Refused):
-            print(f"platform-reviewed-apply: refused: {error}; nothing was applied", file=sys.stderr)
+            print("platform-reviewed-apply: reset source admission refused" if reset else
+                  f"platform-reviewed-apply: refused: {error}; nothing was applied", file=sys.stderr)
             return 1
         # Provider and transport errors can carry credentials. Type only.
         print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the journal before retry", file=sys.stderr)
