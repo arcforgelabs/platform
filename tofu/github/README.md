@@ -385,17 +385,23 @@ organization Administration write on stdin, never stores it, and reads both
 organization endpoints before and after the one selected-actions write. The
 GitHub App keeps its current grants. Keep the imported repository resource.
 
-## Fergus ClawHub release environment — source only
+## Shared ClawHub release environment
 
-clawhub-release.tf defines clawhub-fergus-release separately from leak-guard:
-main only, IAMSamuelRodda (GitHub user 7961255) as sole reviewer, no admin
-bypass. Self review is permitted so Samuel can approve a manual run he started.
-His exact-version/tarball-digest approval is still mandatory.
+clawhub-release.tf preserves the legacy clawhub-fergus-release resource and
+adds clawhub-release. The latter uses main only, IAMSamuelRodda as sole
+reviewer, and no admin bypass. Self review is permitted for manual runs.
+The exact-version/tarball-digest approval remains mandatory.
 
-Review and apply this source through the admitted GitHub-stack owner before
-release use. No environment or token was created by preparing this source.
-Do not let Actions create an unprotected default. The workflow requires live
-protection and environment-secret metadata reads before the gated job starts,
-and rechecks after approval. Missing/denied reads fail closed; the current
-GITHUB_TOKEN read capability remains an acceptance blocker. No read credential
-or permissions are widened here. See extensions/README.md for release steps.
+Samuel created the shared environment through GitHub. The import block adopts
+that environment without replacement. Mock tests alone disable adoption, as
+in the existing security-team tests. Real plans keep adoption enabled.
+Before a stack plan, the admitted owner
+must inventory its branch rules. If the main rule exists, import its numeric
+rule ID into github_repository_environment_deployment_policy.clawhub_main.
+Use the provider's repository:environment:rule-id import format. Do not create
+a duplicate rule. Retain the legacy environment and any secrets or receipts.
+No token enters state. Do not apply this stack as part of manual token entry.
+
+Follow [manual setup](../../docs/operations/clawhub-release.md). The workflow
+requires live protection and secret metadata before and after approval.
+Shared names do not enable other plugins. Only Fergus has an upload path.

@@ -31,13 +31,18 @@ HTTP metadata errors also fail closed without logging response bodies.
 
 Samuel accepted account-wide ClawHub scope and reports saving the token in
 Bitwarden under Arc Forge publishing. The label proves no scope or expiry.
-The [fixed gateway placement source](../../docs/operations/fergus-release-token.md)
-is separate from Barnacle release reads: ordinary hardware/private stdin,
-exact protection, fixed-origin whoami, sealed numeric-API PUT and a permanent
-metadata-only no-replay intent. It has not been installed or run. No credential
-retrieval, live grant, placement, dispatch or publication occurred. Release
-protection still requires the environment token metadata; protection-only
-validation is separately callable solely for placement before the secret exists.
+The shared environment is 'clawhub-release'. Its secret is
+'CLAWHUB_RELEASE_TOKEN'. Samuel can place the token through GitHub's own UI.
+Follow [manual setup](../../docs/operations/clawhub-release.md). Do not expose
+it to an agent, save it in source, or use a repository secret. Manual setup
+needs no gateway installation or activation. Release checks still apply.
+
+The optional [gateway placement tool](../../docs/operations/fergus-release-token.md)
+uses the same fixed destination after a reviewed installation. It is not a
+prerequisite for manual placement. Never run both writers. Retain all existing
+placement intents and receipts; do not reset them for this change.
+The shared names do not enable other plugins. Only Fergus has an enabled
+upload path. Each future plugin needs its own package proof.
 
 ## Pinned action source contract
 

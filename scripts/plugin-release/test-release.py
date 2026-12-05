@@ -110,7 +110,7 @@ class Protection(unittest.TestCase):
             if path.endswith('/deployment_protection_rules'):
                 return dict(total_count=0, custom_deployment_protection_rules=[])
             if '/secrets/' in path:
-                return secret if secret is not None else dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
+                return secret if secret is not None else dict(name='CLAWHUB_RELEASE_TOKEN')
             if '/deployment-branch-policies?' in path:
                 return branches if branches is not None else dict(total_count=1,
                     branch_policies=[dict(name='main', type='branch')])
@@ -119,6 +119,26 @@ class Protection(unittest.TestCase):
 
     def test_exact_managed_environment(self):
         self.check()
+
+    def test_shared_destination_rejects_legacy_environment_and_secret(self):
+        self.assertEqual(release.ENVIRONMENT, 'clawhub-release')
+        with self.assertRaises(ValueError):
+            self.check(env=dict(protected(), name='clawhub-fergus-release'))
+        with self.assertRaises(ValueError):
+            self.check(secret=dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN'))
+        calls = []
+        def get(path):
+            calls.append(path)
+            if path.endswith('/deployment_protection_rules'):
+                return dict(total_count=0, custom_deployment_protection_rules=[])
+            if '/deployment-branch-policies?' in path:
+                return dict(total_count=1, branch_policies=[dict(name='main', type='branch')])
+            if '/secrets/' in path:
+                return dict(name='CLAWHUB_RELEASE_TOKEN')
+            return protected()
+        release.protection(get)
+        self.assertIn('/environments/clawhub-release/secrets/CLAWHUB_RELEASE_TOKEN', calls)
+        self.assertTrue(all(path.startswith('/environments/clawhub-release') for path in calls))
 
     def test_no_implicit_default_no_other_reviewer_no_bypass(self):
         bad = [dict(name=release.ENVIRONMENT, can_admins_bypass=True, protection_rules=[])]
@@ -149,7 +169,7 @@ class Protection(unittest.TestCase):
             if path.endswith('/deployment_protection_rules'):
                 return dict(total_count=0, custom_deployment_protection_rules=[])
             if '/secrets/' in path:
-                return dict(name='CLAWHUB_FERGUS_RELEASE_TOKEN')
+                return dict(name='CLAWHUB_RELEASE_TOKEN')
             if '/deployment-branch-policies?' in path:
                 return dict(total_count=1, branch_policies=[dict(name='main', type='branch')])
             calls += 1
@@ -191,10 +211,10 @@ class MetadataRead(unittest.TestCase):
                 mock.patch.object(release, 'build_opener') as build:
             response = build.return_value.open.return_value
             response.status = 200
-            response.read.return_value = b'{"name":"CLAWHUB_FERGUS_RELEASE_TOKEN"}'
+            response.read.return_value = b'{"name":"CLAWHUB_RELEASE_TOKEN"}'
             self.assertEqual(release.github_get('/environments/' + release.ENVIRONMENT +
-                '/secrets/CLAWHUB_FERGUS_RELEASE_TOKEN'),
-                {'name': 'CLAWHUB_FERGUS_RELEASE_TOKEN'})
+                '/secrets/CLAWHUB_RELEASE_TOKEN'),
+                {'name': 'CLAWHUB_RELEASE_TOKEN'})
             response.read.assert_called_once_with(1024 * 1024 + 1)
             build.return_value.open.assert_called_once()
 
@@ -246,8 +266,8 @@ class Workflow(unittest.TestCase):
         publish = text.split('  publish:', 1)[1]
         self.assertIn("!inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main'", publish)
         self.assertIn('needs: release-preflight', publish)
-        self.assertIn('name: clawhub-fergus-release', publish)
-        self.assertEqual(text.count('secrets.CLAWHUB_FERGUS_RELEASE_TOKEN'), 1)
+        self.assertIn('name: clawhub-release', publish)
+        self.assertEqual(text.count('secrets.CLAWHUB_RELEASE_TOKEN'), 1)
         upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Record', 1)[0]
         for required in ['umask 077', 'path.chmod(0o600)', "trap 'rm -f", "path.open('x')",
                          '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', '--wait --wait-timeout 1800',

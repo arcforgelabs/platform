@@ -23,8 +23,8 @@ sys.dont_write_bytecode = True
 
 REPO = "arcforgelabs/platform"
 REPOSITORY_ID = 1409878220
-ENVIRONMENT = "clawhub-fergus-release"
-SECRET = "CLAWHUB_FERGUS_RELEASE_TOKEN"
+ENVIRONMENT = "clawhub-release"
+SECRET = "CLAWHUB_RELEASE_TOKEN"
 BASE = f"/repositories/{REPOSITORY_ID}"
 ENV = BASE + "/environments/" + ENVIRONMENT
 SECRETS = ENV + "/secrets"
