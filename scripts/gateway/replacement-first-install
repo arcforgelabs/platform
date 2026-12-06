@@ -37,12 +37,14 @@ def private_file(path):
 
 
 def identity(value):
-    if set(value) != {'source', 'archive_sha256'}:
+    if set(value) != {'source', 'archive_sha256', 'deploy'}:
         raise ValueError('unexpected manifest')
     if not re.fullmatch('[0-9a-f]{40}', value['source']):
         raise ValueError('exact source required')
     if not re.fullmatch('[0-9a-f]{64}', value['archive_sha256']):
         raise ValueError('archive digest required')
+    if not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,159}', value['deploy']):
+        raise ValueError('public Deploy identifier required')
     return value['source']
 
 
@@ -105,6 +107,9 @@ def main():
     command = owner.command('prod-forge-gateway-next') + ['-e', 'platform_bootstrap_keep_root=true']
     subprocess.run(command, cwd=source / 'ansible', env=env, check=True)
     owner.finish_install(str(source / 'ansible'), sha, expected=expected)
+    setup = owner.load('replacement_setup', '/usr/local/sbin/platform-replacement-setup')
+    setup.capture_bootstrap_pin(owner)
+    setup.write_new(setup.READY, setup.receipt(sha, value['deploy']))
     MANIFEST.unlink()  # Absence prevents reuse; WORK remains on failures too.
     print('Verified initial source activated. Full-role acceptance and root closure remain pending.')
     return 0

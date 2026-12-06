@@ -317,6 +317,9 @@ class RoleSelfTests(unittest.TestCase):
                     if (name == "platform-ordinary-provider" and 'tail[0] not in (public,' in code
                             and 'tail[1:] != expected' in code):
                         continue  # fixed sudo original-command identity, not a tool call
+                    if (name == "platform-ordinary-provider" and code.strip() ==
+                            'owner = str(root_file("/usr/local/sbin/platform-role-self"))'):
+                        continue  # custody check on the plain sudo entrypoint, not execution
                     if name == "mint-token" and code.startswith("WINDOW_TOOL_ROOTS = "):
                         self.assertEqual(code.strip(), 'WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", "/usr/local/sbin/", "/usr/local/libexec/platform-runner/")')
                         continue  # caller trust labels, not a tool invocation

@@ -224,6 +224,8 @@ platform_openclaw_operator_ca: ""
 # script, the sudo rules and the unit files name the default paths.
 platform_sbin_dir: /usr/local/sbin
 platform_shelf_tools:
+  # Installed inert on other hosts. No generic mint or sudo entry.
+  - {src: ansible/roles/gateway-runner/files/platform-replacement-setup, dir: sbin, dest: platform-replacement-setup, mode: "0700"}
   # Fixed GET-only c235hc provider reader; never execute a job-tree adapter
   # while it holds the provider credential. Not an operator sudo entry.
   - {src: scripts/vultr/roboforge-binding.py, dir: libexec, dest: platform-roboforge-provider-reader, mode: "0700"}

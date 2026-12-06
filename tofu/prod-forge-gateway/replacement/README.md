@@ -142,7 +142,7 @@ chmod 600 "$TASK/approval.json.sig"
 python3 -I "$TASK/source/scripts/gateway/replacement-build-owner.py" verify --task "$TASK"
 python3 -I "$TASK/source/scripts/gateway/replacement-build-owner.py" apply --task "$TASK"
 # Only after owner apply exits 0. This is a read-only drift check, NOT apply.
-"$TASK/bin/tofu" -chdir="$ROOT" plan -input=false -detailed-exitcode -var-file="$TASK/inputs.json" > "$TASK/post-plan.log" 2>&1
+"$TASK/bin/tofu" -chdir="$ROOT" plan -input=false -detailed-exitcode -var-file="$TASK/inputs.json" -var="deploy=$DEPLOY" > "$TASK/post-plan.log" 2>&1
 ```
 
 The owner verifies SSHSIG cryptography and signed UP+UV flags using only the
@@ -207,35 +207,24 @@ No deployment keys, provider keys, old SOPS key or GitHub App key are imported.
 The role does not install old encrypted passphrases in its runtime key folder;
 the reviewed source archive still contains the repository ciphertext.
 
-## Stop point: do not call this a finished replacement
+## Finish setup before any service transfer
 
-Initial setup deliberately retains the temporary root SSH key. Now test a
-FRESH `samuel` login from his trusted native hardware-key client, with PIN/touch,
-strict host trust, no multiplexing and no forwarding. Qualify Ubuntu 26.04's
-native SSH/sudo/audit admission as required by `docs/gateway-access.md`.
+Follow [Replacement setup](setup.md) for the source checks and holds.
+The fresh-key path uses the existing GitHub App. Live placement and
+full-role closure are blocked on the OpenBao stack-write requester.
+Bucket creation is a separate hold. Do not build from this candidate.
 
-**Currently blocked:** the normal exact-source role owner needs a new GitHub
-App credential, new gateway secret custody and its real exact-role physical
-approval service. This build does not create those owners. Do not invent a
-root-close command, forge a sitting, copy old credentials or enable live jobs.
-Once those prerequisites have their own reviewed setup and acceptance, use the
-existing `sudo -n platform-role-self SHA` at the SAME reviewed SHA. That normal
-run closes root, removes the temporary authorized key, and verifies activation.
-Revoke/remove the temporary client key only after the legitimate route works.
-Source preparation proves no live installation, hardware turn or provider effect.
-
-Before ANY service transfer, migrate this independent encrypted state to a
-NEW durable backend with its own credentials and lock. Keep both copies until
-a read-back decrypts with the new passphrase and an unchanged plan proves the
-same replacement IDs. Migration needs a reviewed backend change; no runnable
-migration is claimed here. Never reuse the old bucket, passphrase or state.
-Keep all jobs off and the old VPS untouched until separate service-transfer approval.
+Keep the old VPS and its jobs untouched. Do not enable replacement jobs just
+because root is closed or state is durable. Follow the separate handoff and
+independent recovery checks in that guide.
 
 ## Focused proof
 
 ```bash
 python3 -B scripts/gateway/test-replacement-build.py
 python3 -I scripts/gateway/test-replacement-build-owner.py
+python3 -I scripts/gateway/test-replacement-setup.py
+python3 -I scripts/gateway/test-replacement-plan-projections.py "$(command -v tofu)"
 cd tofu/prod-forge-gateway/replacement
 tofu init -backend=false -input=false
 tofu test -json -verbose > /tmp/gateway-replacement-plan.jsonl
@@ -260,6 +249,6 @@ admission, Tailscale key properties, SSH authentication or a live role run.
 
 Morning gates remain: existing API credential route, local expiry/capability
 checks, existing authenticated console output, native Windows PIN/touch signing,
-qualified SSH/sudo/audit, and a named Deploy. Full setup also needs the new App
-identity, secret custody, exact-role approval, root closure and durable state.
+qualified SSH/sudo/audit, and a named Deploy. The setup guide lists the acceptance checks for the new App,
+exact-role approval, root closure and durable state.
 No source test or merge proves these live facts. Keep routine jobs OFF.

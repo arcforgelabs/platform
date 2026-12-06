@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -132,26 +133,121 @@ class NativePolicy(unittest.TestCase):
                 rows[pid]['argv']=[rows[pid]['argv'][0].replace('sshd: ',fixture['title_prefix'],1)]
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False):
-        context=types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
+    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False,
+                  replacement_context=None, root_check=None):
+        replacement = replacement_context is not None
+        context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
             if path==custody_failure:raise ValueError("native policy path lost root custody")
             if path==owner.POLICY: return self.base/'policy'
             if path==owner.SSH_DROPIN: return self.base/'sshd.conf'
-            return Path(path)
+            return root_check(path) if root_check else Path(path)
         def settings(*a,**kw):
             self.assertEqual(kw['timeout'],owner.NATIVE_PROBE_TIMEOUT)
             self.assertEqual(kw['env'],{'PATH':'/usr/bin:/bin'})
             if probe_failure and a[0][0]==probe_failure[0]:raise probe_failure[1]
             if a[0][0] == "/usr/bin/systemctl": return types.SimpleNamespace(stdout="15\n")
             if during: during()
-            return types.SimpleNamespace(stdout=self.settings.replace('/etc/arcforge/platform/ordinary-fixture.authorized_keys',str(self.base/'ordinary-fixture.authorized_keys')))
+            account = 'samuel' if replacement else 'fixture'
+            return types.SimpleNamespace(stdout=self.settings.replace('/etc/arcforge/platform/ordinary-fixture.authorized_keys', str(self.base / f'ordinary-{account}.authorized_keys')))
         # Synthetic process rows use an explicit classic image, independent of
         # this test host's installed alternatives. Real chain validation is
         # covered separately, never replaced in actual-proc negatives.
-        with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
-            owner.native_admission(['place',SHA] if fergus else ['apply','tofu/console',SHA], fergus=fergus)
+        with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='samuel' if replacement else 'fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
+            argv = [SHA] if replacement else ['place', SHA] if fergus else ['apply', 'tofu/console', SHA]
+            return owner.native_admission(argv, fergus=fergus, replacement=replacement)
+
+    def test_replacement_native_role_requires_plain_installed_entrypoint(self):
+        import yaml
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        self.assertIn('platform-role-self', defaults['platform_shelf_plain'])
+        self.assertEqual(defaults['platform_sbin_dir'], '/usr/local/sbin')
+        tasks = yaml.safe_load((ROLE / 'tasks/shelf.yml').read_text())
+        copy_task = next(t['ansible.builtin.copy'] for t in tasks
+                         if t['name'] == "Keep the role run's own tools as plain files at their fixed paths")
+        self.assertEqual((copy_task['owner'], copy_task['follow']), ('root', False))
+
+        # Materialize both real file shapes in scratch. Only the host path
+        # namespace, owner metadata and live SSH/sudo observations are modeled.
+        # Native admission and the job context's path/argv binding are real.
+        local = self.base / 'usr/local/sbin'
+        shelf = self.base / 'opt/platform-tools/releases' / SHA / 'sbin'
+        for directory in (local, shelf):
+            directory.mkdir(parents=True)
+        for directory in (local, shelf):
+            for node in (directory, *directory.parents):
+                if self.base in node.parents:
+                    node.chmod(0o755)
+        plain = local / 'platform-role-self'
+        copy = shelf / plain.name
+        for path in (plain, copy):
+            path.write_bytes((ROLE / 'files' / plain.name).read_bytes())
+            path.chmod(0o700)
+        loader = importlib.machinery.SourceFileLoader('native_context_layout', str(ROLE / 'files/platform-job-context'))
+        context = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(context)
+        context.LOCAL_ROOTS = (str(local),)
+        context.SHELF = re.compile(re.escape(str(shelf)) + r'/[^/]+')
+        rows, floor = self.model(split=True)
+        keys = self.base / 'ordinary-samuel.authorized_keys'
+        (self.base / 'ordinary-fixture.authorized_keys').rename(keys)
+        keys.chmod(0o600)
+        policy_path = self.base / 'policy'
+        policy = json.loads(policy_path.read_text())
+        policy['eligible']['1001']['account'] = 'samuel'
+        policy_path.write_text(json.dumps(policy))
+        for pid in (10, 11):
+            rows[pid]['argv'] = ['sudo', '-n', '/usr/local/sbin/platform-role-self', SHA]
+        for pid in (13, 14):
+            rows[pid]['argv'] = [rows[pid]['argv'][0].replace('fixture', 'samuel')]
+        own = rows[os.getpid()]
+        python = os.path.realpath('/usr/bin/python3')
+        own['argv'] = [python, '-I', str(plain), SHA]
+        context.process = lambda pid: rows[pid]
+        context.ticks = lambda pid: rows[pid]['ticks']
+        realpath = os.path.realpath
+        def resolve(path, *args, **kwargs):
+            if str(path) == f'/proc/{os.getpid()}/exe':
+                return python
+            return realpath(path, *args, **kwargs)
+
+        def modeled_stat(stat_call):
+            def observed(path, *args, **kw):
+                info = stat_call(path, *args, **kw)
+                if self.base in (path, *path.parents) or path in self.base.parents:
+                    return types.SimpleNamespace(st_uid=0, st_mode=info.st_mode & ~0o022
+                                                 if path in self.base.parents else info.st_mode)
+                return info
+            return observed
+
+        root_file = owner.root_file
+        def root_check(path):
+            if path == '/usr/local/sbin/platform-role-self':
+                return root_file(plain)
+            if path == owner.SSH_SESSION:  # Ubuntu 26.04 image may be absent on the test host.
+                return Path(path)
+            return root_file(path)
+
+        with mock.patch.object(owner, '__file__', str(shelf / 'platform-ordinary-provider')), \
+                mock.patch.object(os.path, 'realpath', side_effect=resolve), \
+                mock.patch.object(Path, 'stat', modeled_stat(Path.stat)), \
+                mock.patch.object(Path, 'lstat', modeled_stat(Path.lstat)):
+            def admit():
+                return self.admission(rows, floor, replacement_context=context, root_check=root_check)
+            self.assertEqual(admit()['boot'], floor['boot'].replace('-', ''))
+            # Same bytes from the release shelf do not match the public entrypoint.
+            own['argv'][2] = str(copy)
+            with self.assertRaisesRegex(ValueError, 'not the installed tool invocation'):
+                admit()
+            own['argv'][2] = str(plain)
+            plain.chmod(0o722)
+            with self.assertRaisesRegex(ValueError, 'lost root custody'):
+                admit()
+            plain.unlink()
+            plain.symlink_to(copy)
+            with self.assertRaisesRegex(ValueError, 'lost root custody'):
+                admit()
 
     def test_fixed_fergus_sibling_reuses_entire_native_hardware_lineage(self):
         for split in (False, True):

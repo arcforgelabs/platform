@@ -194,6 +194,7 @@ class PlanBoundary(unittest.TestCase):
                  b.GUARD_REL: (HERE / 'replacement-plan-check.py').read_bytes(),
                  'scripts/gateway/replacement-first-install': b'reviewed first install fixture',
                  'tofu/prod-forge-gateway/cloud-init.yaml.tftpl': b'reviewed cloud init fixture',
+                 b.ROOT_REL + '/state-owner.py': (HERE.parents[1] / b.ROOT_REL / 'state-owner.py').read_bytes(),
                  b.ROOT_REL + '/main.tf': b'reviewed root fixture'}
         archive = self.task / 'source.tar'
         with tarfile.open(archive, 'w', format=tarfile.PAX_FORMAT, pax_headers={'comment': 'a' * 40}) as tar:
@@ -221,7 +222,7 @@ class PlanBoundary(unittest.TestCase):
                          configuration={'root_module': {'resources': [{'address': 'linode_instance.replacement',
                          'expressions': {'firewall_id': {'references': ['linode_firewall.replacement.id', 'linode_firewall.replacement']}}}]}},
                          variables={k: {'value': v} for k, v in dict(source_commit='a' * 40,
-                         archive_sha256=self.obj['archive_sha256'], bootstrap_public_key=self.bootstrap).items()},
+                         archive_sha256=self.obj['archive_sha256'], deploy=self.obj['deploy'], bootstrap_public_key=self.bootstrap).items()},
                          resource_changes=[dict(address=a, mode='managed', change=dict(actions=['create'], after=v))
                          for a, v in [('linode_instance.replacement', host), ('linode_firewall.replacement', wall)]])
 
@@ -239,6 +240,7 @@ class PlanBoundary(unittest.TestCase):
                      lambda p: p['resource_changes'][0]['change']['after'].update(label='old-gateway'),
                      lambda p: p.update(prior_state={'values': {'root_module': {'resources': [{}]}}}),
                      lambda p: p['variables']['source_commit'].update(value='c' * 40),
+                     lambda p: p['variables']['deploy'].update(value='different-deploy'),
                      lambda p: p['variables']['archive_sha256'].update(value='d' * 64),
                      lambda p: p['variables']['bootstrap_public_key'].update(value='other'),
                      lambda p: p['resource_changes'][0]['change']['after'].update(authorized_keys=['other'])]
@@ -284,7 +286,7 @@ class PlanBoundary(unittest.TestCase):
         self.assertEqual((self.task / 'owner-plan.private.json').stat().st_mode & 0o777, 0o600)
 
     def test_caller_plan_and_backend_adoption_refused(self):
-        args = mock.Mock(reviewed_main='a' * 40)
+        args = mock.Mock(reviewed_main='a' * 40, deploy='Deploy2059')
         for artifact in ('build.plan', 'tofu-data', 'owner-generation.started'):
             with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as name:
                 task = Path(name)
@@ -294,6 +296,32 @@ class PlanBoundary(unittest.TestCase):
                         b.generate_plan(task, args)
                     run.assert_not_called()
 
+    def test_state_dispatch_admits_ledger_before_loading_archive_module(self):
+        claim = dict(self.obj, issued_at=100, expires_at=200)
+        body = b.canonical(claim)
+        ledger = self.task / 'ledger'
+        ledger.mkdir(mode=0o700)
+        put(self.task / 'approval.json', body)
+        args = mock.Mock(action='state-readback')
+        with mock.patch.dict(b.sys.modules, {b.__name__: b}), mock.patch.object(b, 'checked_source', wraps=b.checked_source) as source:
+            with self.assertRaises(FileNotFoundError):
+                b.continue_state(args, self.task, ledger)
+            put(ledger / 'consumed', b.consumption(self.task, body, dict(claim, deploy='Wrong')))
+            with self.assertRaisesRegex(ValueError, 'no matching consumed build'):
+                b.continue_state(args, self.task, ledger)
+            put(ledger / 'consumed', b.consumption(self.task, body, claim))
+            with self.assertRaises(FileNotFoundError):
+                b.continue_state(args, self.task, ledger)
+            put(ledger / 'result', b.canonical(dict(exit_code=1, build_id=b.BUILD)))
+            with self.assertRaisesRegex(ValueError, 'no successful completed build'):
+                b.continue_state(args, self.task, ledger)
+            source.assert_not_called()
+            put(ledger / 'result', b.canonical(dict(exit_code=0, build_id=b.BUILD)))
+            put(self.task / 'replacement.tfstate', b'{}')
+            with self.assertRaisesRegex(ValueError, 'replacement state contract refused'):
+                b.continue_state(args, self.task, ledger)
+            source.assert_called_once_with(self.task, claim)
+
     def test_generation_refuses_changed_source_before_init(self):
         (self.task / 'build.plan').unlink()
         (self.task / 'tofu-data/terraform.tfstate').unlink()
@@ -302,7 +330,7 @@ class PlanBoundary(unittest.TestCase):
         put(self.root / 'main.tf', b'resource with local-exec provisioner or alternate backend')
         with mock.patch.object(b.subprocess, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'source bytes changed'):
-                b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40))
+                b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40, deploy='Deploy2059'))
             run.assert_not_called()
 
     def test_owner_generates_fixed_backend_then_exact_plan(self):
@@ -323,12 +351,12 @@ class PlanBoundary(unittest.TestCase):
                 put(self.task / 'build.plan', b'owner-produced binary with embedded reviewed config/fixed backend')
             return subprocess.CompletedProcess(command, 0)
         with mock.patch.object(b.subprocess, 'run', side_effect=generate):
-            obj = b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40))
+            obj = b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40, deploy='Deploy2059'))
         self.assertEqual([command[2] for command in commands], ['init', 'plan'])
         b.generation_check(self.task, obj)
         with mock.patch.object(b.subprocess, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'preexisting'):
-                b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40))
+                b.generate_plan(self.task, mock.Mock(reviewed_main='a' * 40, deploy='Deploy2059'))
             run.assert_not_called()
 
     def test_embedded_configuration_or_backend_plan_substitution_refused(self):

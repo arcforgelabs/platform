@@ -70,6 +70,12 @@ def github(method: str, path: str, token: str, body: dict | None = None) -> dict
         },
     )
     with _opener.open(request, timeout=30) as response:
+        if method == "DELETE" and path == "/installation/token":
+            # GitHub documents 204 as the only positive revocation receipt.
+            # Do not parse a different 2xx body or retry an uncertain effect.
+            if response.status != 204:
+                raise ValueError("GitHub installation token revocation not confirmed")
+            return {}
         return json.load(response)
 
 

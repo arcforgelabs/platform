@@ -74,6 +74,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -97,6 +98,8 @@ LIBEXEC = f"{TOOLS}/libexec/platform-runner"
 CONFIG = "/etc/arcforge/platform/runner.json"
 TARGET = "/etc/arcforge/platform/role-target"
 WORK = "/var/lib/platform-role"
+REPLACEMENT_HOST = "prod-forge-gateway-next"
+REPLACEMENT_STATE = "/var/lib/platform-first-install"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = r"v(\d{4})\.([1-9]\d?)\.([1-9]\d{0,2})(?:-beta\.([1-9]\d{0,2}))?"
 TAG = re.compile(VERSION)
@@ -607,6 +610,51 @@ def diagnostic_file(path, limit=65536):
     return value
 
 
+def replacement_update_status(sha):
+    """Read only the installed, source-bound maintenance receipts."""
+    def receipt_source(raw):
+        ready = json.loads(diagnostic_file(f"{REPLACEMENT_STATE}/initial-verified", 512))
+        record = json.loads(raw)
+        previous, source = record["previous"], record["source"]
+        if (set(ready) != {"target", "source", "deploy"}
+                or ready["target"] != REPLACEMENT_HOST or not SHA.fullmatch(ready["source"])
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,159}", ready["deploy"])
+                or not SHA.fullmatch(previous) or not SHA.fullmatch(source)
+                or source in (previous, ready["source"])):
+            raise ValueError("invalid replacement receipt")
+        expected = dict(identity=ready, previous=previous, source=source)
+        if raw != (json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii"):
+            raise ValueError("invalid replacement receipt")
+        return source
+
+    # Read completion first so a reservation visible later wins even for a
+    # request about an older SHA. Never infer completion from activation.
+    try:
+        raw = diagnostic_file(f"{REPLACEMENT_STATE}/role-complete-{sha}", 1024)
+    except FileNotFoundError:
+        completion = dict(state="not-recorded")
+    except (OSError, ValueError):
+        completion = dict(state="unavailable")
+    else:
+        try:
+            if receipt_source(raw) != sha:
+                raise ValueError("replacement receipt source differs")
+            completion = dict(state="complete", source=sha)
+        except (OSError, ValueError, KeyError, TypeError):
+            completion = dict(state="unavailable")
+
+    try:
+        pending = diagnostic_file(f"{REPLACEMENT_STATE}/role-update-pending", 1024)
+    except FileNotFoundError:
+        return completion
+    except (OSError, ValueError):
+        return dict(state="pending-reconcile")
+    try:
+        return dict(state="pending-reconcile", source=receipt_source(pending))
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(state="pending-reconcile")
+
+
 def source_status(sha):
     """Stable installed-only observation; missing activation is a result."""
     def commit(path):
@@ -640,6 +688,8 @@ def source_status(sha):
             result["activation"] = "missing"
         except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, SyntaxError):
             pass
+    if socket.gethostname() == REPLACEMENT_HOST:
+        result["replacement_update"] = replacement_update_status(sha)
     print(json.dumps(result, sort_keys=True), flush=True)
     return 0
 
@@ -705,6 +755,19 @@ def execution_result(code, sha):
     return code
 
 
+def replacement_setup(target, sha, mode):
+    host = REPLACEMENT_HOST
+    if target != host and socket.gethostname() != host:
+        return None
+    if target != host or mode is not None or os.environ.get("SUDO_USER") != "samuel":
+        raise Refused("replacement requires Samuel's exact full role")
+    setup = load("replacement_setup", "/opt/platform-tools/current/sbin/platform-replacement-setup")
+    from types import SimpleNamespace
+    owner = SimpleNamespace(TARGET=TARGET, INSTALLED=INSTALLED, SUCCESS=SUCCESS,
+                            diagnostic_file=diagnostic_file, installed_source=installed_source)
+    return (setup, *setup.role_admission(owner, sha))
+
+
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -728,6 +791,8 @@ def main(argv: list[str]) -> int:
             target = f.read().strip()
         if not HOST.fullmatch(target):
             raise Refused(f"{TARGET} does not hold a host name")
+        phase = "replacement-admission"
+        setup = replacement_setup(target, sha, mode)
         phase = "config"
         with open(CONFIG) as f:
             repo = json.load(f)["repo"]
@@ -735,30 +800,65 @@ def main(argv: list[str]) -> int:
         token_tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
         plan_source = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
         phase = "source-fetch"
-        token = token_tool.installation_token({"contents": "read"})
-        phase = "source-resolve"
-        sha = resolve(token_tool.github, repo, token, sha)
-        os.makedirs(WORK, mode=0o700, exist_ok=True)
-        phase = "source-floor"
-        not_older(token_tool.github, repo, token, sha)
-        dest = os.path.join(WORK, ("check-" if mode == "check" else "") + sha)
-        shutil.rmtree(dest, ignore_errors=True)
-        os.mkdir(dest, 0o755)
-        phase = "source-download"
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        from contextlib import nullcontext
+        if setup is not None:
+            replacement, identity, pins, current = setup
+            native = load("replacement_native", f"{TOOLS}/sbin/platform-ordinary-provider")
+            native.native_admission(argv, replacement=True)
+            if repo != replacement.REPO:
+                raise Refused("replacement source repository differs from the fixed App scope")
+            source_token = replacement.source_token(token_tool, pins)
+        else:
+            source_token = nullcontext(token_tool.installation_token({"contents": "read"}))
+        with source_token as token:
+            phase = "source-resolve"
+            if setup is None:
+                sha = resolve(token_tool.github, repo, token, sha)
+            else:
+                sha = resolve(token_tool.github, repo, token, sha, trains=False)
+                phase = "replacement-ci"
+                ci_gate_passed(repo, sha, checks_token=token, github=token_tool.github)
+            os.makedirs(WORK, mode=0o700, exist_ok=True)
+            phase = "source-floor"
+            if setup is not None and current is not None:
+                comparison = token_tool.github("GET", f"/repos/{repo}/compare/{current}...{sha}?per_page=1", token)
+                if comparison.get("status") != "ahead":
+                    raise Refused("replacement maintenance requires a newer main source")
+            else:
+                not_older(token_tool.github, repo, token, sha)
+            dest = os.path.join(WORK, ("check-" if mode == "check" else "") + sha)
+            shutil.rmtree(dest, ignore_errors=True)
+            os.mkdir(dest, 0o755)
+            phase = "source-download"
+            with plan_source.tarball(repo, token, sha) as stream:
+                base = repo.replace("/", "-")
+                unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            if setup is not None:
+                phase = "replacement-token-revoke"
         phase = "source-layout"
         validate_role_source(dest)
+        if setup is not None and current is None:
+            phase = "replacement-source-match"
+            verifier = installed_source()
+            if verifier.manifest(dest) != verifier.manifest(verifier.snapshot(sha), immutable=True):
+                raise Refused("downloaded source differs from initially installed source")
         # Installed preparation only. No candidate module, plugin or Ansible
         # executes before the exact one-use owner claim. Lock/source failures
         # therefore leave an unchanged, unexpired window entry unused.
         phase = "approval"
+        if setup is not None:
+            native.native_admission(argv, replacement=True)
         require_owner_go("platform-role-self", argv)
+        if setup is not None:
+            phase = "replacement-closure-reservation"
+            if current is None:
+                replacement.write_new(replacement.CLOSE_STARTED, identity)
+            else:
+                replacement.reserve_update(identity, current, sha)
     except Refused as reason:
         print(json.dumps(dict(source=sha, phase=phase, execution="not-started", status="refused")), flush=True)
         return 1
-    except (ValueError, KeyError, OSError, tarfile.TarError) as error:
+    except (ValueError, KeyError, TypeError, OSError, tarfile.TarError) as error:
         print(json.dumps(dict(source=sha, phase=phase, execution="not-started", status="unavailable")), flush=True)
         return 1
     env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
@@ -786,7 +886,21 @@ def main(argv: list[str]) -> int:
                 print(f"platform-role-self: installation verification failed ({type(error).__name__}); no source activation", file=sys.stderr)
                 return 1
         return execution_result(code, sha)
-    return execution_result(full_role(target, os.path.join(dest, "ansible"), env, sha), sha)
+    code = full_role(target, os.path.join(dest, "ansible"), env, sha)
+    if code == 0 and setup is not None:
+        from types import SimpleNamespace
+        owner = SimpleNamespace(INSTALLED=INSTALLED, SUCCESS=SUCCESS,
+                                diagnostic_file=diagnostic_file, installed_source=installed_source)
+        try:
+            if current is None:
+                replacement.closure_finished(owner, identity, sha)
+            else:
+                replacement.complete_update(owner, identity, current, sha)
+        except (ValueError, KeyError, OSError):
+            print("platform-role-self: replacement acceptance incomplete; reconcile, do not replay",
+                  file=sys.stderr)
+            code = 1
+    return execution_result(code, sha)
 
 
 

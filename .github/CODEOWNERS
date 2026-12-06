@@ -19,6 +19,9 @@
 /ansible/roles/gateway-runner/files/platform-key-window @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-device-pickup @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-role-self @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-replacement-setup @arcforgelabs/arcforgelabs-secops
+/scripts/gateway/replacement-build-owner.py @arcforgelabs/arcforgelabs-secops
+/tofu/prod-forge-gateway/replacement/state-owner.py @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-tofu @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-tofu-source @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-tofu-sandbox @arcforgelabs/arcforgelabs-secops

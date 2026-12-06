@@ -1,0 +1,508 @@
+#!/usr/bin/python3 -I
+"""Own replacement App placement, root closure proof and exact role sittings."""
+import base64
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import ipaddress
+import io
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import secrets
+import stat
+import subprocess
+import signal
+import socket
+import sys
+import tempfile
+import time
+
+HOST = 'prod-forge-gateway-next'
+FIRST = Path('/var/lib/platform-first-install')
+READY = FIRST / 'initial-verified'
+PLACED = FIRST / 'credentials-verified'
+CLOSE_STARTED = FIRST / 'closure-started'
+CLOSE_FINISHED = FIRST / 'closure-finished'
+CLOSED = FIRST / 'closure-verified'
+BOOTSTRAP_PIN = FIRST / 'bootstrap-fingerprint'
+UPDATE_PENDING = FIRST / 'role-update-pending'
+ROOT_KEYS = '/root/.ssh/authorized_keys'
+HOST_KEY = '/etc/ssh/ssh_host_ed25519_key.pub'
+BOOT_ID = '/proc/sys/kernel/random/boot_id'
+CLOSURE_NS = b'arcforge-replacement-closure2059'
+CLOSURE_PRINCIPAL = 'samuel-replacement-closure2059'
+FINGERPRINT = r'SHA256:[A-Za-z0-9+/]{43}'
+PLACE_STARTED = FIRST / 'credentials-started'
+APP = 'arcforge-platform-runner'
+ORG = 'arcforgelabs'
+REPO = ORG + '/platform'
+SLOTS = Path('/etc/arcforge/secrets/platform')
+NAMESPACE = b'arcforge-replacement-app2059'
+PRINCIPAL = 'samuel-replacement-app2059'
+READ = dict(contents='read', checks='read', metadata='read')
+SHELF = Path(__file__).resolve().parents[1]
+LIBEXEC = SHELF / 'libexec/platform-runner'
+ENV = dict(PATH='/opt/platform-tools/bin:/usr/bin:/bin', HOME='/root', LANG='C.UTF-8')
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('replacement setup admission refused')
+
+
+def write_new(path, content):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+    fd = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def receipt(sha, deploy):
+    require(re.fullmatch('[0-9a-f]{40}', sha) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,159}', deploy))
+    return (json.dumps(dict(target=HOST, source=sha, deploy=deploy), sort_keys=True) + '\n').encode('ascii')
+
+
+def canonical(obj):
+    return (json.dumps(obj, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+
+
+def ids(app_id, installation_id):
+    for value in (app_id, installation_id):
+        require(type(value) is int and 0 < value < 10**18)
+    return dict(app_id=app_id, installation_id=installation_id)
+
+
+def approval_body(identity, pins, issued_at, nonce):
+    return canonical(dict(json.loads(identity), version=1, action='place-existing-app-key',
+                          app=APP, repository=REPO, slots=[str(SLOTS / 'github-app.pem'),
+                                                         str(SLOTS / 'github-app.json')],
+                          issued_at=issued_at, nonce=nonce, **pins))
+
+
+def read_line(stream, limit):
+    # The public header must not read ahead into the private input.
+    out = bytearray()
+    for _ in range(limit):
+        byte = stream.read(1)
+        require(bool(byte))
+        out.extend(byte)
+        if byte == b'\n':
+            return bytes(out)
+    raise ValueError('placement header too large')
+
+
+def fresh(claim):
+    require(type(claim['issued_at']) is int and 0 <= time.time() - claim['issued_at'] <= 300)
+
+
+def signed_placement(role, sha, identity, stream):
+    body, signature = signed_header(stream)
+    claim = json.loads(body)
+    pins = ids(claim['app_id'], claim['installation_id'])
+    fresh(claim)
+    require(re.fullmatch('[0-9a-f]{64}', claim['nonce'])
+            and body == approval_body(identity, pins, claim['issued_at'], claim['nonce']))
+    verify_signature(role, sha, body, signature, NAMESPACE, PRINCIPAL)
+    return body, claim, pins
+
+
+def signed_header(stream):
+    header = json.loads(read_line(stream, 32768))
+    require(set(header) == {'body', 'signature'})
+    return tuple(base64.b64decode(header[name], validate=True) for name in ('body', 'signature'))
+
+
+def verify_signature(role, sha, body, signature, namespace, principal):
+    # Reuse the FIDO verifier from the exact installed immutable tree.
+    root = Path(role.installed_source().snapshot(sha))
+    verifier = role.load('replacement_signature', str(root / 'scripts/gateway/replacement-build-owner.py'))
+    key = verifier.signature_structure(signature, namespace=namespace)
+    with tempfile.TemporaryDirectory(prefix='signed-approval-', dir=FIRST) as temp:
+        sig, allowed = (Path(temp) / name for name in ('signature', 'allowed'))
+        write_new(sig, signature)
+        write_new(allowed, principal.encode() + b' ' + verifier.SK + b' ' + base64.b64encode(key) + b'\n')
+        verifier.cryptographic_verify(body, sig, allowed, namespace=namespace, principal=principal)
+
+
+def private_slots():
+    for p in (SLOTS, *SLOTS.parents):
+        info = p.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    require(SLOTS.stat().st_mode & 0o777 == 0o700)
+    return SLOTS / 'github-app.pem', SLOTS / 'github-app.json'
+
+
+def empty_slots():
+    require(not any(os.path.lexists(p) for p in (PLACE_STARTED, PLACED, *private_slots())))
+
+
+def read_slot(role, path, limit):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+            and info.st_mode & 0o777 == 0o600)
+    return role.diagnostic_file(str(path), limit)
+
+
+def placed(role, identity):
+    body = role.diagnostic_file(str(PLACE_STARTED), 2048)
+    claim = json.loads(body)
+    pins = ids(claim['app_id'], claim['installation_id'])
+    require(body == approval_body(identity, pins, claim['issued_at'], claim['nonce']))
+    key, settings = private_slots()
+    require(read_slot(role, settings, 256) == canonical(pins))
+    key_hash = hashlib.sha256(read_slot(role, key, 16384)).hexdigest()
+    require(role.diagnostic_file(str(PLACED), 512) ==
+            canonical(dict(approval_sha256=hashlib.sha256(body).hexdigest(), key_sha256=key_hash)))
+    return pins
+
+
+@contextmanager
+def source_token(tool, pins):
+    key, _ = private_slots()
+    jwt = tool.app_jwt(str(pins['app_id']), str(key))
+    call = tool.github
+    app = call('GET', '/app', jwt)
+    require(app['id'] == pins['app_id'] and app['slug'] == APP and app['owner']['login'] == ORG)
+    install_path = f"/app/installations/{pins['installation_id']}"
+    install = call('GET', install_path, jwt)
+    require(install['id'] == pins['installation_id'] and install['app_id'] == pins['app_id']
+            and install['account']['login'] == ORG and install['account']['type'] == 'Organization'
+            and install['suspended_at'] is None)
+    issued = call('POST', install_path + '/access_tokens', jwt,
+                  dict(repositories=['platform'], permissions=READ))
+    token = issued['token']
+    require(isinstance(token, str) and bool(token))
+    try:
+        expiry = datetime.fromisoformat(issued['expires_at'].replace('Z', '+00:00'))
+        require(0 < (expiry - datetime.now(timezone.utc)).total_seconds() <= 3660)
+        # GitHub may omit the implicit Metadata grant in the response.
+        returned = dict(metadata='read', **{k: v for k, v in issued['permissions'].items() if k != 'metadata'})
+        require(returned == READ and issued['permissions'].get('metadata', 'read') == 'read')
+        repos = call('GET', '/installation/repositories?per_page=2', token)
+        require(repos['total_count'] == 1 and [r['full_name'] for r in repos['repositories']] == [REPO])
+        yield token
+    finally:
+        # The installed helper requires HTTP 204. Failure stops the caller before any success receipt or role claim.
+        call('DELETE', '/installation/token', token)
+
+
+class OpenBaoOwnerGap(ValueError):
+    pass
+
+
+def staff_write_admission():
+    # The existing stack-write sentinel requester uses gateway_login(), which
+    # reuses the old machine cert role. Staff tokens cannot request this read.
+    # Stop here until OpenBao owns a distinct, sentinel-only requester route.
+    raise OpenBaoOwnerGap('OpenBao replacement stack-write requester is not admitted')
+
+
+def place(role, tool, sha, identity, stream):
+    empty_slots()
+    body, claim, pins = signed_placement(role, sha, identity, stream)
+    staff_write_admission()
+    fresh(claim)
+    empty_slots()
+    write_new(PLACE_STARTED, body)
+    print('Placement claimed. Ready for private PEM bytes.', file=sys.stderr, flush=True)
+    signal.alarm(90)
+    try:
+        # Switch to bounded buffered input only after the claim.
+        with io.BufferedReader(stream) as private:
+            pem = private.read(16385)
+    finally:
+        signal.alarm(0)
+    require(len(pem) <= 16384 and re.fullmatch(
+        rb'-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----\r?\n'
+        rb'(?:[A-Za-z0-9+/=]{1,80}\r?\n)+-----END \1-----\r?\n?', pem))
+    key, settings = private_slots()
+    write_new(key, pem)
+    with source_token(tool, pins) as token:
+        role.resolve(tool.github, REPO, token, sha, trains=False)
+        role.ci_gate_passed(REPO, sha, checks_token=token, github=tool.github)
+    write_new(settings, canonical(pins))
+    write_new(PLACED, canonical(dict(approval_sha256=hashlib.sha256(body).hexdigest(),
+                                     key_sha256=hashlib.sha256(pem).hexdigest())))
+    print('Verified replacement App key placement. Full role and root closure remain pending.')
+
+
+def installed_identity(role):
+    require(socket.gethostname() == HOST)
+    require(role.diagnostic_file(role.TARGET, 64) == (HOST + '\n').encode())
+    identity = role.diagnostic_file(str(READY), 512)
+    obj = json.loads(identity)
+    require(identity == receipt(obj['source'], obj['deploy']))
+    return identity, obj['source']
+
+
+def running_source(role):
+    value = role.diagnostic_file(role.INSTALLED, 64)
+    sha = value.decode('ascii').strip()
+    require(re.fullmatch('[0-9a-f]{40}', sha) and value == (sha + '\n').encode()
+            and role.diagnostic_file(role.SUCCESS, 64) == value)
+    role.installed_source().snapshot(sha)
+    return sha
+
+
+def admit(role, sha):
+    identity, initial = installed_identity(role)
+    require(initial == sha and role.diagnostic_file(role.INSTALLED, 64) == (sha + '\n').encode())
+    require(not any(os.path.lexists(p) for p in (role.SUCCESS, CLOSE_STARTED, CLOSE_FINISHED, CLOSED)))
+    role.installed_source().snapshot(sha)
+    return identity
+
+
+def key_fingerprint(contents):
+    fields = contents.split()
+    require(len(contents.splitlines()) == 1 and len(fields) >= 2 and fields[0] == b'ssh-ed25519')
+    key = base64.b64decode(fields[1], validate=True)
+    require(key.startswith(b'\0\0\0\x0bssh-ed25519\0\0\0 ') and len(key) == 51)
+    return 'SHA256:' + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip('=')
+
+
+def capture_bootstrap_pin(role):
+    fp = key_fingerprint(role.diagnostic_file(ROOT_KEYS, 8192))
+    write_new(BOOTSTRAP_PIN, (fp + '\n').encode())
+
+
+def boot_id():
+    boot = Path(BOOT_ID).read_text().strip().replace('-', '')
+    require(re.fullmatch('[0-9a-f]{32}', boot))
+    return boot
+
+
+def clock_us(clock):
+    return time.clock_gettime_ns(clock) // 1000
+
+
+def closure_finished(role, identity, sha):
+    require(running_source(role) == sha and not os.path.lexists(ROOT_KEYS))
+    write_new(CLOSE_FINISHED, canonical(dict(identity=json.loads(identity), boot=boot_id(),
+        monotonic_us=clock_us(time.CLOCK_MONOTONIC), boottime_us=clock_us(time.CLOCK_BOOTTIME))))
+
+
+def closure_records(role, identity):
+    require(role.diagnostic_file(str(CLOSE_STARTED), 512) == identity)
+    raw = role.diagnostic_file(str(CLOSE_FINISHED), 1024)
+    record = json.loads(raw)
+    require(set(record) == {'identity', 'boot', 'monotonic_us', 'boottime_us'}
+            and raw == canonical(record) and record['identity'] == json.loads(identity)
+            and re.fullmatch('[0-9a-f]{32}', record['boot'])
+            and all(type(record[k]) is int and record[k] >= 0 for k in ('monotonic_us', 'boottime_us')))
+    return record
+
+
+SSHD_IMAGES = ('/usr/sbin/sshd', '/usr/lib/openssh/sshd-session', '/usr/lib/openssh/sshd-auth')
+
+
+def journal_denial(closure, peer, fingerprint):
+    # Read root SSH service journal entries only. Never accept client text as
+    # denial evidence. The fixed query returns no unrelated journal data.
+    now = clock_us(time.CLOCK_MONOTONIC)
+    pattern = (r'^Failed publickey for root from ' + re.escape(peer)
+               + r' port ([0-9]{1,5}) ssh2: ED25519 ' + re.escape(fingerprint) + '$')
+    try:
+        out = subprocess.run(['/usr/bin/journalctl', '--boot', '--unit=ssh.service',
+            '--no-pager', '--quiet', '--output=json', '--lines=32', '--reverse',
+            '--output-fields=MESSAGE,_PID,_UID,_EXE,_SYSTEMD_UNIT', '--grep=' + pattern,
+            '_UID=0'], env=ENV, capture_output=True, check=True, timeout=5).stdout
+    except (subprocess.SubprocessError, OSError):
+        raise ValueError('root denial journal unavailable') from None
+    require(len(out) <= 65536)
+    for line in out.splitlines():
+        row = json.loads(line)
+        if (row.get('_BOOT_ID') != closure['boot'] or row.get('_UID') != '0'
+                or row.get('_EXE') not in SSHD_IMAGES or row.get('_SYSTEMD_UNIT') != 'ssh.service'):
+            continue
+        match = re.fullmatch(pattern, row['MESSAGE'])
+        when = int(row['__MONOTONIC_TIMESTAMP'])
+        if (match and 1 <= int(match[1]) <= 65535 and closure['monotonic_us'] < when <= now
+                and now - when <= 300_000_000):
+            return dict(event_sha256=hashlib.sha256(canonical(row)).hexdigest(), monotonic_us=when)
+    raise ValueError('no fresh matching root key denial in ssh.service journal')
+
+
+def closure_body(role, sha, native):
+    identity, initial = installed_identity(role)
+    require(sha == initial == running_source(role) and not os.path.lexists(CLOSED))
+    closure = closure_records(role, identity)
+    require(native['boot'] == boot_id() == closure['boot']
+            and native['session_us'] > closure['boottime_us']
+            and not os.path.lexists(ROOT_KEYS))
+    host, port = native['local']
+    peer = str(ipaddress.ip_address(native['remote'][0]))
+    local = str(ipaddress.ip_address(host))
+    require(port == 2222)
+    from_peer = f'user=root,host={peer},addr={peer},laddr={local},lport=2222'
+    try:
+        settings = subprocess.run(['/usr/sbin/sshd', '-T', '-C', from_peer],
+            env=ENV, capture_output=True, check=True, timeout=5).stdout.splitlines()
+    except (subprocess.SubprocessError, OSError):
+        raise ValueError('root SSH policy observation failed') from None
+    require(b'permitrootlogin no' in settings and b'loglevel VERBOSE' in settings)
+    pin = role.diagnostic_file(str(BOOTSTRAP_PIN), 128).decode('ascii')
+    require(re.fullmatch(FINGERPRINT + '\n', pin))
+    denial = journal_denial(closure, peer, pin.strip())
+    return canonical(dict(identity=json.loads(identity), action='verify-root-closure', version=1,
+                          closure=closure, denial=denial, bootstrap_key=pin.strip(),
+                          host_key=key_fingerprint(role.diagnostic_file(HOST_KEY, 8192))))
+
+
+def prove_closure(role, sha, native, stream):
+    body, signature = signed_header(stream)
+    require(body == closure_body(role, sha, native))
+    verify_signature(role, sha, body, signature, CLOSURE_NS, CLOSURE_PRINCIPAL)
+    require(body == closure_body(role, sha, native))
+    write_new(CLOSED, canonical(dict(proof=json.loads(body),
+                                      signature=base64.b64encode(signature).decode('ascii'))))
+
+
+def role_admission(role, sha):
+    if not os.path.lexists(CLOSED):
+        identity = admit(role, sha)
+        return identity, placed(role, identity), None
+    identity, initial = installed_identity(role)
+    raw = role.diagnostic_file(str(CLOSED), 32768)
+    record = json.loads(raw)
+    require(raw == canonical(record) and set(record) == {'proof', 'signature'}
+            and base64.b64decode(record['signature'], validate=True))
+    proof = record['proof']
+    require(proof['identity'] == json.loads(identity) and proof['action'] == 'verify-root-closure'
+            and proof['closure'] == closure_records(role, identity)
+            and proof['version'] == 1
+            and proof['closure']['monotonic_us'] < proof['denial']['monotonic_us']
+            and re.fullmatch('[0-9a-f]{64}', proof['denial']['event_sha256'])
+            and not any(os.path.lexists(p) for p in (UPDATE_PENDING, FIRST / ('role-complete-' + sha), ROOT_KEYS)))
+    require(proof['host_key'] == key_fingerprint(role.diagnostic_file(HOST_KEY, 8192))
+            and proof['bootstrap_key'] == role.diagnostic_file(str(BOOTSTRAP_PIN), 128).decode().strip())
+    current = running_source(role)
+    if current != initial:
+        completed = role.diagnostic_file(str(FIRST / ('role-complete-' + current)), 1024)
+        previous = json.loads(completed)['previous']
+        require(re.fullmatch('[0-9a-f]{40}', previous) and previous != current
+                and completed == update_body(identity, previous, current))
+    require(sha not in (initial, current))
+    return identity, placed(role, identity), current
+
+
+def update_body(identity, current, sha):
+    return canonical(dict(identity=json.loads(identity), previous=current, source=sha))
+
+
+def reserve_update(identity, current, sha):
+    write_new(UPDATE_PENDING, update_body(identity, current, sha))
+
+
+def complete_update(role, identity, current, sha):
+    require(running_source(role) == sha and not os.path.lexists(ROOT_KEYS))
+    require(role.diagnostic_file(str(UPDATE_PENDING), 1024) == update_body(identity, current, sha))
+    end = FIRST / ('role-complete-' + sha)
+    require(not os.path.lexists(end))
+    # Atomically preserve the reservation as approved completion evidence.
+    # The role holds ROLE_LOCK across both operations. A pending record always
+    # blocks another run; a crash cannot turn it into an unrecorded retry.
+    os.rename(UPDATE_PENDING, end)
+    fd = os.open(FIRST, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def approve(role, mint):
+    # This uses the same pinned issuer, mint role and token revoke as native
+    # approve-only sittings. No cert login, parent secret or fake window.
+    staff = role.load('replacement_staff', str(LIBEXEC / 'staff-login.py'))
+    os.environ['BAO_ADDR'] = mint.openbao_addr()
+
+    def deliver(link):
+        print('Private operator terminal only. Approve this exact action with your YubiKey:', file=sys.stderr)
+        print(link, file=sys.stderr, flush=True)
+
+    token = staff.login(deliver, mint=True)
+    require(mint.bao(['token', 'revoke', '-self'], token).returncode == 0)
+
+
+def sitting(role, mint, sha, identity, approved, *, current=None):
+    placed(role, identity)
+    claim = role.load('replacement_claim', str(SHELF / 'sbin/platform-go-claim'))
+    wire = claim.owner_wire('platform-role-self', [sha])
+    require(wire == 'role-run ' + sha)
+    # Native existing lock, socket, process check and one-use owner claim.
+    digest = hashlib.sha256(canonical(dict(identity=json.loads(identity), current=current,
+                                           wire=wire))).hexdigest()
+    mint.cmd_window('-', mint.datetime.now(mint.timezone.utc), minutes=5, gos=[wire],
+                    digest=digest, approve=approved)
+
+
+def main(argv):
+    require(os.geteuid() == 0 and os.environ.get('SUDO_USER') == 'samuel')
+    require(bool(argv) and ((argv[0] in ('approve', 'place', 'closure-proof', 'verify-closure') and len(argv) == 2)
+                            or (argv[0] == 'challenge' and len(argv) == 4
+                                and all(re.fullmatch('[1-9][0-9]{0,17}', x) for x in argv[2:]))))
+    action, sha = argv[:2]
+    os.environ.clear()
+    os.environ.update(ENV)
+    os.umask(0o077)
+    role_spec = str(SHELF / 'sbin/platform-role-self')
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader('replacement_role', role_spec)
+    role = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(role)
+    native = role.load('replacement_native', str(SHELF / 'sbin/platform-ordinary-provider'))
+    observation = native.native_admission(argv, replacement=True)
+    if action == 'approve':
+        # Do not hold ROLE_LOCK for the window lifetime. The role checks the
+        # live floor again under its exclusive lock just before claiming.
+        identity, _, current = role_admission(role, sha)
+        mint = role.load('replacement_mint', str(SHELF / 'sbin/mint-token'))
+        sitting(role, mint, sha, identity, lambda: approve(role, mint), current=current)
+        return
+    role.host_lock(role.ROLE_LOCK)
+    if action == 'closure-proof':
+        sys.stdout.buffer.write(closure_body(role, sha, observation))
+        return
+    if action == 'verify-closure':
+        with open(0, 'rb', buffering=0, closefd=False) as stream:
+            signal.alarm(90)
+            try:
+                prove_closure(role, sha, observation, stream)
+            finally:
+                signal.alarm(0)
+        print('Verified root closure. Exact-source maintenance is available.')
+        return
+    identity = admit(role, sha)
+    if action == 'challenge':
+        empty_slots()
+        body = approval_body(identity, ids(*map(int, argv[2:])), int(time.time()), secrets.token_hex(32))
+        sys.stdout.buffer.write(body)
+    elif action == 'place':
+        # No buffered read of the PEM before both gates and the durable claim.
+        with open(0, 'rb', buffering=0, closefd=False) as stream:
+            tool = role.load('replacement_github', str(LIBEXEC / 'platform-github-token'))
+            signal.alarm(90)
+            try:
+                place(role, tool, sha, identity, stream)
+            finally:
+                signal.alarm(0)
+
+
+if __name__ == '__main__':
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    sys.dont_write_bytecode = True
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit('Private setup session stopped. Reconcile before retry.'))
+    try:
+        main(sys.argv[1:])
+    except OpenBaoOwnerGap:
+        sys.exit("Placement blocked: no admitted replacement OpenBao stack-write requester. No PEM read.")
+    except (Exception, SystemExit):
+        sys.exit('Replacement setup stopped. Do not replay a started phase. Check private evidence.')
