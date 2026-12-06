@@ -34,60 +34,62 @@ Do not copy the old cert or key, change its role, or skip the sentinel.
 Require independent source review, exact-head CI, installed source, and
 native hardware qualification before any live placement.
 
-### OpenBao owner proposal — not approved or installed
+### Temporary machine requester — purpose approved; live route unproved
 
-The OpenBao security owner must prepare a separate Deploy for a temporary
-human requester. The existing gateway certificate can request the sentinel
-read; this replacement must not use it. The existing staff-write policy has
-create and update, not read. Staff-approve authorizes a pending request; it
-does not let that identity request a read. The current mint device role is
-not a substitute.
+Samuel approved a temporary approval-only machine identity on 6 December 2026.
+It can request only the guarded `kv-admin/data/platform/stack-write` marker.
+Samuel remains the sole human approver through the existing staff YubiKey flow.
+This replaces the earlier human-requester proposal. Do not create that human login.
 
-The proposed requester has exactly one data permission:
+This decision does not admit issuer installation, OpenBao host administration,
+a new execution location, provider access, R2 writes or an unrestricted shell.
+The OpenBao security owner must establish its independent route in a separate Deploy.
+The existing gateway identity, certificate role and policy stay unchanged.
+Neither the App-key decision nor this requester decision supplies issuer access.
 
-    path "kv-admin/data/platform/stack-write" {
-      capabilities = ["read"]
-      control_group = {
-        ttl = "5m"
-        factor "staff-approval" {
-          controlled_capabilities = ["read"]
-          identity {
-            group_names = ["staff-approve"]
-            approvals = 1
-          }
-        }
-      }
-    }
+The intended requester has one data permission: read the exact stack-write marker.
+The existing `staff-approve` control group must guard that read with one approval.
+Keep its five-minute request limit. Require short-lived, non-renewable requester tokens.
+The current placement owner still refuses private intake before this route exists.
+A staff token, mint device role or copied gateway certificate cannot replace it.
+Do not add approval rights, neighboring data or metadata access, list, write,
+token mint, other machine-certificate roles or provider keys.
 
-Bind a separate short-lived, non-renewable human login to the named operator's
-verified subject, pinned issuer and dedicated audience. Require hardware
-sign-in. Give this token only the exact requester policy and narrowly scoped
-self-revocation if needed; verify effective policies, including inherited
-groups. Do not give it approval rights. Keep the existing independent
-staff-approve identity and factor. Do not grant wildcard data or metadata,
-list, write, token mint, machine cert, or provider key access.
+Keep the new machine private key on the replacement. Export only its public
+certificate request. Keep signing material and temporary root custody on the
+OpenBao host. Bind the request to the approved host, source, Deploy, CSR digest,
+nonce, expiry and intended role. Use the existing issuer owner; do not add a
+parallel controller. Save a durable pending record before any signing effect.
+A lost signing response requires independent reconciliation of the same request
+before reissue.
+
+Before enrollment, name the independent client, trusted host pin, fixed issuer
+action, staff approver and withdrawal owner. Prove source access, provider console,
+tailnet, private transport and approval without the old gateway or our sign-in service.
+If staff approval still needs the unavailable sign-in service, record the gap.
+Do not replace the factor or broaden a host role to pass that check.
+An offline fixture does not prove independent issuer access.
 
 [OpenBao 2.7.1 compares entity IDs](https://github.com/openbao/openbao/blob/v2.7.1/internal/vault/control_group.go#L264-L290)
-when it checks for self-approval. Do not enable self-authorization.
-Bind all login aliases for the same person to one verified entity. A second
-token, role, or login does not prove that a different person approved.
-Test that the requester cannot approve via their normal staff login.
+when it checks self-approval. Keep requester and approver identities distinct.
+Do not enable self-authorization. Another alias for Samuel is not an independent
+approver. Verify effective policies and inherited groups. Prove the machine
+requester cannot approve and Samuel's existing staff identity supplies the approval.
 
-The OpenBao owner must prove in isolation that the exact read returns only a
-wrapped request before approval. Prove another staff approver can authorize
-that request, and the requester cannot authorize it. Deny neighboring data
-and metadata reads, lists and writes. The local placement owner must bind
-the wrapped request to the live signed placement challenge. It must unwrap
-once, verify the nonsecret sentinel, revoke wrapping and requester tokens,
-and prove re-use fails before it permits private intake. Test refusal and
-cleanup on denial, expiry and lost replies. Keep request handles, URLs and
-tokens out of records; record only safe outcomes.
+Before private intake, prove the exact read returns only a wrapped request
+until approval. Bind it to the live signed placement challenge. Unwrap once,
+verify the nonsecret marker, revoke wrapping and requester tokens, and prove
+reuse fails. Test wrong identity, role and target, neighboring access, self-approval,
+denial, expiry and lost replies. Keep request handles, URLs and tokens private.
+Record only safe outcomes.
 
-The separate Deploy must include removal of the temporary login and binding,
-revocation of any surviving tokens, and proof the former route is denied.
-Verify the old certificate role and policy stay unchanged. This proposal is
-new OpenBao authority. The App key decision did not grant it. No policy,
-enrollment or requester code is enabled by this candidate.
+Record certificate identity, serial and expiry. Prove withdrawal, token revocation,
+no pending temporary authority and unchanged old roles. An unknown outcome holds
+placement and closure. Do not clear markers or replay the request.
+
+No issuer route, enrollment, policy or certificate is installed by this guide.
+Live placement and root closure remain blocked. Follow the independent inventory
+and proof gates in [Recovery custody](recovery.md).
 
 ### App owner and placement contract
 
