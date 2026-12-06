@@ -11,6 +11,7 @@ from pathlib import Path
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 REPO = Path(__file__).resolve().parents[4]
@@ -471,6 +472,80 @@ class Meter(unittest.TestCase):
             self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW), 1)
             self.assertFalse(Path(d, "start").exists())
         self.assertEqual([e["properties"]["day"] for e in sent], ["2026-11-13"])
+
+    def test_uncertain_send_stops_before_any_later_usage(self):
+        # Each failure happens after an external effect may have succeeded.
+        for fault in ("lost-reply", "partial-batch", "save-failure"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
+                policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+                usage, accepted = self.usage(), []
+                router = c.Router(CREDS, FakeRouter([policy], usage))
+                c.save_sent(d, {"box_c235hc": {"2026-11-12": 700}})
+
+                def ingest(events):
+                    accepted.extend(events[:1] if fault == "partial-batch" else events)
+                    if fault != "save-failure":
+                        raise OSError("synthetic lost reply")
+
+                context = (mock.patch.object(c, "save_sent", side_effect=OSError("synthetic save failure"))
+                           if fault == "save-failure" else contextlib.nullcontext())
+                with context, self.assertRaises(OSError):
+                    c.meter(router, ingest, d, self.NOW)
+                before = list(accepted)
+                usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40})
+                with self.assertRaisesRegex(c.Refused, "pending usage"):
+                    c.meter(router, accepted.extend, d, self.NOW)
+                self.assertEqual(accepted, before)
+                pending = Path(d, "meter-pending.json").read_bytes()
+                record = json.loads(pending)
+                self.assertEqual([e["properties"]["cost_micro_usd"] for e in record["events"]], ["50", "100"])
+                self.assertEqual(Path(d, "meter-pending.json").stat().st_mode & 0o777, 0o600)
+                with self.assertRaisesRegex(c.Refused, "pending usage"):
+                    c.meter(router, accepted.extend, d, self.NOW)
+                self.assertEqual(Path(d, "meter-pending.json").read_bytes(), pending)
+
+    def test_pending_record_blocks_even_baseline_or_invalid_content(self):
+        for value in (b"", b"{}", b"broken"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as d:
+                Path(d, "meter-pending.json").write_bytes(value)
+                start(d, "baseline")
+                fake, sent = FakeRouter([]), []
+                with self.assertRaisesRegex(c.Refused, "pending usage"):
+                    c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW)
+                self.assertEqual(fake.calls, [])
+                self.assertEqual(sent, [])
+                self.assertEqual(Path(d, "start").read_text().strip(), "baseline")
+
+    def test_concurrent_meter_cannot_submit(self):
+        with tempfile.TemporaryDirectory() as d:
+            policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+            router = c.Router(CREDS, FakeRouter([policy], self.usage()))
+            c.save_sent(d, {})
+            sent = []
+
+            def ingest(events):
+                with self.assertRaisesRegex(c.Refused, "meter is busy"):
+                    c.meter(router, sent.extend, d, self.NOW)
+                sent.extend(events)
+
+            self.assertEqual(c.meter(router, ingest, d, self.NOW), 2)
+            self.assertEqual(len(sent), 2)
+            self.assertFalse(Path(d, "meter-pending.json").exists())
+            self.assertEqual(c.meter(router, sent.extend, d, self.NOW), 0)
+
+    def test_pending_durability_failure_submits_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+            router = c.Router(CREDS, FakeRouter([policy], self.usage()))
+            c.save_sent(d, {})
+            sent = []
+            with mock.patch.object(c.os, "fsync", side_effect=OSError("synthetic sync failure")):
+                with self.assertRaises(OSError):
+                    c.meter(router, sent.extend, d, self.NOW)
+            self.assertEqual(sent, [])
+            self.assertTrue(Path(d, "meter-pending.json").exists())
+            with self.assertRaisesRegex(c.Refused, "pending usage"):
+                c.meter(router, sent.extend, d, self.NOW)
 
     def test_metronome_batches_of_100(self):
         calls = []
