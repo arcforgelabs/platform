@@ -1,5 +1,5 @@
 # Validate with the official reusable workflow; publish Fergus only after
-# Samuel approves this same run's exact version and tarball digest.
+# a configured reviewer approves this same run's exact version and tarball digest.
 name: Plugin ClawHub Release
 run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.dry_run && 'validation' || 'publish' }}"
 
@@ -239,7 +239,7 @@ jobs:
           --site https://clawhub.ai --registry https://clawhub.ai \
           --source-repo "$GITHUB_REPOSITORY" --source-commit "$GITHUB_SHA" \
           --source-ref "$GITHUB_REF" --source-path extensions/fergus \
-          --manual-override-reason "Samuel approved this run's exact Fergus version and tarball SHA-256" \
+          --manual-override-reason "A configured release reviewer approved this run's exact Fergus version and tarball SHA-256" \
           --wait --wait-timeout 1800 --json > "$RUNNER_TEMP/package-publish.json"
     - name: Record definitive non-secret publication receipt
       run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin fergus --publication "$RUNNER_TEMP/package-publish.json"

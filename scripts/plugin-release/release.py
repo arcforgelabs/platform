@@ -14,7 +14,6 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ENVIRONMENT = "clawhub-release"
-REVIEWER = 7961255  # IAMSamuelRodda; public GitHub user id
 API = "https://api.github.com/repos/arcforgelabs/platform"
 
 
@@ -134,14 +133,25 @@ def environment_protection(get=github_get):
     reviewers = [r for r in rules if r.get('type') == 'required_reviewers']
     require(len(reviewers) == 1, 'missing or unexpected protection')
     review = reviewers[0]
-    # Samuel can approve his manual dispatch. The exact-version/digest go is
-    # still mandatory; neither dispatch nor a source merge supplies it.
-    require(review.get('prevent_self_review') is False and
-            len(review.get('reviewers', [])) == 1 and
-            review['reviewers'][0].get('type') == 'User' and
-            review['reviewers'][0].get('reviewer', {}).get('id') == REVIEWER and
-            review['reviewers'][0]['reviewer'].get('login') == 'IAMSamuelRodda',
-            'Samuel must be the sole release reviewer')
+    # GitHub owns reviewer selection. Keep required approval without pinning
+    # a person, team, or the configured self-review policy.
+    require(type(review.get('prevent_self_review')) is bool,
+            'missing or invalid self-review policy')
+    configured = review.get('reviewers')
+    require(isinstance(configured, list) and 1 <= len(configured) <= 6,
+            'required release reviewers must be a nonempty GitHub reviewer list')
+    seen = set()
+    for entry in configured:
+        require(isinstance(entry, dict) and set(entry) == {'type', 'reviewer'} and
+                entry.get('type') in {'User', 'Team'} and
+                isinstance(entry.get('reviewer'), dict), 'invalid release reviewer')
+        reviewer = entry['reviewer']
+        name = reviewer.get('login' if entry['type'] == 'User' else 'slug')
+        require(type(reviewer.get('id')) is int and reviewer['id'] > 0 and
+                isinstance(name, str) and bool(name.strip()), 'invalid release reviewer identity')
+        key = (entry['type'], reviewer['id'])
+        require(key not in seen, 'duplicate release reviewer')
+        seen.add(key)
     branches = get(path + '/deployment-branch-policies?per_page=100')
     require(type(branches.get('total_count')) is int and branches['total_count'] == 1 and
             len(branches.get('branch_policies', [])) == 1 and
@@ -187,7 +197,7 @@ def main():
         require(not receipt.exists(), 'approval receipt already exists')
         receipt.write_text(json.dumps(current, indent=2) + '\n')
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-            summary.write('## Exact ClawPack for Samuel approval\n' +
+            summary.write('## Exact ClawPack for configured reviewer approval\n' +
                           json.dumps(current, indent=2) + '\n')
     else:
         require(read_json(receipt) == current, 'approval identity or tarball changed')

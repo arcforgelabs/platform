@@ -54,6 +54,9 @@ resource "github_repository_environment" "clawhub_release" {
 
   lifecycle {
     prevent_destroy = true
+    # GitHub settings own reviewer selection and self-review policy.
+    # Never restore the creation seed above over operator choices.
+    ignore_changes = [reviewers, prevent_self_review]
   }
 }
 

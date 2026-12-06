@@ -388,8 +388,12 @@ GitHub App keeps its current grants. Keep the imported repository resource.
 ## Shared ClawHub release environment
 
 clawhub-release.tf preserves the legacy clawhub-fergus-release resource and
-adds clawhub-release. The latter uses main only, IAMSamuelRodda as sole
-reviewer, and no admin bypass. Self review is permitted for manual runs.
+adds clawhub-release. The latter uses main only and no admin bypass.
+GitHub environment settings own the shared User/Team reviewer list and
+self-review policy. OpenTofu ignores changes to those two settings, so a later
+apply cannot restore the creation seed over operator choices. The release
+validator requires a valid nonempty reviewer list and an explicit self-review
+policy. The legacy environment keeps its existing settings.
 The exact-version/tarball-digest approval remains mandatory.
 
 Samuel created the shared environment through GitHub. The import block adopts
