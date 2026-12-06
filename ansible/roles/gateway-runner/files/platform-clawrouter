@@ -73,8 +73,15 @@ meter (a timer, off until its journal):
   marker beside an existing sent.json is removed unused.
   The part not yet sent becomes one Metronome event "router_usage" for the
   account (Metronome ingest alias = account ID) with properties box and
-  cost_micro_usd. transaction_id = router:<policy>:<day>:<total so far>, so a
-  repeat sends nothing twice. The rate card turns microUSD into A$ and the
+  cost_micro_usd. transaction_id = router:<policy>:<day>:<total so far>.
+  Before each send, STATE/meter-pending.json records the exact event payload.
+  Any pending record stops later sends, including baseline initialization.
+  The existing owner must reconcile the target outcome before any resumption.
+  No automatic replay, record removal or reconciliation command is provided.
+  A local lock serializes these passes. Neither that lock nor this file
+  protects an older snapshot restore, host loss or a second host.
+  Those recovery and writer-transfer gates remain separate.
+  The rate card turns microUSD into A$ and the
   markup (credits design: over-allowance = 5x router cost). Sandbox key only
   until Samuel's live go.
 
@@ -135,6 +142,7 @@ import os
 import re
 import secrets
 import stat
+import fcntl
 import subprocess
 import sys
 import tempfile
@@ -685,16 +693,49 @@ def load_sent(state_dir: str) -> dict | None:
     return data
 
 
+def sync_meter_dir(state_dir: str) -> None:
+    fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def save_sent(state_dir: str, data: dict) -> None:
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     path = os.path.join(state_dir, "sent.json")
-    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
         json.dump(data, f, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
+    sync_meter_dir(state_dir)
 
 
 def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = None) -> int:
-    """One pass. ingest(events) sends one batch to Metronome. Returns events sent."""
+    """Serialize this host's meter. A pending send requires independent reconciliation.
+
+    This local lock and record cannot fence another host or detect an older
+    restored snapshot. They do not qualify a writer transfer or state restore.
+    """
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(state_dir, "meter.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("meter is busy") from None
+        return meter_locked(router, ingest, state_dir, now)
+    finally:
+        os.close(fd)
+
+
+def meter_locked(router: Router, ingest, state_dir: str, now: float | None) -> int:
+    pending = os.path.join(state_dir, "meter-pending.json")
+    # Do not parse, clear, replace or replay an uncertain record automatically.
+    # Even an empty file can follow a crash before its write completed.
+    if os.path.lexists(pending):
+        raise Refused("pending usage requires independent target reconciliation; nothing sent")
     now = time.time() if now is None else now
     sent, marker = load_sent(state_dir), os.path.join(state_dir, "start")
     try:
@@ -727,12 +768,22 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
         events = usage_events(policy, totals, mine, now)
         if not events:
             continue
+        # Reserve the exact payload before any external send. Failure leaves
+        # the record in place, including partial HTTP-batch acceptance.
+        with open(os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+            json.dump({"version": 1, "events": events}, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        sync_meter_dir(state_dir)
         ingest(events)
         for event in events:
             day = event["properties"]["day"]
             mine[day] = mine.get(day, 0) + int(event["properties"]["cost_micro_usd"])
         sent[policy_id] = mine
         save_sent(state_dir, sent)
+        # The acknowledged baseline is durable before its pending record goes.
+        os.unlink(pending)
+        sync_meter_dir(state_dir)
         count += len(events)
     if start is not None:
         # The first record is whole on disk before the marker goes.
