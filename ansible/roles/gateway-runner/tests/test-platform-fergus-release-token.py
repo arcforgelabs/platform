@@ -191,15 +191,30 @@ class Placement(unittest.TestCase):
                 self.run_place()
         self.read.assert_not_called()
 
+    def test_placement_accepts_configured_reviewers(self):
+        user = dict(type='User', reviewer=dict(id=42, login='another-owner'))
+        team = dict(type='Team', reviewer=dict(id=43, slug='maintainer'))
+        for index, configured in enumerate(([user], [team], [user, team])):
+            with self.subTest(reviewers=configured), \
+                    mock.patch.object(owner, 'WORK', self.work.parent / f'configured-{index}'), \
+                    mock.patch.object(owner, 'private_directory',
+                        lambda: owner.WORK.mkdir(mode=0o700, exist_ok=True)):
+                self.remote = Remote()
+                self.remote.env['protection_rules'][0].update(
+                    reviewers=configured, prevent_self_review=True)
+                self.run_place()
+                self.assertEqual(self.remote.puts(), 1)
+                self.assertTrue((owner.WORK / 'placement-intent.json').exists())
+
     def test_protection_inventories_fail_closed(self):
         bad = []
         for key, value in [('can_admins_bypass', True), ('deployment_branch_policy', None), ('protection_rules', [])]:
             bad.append(dict(environment(), **{key:value}))
         for rule in [dict(type='unknown'), dict(type='wait_timer', wait_timer=1), dict(type='wait_timer', wait_timer=False), dict(type='wait_timer'), dict(type='required_reviewers')]:
             env = environment(); env['protection_rules'].append(rule); bad.append(env)
-        for key, value in [('prevent_self_review', True), ('reviewers', []), ('unknown', False)]:
+        for key, value in [('prevent_self_review', None), ('reviewers', []), ('unknown', False)]:
             env = environment(); env['protection_rules'][0][key] = value; bad.append(env)
-        for key, value in [('id', 2), ('login', 'other')]:
+        for key, value in [('id', True), ('login', '')]:
             env = environment(); env['protection_rules'][0]['reviewers'][0]['reviewer'][key] = value; bad.append(env)
         for env in bad:
             self.remote.env = env

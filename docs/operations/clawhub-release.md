@@ -16,8 +16,8 @@ proof and an explicitly enabled path. This guide does not publish a package.
 Open [GitHub environments](https://github.com/arcforgelabs/platform/settings/environments).
 Open `clawhub-release`. Keep these rules:
 
-1. Enable Required reviewers. Select only `IAMSamuelRodda`.
-2. Leave Prevent self-review unchecked.
+1. Enable Required reviewers. Select the users or teams authorized to approve releases.
+2. Set Prevent self-review to the policy you want for these reviewers.
 3. Disable administrator bypass.
 4. Save the protection rules.
 5. Select Selected branches and tags under deployment branches.
@@ -51,5 +51,8 @@ exact-package approval remain separate gates. Manual token placement neither
 bypasses those gates nor authorizes a customer installation.
 
 The GitHub stack adopts the shared environment. Its owner must reconcile
-existing branch-rule IDs before any later plan. The legacy environment remains
+existing branch-rule IDs before any later plan. GitHub owns the shared
+reviewer list and self-review policy. OpenTofu preserves these settings.
+The source list is a safe creation seed, not a required reviewer identity.
+The legacy environment remains
 in source; this change must not destroy or replace it.

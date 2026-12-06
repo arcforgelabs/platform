@@ -61,8 +61,8 @@ there is no TTY/root/agent fallback. Qualify this route with fabricated
 sentinels before any actual credential. No real value was used in source proof.
 
 Before accepting input, live authenticated GitHub reads require the exact
-main-only branch inventory, no tag policy, Samuel (IAMSamuelRodda, id 7961255)
-as sole User reviewer, prevent_self_review=false, no admin bypass, no unknown
+main-only branch inventory, no tag policy, a valid nonempty list of configured
+User or Team reviewers, an explicit self-review policy, no admin bypass, no unknown
 or duplicate rules and no positive wait timer. Only an explicit null or
 integer-zero wait-timer rule is normalized; false, missing or other values
 are not. The separate custom deployment protection inventory must be complete
