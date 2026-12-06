@@ -92,43 +92,107 @@ jobs:
           fi
           file=ansible/roles/openclaw-gateway/defaults/main.yml
           branch="bot/openclaw-stable-$LATEST"
-          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f base=main \
-            -f head="${GITHUB_REPOSITORY%/*}:$branch" -f state=all --jq '.[0].html_url // empty')
-          if [[ -n $pr ]]; then
-            echo "A PR already exists for this version: $pr"
+          repo="repos/$GITHUB_REPOSITORY"
+          pin_prs() {
+            gh api --method GET "$repo/pulls" -f base=main \
+              -f head="${GITHUB_REPOSITORY%/*}:$branch" -f state="$1"
+          }
+          open_prs=$(pin_prs open)
+          number=$(jq -r 'map(select(.draft == true)) | .[0].number // empty' <<< "$open_prs")
+          if [[ -n $number ]]; then
+            echo "::error::Pin PR #$number is a draft. Check its pin change and mark it ready to start CI."
+            exit 1
+          fi
+          if [[ $(jq 'length' <<< "$open_prs") -gt 0 ]]; then
+            echo "An open pin PR already exists; no duplicate will be opened."
             exit 0
           fi
-          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) != "$GITHUB_SHA" ]]; then
+          closed_prs=$(pin_prs closed)
+          if [[ $(jq 'length' <<< "$closed_prs") -gt 0 ]]; then
+            echo "A closed pin PR already exists; it will not be reopened or replaced."
+            exit 0
+          fi
+          main_head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          if [[ $main_head != "$GITHUB_SHA" ]]; then
             echo "main has moved; the next check will use its new head."
             exit 0
           fi
-          sed -i "s/^openclaw_gateway_version: ${PINNED//./\\.}\$/openclaw_gateway_version: $LATEST/" "$file"
-          sed -i -E '/^# [0-9]+\.[0-9]+\.[0-9]+: npm latest and the official stable release,/d' "$file"
-          grep -qx "openclaw_gateway_version: $LATEST" "$file"
-          # Create the commit before exposing its ref. If PR creation fails, the
-          # next run can reuse the verified ref without rewriting it.
-          repo="repos/$GITHUB_REPOSITORY"
+          write_pin() {
+            sed -E -e "s/^(openclaw_gateway_version: )[0-9.]+$/\\1$LATEST/" \
+              -e '/^# [0-9]+\.[0-9]+\.[0-9]+: npm latest and the official stable release,/d'
+          }
+          write_pin < "$file" > "$file.next"
+          grep -Fx "openclaw_gateway_version: $LATEST" "$file.next" >/dev/null
+          [[ $(git ls-tree "$GITHUB_SHA" -- "$file") == "100644 blob "* ]]
+
+          # Create the commit before exposing its ref. Recover an orphaned
+          # branch only after verifying its complete pin-only history.
           ref="refs/heads/$branch"
-          head=$(gh api "$repo/git/matching-refs/heads/$branch" |
-            jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha')
+          candidate_head() {
+            gh api "$repo/git/matching-refs/heads/$branch" |
+              jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha'
+          }
+          head=$(candidate_head)
+          previous=$head
           if [[ -n $head ]]; then
-            expected_blob=$(git hash-object "$file")
-            if ! gh api "$repo/compare/$GITHUB_SHA...$head" |
-              jq -e --arg path "$file" --arg blob "$expected_blob" '
-                .ahead_by == 1 and (.files | length == 1) and
-                (.files[0] | .filename == $path and .status == "modified" and .sha == $blob)
-              ' >/dev/null; then
-              echo "::error::Existing branch $branch is not the expected pin-only change. No changes made."
-              exit 1
+            candidate_git() {
+              git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"
+            }
+            options=()
+            if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+              options+=(--unshallow)
             fi
-          else
+            candidate_git fetch --no-tags --no-recurse-submodules --filter=blob:none \
+              "${options[@]}" origin "$GITHUB_SHA" "$head"
+            candidate=$head
+            while [[ -n $candidate ]]; do
+              # A retry commit has the new main as its first parent and the
+              # previous verified candidate as its second parent.
+              parents=$(git show -s --format=%P "$candidate")
+              read -r base older extra <<< "$parents"
+              if [[ -z $base || -n $extra ]] ||
+                git merge-base --is-ancestor "$candidate" "$GITHUB_SHA" ||
+                ! git merge-base --is-ancestor "$base" "$GITHUB_SHA" ||
+                [[ $(git diff-tree --no-commit-id --no-renames --name-only -r "$base" "$candidate") != "$file" ||
+                   $(git ls-tree "$base" -- "$file") != "100644 blob "* ||
+                   $(git ls-tree "$candidate" -- "$file") != "100644 blob "* ]]; then
+                echo "::error::Existing branch $branch has unverified changes. No changes made."
+                exit 1
+              fi
+              expected=$(candidate_git show "$base:$file" | write_pin | git hash-object --stdin)
+              actual=$(git rev-parse "$candidate:$file")
+              if [[ $expected != "$actual" ]] ||
+                ! candidate_git show "$candidate:$file" | grep -Fx "openclaw_gateway_version: $LATEST" >/dev/null; then
+                echo "::error::Existing branch $branch has unexpected pin contents. No changes made."
+                exit 1
+              fi
+              if [[ $candidate == "$head" ]]; then
+                candidate_base=$base
+              fi
+              candidate=$older
+            done
+          fi
+
+          if [[ -z $head || $candidate_base != "$GITHUB_SHA" ]]; then
             base_tree=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
-            tree=$(jq -n --arg base "$base_tree" --arg path "$file" --rawfile content "$file" '
+            tree=$(jq -n --arg base "$base_tree" --arg path "$file" --rawfile content "$file.next" '
                 {base_tree: $base, tree: [{path: $path, type: "blob", mode: "100644", content: $content}]}
               ' | gh api "$repo/git/trees" --input - --jq .sha)
-            head=$(gh api "$repo/git/commits" -f tree="$tree" -f "parents[]=$GITHUB_SHA" \
+            parents=(-f "parents[]=$GITHUB_SHA")
+            if [[ -n $previous ]]; then
+              parents+=(-f "parents[]=$previous")
+            fi
+            head=$(gh api "$repo/git/commits" -f tree="$tree" "${parents[@]}" \
               -f message="chore(gateway): new boxes install OpenClaw $LATEST" --jq .sha)
-            gh api "$repo/git/refs" -f ref="$ref" -f sha="$head" --silent
+            if [[ -n $previous ]]; then
+              if [[ $(candidate_head) != "$previous" ]]; then
+                echo "::error::Existing branch $branch moved during verification. No ref changes made."
+                exit 1
+              fi
+              gh api --method PATCH "$repo/git/refs/heads/$branch" -f sha="$head" -F force=false --silent
+            else
+              gh api "$repo/git/refs" -f ref="$ref" -f sha="$head" --silent
+            fi
           fi
           body=$(printf '%s\n' \
             "[OpenClaw $LATEST](https://github.com/openclaw/openclaw/releases/tag/v$LATEST) is the official stable release and npm latest. The pin was $PINNED." \
@@ -138,5 +202,14 @@ jobs:
             "Before the merge: read the upstream release notes for $PINNED to $LATEST, and check the role's version notes in defaults/main.yml and tasks/identity.yml." \
             "" \
             "Opened by the OpenClaw stable workflow (.github/workflows/openclaw-stable.yml).")
+          if [[ $(candidate_head) != "$head" ]]; then
+            echo "::error::Candidate branch $branch moved before PR creation. No PR opened."
+            exit 1
+          fi
+          main_head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          if [[ $main_head != "$GITHUB_SHA" ]]; then
+            echo "::error::main moved before PR creation. The next check will revalidate the candidate branch."
+            exit 1
+          fi
           gh pr create --base main --head "$branch" \
             --title "chore(gateway): new boxes install OpenClaw $LATEST" --body "$body"

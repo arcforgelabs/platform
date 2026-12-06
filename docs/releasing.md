@@ -38,7 +38,12 @@ It opens a ready-for-review pin PR when npm latest and the official GitHub
 stable release agree on a newer version. Normal PR CI installs the pinned
 package in a test environment and checks the customer configuration.
 The workflow does not merge, promote the order cut, or update existing boxes.
-An existing PR for the version is left as-is, including older draft PRs.
+The workflow leaves existing PRs unchanged. For an open draft, it reports
+an error. Check the pin change and mark the PR ready to start CI. The
+workflow does not reopen a closed PR. If an earlier run left a branch
+without a PR, the workflow checks that its commits only change the pin
+file. It can then add a commit based on current `main` without rewriting
+the branch. It stops if the branch has other changes.
 
 ## Order builds
 
