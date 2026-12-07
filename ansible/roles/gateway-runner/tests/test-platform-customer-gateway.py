@@ -930,6 +930,16 @@ tofu() {
         good = {"status": "ok", "profile_sha256": "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9",
                 "prestate": "absent/unprofiled", "created": True, "probe_status": "ok", "stage": "complete"}
         pcg.valid_bwrap_profile_receipt(good)
+        policy_stages = (
+            "metadata", "limit", "duplicate_name", "stock_conflict", "stock_hash",
+            "attachment", "listing", "partial_stock", "source_scan", "source_closure",
+            "source_names", "source_hash", "source_missing")
+        for suffix in policy_stages:
+            pcg.valid_bwrap_profile_receipt(dict(good, status="refused", created=False,
+                                             probe_status="not_run", prestate="unknown",
+                                             stage="loaded_policy_" + suffix))
+        with self.assertRaises(ValueError):
+            pcg.valid_bwrap_profile_receipt(dict(good, stage="loaded_policy_PRIVATE-PATH"))
         for key, value in (("status", "SYNTHETIC-SECRET"), ("prestate", "/private/path"),
                            ("created", 1), ("profile_sha256", "a" * 64), ("probe_status", "stderr"), ("stage", "/secret/path")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid fixed profile receipt"):

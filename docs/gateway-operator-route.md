@@ -413,6 +413,11 @@ and unrelated loaded policy. No package transaction, global sysctl change,
 customer role deployment, Gateway restart or AppArmor service reload occurs.
 It retains a bounded ordinary-user read-only Codex probe and exports only a
 fixed receipt, refusal stage and profile digest, never raw diagnostics.
+Loaded-policy refusal stages distinguish metadata, limits, duplicate names,
+stock conflicts/hashes, attachments, listing, partial stock policy and opaque
+source scan/closure/names/hash/missing-source failures. These are fixed labels,
+not profile names, paths or exception text. They do not establish the denying
+control or relax any policy acceptance check.
 The non-attaching child profile loads first. A partial load returns `uncertain`
 and retains its receipt; it does not unload policy or retry automatically.
 
