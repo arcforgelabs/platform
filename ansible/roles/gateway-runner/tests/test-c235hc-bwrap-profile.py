@@ -555,7 +555,7 @@ else:
         # Active alias rules still invalidate the trusted attachment proof.
         (self.policy / "tunables/global").write_text('include <tunables/alias>\n')
         (self.policy / "tunables/alias").write_text('alias /opt/example/ -> /usr/bin/,\n')
-        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_alias")
         self.assertEqual(self.probes, 0)
         self.assertFalse(self.worker.DEST.exists())
 
@@ -584,15 +584,18 @@ else:
                         'alias /opt/include/ -> /usr/bin/,\n',
                         'include <../outside-alias>\n'):
             alias.write_text(content)
-            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+            expected = ("loaded_policy_closure_path" if content.startswith("include")
+                        else "loaded_policy_closure_syntax" if "/include/" in content
+                        else "loaded_policy_closure_alias")
+            self.assertEqual(self.assert_refused()["stage"], expected)
         alias.write_text('# safe\n')
         alias.chmod(0o666)
         self.assertEqual(self.assert_refused()["stage"], "include_custody")
         alias.chmod(0o644)
         alias.write_bytes(b"x" * 262145)
-        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_read")
         alias.unlink()
-        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_custody")
         alias.symlink_to(self.policy / "abi/4.0")
         self.assertEqual(self.assert_refused()["stage"], "include_custody")
         self.assertEqual(self.loads, 0)

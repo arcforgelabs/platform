@@ -933,7 +933,16 @@ tofu() {
         policy_stages = (
             "metadata", "limit", "duplicate_name", "stock_conflict", "stock_hash",
             "attachment", "listing", "partial_stock", "source_scan", "source_closure",
-            "source_names", "source_hash", "source_missing")
+            "source_names", "source_hash", "source_missing",
+            "closure_limit",
+            "closure_custody",
+            "closure_directory",
+            "closure_read",
+            "closure_decode",
+            "closure_alias",
+            "closure_syntax",
+            "closure_path",
+            "closure_optional_custody")
         for suffix in policy_stages:
             pcg.valid_bwrap_profile_receipt(dict(good, status="refused", created=False,
                                              probe_status="not_run", prestate="unknown",
