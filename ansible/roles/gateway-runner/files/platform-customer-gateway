@@ -263,6 +263,20 @@ def diagnostic(code, captured):
         return "namespace_setup_denied"
     if b"unexpected argument '--permission-profile'" in captured:
         return "cli_usage"
+    # Startup failures are not evidence that a sandbox policy denied access.
+    signatures = (
+        ("directory_error", (b"failed to resolve current directory",
+                             b"Failed to determine current directory",
+                             b"failed to resolve config cwd")),
+        ("configuration_error", (b"failed to load bootstrap configuration",
+                                 b"failed to canonicalize CODEX_HOME")),
+        ("launcher_error", (b"Missing optional dependency", b"codex: command not found")),
+        ("sandbox_start_error", (b"error building bubblewrap command:",
+                                 b"failed to fork sandboxed command:", b"Failed to execvp")),
+    )
+    for status, messages in signatures:
+        if any(message in captured for message in messages):
+            return status
     return "other_failure"
 
 
