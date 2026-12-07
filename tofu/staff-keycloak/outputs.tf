@@ -33,3 +33,12 @@ output "openbao_jwt" {
     }
   }
 }
+
+output "fixed_git_repair_entitlement" {
+  description = "Private staff holder for only the gateway's c235hc fixed Git repair. Not a root or customer role."
+  value = {
+    holder = keycloak_user.staff["samuel"].id
+    action = "c235hc/git-repair"
+    client = keycloak_openid_client.git_repair.client_id
+  }
+}

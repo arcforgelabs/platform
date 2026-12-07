@@ -194,6 +194,7 @@ def request(command, config, data=None):
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = lane or re.fullmatch(r"support-git-check c235hc [0-9a-f]{40}|support-git-repair c235hc [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
@@ -594,7 +595,7 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
         raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):
         raise Refused("unverified private audience")
-    if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
+    if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent", "c235hc/git-repair"):
         raise Refused("unverified parent request")
     if send_private is None:
         send_private = telegram_sender(config)
@@ -619,11 +620,12 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
         asks = (" asks you to approve a sitting of YubiKey jobs. It reads no key (the sign-in names " + expected_path +
                 " only as its flow)." if go_only else
                 " asks to read " + expected_path + " (for your record; the Keycloak page does not show it).")
+        client_name = "c235hc fixed Git repair - Samuel only" if expected_path == "c235hc/git-repair" else "vendor-parent approval"
         receipt = send_private(audience=audience, message="Gateway job " + str(pid) + asks +
                                (" It is for the order with digest " + digest[:12] + "." if digest else "") +
                                (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
                                " Approve only if the page shows code " +
-                               code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)
+                               code + ". If a consent screen shows, the client must say " + client_name + ". " + uri)
     except Exception:
         raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None
     if not isinstance(receipt, dict) or receipt.get("accepted") is not True or not isinstance(receipt.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,256}", receipt["id"]):

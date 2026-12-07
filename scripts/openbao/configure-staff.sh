@@ -129,6 +129,20 @@ alias_path=identity/group-alias
 if [ -n "$mint_alias" ]; then alias_path="$alias_path/id/$mint_alias"; fi
 bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canonical_id="$mint_id" >/dev/null
 
+# Action-only authentication. The signed configured holder comes directly from
+# the private Keycloak owner, not email, a caller UUID or customer identity.
+# No external groups, default policy, parent approval or secret read is inherited.
+if ! bao auth list -format=json | jq -e 'has("jwt-git-repair/")' >/dev/null; then
+  bao auth enable -path=jwt-git-repair jwt >/dev/null
+fi
+printf '%s' "$config" | bao write auth/jwt-git-repair/config - >/dev/null
+jq -n '{role_type: "jwt", bound_audiences: ["openbao-git-repair"], user_claim: "sub",
+  bound_claims: {azp: "openbao-git-repair", git_repair_action: "c235hc/git-repair"},
+  claim_mappings: {sub: "private_subject", git_repair_holder: "configured_holder", git_repair_action: "action"},
+  token_policies: ["git-repair-auth"], token_no_default_policy: true,
+  token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
+}' | bao write auth/jwt-git-repair/role/c235hc-git-repair - >/dev/null
+
 # Machine sign-in (Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
 # leaves OpenBao. Each machine gets a pki role that issues only its own name,

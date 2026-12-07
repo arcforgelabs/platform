@@ -11,6 +11,8 @@
     platform-customer-gateway roboforge-groups-inspect|roboforge-groups-recover-drained c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
+    platform-customer-gateway git-check c235hc <40-character commit on main>
+    platform-customer-gateway git-repair c235hc <40-character commit on main> <64-character plan hash>
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
@@ -119,6 +121,8 @@ import binascii
 import contextlib
 from datetime import datetime, timezone
 import glob
+import hashlib
+import time
 import importlib.machinery
 import importlib.util
 import http.client
@@ -613,6 +617,10 @@ def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES, *GROUP_MODES)
             and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
+    if (len(argv) in (3, 4) and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])
+            and (argv[0] == "git-check" and len(argv) == 3
+                 or argv[0] == "git-repair" and len(argv) == 4 and re.fullmatch(r"[0-9a-f]{64}", argv[3]))):
+        return argv[0], argv[1], argv[2], argv[3] if len(argv) == 4 else ""
     with_id = ("restore", "device-approve", "device-reject", "device-remove")
     if len(argv) == 3 and argv[0] in MODES and argv[0] not in with_id and BOX_ID.fullmatch(argv[1]) \
             and REF.fullmatch(argv[2]):
@@ -817,6 +825,134 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     if observed != ("prod-gw-c235hc-01\n" + server_id + "\n").encode():
         raise ValueError("c235hc pinned host comparison failed")
     return server_id
+
+
+def git_snapshot_valid(value):
+    if (not isinstance(value, dict) or set(value) != {"os", "packages", "apt_config", "candidate_supports_feature", "managed_git"}
+            or not re.fullmatch(r"[a-z]+", value.get("os", ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", value.get("apt_config", ""))
+            or type(value.get("candidate_supports_feature")) is not bool):
+        raise ValueError("invalid fixed Git snapshot")
+    packages, managed = value["packages"], value["managed_git"]
+    if not isinstance(packages, dict) or set(packages) != {"git", "git-man"}:
+        raise ValueError("invalid fixed Git packages")
+    for name, choices in packages.items():
+        if not isinstance(choices, dict) or set(choices) != {"candidate", "rollback"}:
+            raise ValueError("invalid fixed Git choices")
+        for record in choices.values():
+            if (not isinstance(record, dict) or set(record) != {"version", "sha256", "architecture"}
+                    or not re.fullmatch(r"[0-9][A-Za-z0-9.+:~_-]{0,99}", record.get("version", ""))
+                    or not re.fullmatch(r"[0-9a-f]{64}", record.get("sha256", ""))
+                    or record["architecture"] != ("amd64" if name == "git" else "all")):
+                raise ValueError("invalid fixed Git package")
+    if (not isinstance(managed, dict) or set(managed) != {"path", "sha256", "supports", "path_sha256"}
+            or not re.fullmatch(r"/[A-Za-z0-9/._+-]{1,511}", managed.get("path", ""))
+            or any(not re.fullmatch(r"[0-9a-f]{64}", managed.get(key, "")) for key in ("sha256", "path_sha256"))
+            or type(managed.get("supports")) is not bool):
+        raise ValueError("invalid managed Git result")
+
+
+def git_approval_valid(approval, wire):
+    if (not isinstance(approval, dict)
+            or set(approval) != {"staff_subject", "holder", "action", "approval_id", "wire_hash"}
+            or not UUID.fullmatch(approval.get("staff_subject", ""))
+            or approval["staff_subject"] != approval.get("holder")
+            or not UUID.fullmatch(approval.get("approval_id", ""))
+            or approval.get("action") != "c235hc/git-repair"
+            or approval.get("wire_hash") != hashlib.sha256(("go:" + wire).encode()).hexdigest()):
+        raise ValueError("exact Git approval lacks authenticated private holder attribution")
+
+
+def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
+    from pathlib import Path
+    # Both the controller and its fixed payload must equal the activated source.
+    with open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway"), "rb") as stream:
+        if stream.read() != INSTALLED_SOURCE:
+            raise ValueError("installed Git owner differs from reviewed source")
+    worker = Path(TOOLS) / "libexec/platform-runner/c235hc-git-repair.py"
+    payload = worker.read_bytes()
+    if payload != (Path(dest) / "ansible/files/c235hc-git-repair.py").read_bytes():
+        raise ValueError("installed Git worker differs from reviewed source")
+    helper = rs.load("fixed_git_worker", str(worker))
+    binding = roboforge_binding(dest, env)
+    enrollment = json.loads((Path(dest) / "hosts/prod-gw-c235hc-01/operator-enrollment.json").read_text())
+    if (set(enrollment) != {"server_id", "gateway_host_key"} or enrollment["server_id"] != binding["server_id"]
+            or not valid_roboforge_host_key(enrollment["gateway_host_key"])
+            or roboforge_provider_id(dest, env) != binding["server_id"]):
+        raise ValueError("Git target enrollment/state/provider mismatch")
+    transport = pinned_c235hc_env(dest, env)
+    import shlex
+    ssh = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
+           "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+           "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"]
+
+    def remote(operation, snapshot=None, ident=None):
+        suffix = ("\ntry:\n    print(json.dumps(main(" + repr(operation) + ", " + repr(binding["server_id"])
+                  + ", " + repr(snapshot) + ", " + repr(ident) + "), sort_keys=True))\n"
+                  "except BaseException:\n    print(json.dumps({'state': 'failed-or-uncertain', 'replay': 'blocked'}))\n    raise SystemExit(1)\n")
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(ssh, input=payload + suffix.encode(), env=transport, stdout=output,
+                                    stderr=subprocess.DEVNULL, timeout=1200 if operation == "repair" else 90,
+                                    pass_fds=lock_fds)
+            output.seek(0)
+            raw = output.read(16385)
+        if len(raw) > 16384:
+            raise ValueError("Git worker response exceeds bound")
+        state = json.loads(raw)
+        if result.returncode:
+            raise ValueError("Git worker refused or is uncertain; retain original job and never replay")
+        return state
+
+    directory = Path(WORK) / "git-repair"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    helper.trusted_directory(directory)
+    if mode == "git-check":
+        snapshot = remote("check")
+        git_snapshot_valid(snapshot)
+        plan = {"box": "c235hc", "source": sha, "server_id": binding["server_id"], "snapshot": snapshot}
+        ident = helper.digest(plan)
+        path = directory / (ident + ".plan")
+        if not (directory / "action.intent").exists():
+            pending = directory / (ident + ".plan-" + random_secrets.token_hex(8))
+            helper.write_once(pending, {"plan": plan, "expires": int(time.time()) + 1800})
+            os.replace(pending, path)
+        print(json.dumps({**plan, "plan_id": ident, "replay_blocked": (directory / "action.intent").exists(),
+                          "eligible": snapshot["candidate_supports_feature"] and not snapshot["managed_git"]["supports"]}, sort_keys=True))
+        return 0
+    stored = json.loads((directory / (point + ".plan")).read_text())
+    plan = stored["plan"]
+    if (helper.digest(plan) != point or plan.get("box") != "c235hc" or plan.get("source") != sha
+            or plan.get("server_id") != binding["server_id"] or time.time() > stored["expires"]
+            or (directory / "action.intent").exists() or (directory / (point + ".intent")).exists()):
+        raise ValueError("Git plan expired, changed, consumed or uncertain; no replay")
+    git_snapshot_valid(plan["snapshot"])
+    if not plan["snapshot"]["candidate_supports_feature"] or plan["snapshot"]["managed_git"]["supports"]:
+        raise ValueError("official candidate does not supply a required repair")
+    if remote("check") != plan["snapshot"]:
+        raise ValueError("Git package choices changed before approval consumption")
+    args = ["git-repair", "c235hc", sha, point]
+    claim = rs.load("fixed_git_claim", f"{TOOLS}/sbin/platform-go-claim")
+    wire = "support-git-repair c235hc " + sha + " " + point
+    approval = claim.require_owner("platform-customer-gateway", args)
+    git_approval_valid(approval, wire)
+    receipt = {"box": "c235hc", "source": sha, "plan_id": point, **approval,
+               "grant_scope": "gateway-only/fixed-git-repair", "critical_alarm": "delivery-not-verified",
+               "owner_notice": "delivery-not-verified", "notice_failure": "operator must deliver critical page and Owner notice from this journal"}
+    helper.write_once(directory / "action.intent", {**receipt, "state": "consumed"})
+    helper.write_once(directory / (point + ".intent"), {**receipt, "state": "consumed"})
+    try:
+        state = remote("repair", plan["snapshot"], point)
+        if state != {"state": "repaired", "managed_git_pass": True, "rollback_retained": True}:
+            raise ValueError("unexpected Git result; no replay")
+        terminal = {**receipt, **state, "grant": "closed", "replay": "blocked"}
+        helper.write_once(directory / (point + ".result"), terminal)
+        print(json.dumps(terminal, sort_keys=True))
+        return 0
+    except BaseException:
+        terminal = {**receipt, "state": "failed-or-uncertain", "grant": "closed", "replay": "blocked"}
+        helper.write_once(directory / (point + ".result"), terminal)
+        print(json.dumps(terminal, sort_keys=True), flush=True)
+        raise
 
 
 def run_roboforge_groups(dest: str, env: dict, mode: str, sha: str, lock_fds: tuple[int, ...]) -> int:
@@ -1750,7 +1886,7 @@ MODE_TAGS = {"support": "support", "backup-now": "preflight,config,backups,check
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone. Group inspect also excludes a
 # concurrent recovery, whose remote fixed system unit is exclusive.
-READ_MODES = ("roboforge-groups-inspect", "roboforge-provider-compare", "check", "health", "roboforge-binding")
+READ_MODES = ("git-check", "roboforge-groups-inspect", "roboforge-provider-compare", "check", "health", "roboforge-binding")
 
 
 _PROVIDER_JOBS = {}
@@ -1790,9 +1926,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                        and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     # restore takes a backup key; the device modes take the id that parse() checked.
-    with_point = ("restore", "device-approve", "device-reject", "device-remove")
+    with_point = ("git-repair", "restore", "device-approve", "device-reject", "device-remove")
     if mode == "restore" and not POINT.fullmatch(point) or mode not in with_point and point:
         raise SystemExit("invalid Gateway deployment request")
+    git_job = mode in ("git-check", "git-repair") and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if git_job and (mode == "git-repair") != bool(re.fullmatch(r"[0-9a-f]{64}", point)):
+        raise SystemExit("invalid fixed Git request")
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
     groups_job = mode in GROUP_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
@@ -1802,7 +1941,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job))):
+            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job or git_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -1816,6 +1955,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         approved.snapshot(sha)
         tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"
         args = [mode, sha] if maintenance or team else [mode, client, sha]
+        if git_job and point:
+            args.append(point)
         # A role run alone; one writing run per box, read-only runs together.
         target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
         target_fd = rs.host_lock(target, shared=mode in READ_MODES and not groups_job)  # target first: a waiter holds no role lock
@@ -1830,14 +1971,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
-        if (health_job or roboforge_job or groups_job) and repo != "arcforgelabs/platform":
+        if (health_job or roboforge_job or groups_job or git_job) and repo != "arcforgelabs/platform":
             raise ValueError("health and enrollment source must be arcforgelabs/platform")
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job or mode == CLIENT_REFRESH
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job or git_job or mode == CLIENT_REFRESH
                else rs.resolve(token_tool.github, repo, token, sha))
-        if roboforge_write or groups_job and mode != "roboforge-groups-inspect":
+        if roboforge_write or groups_job and mode != "roboforge-groups-inspect" or git_job and mode == "git-repair":
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         # Per-target locks must also have per-target source directories.
@@ -1886,8 +2027,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             login = file_login(text)
         # Locks, source custody and target prerequisites cannot spend a turn.
         # Claim once before any selected playbook/remote protected operation.
-        if rs.operation_requires_go(tool, args):
+        if not git_job and rs.operation_requires_go(tool, args):
             rs.require_owner_go(tool, args)
+        if git_job:
+            if account != "c235hc" or login != "arcforge":
+                raise ValueError("fixed Git target does not match the reviewed owner")
+            return run_fixed_git(dest, env, mode, sha, point, rs, (target_fd, role_fd))
         octopool = os.path.join(dest, "hosts/prod-gw-c235hc-01/octopool-only")
         if not (maintenance or team) and client == "c235hc" and mode in ("check", "apply") and os.path.lexists(octopool):
             if (not named_source or repo != "arcforgelabs/platform" or account != client

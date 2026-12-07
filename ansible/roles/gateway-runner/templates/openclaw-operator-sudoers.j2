@@ -62,6 +62,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-k
 arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|refresh-boxes|probe c0test)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
+# Named-holder fixed Git action, not support root or a shell. The owner validates the staff receipt.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^git-check c235hc [0-9a-f]{40}$, /usr/local/sbin/platform-customer-gateway ^git-repair c235hc [0-9a-f]{40} [0-9a-f]{64}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained) c235hc [0-9a-f]{40}$
 {% if platform_cert_operator.account == 'arc-operator' %}
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-client-refresh c235hc [0-9a-f]{40}$

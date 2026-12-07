@@ -57,7 +57,7 @@ def main(argv=None, *, client=None, config_path=CONFIG, out=sys.stdout, sleep=ti
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--job")
     mode.add_argument("--pid", type=int)
-    parser.add_argument("--path", choices=("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"))
+    parser.add_argument("--path", choices=("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent", "c235hc/git-repair"))
     args = parser.parse_args(argv)
     if not args.check and not args.path:
         parser.error("--path is required with --job or --pid")
