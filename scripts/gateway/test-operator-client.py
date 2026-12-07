@@ -91,6 +91,32 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(client.Refused):
                     client.request(invalid, {})
 
+    def test_bwrap_profile_wire_is_exact_arc_only_and_owner_gated(self):
+        sha = "a" * 40
+        wire = "customer-bubblewrap-profile c235hc " + sha
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-profile", "c235hc", sha)])
+        self.assertEqual(forced.lane_key(rows), "customer-gateway.bubblewrap-profile")
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        self.assertIsNone(forced.gate(wire, rows))
+        for form in (wire, "sitting - - | " + wire):
+            mapped = forced.commands(form)
+            for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+                self.assertEqual(forced.admitted(mapped, account), account == "arc-operator")
+        for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+            self.assertEqual("^bubblewrap-profile c235hc" in "\n".join(sudo_rows(account)), account == "arc-operator")
+        for form in (wire, "admit " + wire, "job-start-as arc in bwrap-repair " + wire):
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, {"machine_identity": "prod-arc-haven"})
+            with self.assertRaises(client.Refused):
+                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+        for bad in (wire.replace("c235hc", "c0test"), wire.replace(sha, "main"), wire + " --force", wire + " /tmp/profile"):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaises(client.Refused):
+                client.request(bad, {})
+
     def test_client_refresh_stays_arc_only_with_owner_go(self):
         sha = "a" * 40
         wire = f"1585 roboforge-client-refresh {sha}"
