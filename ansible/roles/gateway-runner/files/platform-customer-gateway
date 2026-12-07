@@ -245,7 +245,7 @@ def classify(lines):
 # read, in the same job, so no second route or caller timing is needed (#1628).
 # Only its exit code and a fixed diagnostic category cross the SSH boundary.
 PROBE = ["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash", "-lc",
-         "exec codex sandbox --permission-profile :read-only -- /usr/bin/true"]
+         'cd -- "$HOME" && exec codex sandbox --permission-profile :read-only -- /usr/bin/true']
 
 
 PROBE_LIMIT = 16384
