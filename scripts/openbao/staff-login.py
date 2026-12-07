@@ -9,6 +9,7 @@ terminal or a command argument.
 """
 import json
 import os
+import re
 from pathlib import Path
 import ssl
 import subprocess
@@ -54,7 +55,7 @@ def bao(args, payload, env):
     return result.stdout
 
 
-def login(deliver, *, mint=False):
+def login(deliver, *, mint=False, git_repair=False):
     """Return a short-lived staff token in memory; deliver link only via caller custody."""
     pins = Path(os.environ.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
     issuer = json.loads(pins.read_text())["bound_issuer"]
@@ -64,7 +65,9 @@ def login(deliver, *, mint=False):
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect(),
     )
-    client = "openbao-mint" if mint else "openbao-cli"
+    if mint and git_repair:
+        raise ValueError("ambiguous device purpose")
+    client = "openbao-git-repair" if git_repair else "openbao-mint" if mint else "openbao-cli"
     code, dev = post(op, issuer, "auth/device", {"client_id": client})
     if code != 200:
         sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
@@ -92,15 +95,42 @@ def login(deliver, *, mint=False):
             # An old token or a wrapping setting must not change this login.
             for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
                 env.pop(name, None)
-            reply = bao(["write", "-format=json", "auth/jwt-mint/login" if mint else "auth/jwt-staff/login", "-"],
-                        json.dumps({"role": "mint-parent" if mint else "staff", "jwt": token["access_token"]}).encode(), env)
-            auth = json.loads(reply)["auth"]
+            mount = "auth/jwt-git-repair/login" if git_repair else "auth/jwt-mint/login" if mint else "auth/jwt-staff/login"
+            reply = bao(["write", "-format=json", mount, "-"],
+                        json.dumps({"role": "c235hc-git-repair" if git_repair else "mint-parent" if mint else "staff", "jwt": token["access_token"]}).encode(), env)
+            validated = json.loads(reply)
+            auth = validated["auth"]
+            if git_repair:
+                # Only signature-validated OpenBao metadata is authority.
+                # Never decode an unverified JWT or trust STAFF_UUID.
+                try:
+                    return git_repair_receipt(validated)
+                finally:
+                    revoke_env = dict(env, BAO_TOKEN=auth["client_token"])
+                    bao(["token", "revoke", "-self"], None, revoke_env)
             return auth["client_token"]
         if token.get("error") == "slow_down":
             interval += 5
         elif token.get("error") != "authorization_pending":
             sys.exit("Device sign-in stopped. Start again and approve your own code.")
     sys.exit("The code expired. Start sign-in again.")
+
+
+def git_repair_receipt(validated):
+    auth = validated["auth"]
+    metadata = auth.get("metadata") or {}
+    subject, holder = metadata.get("private_subject"), metadata.get("configured_holder")
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if (not isinstance(subject, str) or not re.fullmatch(uuid, subject) or subject != holder
+            or metadata.get("action") != "c235hc/git-repair"
+            or auth.get("policies") != ["git-repair-auth"]
+            or bool(auth.get("identity_policies"))
+            or auth.get("token_policies", ["git-repair-auth"]) != ["git-repair-auth"]
+            or not isinstance(validated.get("request_id"), str)
+            or not re.fullmatch(uuid, validated["request_id"])):
+        raise ValueError("private staff subject does not hold the fixed Git entitlement")
+    return {"staff_subject": subject, "holder": holder, "action": metadata["action"],
+            "approval_id": validated["request_id"]}
 
 
 def main():

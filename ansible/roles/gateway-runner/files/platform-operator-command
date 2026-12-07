@@ -69,7 +69,7 @@ NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-tea
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
 UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.probe", "clawrouter.snapshot", "console.migrate",
-    "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
+    "customer-gateway.git-check", "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.roboforge-provider-compare", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile", "gateway-widgets.plan", "stripe-cleanup.check", "role-self.status",
     "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
@@ -152,7 +152,7 @@ def owner_go(rows):
     if name == "platform-wazuh":
         return args[0] in ("manager", "agents", "finish")
     if name in ("platform-customer-gateway", "platform-maintenance-gateway", "platform-team-gateway"):
-        return args[0] not in ("health", "roboforge-binding", "roboforge-groups-inspect")
+        return args[0] not in ("git-check", "health", "roboforge-binding", "roboforge-groups-inspect")
     if name == "platform-console":
         return args[0] == "migrate"
     if name == "platform-stripe-cleanup":
@@ -338,6 +338,9 @@ def route(original):
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
         return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
+    git = re.fullmatch(r"support-git-(check|repair) c235hc ([0-9a-f]{40})(?: ([0-9a-f]{64}))?", original)
+    if git and ((git[1] == "check" and git[3] is None) or (git[1] == "repair" and git[3] is not None)):
+        return [("/usr/local/sbin/platform-customer-gateway", "git-" + git[1], "c235hc", git[2], *([git[3]] if git[3] else []))]
     roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) ([0-9a-f]{40})", original)
     if roboforge:
         return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
@@ -475,6 +478,8 @@ def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "bubblewrap-profile":
         return account == "arc-operator"
+    if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] in ("git-check", "git-repair"):
+        return account in ("arc-operator", "roboforge-operator")
     if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("operator-client-haven", "operator-client-haven-check"):
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-public-guard" or rows[0][1] == "roboforge-client-refresh":
@@ -487,6 +492,8 @@ def admitted(rows, account):
     if rows[0][0] == "/usr/local/sbin/platform-key-window" and len(rows[0]) > 3:
         for encoded in rows[0][3:]:
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+            if wire.startswith("support-git-repair ") and account not in ("arc-operator", "roboforge-operator"):
+                return False
             if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1] in ("c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
@@ -754,6 +761,8 @@ def started_by(directory):
 
 def start_job(inner, account, caller=None, journal=None):
     rows = commands(inner)
+    if rows[0][1] == "git-repair" and journal is None:
+        raise ValueError("fixed Git repair requires a detached job in an open journal")
     if rows[0][1] == "roboforge-client-refresh" and journal is None:
         raise ValueError("client refresh requires a detached job in an open journal")
     if rows[0][1] == "roboforge-groups-recover-drained" and journal is None:
@@ -932,6 +941,9 @@ def main():
             print("admit: YubiKey: " + ("the open window lists this job" if listed.returncode == 0 else
                   "no open window lists this job; it runs only in a sitting that lists it"), file=sys.stderr)
         return 0
+    if rows[0][1] == "git-repair":
+        print("fixed Git repair requires a detached journal job", file=sys.stderr)
+        return 2
     if rows[0][1] == "roboforge-groups-recover-drained":
         print("group recovery requires a detached journal job", file=sys.stderr)
         return 2

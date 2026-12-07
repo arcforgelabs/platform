@@ -133,3 +133,13 @@ This group satisfies only exact Cloudflare-master/Linode-parent control groups.
 Ordinary minters retain outside batch approval; --job-approval is explicit.
 No client secret/new signing key or live Keycloak change is introduced by source.
 Activation follows docs/gateway-operator-route-acceptance.md in a reviewed Deploy.
+
+### Fixed c235hc Git action
+
+The separate public device client `openbao-git-repair` uses the existing
+passkey-only flow and ES256 key. It has no group mapper or generic staff policy.
+Its signed configured holder comes from `keycloak_user.staff["samuel"].id`.
+The gateway requires the authenticated subject to equal that holder.
+The only action is `c235hc/git-repair`; no email or customer identity mapping applies.
+The nonsecret `fixed_git_repair_entitlement` output records this contract.
+See [the support runbook](../../docs/support-access.md#one-fixed-c235hc-git-repair-source-only).

@@ -181,3 +181,73 @@ resource "keycloak_openid_group_membership_protocol_mapper" "openbao_mint" {
   add_to_id_token     = false
   add_to_userinfo     = false
 }
+
+# One action, one private staff holder. No customer identity or support-deep role.
+resource "keycloak_openid_client" "git_repair" {
+  realm_id    = keycloak_realm.staff.id
+  client_id   = "openbao-git-repair"
+  name        = "Arc Forge c235hc fixed Git repair - Samuel only - compare job code"
+  access_type = "PUBLIC"
+  enabled     = true
+
+  standard_flow_enabled                     = false
+  implicit_flow_enabled                     = false
+  direct_access_grants_enabled              = false
+  oauth2_device_authorization_grant_enabled = true
+  oauth2_device_code_lifespan               = "300"
+  oauth2_device_polling_interval            = "5"
+  access_token_lifespan                     = "300"
+  consent_required                          = true
+  # Request consent, not an every-job guarantee: Keycloak can reuse grants.
+  # Activation must prove a displayed scope and same-user repeat sign-in.
+  full_scope_allowed = false
+
+  # A fresh YubiKey touch for each sign-in, as for Linode.
+  authentication_flow_binding_overrides {
+    browser_id = keycloak_authentication_flow.openbao_browser.id
+  }
+
+  extra_config = {
+    "access.token.signed.response.alg" = "ES256"
+    "id.token.signed.response.alg"     = "ES256"
+  }
+
+  depends_on = [
+    keycloak_authentication_execution.openbao_passkey,
+    keycloak_realm_keystore_ecdsa_generated.openbao_2026,
+  ]
+}
+
+# Only the claims OpenBao reads: sub (user_claim, from the basic scope), aud
+# (bound_audiences) and groups (policies).
+resource "keycloak_openid_client_default_scopes" "git_repair" {
+  realm_id       = keycloak_realm.staff.id
+  client_id      = keycloak_openid_client.git_repair.id
+  default_scopes = ["basic"]
+}
+
+resource "keycloak_openid_audience_protocol_mapper" "git_repair" {
+  realm_id                 = keycloak_realm.staff.id
+  client_id                = keycloak_openid_client.git_repair.id
+  name                     = "audience-openbao-git-repair"
+  included_custom_audience = "openbao-git-repair"
+  add_to_access_token      = true
+  add_to_id_token          = false
+}
+
+
+resource "keycloak_openid_hardcoded_claim_protocol_mapper" "git_repair" {
+  for_each = {
+    git_repair_holder = keycloak_user.staff["samuel"].id
+    git_repair_action = "c235hc/git-repair"
+  }
+  realm_id            = keycloak_realm.staff.id
+  client_id           = keycloak_openid_client.git_repair.id
+  name                = each.key
+  claim_name          = each.key
+  claim_value         = each.value
+  claim_value_type    = "String"
+  add_to_access_token = true
+  add_to_id_token     = false
+  add_to_userinfo     = false
+}

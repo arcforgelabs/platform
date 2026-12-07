@@ -1597,3 +1597,14 @@ use validation. The reset owner closes retained originals on every exit.
 No original63 status or replacement-host mask is weakened. The effect/check
 owner changes invalidate R3's old owner_sha256 closure: exact-delta review is
 required, never silent hash repinning or reuse of unused-source acceptance.
+
+## Fixed c235hc Git action
+
+The installed customer owner supports `support-git-check c235hc SHA` and
+`support-git-repair c235hc SHA PLANID` through the existing operator selector.
+The repair requires a detached journal job and a dedicated, single-action
+YubiKey sitting under Samuel's existing private staff identity.
+It admits only the reviewed official `git`/`git-man` repair on the pinned instance.
+It grants no remote shell or generic support-root membership.
+See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
+for installation, exact wires, honest notice failures and no-replay handling.

@@ -2404,6 +2404,8 @@ def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromModule(pilot_cases))
     groups = load("roboforge_groups_cases", os.path.join(HERE, "roboforge-groups-cases.py"))
     tests.addTests(loader.loadTestsFromModule(groups))
+    fixed_git = load("fixed_git_cases", os.path.join(HERE, "fixed-git-cases.py"))
+    tests.addTests(loader.loadTestsFromModule(fixed_git))
     return tests
 
 

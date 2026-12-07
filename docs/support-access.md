@@ -114,3 +114,107 @@ observer role set with `users.setRole`, so it comes after `box.user`.
 
 Known gap: `support@arcforge.au` has `operator.admin` on every box today.
 The design removes it from customer boxes.
+
+## One fixed c235hc Git repair (source only)
+
+This action is not a support pilot or a `box.root` grant. It opens no shell.
+Samuel remains the named holder through his existing private staff identity.
+The managed machine certificate and build SSH key supply transport only.
+
+The maintained holder is `keycloak_user.staff["samuel"].id` in
+`tofu/staff-keycloak`. The dedicated device client is `openbao-git-repair`.
+Its signed claims name that holder and only `c235hc/git-repair`.
+OpenBao validates the issuer, ES256 signature, audience and client on the
+separate `jwt-git-repair/c235hc-git-repair` route. The installed sign-in owner
+compares the authenticated private subject with the signed configured holder.
+No email, public identity, caller UUID or `staff-approve` policy supplies authority.
+The short-lived authentication token has only self-revocation rights.
+The owner revokes it before opening the existing one-use operation window.
+The approval ID is the actual OpenBao login request ID, not a caller label.
+
+### Installation and live proof
+
+An operator must first deploy reviewed main source through the existing owners.
+Source tests neither install these commands nor qualify a production identity.
+
+1. Apply `tofu/staff-keycloak` through its existing attended private admin route.
+   Review only the dedicated client, mapper and nonsecret entitlement output.
+   Do not add `support-deep` or any generic root membership.
+2. Run the existing OpenBao staff setup from that reviewed source.
+   This configures only the separate authentication role and self-revocation policy.
+   Keep its existing recovery ceremony and admission checks.
+3. Install the full gateway role at the same reviewed main SHA.
+   Keep the exact source-install YubiKey gate and activation receipt.
+   A tool-shelf update alone cannot install the selector or sudo rules.
+4. Refresh the installed operator client and private delivery helper through their
+   existing host owner. Keep the existing machine identity and gateway host pin.
+5. Qualify the live staff flow with Samuel's YubiKey and a non-holder refusal.
+   Prove actual private link delivery, fresh passkey authentication and token revocation.
+   Keep every existing runtime refusal. Source support does not override one.
+
+No package command ran on c235hc during source development.
+The installed OS, Git version, archive candidate and wrapper remain unverified.
+The read-only command below supplies those facts through the admitted route.
+Missing stock `python3-apt`, official metadata, rollback package, managed service,
+source activation or host identity causes a refusal, not a fallback installation.
+
+### Exact wires
+
+Use the installed `operator-client.request` library and its owner-installed JSON
+configuration. These are wire strings, not shell commands.
+Replace `SHA` with the full reviewed main commit. Replace `PLANID` with the
+64-character `plan_id` from the check. `JOURNAL` names an existing open journal.
+
+```text
+support-git-check c235hc SHA
+job-start in JOURNAL sitting - PLANID | support-git-repair c235hc SHA PLANID
+job-start in JOURNAL support-git-repair c235hc SHA PLANID
+```
+
+Deliver the sitting's approval privately through the installed helper:
+
+```text
+arc-operator-deliver --job SITTING_JOB_ID --path c235hc/git-repair
+```
+
+Compare the code and the client name, `c235hc fixed Git repair - Samuel only`.
+The page does not independently prove the source or job: check the private
+message's exact wire and plan digest too. The agent controls that message.
+No new trusted display or approval service is introduced here.
+A Git repair must have its own sitting. Mixed key or operation lists are refused.
+The sitting closes as soon as its one turn is consumed.
+The action grant closes with the detached operation's terminal receipt.
+
+The check reads only installed code and the existing official Ubuntu package cache.
+It does not download packages, update package lists or write host files.
+Its receipt names the candidate and rollback versions and SHA-256 package hashes.
+The digest also binds the source, pinned instance, OS, apt configuration,
+normal managed Git wrapper bytes and service PATH hash.
+An unsupported official candidate reports `eligible: false`; do not add a PPA.
+The plan expires after 30 minutes. Another check refreshes only an unconsumed plan.
+
+The repair rechecks these choices before spending its exact one-use turn.
+It retains verified rollback packages before installing anything.
+It downloads only the approved `git` and `git-man` packages from official archives.
+It tests the extracted candidate with `--no-lazy-fetch --version` first.
+The apt simulation must touch only those two packages, with no removal.
+The install uses exact versions, `--only-upgrade`, `--no-download` and `--no-remove`.
+It never upgrades the full OS, adds a repository or restarts unrelated services.
+The final check runs `git --no-lazy-fetch --version` as the actual `openclaw`
+service account, through the normal wrapper selected by the live service PATH.
+It does not restart OpenClaw or alter customer files.
+
+Both ends retain a durable, action-wide consumed intent before effects.
+A timeout, disconnect, partial result, new plan or different source cannot reset it.
+Retain the original job ID and inspect its journal. Never automatically retry,
+clear the intent, downgrade packages or restore a previous credential state.
+Rollback packages are recovery material, not approval for an automatic rollback.
+
+Each terminal receipt records the authenticated staff subject, holder, real
+approval ID, exact wire hash, source, plan and closed grant.
+It explicitly reports `critical_alarm: delivery-not-verified` and
+`owner_notice: delivery-not-verified`. These are delivery failure receipts,
+not claims that a page or email was sent. The operator must deliver the
+critical page and Owner notice through the existing support process and
+record its evidence in the same journal. Do not close operational delivery
+as complete while those notices or the host result remain unverified.
