@@ -107,7 +107,10 @@
           - >-
             openbao_sshd_root_before.stdout_lines | reject('match', '^allowusers ') | list ==
             openbao_sshd_root_after.stdout_lines | reject('match', '^allowusers ') | list
-          - "'permitrootlogin without-password' in openbao_sshd_root_after.stdout_lines"
+          # OpenSSH versions print either documented synonym for this same mode.
+          - >-
+            'permitrootlogin without-password' in openbao_sshd_root_after.stdout_lines or
+            'permitrootlogin prohibit-password' in openbao_sshd_root_after.stdout_lines
           - >-
             openbao_sshd_root_after.stdout_lines | select('match', '^allowusers ') | list ==
             ['allowusers root', 'allowusers openbao-recovery2059']

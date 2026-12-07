@@ -293,7 +293,8 @@ class SshTest(unittest.TestCase):
             root = self.native(directory, "root")
             disabled.pop("allowusers")
             self.assertEqual({k: v for k, v in root.items() if k != "allowusers"}, disabled)
-            self.assertEqual(root["permitrootlogin"], "without-password")
+            # OpenSSH prints either documented synonym, depending on version.
+            self.assertIn(root["permitrootlogin"], ("without-password", "prohibit-password"))
             self.assertEqual(root["forcecommand"], "none")
 
     def test_native_locale_acceptance_does_not_weaken_entry_but_earlier_match_refuses(self):
@@ -366,6 +367,24 @@ class RoleTest(unittest.TestCase):
             task.pop("loop"); task.pop("loop_control")
             task.update(vars={"item": {"item": ENTRY, "stat": stat},
                               "getent_passwd": {ACCOUNT: user}}, register="checked", ignore_errors=True)
+            tasks.extend([task, {"ansible.builtin.assert": {"that": "checked.failed == " + str(failure).lower()}}])
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.ansible(Path(directory), tasks)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_native_root_mode_synonyms_keep_password_modes_denied(self):
+        block = next(t for t in yaml.safe_load((ROLE / "tasks/sshd.yml").read_text()) if "block" in t)
+        source = next(t for t in block["block"] if t["name"].startswith("Preserve all effective gateway root"))
+        tasks = []
+        for mode, failure in (("without-password", False), ("prohibit-password", False),
+                              ("yes", True), ("no", True), ("forced-commands-only", True)):
+            task = copy.deepcopy(source)
+            task.pop("when")
+            task.update(vars={
+                "openbao_sshd_root_before": {"stdout_lines": ["allowusers root", "permitrootlogin " + mode]},
+                "openbao_sshd_root_after": {"stdout_lines": ["allowusers root", "allowusers " + ACCOUNT,
+                                                           "permitrootlogin " + mode]},
+            }, register="checked", ignore_errors=True)
             tasks.extend([task, {"ansible.builtin.assert": {"that": "checked.failed == " + str(failure).lower()}}])
         with tempfile.TemporaryDirectory() as directory:
             result = self.ansible(Path(directory), tasks)
