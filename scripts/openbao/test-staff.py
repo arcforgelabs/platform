@@ -405,5 +405,46 @@ def aegis_machine():
 
 aegis_machine()
 
+# The dedicated fixed-action role verifies real signed claims but gives no
+# operation authority by itself. The installed sign-in helper additionally
+# compares its verified metadata before creating the one-use exact wire.
+def fixed_git_auth():
+    holder = "11111111-2222-4333-8444-555555555555"
+    other = "99999999-2222-4333-8444-555555555555"
+    path = Path(__file__).with_name("staff-login.py")
+    loader = importlib.machinery.SourceFileLoader("fixed_git_auth_staff", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    claims = dict(aud="openbao-git-repair", git_repair_holder=holder, git_repair_action="c235hc/git-repair")
+    for subject in (holder, other):
+        signed = jwt(subject, "openbao-git-repair", **claims)
+        result = bao(["write", "-format=json", "auth/jwt-git-repair/login", "-"],
+                     payload={"role": "c235hc-git-repair", "jwt": signed})
+        check(result.returncode == 0, "fixed Git: valid dedicated signed claims authenticate")
+        if result.returncode:
+            continue
+        validated = json.loads(result.stdout)
+        token = validated["auth"]["client_token"]
+        try:
+            receipt = module.git_repair_receipt(validated)
+        except ValueError:
+            check(subject == other, "fixed Git: a non-holder gets no action receipt")
+        else:
+            check(subject == holder and receipt["approval_id"] == validated["request_id"],
+                  "fixed Git: receipt truthfully names private holder and actual login request")
+        for args in (["read", "kv-admin/data/cloudflare/master"], ["read", "secret/data/arc/a2a"],
+                     ["write", "ssh-operators/sign/openclaw", "public_key=invalid"]):
+            check(denied(bao(args, token)), "fixed Git auth token has no secret, parent or SSH authority")
+        check(bao(["token", "revoke", "-self"], token).returncode == 0, "fixed Git: self-revocation succeeds")
+    for overrides in ({"aud": "openbao"}, {"azp": "openbao-cli"},
+                      {"git_repair_action": "box.root"}, {"iss": "https://wrong.example"}):
+        values = dict(claims, **overrides)
+        azp = values.pop("azp", "openbao-git-repair")
+        result = bao(["write", "-format=json", "auth/jwt-git-repair/login", "-"],
+                     payload={"role": "c235hc-git-repair", "jwt": jwt(holder, azp, **values)})
+        check(result.returncode != 0, "fixed Git: wrong issuer/audience/client/action is refused")
+
+fixed_git_auth()
+
 print(f"{passed} passed, {failed} failed (staff sign-in)")
 sys.exit(1 if failed else 0)

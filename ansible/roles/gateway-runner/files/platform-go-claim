@@ -44,6 +44,9 @@ def _owner_wire(tool, args):
             return "role-run " + args[0]
         if len(args) == 2 and args[0] in ("tools", "check") and re.fullmatch(sha, args[1]):
             return ("tools-run " if args[0] == "tools" else "role-check ") + args[1]
+    if (tool == "platform-customer-gateway" and len(args) == 4 and args[:2] == ["git-repair", "c235hc"]
+            and re.fullmatch(sha, args[2]) and re.fullmatch(r"[0-9a-f]{64}", args[3])):
+        return "support-git-repair c235hc " + " ".join(args[2:])
     if tool == "platform-customer-gateway" and len(args) == 3 and re.fullmatch(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}", args[1]) and re.fullmatch(sha, args[2]):
         mode, box, source = args
         if mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test"):
@@ -164,10 +167,11 @@ def require_owner(tool, args):
     if wire is None:
         raise ValueError("no exact source-bound hardware wire for this owner invocation")
     name = hashlib.sha256(("go:" + wire).encode()).hexdigest()
-    code = subprocess.run([sys.executable, "-I", os.path.realpath(__file__), "--owner", name],
-                          stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C"}).returncode
-    if code:
+    result = subprocess.run([sys.executable, "-I", os.path.realpath(__file__), "--owner", name],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", "LANG": "C"})
+    if result.returncode:
         raise ValueError("required YubiKey sitting did not grant this exact owner wire; nothing ran")
+    return json.loads(result.stdout) if args[:2] == ["git-repair", "c235hc"] and result.stdout else None
 
 
 def ask(body, path=SOCKET):
@@ -204,6 +208,8 @@ def main(argv, path=SOCKET):
         return 0 if listed else REFUSED
     reply = ask({"go": name[0]}, path)
     if reply and reply.get("go_granted") == name[0]:
+        if owner and "approval" in reply:
+            print(json.dumps(reply["approval"], sort_keys=True), flush=True)
         print("platform-go-claim: the open window covers this YubiKey job; it runs", file=sys.stderr, flush=True)
         return 0
     print("platform-go-claim: refused: no open window lists this YubiKey job, or it already ran in it; "

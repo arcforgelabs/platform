@@ -1297,12 +1297,12 @@ def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
     print(json.dumps({"minter_check": "pass" if ok else "fail", "probes": results}))
     return 0 if ok else 4
 
-def job_staff_login(expected):
+def job_staff_login(expected, *, git_repair=False):
     """Private local link pickup, no chat/log delivery or token-helper persistence."""
     import importlib.machinery
     import importlib.util
     import tempfile
-    if expected not in (MASTER_PATH, "kv-admin/data/linode/parent"):
+    if expected not in (MASTER_PATH, "kv-admin/data/linode/parent") and not (git_repair and expected == "c235hc/git-repair"):
         die("job approval admits only the two vendor parent paths")
     candidates = [f"{TOOLS}/libexec/platform-runner/staff-login.py"]
     # A privileged production process never imports a checkout fallback.
@@ -1347,7 +1347,7 @@ def job_staff_login(expected):
                            "start_ticks": pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]}, output)
             print("mint-token: waiting for private staff YubiKey approval; job " + str(os.getpid()) + "; root-owned pickup " + directory,
                   file=sys.stderr, flush=True)
-        return module.login(deliver, mint=True)
+        return module.login(deliver, git_repair=True) if git_repair else module.login(deliver, mint=True)
 
 
 def approve_job_read(staff, accessor, expected):
@@ -1753,6 +1753,14 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
     entries, gos = window_entries(text, none_ok=bool(gos)), list(gos)
     if digest is not None and not GO_HASH_RE.fullmatch(digest):
         die("--digest must be 64 lowercase hex characters")
+    repair = [wire for wire in gos if wire.startswith("support-git-repair ")]
+    if repair:
+        if entries or len(gos) != 1 or not re.fullmatch(r"support-git-repair c235hc [0-9a-f]{40} [0-9a-f]{64}", repair[0]):
+            die("fixed Git repair requires its own single-action sitting")
+        def approve_repair():
+            receipt = job_staff_login("c235hc/git-repair", git_repair=True)
+            return {**receipt, "wire_hash": go_hash(repair[0])}
+        approve = approve_repair
     total = len(entries) + len(gos)
     print(f"mint-token: approval process {os.getpid()}", file=sys.stderr, flush=True)
     if digest:
@@ -1825,8 +1833,9 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
     # The window's own read never goes to a window: the socket is made after it.
     if entries:
         master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
+        approval = None
     else:
-        (approve or approve_only)()
+        approval = (approve or approve_only)()
         master = None
     unused, used, bound, why = list(entries), [], False, "stopped"
     open_gos = {go_hash(wire): wire for wire in gos}
@@ -1841,7 +1850,7 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
         server.listen(4)
         deadline = clock() + minutes * 60
         until = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        record(phase="open", approved_at=utc_stamp(), until=until, used=[],
+        record(phase="open", approval=approval, approved_at=utc_stamp(), until=until, used=[],
                unused=unused + ["go " + wire for wire in open_gos.values()])
         print(json.dumps({"window_ready": len(entries) + len(open_gos), "minutes": minutes,
                           "until": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
@@ -1873,7 +1882,7 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
                         if uid == WINDOW_PEER_UID and wanted in open_gos and go_caller(pid, wanted):
                             wire = open_gos.pop(wanted)
                             with contextlib.suppress(OSError):
-                                conn.sendall(json.dumps({"go_granted": wanted}).encode() + b"\n")
+                                conn.sendall(json.dumps({"go_granted": wanted, **({"approval": approval} if approval else {})}).encode() + b"\n")
                             used.append("go " + wire)
                             print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
                             turns()

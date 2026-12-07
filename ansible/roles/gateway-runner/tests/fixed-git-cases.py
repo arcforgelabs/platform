@@ -1,0 +1,359 @@
+"""Offline proof at the fixed Git action's owning boundaries. No live apt/SSH."""
+import ast
+import base64
+import contextlib
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest.mock import patch, Mock
+
+ROOT = Path(__file__).resolve().parents[4]
+FILES = ROOT / 'ansible/roles/gateway-runner/files'
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+base = load('fixed_git_base_fixture', Path(__file__).with_name('test-platform-customer-gateway.py'))
+gateway = base.pcg
+worker = load('fixed_git_host_worker', ROOT / 'ansible/files/c235hc-git-repair.py')
+claim = load('fixed_git_go_claim', FILES / 'platform-go-claim')
+forced = load('fixed_git_forced', FILES / 'platform-operator-command')
+client = load('fixed_git_client', ROOT / 'scripts/gateway/operator-client.py')
+staff = load('fixed_git_staff', ROOT / 'scripts/openbao/staff-login.py')
+mint = load('fixed_git_mint', ROOT / 'scripts/cloudflare/mint-token')
+SHA, IDENT = 'a' * 40, 'b' * 64
+SUBJECT = '11111111-2222-4333-8444-555555555555'
+APPROVAL = '99999999-2222-4333-8444-555555555555'
+
+
+def snapshot():
+    return {'os': 'noble', 'apt_config': 'c' * 64, 'candidate_supports_feature': True,
+            'managed_git': {'path': '/usr/local/bin/git', 'sha256': 'd' * 64, 'path_sha256': 'e' * 64, 'supports': False},
+            'packages': {name: {kind: {'version': version, 'sha256': ('f' if kind == 'candidate' else '1') * 64,
+                                      'architecture': 'amd64' if name == 'git' else 'all'}
+                               for kind, version in [('candidate', '1:2.45.2-1ubuntu1'), ('rollback', '1:2.43.0-1ubuntu1')]}
+                         for name in ('git', 'git-man')}}
+
+
+def approved(wire):
+    return {'staff_subject': SUBJECT, 'holder': SUBJECT, 'approval_id': APPROVAL,
+            'action': 'c235hc/git-repair', 'wire_hash': forced.go_hash(wire)}
+
+
+class RouteTests(unittest.TestCase):
+    fake = base.PlatformCustomerGatewayTests.fake
+    patched = base.PlatformCustomerGatewayTests.patched
+    custody = base.PlatformCustomerGatewayTests.custody
+
+    def test_real_route_parse_classifier_and_sudo_forms(self):
+        import jinja2
+        for mode in ('check', 'repair'):
+            wire = f'support-git-{mode} c235hc {SHA}' + (' ' + IDENT if mode == 'repair' else '')
+            rows = forced.commands(wire)
+            args = list(rows[0][1:])
+            self.assertEqual(gateway.parse(args), ('git-' + mode, 'c235hc', SHA, IDENT if mode == 'repair' else ''))
+            self.assertEqual(forced.needs_go(rows), mode == 'repair')
+            self.assertIsNone(forced.gate(wire, rows))
+            for account in ('arc-operator', 'roboforge-operator', 'aegis-operator'):
+                self.assertEqual(forced.admitted(rows, account), account != 'aegis-operator')
+                text = jinja2.Environment(loader=jinja2.FileSystemLoader(str(FILES.parent / 'templates'))).get_template('openclaw-operator-sudoers.j2').render(ansible_managed='fixture', platform_cert_operator={'account': account})
+                self.assertEqual('^git-check c235hc' in text, account != 'aegis-operator')
+            for machine in ('prod-arc-haven', 'prod-gw-c235hc-01'):
+                with self.assertRaises(KeyError):
+                    client.request(wire, {'machine_identity': machine})  # passes route; missing gateway_host fixture
+            with patch.object(claim, 'FORCED_COMMAND', str(FILES / 'platform-operator-command')):
+                self.assertEqual(claim.owner_wire('platform-customer-gateway', args), wire if mode == 'repair' else None)
+            for bad in (wire.replace('c235hc', 'c0test'), wire.replace(SHA, 'main'), wire + ' extra',
+                        f'support-git-repair c235hc {SHA}', f'support-git-check c235hc {SHA} {IDENT}'):
+                with self.assertRaises(ValueError):
+                    forced.commands(bad)
+
+    def test_real_entry_uses_activated_source_target_locks_and_special_owner(self):
+        for mode in ('git-check', 'git-repair'):
+            rs, work, secrets = self.fake(box='c235hc', customer_file='id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n')
+            self.addCleanup(__import__('shutil').rmtree, work)
+            self.addCleanup(__import__('shutil').rmtree, secrets)
+            args = [mode, 'c235hc', SHA] + ([IDENT] if mode == 'git-repair' else [])
+            with self.patched(rs, work, secrets), patch.object(gateway, 'run_fixed_git', return_value=0) as action:
+                self.assertEqual(gateway.main(args), 0)
+                self.assertEqual(action.call_args.args[2:5], (mode, SHA, IDENT if mode == 'git-repair' else ''))
+            self.assertEqual(rs.locks, [('customer-c235hc', mode == 'git-check'), ('gateway-role', True)])
+            rs.installed_source().snapshot.assert_called()
+            rs.installed_source().checkout.assert_called_once()
+            rs.require_owner_go.assert_not_called()  # specialized owner claims after exact package preflight
+            self.assertEqual(rs.not_older.call_count, int(mode == 'git-repair'))
+
+    def test_source_install_gate_stays_separate_and_mandatory(self):
+        rows = forced.route('role-run ' + SHA)
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        self.assertNotEqual(forced.go_hash('role-run ' + SHA), forced.go_hash('support-git-repair c235hc ' + SHA + ' ' + IDENT))
+
+
+class IdentityTests(unittest.TestCase):
+    def reply(self):
+        return {'request_id': APPROVAL, 'auth': {'client_token': 'synthetic-token', 'policies': ['git-repair-auth'],
+                'metadata': {'private_subject': SUBJECT, 'configured_holder': SUBJECT, 'action': 'c235hc/git-repair'}}}
+
+    def test_verified_private_subject_not_caller_or_staff_approve(self):
+        reply = self.reply()
+        self.assertEqual(staff.git_repair_receipt(reply)['approval_id'], APPROVAL)
+        for field, value in [('private_subject', APPROVAL), ('configured_holder', APPROVAL), ('action', 'box.root')]:
+            bad = copy.deepcopy(reply); bad['auth']['metadata'][field] = value
+            with patch.dict(os.environ, {'STAFF_UUID': SUBJECT}), self.assertRaises(ValueError):
+                staff.git_repair_receipt(bad)
+        bad = copy.deepcopy(reply); bad['auth']['identity_policies'] = ['staff-approve']
+        with self.assertRaises(ValueError): staff.git_repair_receipt(bad)
+        for policies in (['staff-approve'], ['git-repair-auth', 'default'], ['root']):
+            bad = copy.deepcopy(reply); bad['auth']['policies'] = policies
+            with self.assertRaises(ValueError): staff.git_repair_receipt(bad)
+        hcl = (ROOT / 'tofu/staff-keycloak/openbao.tf').read_text()
+        self.assertIn('git_repair_holder = keycloak_user.staff["samuel"].id', hcl)
+        self.assertNotIn('keycloak_user.staff["samuel"].email', hcl)
+
+    def test_device_real_login_uses_dedicated_auth_and_revokes_on_success_and_mismatch(self):
+        issuer = json.loads((ROOT / 'scripts/openbao/staff-jwt.json').read_text())['bound_issuer']
+        for mismatch in (False, True):
+            reply = self.reply()
+            if mismatch: reply['auth']['metadata']['private_subject'] = APPROVAL
+            posts = [(200, {'verification_uri_complete': issuer + '/device?user_code=FIXEDTEST', 'device_code': 'synthetic', 'expires_in': 30, 'interval': 1}), (200, {'access_token': 'synthetic-jwt'})]
+            with patch.dict(os.environ, {'BAO_ADDR': 'https://fixture.example'}), patch.object(staff, 'post', side_effect=posts) as post, patch.object(staff.time, 'sleep'), patch.object(staff, 'bao', side_effect=[json.dumps(reply).encode(), b'']) as bao:
+                if mismatch:
+                    with self.assertRaises(ValueError):staff.login(lambda _: None, git_repair=True)
+                else:self.assertEqual(staff.login(lambda _: None, git_repair=True)['staff_subject'], SUBJECT)
+                self.assertTrue(all(c.args[3]['client_id'] == 'openbao-git-repair' for c in post.call_args_list))
+                self.assertEqual(bao.call_args_list[0].args[0][2], 'auth/jwt-git-repair/login')
+                self.assertEqual(bao.call_args_list[1].args[0], ['token', 'revoke', '-self'])
+                self.assertEqual(bao.call_args_list[1].args[2]['BAO_TOKEN'], 'synthetic-token')
+
+    def test_real_window_has_single_action_receipt_and_no_replay(self):
+        wire = f'support-git-repair c235hc {SHA} {IDENT}'
+        receipt = approved(wire)
+        with tempfile.TemporaryDirectory() as directory:
+            ready, answer, error = threading.Event(), [], []
+            def record(**fields):
+                if fields.get('phase') == 'open': ready.set()
+            def serve():
+                try:
+                    mint.cmd_window('-', mint.datetime.now(mint.timezone.utc), directory=directory,
+                                    gos=[wire], go_caller=lambda *_: True)
+                except BaseException as ex:error.append(ex); ready.set()
+            write_state = mint.write_window_state
+            def persist(path, fields):
+                write_state(path, fields)
+                record(**fields)
+            with patch.object(mint, 'WINDOW_PEER_UID', os.geteuid()), patch.object(mint, 'write_window_state', side_effect=persist), patch.object(mint, 'job_staff_login', return_value={key: value for key, value in receipt.items() if key != 'wire_hash'}) as login, patch.object(mint, 'approve_only', side_effect=AssertionError('legacy approval is not fixed-action authority')):
+                thread = threading.Thread(target=serve); thread.start()
+                self.assertTrue(ready.wait(3))
+                with socket.socket(socket.AF_UNIX) as connection:
+                    connection.connect(directory + '/socket'); connection.sendall(json.dumps({'go': mint.go_hash(wire)}).encode() + b'\n')
+                    answer = json.loads(connection.makefile('rb').readline())
+                thread.join(3)
+                self.assertFalse(thread.is_alive()); self.assertFalse(error)
+                login.assert_called_once_with('c235hc/git-repair', git_repair=True)
+            self.assertEqual(answer['approval'], receipt)
+            self.assertEqual(json.loads(Path(directory, mint.WINDOW_STATE).read_text())['phase'], 'closed')
+            self.assertFalse(Path(directory, 'socket').exists())
+        with patch.object(mint, 'job_staff_login') as login:
+            for keys, wires in [('widgets-setup', [wire]), ('-', [wire, 'role-run ' + SHA])]:
+                with self.assertRaises(SystemExit):mint.cmd_window(keys, mint.datetime.now(mint.timezone.utc), gos=wires)
+            login.assert_not_called()
+        gateway.git_approval_valid(receipt, wire)
+        with self.assertRaises(ValueError):gateway.git_approval_valid(receipt, wire.replace(SHA, 'f' * 40))
+
+
+class OwnerTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def installed(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'; source.mkdir()
+            controller = source / 'ansible/roles/gateway-runner/files/platform-customer-gateway'
+            controller.parent.mkdir(parents=True); controller.write_bytes(gateway.INSTALLED_SOURCE)
+            target = source / 'ansible/files/c235hc-git-repair.py'; target.parent.mkdir(parents=True)
+            target.write_bytes((ROOT / 'ansible/files/c235hc-git-repair.py').read_bytes())
+            shelf = root / 'shelf/libexec/platform-runner'; shelf.mkdir(parents=True)
+            shutil.copy(target, shelf / target.name)
+            enrollment = source / 'hosts/prod-gw-c235hc-01/operator-enrollment.json'
+            enrollment.parent.mkdir(parents=True)
+            enrollment.write_text(json.dumps({'server_id': SUBJECT, 'gateway_host_key': 'fixture-host-key'}))
+            effects, transport_calls = [], []
+            def transport(argv, **kw):
+                self.assertEqual(argv[-2:], ['arcforge@c235hc-ssh.arcforge.space', 'sudo -n /usr/bin/python3 -I -'])
+                self.assertIn('StrictHostKeyChecking=yes', argv)
+                self.assertIn('IdentityAgent=none', argv)
+                self.assertEqual(kw['pass_fds'], (17, 18))
+                tree = ast.parse(kw['input'])
+                invocation = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'main')
+                values = [ast.literal_eval(arg) for arg in invocation.args]
+                transport_calls.append(values)
+                result = snapshot() if values[0] == 'check' else {'state': 'repaired', 'managed_git_pass': True, 'rollback_retained': True}
+                if values[0] == 'repair':effects.append(values)
+                kw['stdout'].write(json.dumps(result).encode())
+                return subprocess.CompletedProcess(argv, 0)
+            claim_boundary = Mock(side_effect=lambda tool, args: approved('support-git-repair c235hc ' + args[2] + ' ' + args[3]))
+            helper = types.SimpleNamespace(digest=worker.digest, write_once=worker.write_once, trusted_directory=lambda _: None)
+            rs = types.SimpleNamespace(load=lambda name, path: helper if name == 'fixed_git_worker' else types.SimpleNamespace(require_owner=claim_boundary))
+            with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_c235hc_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
+                (root / 'work').mkdir()
+                yield source, rs, effects, transport_calls, claim_boundary, root
+
+    def check(self, source, rs):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gateway.run_fixed_git(str(source), {}, 'git-check', SHA, '', rs, (17, 18)), 0)
+        return json.loads(out.getvalue())
+
+    def test_actual_owner_binds_packages_before_claim_and_durably_blocks_even_new_source(self):
+        with self.installed() as (source, rs, effects, calls, approved_claim, root):
+            plan = self.check(source, rs)
+            self.assertEqual(plan['snapshot'], snapshot()); self.assertTrue(plan['eligible'])
+            approved_claim.assert_not_called(); self.assertFalse(effects)
+            ident = plan['plan_id']
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18)), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result['approval_id'], APPROVAL); self.assertEqual(result['grant'], 'closed')
+            self.assertEqual(result['owner_notice'], 'delivery-not-verified')
+            self.assertEqual(effects[0][2:], [snapshot(), ident])
+            with self.assertRaises(ValueError):gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+            with contextlib.redirect_stdout(io.StringIO()):
+                newer = self.check(source, rs)
+            self.assertTrue(newer['replay_blocked']); self.assertEqual(len(effects), 1)
+            approved_claim.assert_called_once()
+
+    def test_expired_same_observations_renew_only_before_consumption(self):
+        with self.installed() as (source, rs, effects, calls, approved_claim, root):
+            plan = self.check(source, rs); ident = plan['plan_id']
+            saved = root / 'work/git-repair' / (ident + '.plan')
+            value = json.loads(saved.read_text()); value['expires'] = 1
+            saved.write_text(json.dumps(value))
+            with self.assertRaises(ValueError):gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+            approved_claim.assert_not_called()
+            with patch.object(gateway.time, 'time', return_value=1000000):
+                renewed = self.check(source, rs)
+            self.assertEqual(renewed['plan_id'], ident)
+            self.assertEqual(json.loads(saved.read_text())['expires'], 1001800)
+            # Action-wide consumption forbids renewing expiry as a retry path.
+            worker.write_once(root / 'work/git-repair/action.intent', {'state': 'consumed'})
+            original = saved.read_bytes()
+            with patch.object(gateway.time, 'time', return_value=2000000):
+                stopped = self.check(source, rs)
+            self.assertTrue(stopped['replay_blocked']); self.assertEqual(saved.read_bytes(), original)
+            self.assertFalse(effects); approved_claim.assert_not_called()
+
+    def test_mismatch_source_target_changed_choices_or_staff_receipt_prevents_effect(self):
+        for fault in ('source', 'target', 'choices', 'staff'):
+            with self.subTest(fault=fault), self.installed() as (source, rs, effects, calls, approved_claim, root):
+                plan = self.check(source, rs); ident = plan['plan_id']
+                with contextlib.ExitStack() as stack:
+                    if fault == 'source':(source / 'ansible/files/c235hc-git-repair.py').write_text('# changed')
+                    elif fault == 'target':stack.enter_context(patch.object(gateway, 'roboforge_provider_id', return_value=APPROVAL))
+                    elif fault == 'choices':
+                        saved = root / 'work/git-repair' / (ident + '.plan')
+                        value = json.loads(saved.read_text()); value['plan']['snapshot']['apt_config'] = '9' * 64
+                        saved.write_text(json.dumps(value))
+                    else:approved_claim.side_effect = lambda *args: {'staff_subject': SUBJECT}
+                    with self.assertRaises(ValueError):gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+                self.assertFalse(effects)
+                if fault != 'staff':approved_claim.assert_not_called()
+
+
+
+class HostTests(unittest.TestCase):
+    def test_check_does_no_host_writes_or_downloads(self):
+        with patch.object(worker, 'instance'), patch.object(worker, 'observe', return_value=snapshot()), patch.object(worker.os, 'open', side_effect=AssertionError('write')), patch.object(worker, 'repair', side_effect=AssertionError('effect')):
+            self.assertEqual(worker.main('check', 'fixed-instance'), snapshot())
+
+    def test_official_origin_hash_and_version_are_required(self):
+        version = types.SimpleNamespace(version='1:2.45.2-1ubuntu1', source_name='git', architecture='amd64',
+            origins=[types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu', codename='noble', archive='noble-updates', site='archive.ubuntu.com')],
+            uris=['http://archive.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64})
+        self.assertEqual(worker.official(version, 'noble')['sha256'], 'f' * 64)
+        for attr, value in [('trusted', False), ('origin', 'LP-PPA-git-core'), ('codename', 'resolute')]:
+            bad = copy.deepcopy(version); setattr(bad.origins[0], attr, value)
+            with self.assertRaises(ValueError):worker.official(bad, 'noble')
+        version.uris = ['https://unknown.example/git.deb']
+        with self.assertRaises(ValueError):worker.official(version, 'noble')
+
+    def test_status_pseudo_origin_is_not_authority_or_a_false_refusal(self):
+        status = types.SimpleNamespace(trusted=False, origin='', label='', codename='', archive='now', site='')
+        official = types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu', codename='noble', archive='noble-security', site='security.ubuntu.com')
+        version = types.SimpleNamespace(version='1:2.45.2-1ubuntu1', source_name='git', architecture='amd64',
+            origins=[official, status], uris=['http://security.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64})
+        self.assertEqual(worker.official(version, 'noble')['version'], version.version)
+        version.origins = [status]
+        with self.assertRaises(ValueError):worker.official(version, 'noble')
+        self.assertIn('apt.Cache(memonly=True)', (ROOT / 'ansible/files/c235hc-git-repair.py').read_text())
+
+    def test_managed_service_path_runs_only_as_actual_service_user(self):
+        account = types.SimpleNamespace(pw_dir='/home/openclaw', pw_uid=1002)
+        def read(*argv, **kwargs):
+            self.assertEqual(kwargs, {'cwd': '/home/openclaw'})
+            self.assertEqual(argv[:4], ('/usr/sbin/runuser', '-u', 'openclaw', '--'))
+            if '/usr/bin/systemctl' in argv:return '1234'
+            self.assertIn('PATH=/usr/local/bin:/usr/bin', argv)
+            self.assertEqual(argv[-4:], ('/usr/bin/python3', '-I', '-c', worker.USER_PROBE))
+            return json.dumps({'path': '/usr/local/bin/git', 'sha256': 'd' * 64, 'supports': True})
+        with patch.object(worker.pwd, 'getpwnam', return_value=account), patch.object(worker, 'read', side_effect=read), patch.object(worker.Path, 'stat', return_value=types.SimpleNamespace(st_uid=1002)), patch.object(worker.Path, 'read_bytes', return_value=b'OTHER=ignored\x00PATH=/usr/local/bin:/usr/bin\x00TOKEN=not-exported\x00'):
+            self.assertTrue(worker.managed_git()['supports'])
+
+    def test_package_plan_refuses_unrelated_changes_and_wrong_version(self):
+        for output in ('Inst git [1:2.43.0] (1:2.45.2-1ubuntu1 Ubuntu:24.04/amd64)\nConf git (1:2.45.2-1ubuntu1 Ubuntu)',):
+            with patch.object(worker, 'read', return_value=output):worker.simulate(snapshot())
+        for output in ('Inst openssh-server (1:9.0 Ubuntu)', 'Remv git', 'Inst git (1:2.46.0 Ubuntu)'):
+            with patch.object(worker, 'read', return_value=output), self.assertRaises(ValueError):worker.simulate(snapshot())
+
+    def test_predownload_candidate_and_rollback_then_feature_before_exact_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            commands, downloads = [], []
+            def download(snap, target, kind):
+                downloads.append(kind); target.mkdir(); return target / 'git.deb'
+            def command(argv, **kw):
+                commands.append(argv); return subprocess.CompletedProcess(argv, 0, b'')
+            with patch.object(worker, 'ROOT', Path(directory)), patch.object(worker, 'download', side_effect=download), patch.object(worker, 'run', side_effect=command), patch.object(worker, 'observe', return_value=snapshot()), patch.object(worker, 'simulate'), patch.object(worker, 'managed_git', return_value={'supports': True}), patch.object(worker, 'read', return_value='1:2.45.2-1ubuntu1'):
+                self.assertEqual(worker.repair(snapshot(), IDENT)['state'], 'repaired')
+            self.assertEqual(downloads, ['rollback', 'candidate'])
+            self.assertEqual(commands[1][-2:], ['--no-lazy-fetch', '--version'])
+            install = commands[-1]
+            self.assertIn('--no-download', install); self.assertIn('--no-remove', install)
+            self.assertEqual(install[-3:], ['install', 'git=1:2.45.2-1ubuntu1', 'git-man=1:2.45.2-1ubuntu1'])
+            self.assertNotIn('upgrade', install); self.assertNotIn('update', install)
+            self.assertEqual(worker.ENV['NEEDRESTART_MODE'], 'l')
+
+    def test_unsupported_official_candidate_and_already_good_wrapper_have_no_effect(self):
+        for field in ('candidate_supports_feature', 'managed_git'):
+            state = snapshot()
+            if field == 'managed_git': state[field]['supports'] = True
+            else: state[field] = False
+            with patch.object(worker, 'instance'), patch.object(worker, 'repair') as effect, self.assertRaises(ValueError):worker.main('repair', 'fixed', state, IDENT)
+            effect.assert_not_called()
+
+    def test_consumed_and_uncertain_host_operation_cannot_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(worker, 'ROOT', Path(directory)), patch.object(worker, 'instance'), patch.object(worker, 'trusted_directory'), patch.object(worker, 'observe', return_value=snapshot()), patch.object(worker, 'repair', side_effect=ValueError('fixture uncertainty')) as effect:
+                with self.assertRaises(ValueError):worker.main('repair', 'fixed', snapshot(), IDENT)
+                with self.assertRaises(FileExistsError):worker.main('repair', 'fixed', snapshot(), IDENT)
+                self.assertEqual(effect.call_count, 1)
+                self.assertEqual(json.loads(Path(directory, IDENT + '.result').read_text())['replay'], 'blocked')
+
+
+if __name__ == '__main__':unittest.main()
