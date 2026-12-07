@@ -1,0 +1,162 @@
+#!/usr/bin/python3 -I
+"""One reviewed Console artifact over installed code. No CLI or install receipt.
+
+Only the installed Console plan/apply owners select this adapter. The marker
+and executable readers stay on BASE. RELEASE names only the Worker/assets.
+Remove this one-release bridge when normal release-source ownership replaces it.
+"""
+import hashlib
+import json
+import os
+from pathlib import PurePosixPath
+import shutil
+import tarfile
+
+BASE = "729428aec294faa35d6bd00f0fc326ce535700d5"
+RELEASE = "05729bf1220179d7f5cbc37d402806f482d4619d"
+PREFIX = "tofu/console/bundle"
+BUNDLE_HASH = "c0c435c57602716c841e75b93411325490e3bd17d7a83a3630643413e8b6cf51"
+MAX_BYTES = 8 << 20
+MAX_FILES = 512
+MAX_ENTRIES = 100000
+MAX_ARCHIVE_BYTES = 256 << 20
+
+
+def bundle_path(path):
+    return path == PREFIX or path.startswith(PREFIX + "/")
+
+
+def eligible(sha, stack):
+    return sha == RELEASE and stack == "tofu/console"
+
+
+def bundle_manifest(files):
+    return {name: ["file", False, hashlib.sha256(data).hexdigest()]
+            for name, data in files.items()}
+
+
+def checked_bundle(stream, expected_stack):
+    """Read data only. Never extract a tar member or execute release code."""
+    files, seen, total, archive_bytes, stack = {}, set(), 0, 0, {}
+    tops = {"arcforgelabs-platform-" + RELEASE, "arcforgelabs-platform-" + RELEASE[:7]}
+    with tarfile.open(fileobj=stream, mode="r|gz") as archive:
+        for index, member in enumerate(archive):
+            archive_bytes += max(member.size, 0)
+            if index >= MAX_ENTRIES or archive_bytes > MAX_ARCHIVE_BYTES:
+                raise ValueError("release archive exceeds bound")
+            path = PurePosixPath(member.name)
+            parts = member.name.split("/")
+            if (path.is_absolute() or not parts or parts[0] not in tops
+                    or any(p in (".", "..", "") for p in parts)
+                    or str(path) != member.name or member.name in seen):
+                raise ValueError("invalid or duplicate release path")
+            seen.add(member.name)
+            relative = "/".join(parts[1:])
+            if not bundle_path(relative):
+                if relative == "tofu/console" or relative.startswith("tofu/console/"):
+                    if member.isdir():
+                        stack[relative] = ["dir"]
+                    elif member.isfile() and not member.mode & 0o111 and 0 <= member.size <= MAX_BYTES:
+                        data = archive.extractfile(member).read(member.size + 1)
+                        if len(data) != member.size:
+                            raise ValueError("release infrastructure file size differs")
+                        stack[relative] = ["file", False, hashlib.sha256(data).hexdigest()]
+                    else:
+                        raise ValueError("release infrastructure path is unsupported")
+                continue  # no non-bundle path is extracted or executed
+            if member.isdir():
+                continue
+            if (not member.isfile() or member.mode & 0o111 or member.size < 0
+                    or member.size > MAX_BYTES or len(files) >= MAX_FILES):
+                raise ValueError("release bundle contains unsupported path")
+            total += member.size
+            if total > MAX_BYTES:
+                raise ValueError("release bundle exceeds byte bound")
+            data = archive.extractfile(member).read(member.size + 1)
+            if len(data) != member.size:
+                raise ValueError("release file size differs")
+            files[relative] = data
+    if stack != expected_stack:
+        raise ValueError("release changes Console infrastructure source")
+    actual = bundle_manifest(files)
+    digest = hashlib.sha256(json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != BUNDLE_HASH:
+        raise ValueError("release bundle differs from reviewed artifact")
+    return files
+
+
+def expected_bundle(files):
+    result = bundle_manifest(files)
+    for name in files:
+        parent = PurePosixPath(name).parent
+        while str(parent) != ".":
+            result[str(parent)] = ["dir"]
+            parent = parent.parent
+    return result
+
+
+class ConsoleSource:
+    def __init__(self, rs):
+        self.approved = rs.installed_source()
+        self.rs = rs
+
+    def snapshot(self, sha):
+        if sha != RELEASE:
+            raise ValueError("not the reviewed Console release")
+        return self.approved.snapshot(BASE)
+
+    def verify_job_copy(self, sha, source):
+        root = self.snapshot(sha)
+        if self.approved.source_identity(source) != BASE:
+            raise ValueError("Console code identity differs from installed base")
+        actual = self.approved.manifest(source)
+        expected = self.approved.manifest(root)
+        # Only artifact bytes differ. No customer-data overlay is admitted here.
+        outside = lambda rows: {k: v for k, v in rows.items()
+                                if not bundle_path(k) and k != ".platform-approved-source"}
+        if outside(actual) != outside(expected):
+            raise ValueError("Console release changes installed executable source")
+        bundle = {k: v for k, v in actual.items() if bundle_path(k) and v[0] == "file"}
+        if (any(v[0] not in ("file", "dir") or (v[0] == "file" and v[1])
+                for k, v in actual.items() if bundle_path(k))
+                or hashlib.sha256(json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != BUNDLE_HASH):
+            raise ValueError("Console artifact changed")
+        # Empty/extra directories are not free substitutions either.
+        names = {k: b"" for k in bundle}
+        if {k: v for k, v in actual.items() if bundle_path(k) and v[0] == "dir"} != {
+                k: v for k, v in expected_bundle(names).items() if bundle_path(k) and v[0] == "dir"}:
+            raise ValueError("Console artifact directory set changed")
+        return source
+
+    def checkout(self, sha, dest):
+        self.snapshot(sha)
+        token_tool = self.rs.load("console_release_token", self.rs.LIBEXEC + "/platform-github-token")
+        token = token_tool.installation_token({"contents": "read"})
+        self.rs.resolve(token_tool.github, "arcforgelabs/platform", token, RELEASE, trains=False)
+        # resolve checks eligibility; exact-head CI is separate and mandatory.
+        self.rs.ci_gate_passed("arcforgelabs/platform", RELEASE)
+        fetch = self.rs.load("console_release_fetch", self.rs.LIBEXEC + "/platform-plan-source")
+        with fetch.tarball("arcforgelabs/platform", token, RELEASE) as stream:
+            base_manifest = self.approved.manifest(self.snapshot(sha))
+            expected_stack = {k: v for k, v in base_manifest.items()
+                              if (k == "tofu/console" or k.startswith("tofu/console/")) and not bundle_path(k)}
+            files = checked_bundle(stream, expected_stack)
+        del token
+        # Never expose a partially composed tree as a valid provider source.
+        self.approved.checkout(BASE, dest)
+        folder = os.path.join(dest, PREFIX)
+        shutil.rmtree(folder)
+        for name, data in files.items():
+            path = os.path.join(dest, name)
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            with open(path, "xb") as target:
+                target.write(data)
+            os.chmod(path, 0o600)
+        self.verify_job_copy(sha, dest)
+        return dest
+
+
+def source(rs, sha, stack):
+    if not eligible(sha, stack):
+        return rs.installed_source()
+    return ConsoleSource(rs)

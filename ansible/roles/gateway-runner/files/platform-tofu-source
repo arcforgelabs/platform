@@ -72,7 +72,7 @@ def main(argv: list[str]) -> int:
         with open(rs.CONFIG) as stream:
             if json.load(stream)["repo"] != REPO:
                 raise rs.Refused("unexpected source repository")
-        if admitted["authority"]["kind"] == "installed":
+        if admitted["authority"]["kind"] in ("installed", "console-release"):
             # The installed snapshot is the sole executable source; no mutable
             # checkout or freshly selected revision can stand in for it. Keep
             # the original noexec and monotonic-state-floor protections.
@@ -85,6 +85,14 @@ def main(argv: list[str]) -> int:
                 if status != "ahead":
                     raise rs.Refused("installed source is not ahead of the last commit applied to this state")
             approved = rs.load("platform_approved_source", f"{rs.LIBEXEC}/platform-approved-source")
+            if admitted["authority"]["kind"] == "console-release":
+                release = rs.load("console_release_source", f"{rs.LIBEXEC}/platform-console-release-source")
+                if (admitted["authority"].get("code_sha") != release.BASE
+                        or admitted["authority"].get("artifact_sha") != sha
+                        or admitted["authority"].get("bundle") != release.BUNDLE_HASH
+                        or not release.eligible(sha, "tofu/console")):
+                    raise rs.Refused("Console artifact identity differs from installed owner")
+                approved = release.ConsoleSource(rs)
             if approved.snapshot(sha) != admitted["authority"]["snapshot"]:
                 raise rs.Refused("installed source custody changed during this job")
             if strict_main:

@@ -234,6 +234,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-c0test-check-proof, dir: libexec, dest: platform-c0test-check-proof, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/c0test-check-projection.json, dir: libexec, dest: c0test-check-projection.json, mode: "0600"}
   - {src: ansible/roles/gateway-runner/files/platform-approved-source, dir: libexec, dest: platform-approved-source, mode: "0644"}
+  - {src: ansible/roles/gateway-runner/files/platform-console-release-source, dir: libexec, dest: platform-console-release-source, mode: "0644"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu, dir: sbin, dest: platform-tofu, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}

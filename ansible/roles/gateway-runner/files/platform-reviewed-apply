@@ -157,6 +157,7 @@ COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 SUPPORT_STACK = "tofu/customers@box-c235hc"
 SUPPORT_SSH = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_application.ssh[0]'
 APPLIED_DIR = "/var/lib/platform-tofu-applied"
+CONSOLE_RELEASE_MODE = False
 # #1722: the own state of one box, for the hooks apply only (hooks_counts).
 HOOKS_STACK = re.compile(r"tofu/customers@box-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})")
 HOOKS_ZONE = "arcforge.space"
@@ -346,8 +347,55 @@ def support_policy_shape(before, after, matches) -> str:
     }, sort_keys=True, separators=(",", ":"))
 
 
+def console_artifact_fields(body):
+    """The Worker address alone does not authorize its settings or bindings."""
+    before, after = body.get("before"), body.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise Refused("Console artifact plan lacks complete Worker values")
+    # The file paths and all configuration stay fixed. These two hashes are
+    # the input deltas. The remaining fields are provider response metadata.
+    artifact = {("content_sha256",), ("assets", "asset_manifest_sha256")}
+    computed = {(name,) for name in ("etag", "modified_on", "has_assets", "has_modules", "last_deployed_from")}
+    allowed = artifact | computed
+    def unchanged(left, right, path=()):
+        if path in allowed:
+            return
+        if isinstance(left, dict) and isinstance(right, dict):
+            if set(left) != set(right):
+                raise Refused("Console artifact plan changes Worker field set")
+            for key in left:
+                unchanged(left[key], right[key], path + (key,))
+        elif left != right:
+            raise Refused("Console artifact plan changes Worker configuration")
+    unchanged(before, after)
+    def known(value, path=()):
+        if path in allowed:
+            return
+        if isinstance(value, dict):
+            for key, child in value.items():
+                known(child, path + (key,))
+        elif isinstance(value, list):
+            for child in value:
+                known(child, path)
+        elif value not in (None, False):
+            raise Refused("Console artifact plan has unknown Worker configuration")
+    known(body.get("after_unknown", {}))
+    if after.get("content_sha256") != "12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f":
+        raise Refused("Console artifact Worker hash differs from reviewed release")
+
+
 def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates, and only the imports, deletes, forgets and moves listed for the stack."""
+    if CONSOLE_RELEASE_MODE and stack == "tofu/console":
+        if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift") or outputs_change(plan):
+            raise Refused("Console artifact plan has drift, outputs or incomplete effects")
+        for row in plan.get("resource_changes", []):
+            change_row = row["change"]
+            if (change_row["actions"] not in (["no-op"], ["read"])
+                    and (row["address"] != 'cloudflare_workers_script.console["console"]' or change_row["actions"] != ["update"])):
+                raise Refused("Console artifact plan changes another resource")
+            if change_row["actions"] == ["update"]:
+                console_artifact_fields(change_row)
     # A check block that fails is the stack's own stop rule (for example a
     # hand-built resource the plan cannot see). The apply never runs past it.
     for check in plan.get("checks") or []:
@@ -424,7 +472,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
 
 
 def own_state(stack: str) -> bool:
-    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack))  # hooks and warp: one box's own state
+    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack)) or (CONSOLE_RELEASE_MODE and stack == "tofu/console")
 
 
 PROFILE = "cloudflare_zero_trust_device_default_profile.warp[0]"
@@ -1910,8 +1958,11 @@ def start_provider_job(rs, sha, dest):
     return context.start(__file__, sha, source=dest, authority="installed")
 
 
-def installed_provider_source(rs, sha):
+def installed_provider_source(rs, sha, stack=None):
     approved = rs.installed_source()
+    if stack == "tofu/console" and sha == "05729bf1220179d7f5cbc37d402806f482d4619d":
+        release = rs.load("console_release_source", f"{rs.LIBEXEC}/platform-console-release-source")
+        approved = release.source(rs, sha, stack)
     approved.snapshot(sha)
     return approved
 
@@ -2391,7 +2442,7 @@ def org_setting(call, field: str, value: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB, CONSOLE_RELEASE_MODE
     # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
     if argv and argv[0].startswith("leak-guard-environment-"):
         planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"
@@ -2481,6 +2532,7 @@ def main(argv: list[str]) -> int:
         want = (int(argv[2]), int(argv[3]))
     owner_args = original_owner_args
     SOURCE_SHA = sha
+    CONSOLE_RELEASE_MODE = stack == "tofu/console" and sha == "05729bf1220179d7f5cbc37d402806f482d4619d"
     # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
     if stack == SUPPORT_STACK and not counting and not repair and not hooks and not warp and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
@@ -2494,7 +2546,7 @@ def main(argv: list[str]) -> int:
     target_lock = None
     _JOB = None
     try:
-        approved_profile = installed_provider_source(RS, sha)
+        approved_profile = installed_provider_source(RS, sha, stack)
         if RS.operation_requires_go("platform-reviewed-apply", owner_args):
             RS.require_owner_go("platform-reviewed-apply", owner_args)
         if rebuild or reset:
@@ -2517,7 +2569,8 @@ def main(argv: list[str]) -> int:
             floor = os.path.join(APPLIED_DIR, stack.removeprefix("tofu/"))
             if not (reset and argv[0] == "c0test-reset-reconcile"):
                 RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
-            RS.not_older(token_tool.github, REPO, token, sha)
+            if not CONSOLE_RELEASE_MODE:
+                RS.not_older(token_tool.github, REPO, token, sha)
         work = APPLIED_DIR + "-jobs"
         os.makedirs(work, mode=0o700, exist_ok=True)
         info = os.lstat(work)
@@ -2532,7 +2585,10 @@ def main(argv: list[str]) -> int:
             _JOB = start_provider_job(RS, sha, dest)
             if reset and argv[0] == "c0test-reset-reconcile":
                 return c0test_reset_reconcile(dest, argv[2])
-            print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
+            if CONSOLE_RELEASE_MODE:
+                print(f"platform-reviewed-apply: Console code {approved_profile.approved.source_identity(dest)}, artifact {sha}", file=sys.stderr)
+            else:
+                print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
             if profile:
                 for name, installed in (("platform-reviewed-apply", os.path.realpath(__file__)), ("platform-tofu", TOFU),
                                         ("platform-tofu-sandbox", f"{TOOLS}/libexec/platform-runner/platform-tofu-sandbox"),

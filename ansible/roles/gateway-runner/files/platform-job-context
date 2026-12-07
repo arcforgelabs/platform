@@ -204,7 +204,18 @@ class Job:
         if authority != "installed" or approval is not None:
             raise ValueError("provider jobs require successfully installed source")
         approved = load(sibling("platform-approved-source"), "job_approved_source")
-        self.authority = dict(kind="installed", snapshot=approved.snapshot(sha))
+        self.code_sha = sha
+        if sha == "05729bf1220179d7f5cbc37d402806f482d4619d" and os.path.basename(self.owner) == "platform-reviewed-apply":
+            release = load(sibling("platform-console-release-source"), "job_console_release")
+            if args != ["tofu/console", sha, "0", "1"]:
+                raise ValueError("Console artifact needs its exact Worker-only owner wire")
+            rs = load(sibling("platform-role-self", "sbin"), "console_release_role")
+            approved = release.ConsoleSource(rs)
+            self.code_sha = release.BASE
+            self.authority = dict(kind="console-release", snapshot=approved.snapshot(sha),
+                                  code_sha=release.BASE, artifact_sha=sha, bundle=release.BUNDLE_HASH)
+        else:
+            self.authority = dict(kind="installed", snapshot=approved.snapshot(sha))
         self._approved = approved
         if source is not None:
             self.bind_source(source)
@@ -239,7 +250,7 @@ class Job:
         path = Path(source, ".platform-approved-source")
         info = path.lstat()
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != UID or info.st_mode & 0o077
-                or path.read_text() != self.sha + "\n"):
+                or path.read_text() != getattr(self, "code_sha", self.sha) + "\n"):
             raise ValueError("job copy source selector differs from installed authority")
 
     def _reset_mode(self):
@@ -396,6 +407,15 @@ class Job:
     def _policy(self, args, env):
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
+        if self.authority.get("kind") == "console-release":
+            commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                        ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                        ["show", "-json", "reviewed.tfplan"],
+                        ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+            if (owner != "platform-reviewed-apply" or args[:2] != ["tofu", "tofu/console"]
+                    or args[2:] not in commands or env.get("PLATFORM_TOFU_JOB") != "reviewed-apply"
+                    or env.get("PLATFORM_TOFU_PROFILE")):
+                raise ValueError("Console artifact child differs from fixed release flow")
         if owner == "platform-ordinary-provider":
             original = self.owner_args
             if original[:1] == ["vultr-place-keys"]:

@@ -130,6 +130,34 @@ The bundle is a build of `ui/` at the same commit (`bundle/SOURCE`). Before
 11 Nov 2026 it was release v0.2.0 of the old `arcforgelabs/console` repo. A
 change to `ui/` without a new bundle fails CI.
 
+## Fixed Staff artifact bridge (#1575)
+
+The prepared bridge separates two source identities:
+
+- Installed code: `729428aec294faa35d6bd00f0fc326ce535700d5`.
+- Console artifact: `05729bf1220179d7f5cbc37d402806f482d4619d`.
+
+Only the exact Console plan and `0 1` apply select this bridge.
+The installed adapter reads the release archive through the existing GitHub reader.
+It checks main eligibility and exact-head CI before provider credentials.
+It compares Console infrastructure files with the installed base.
+It accepts only the pinned Worker and asset manifest.
+It never extracts or runs release scripts.
+The job marker and executable readers retain the installed code identity.
+No global snapshot or successful-install record is created for the release.
+
+The apply accepts only one Worker update.
+It rejects other changes, drift, output changes, imports, moves and replacements.
+It keeps native approval, locks, saved-plan custody and the empty second plan.
+The Console state floor names the artifact commit, not the gateway code commit.
+
+This source preparation does not install the bridge.
+A separate operator cut must install only the reviewed boundary changes.
+Do not run a full newer gateway role to obtain the artifact.
+The repaired gateway owners, minter, claims and selectors must remain intact.
+The live route needs its own admitted installation and byte checks before use.
+The paid server test remains on hold.
+
 ## Credentials
 
 Names only, `root:root 0600` on prod-forge-gateway in
