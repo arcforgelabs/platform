@@ -1143,10 +1143,45 @@ host-key checking, no host-key updates, CheckHostIP=no and no ControlMaster.
 Check mode makes no managed client update, not zero filesystem writes: source
 copies/Ansible staging and normal SSH/sudo bookkeeping still occur.
 
-An old Haven client rejecting either wire is an initial-adoption blocker, not
-permission to add raw SSH, use another host, weaken parser/source custody or
-call a candidate play. First installation remains Samuel's verified existing
-FIDO session and fixed sudo role owner described in gateway-access.md; source
-activation then requires new-owner same-SHA re-entry. Report installation,
-access, WARP and audit separately. This file refresh proves none of the latter
-three and does not authorize an unrelated rollout.
+#### First client update after owner activation
+
+An old Haven client can reject the refresh wire even when the fixed owner is
+already installed and activated. For this case only, Samuel's verified existing
+FIDO session on `prod-forge-gateway` may invoke the installed owner below. This
+is a fixed first-client entry, not permission for an agent to borrow his
+identity, open another SSH route, patch the parser or execute candidate code.
+The existing recovery owner retains live serialization and the order's journal.
+
+Before any approval window, verify the selected full main SHA's successful
+installation and activation receipt, installed owner custody and the existing
+hardware operator's exact sudo admission. If any check fails, stop and repair
+its owner; do not install the broad Agent role or repeat the gateway role.
+Retain the current Haven client hash and metadata in the journal.
+
+From that verified FIDO session, use only these fixed operations, replacing
+`SHA` with the selected full reviewed, installed and activated main commit:
+
+```sh
+sudo -n /usr/local/sbin/platform-openbao operator-client-haven-check SHA
+sudo -n /usr/local/sbin/platform-openbao operator-client-haven SHA
+```
+
+Each operation still requires its distinct exact-wire YubiKey turn through
+the existing private approval route. Run the check first, inspect its result,
+then run the update. Preserve terminal receipts in the existing journal. A
+sitting only opens an approval window; it does not execute either operation.
+Never replay a failed or uncertain operation without reconciling its receipt.
+
+The update must read back the selected source hash and root:root0644 metadata
+for the one managed file. Then test the installed parser without credentials
+or network calls. A refresh from `729428aec294faa35d6bd00f0fc326ce535700d5`
+admits the refresh commands but does not add `role-status`; record that limit.
+No source downgrade, manual file restore or credential reset follows from a
+failed check; any recovery remains with the same installed owner.
+
+If the fixed owner is not yet installed and activated, the original first
+installation through the fixed sudo role owner in gateway-access.md still
+applies, including new-owner same-SHA activation. This exception cannot install
+its own permission or source. Report installation, access, WARP and audit
+separately. This file refresh proves none of the latter three and does not
+authorize an unrelated rollout.
