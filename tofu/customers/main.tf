@@ -24,6 +24,12 @@ locals {
   }
   boxes = merge(values(local.boxes_by_file)...)
 
+  address_aliases = flatten([
+    for boxes in values(local.boxes_by_file) : [
+      for box in values(boxes) : box.address_alias if try(box.address_alias != null, false)
+    ]
+  ])
+
   # One state for each box (customers README, One state for each box). The
   # OpenTofu workspace names the state. "default" is the shared state: the
   # support group, the build token and the boxes that var.shared_state_boxes
@@ -68,6 +74,12 @@ data "cloudflare_zone" "space" {
   # Every plan reads the zone, so a state with a wrong name stops here,
   # before any change.
   lifecycle {
+    precondition {
+      condition = length(local.address_aliases) == length(distinct(local.address_aliases)) && alltrue([
+        for name in local.address_aliases : try(length(name) <= 63 && can(regex("^agent-[a-z0-9]+(-[a-z0-9]+)*$", name)), false)
+      ])
+      error_message = "Address aliases must be unique, start with agent-, and be valid DNS labels of at most 63 characters."
+    }
     precondition {
       condition     = local.shared || can(regex("^box-[bc][0-9a-hjkmnp-tv-z]{5}$", terraform.workspace))
       error_message = "The workspace is default (the shared state) or box-<box id> (the own state of one box)."
@@ -185,6 +197,7 @@ module "gateway" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  address_alias      = try(each.value.address_alias, null)
   build              = try(each.value.build, "standard")
   # A phone block (docs/plans/customer-phone-numbers.md) adds the voice host.
   voice = try(each.value.phone, null) != null
@@ -221,6 +234,7 @@ module "team_server" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  address_alias      = try(each.value.address_alias, null)
   hubspot            = try(each.value.hubspot, false) == true
   hooks_host         = try(each.value.hooks_host, true) != false
 
@@ -248,6 +262,7 @@ module "team_cloud" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  address_alias      = try(each.value.address_alias, null)
   hubspot            = try(each.value.hubspot, false) == true
   hooks_host         = try(each.value.hooks_host, true) != false
   # A bigger size (platform#814): the order runner writes plan only when it

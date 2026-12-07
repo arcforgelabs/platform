@@ -8,6 +8,8 @@ export type ClawRecord = {
   account?: string
   label: string
   hostname: string
+  address_pilot?: boolean
+  address_alias?: string
   emails?: string[]
   email_domains?: string[]
   groups?: string[]

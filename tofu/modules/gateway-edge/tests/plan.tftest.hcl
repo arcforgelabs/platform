@@ -448,3 +448,23 @@ run "warp_sign_in_when_the_caller_opts_in" {
     error_message = "WARP sign-in works only with Allow or Block policies; the box policy must stay Allow."
   }
 }
+
+run "private_alias_keeps_the_permanent_route" {
+  command = plan
+
+  variables {
+    address_hostnames = ["agent-maple.arcforge.space"]
+  }
+
+  assert {
+    condition = (
+      contains(keys(cloudflare_dns_record.gateway), "cacme0.arcforge.space") &&
+      cloudflare_dns_record.gateway["agent-maple.arcforge.space"].proxied &&
+      contains([for d in cloudflare_zero_trust_access_application.gateway.destinations : d.uri], "agent-maple.arcforge.space") &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].hostname == "agent-maple.arcforge.space" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].origin_request.access.aud_tag == tolist(["aud-tag-for-test"])
+    )
+    error_message = "The new address must use the existing protected tunnel and must not replace the permanent address."
+  }
+}

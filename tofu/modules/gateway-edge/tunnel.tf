@@ -16,11 +16,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
 
   config = {
-    ingress = concat([
+    ingress = concat([for address in concat([var.hostname], var.address_hostnames) :
       {
         # cloudflared itself rejects a request without a valid Access token
         # for this app. OpenClaw checks only that the headers are present.
-        hostname = var.hostname
+        hostname = address
         service  = "http://localhost:18789"
         origin_request = {
           access = {
@@ -29,7 +29,8 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
             aud_tag   = [cloudflare_zero_trust_access_application.gateway.aud]
           }
         }
-      },
+      }
+      ], [
       {
         # The widget sandbox serves only the empty renderer shell. Upstream:
         # keep it outside the Access app.

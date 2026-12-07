@@ -25,6 +25,7 @@ import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { ContactSupport } from '@/features/support/new-request'
+import { GatewayAddress, useGatewayAddress } from './address'
 import { AgentName } from './agent-name'
 import { DeleteBox } from './delete-box'
 import { MascotPicker } from './mascot-picker'
@@ -351,6 +352,17 @@ export function ClawActions({
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [resizeOpen, setResizeOpen] = useState(false)
+  const [addressOpen, setAddressOpen] = useState(false)
+  const address = useGatewayAddress(
+    claw.name,
+    Boolean(
+      claw.account &&
+      me?.accounts?.some(
+        (a) =>
+          a.id === claw.account && (a.role === 'owner' || a.role === 'admin')
+      )
+    )
+  )
   const menuButton = useRef<HTMLButtonElement>(null)
   const backToMenu = (e: Event) => {
     e.preventDefault()
@@ -374,7 +386,13 @@ export function ClawActions({
           <DropdownMenuContent
             align='end'
             onCloseAutoFocus={(e) => {
-              if (supportOpen || avatarOpen || deleteOpen || resizeOpen)
+              if (
+                supportOpen ||
+                avatarOpen ||
+                deleteOpen ||
+                resizeOpen ||
+                addressOpen
+              )
                 e.preventDefault()
             }}
           >
@@ -388,6 +406,11 @@ export function ClawActions({
             <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
               <LifeBuoy /> Contact support
             </DropdownMenuItem>
+            {address.data && (
+              <DropdownMenuItem onSelect={() => setAddressOpen(true)}>
+                Gateway address
+              </DropdownMenuItem>
+            )}
             {canResize && (
               <DropdownMenuItem onSelect={() => setResizeOpen(true)}>
                 <Maximize2 /> Resize box
@@ -418,6 +441,15 @@ export function ClawActions({
         onOpenChange={setSupportOpen}
         onCloseAutoFocus={backToMenu}
       />
+      {address.data && (
+        <GatewayAddress
+          box={claw.name}
+          address={address.data}
+          open={addressOpen}
+          onOpenChange={setAddressOpen}
+          onCloseAutoFocus={backToMenu}
+        />
+      )}
       {canResize && (
         <ResizeBox
           claw={claw}

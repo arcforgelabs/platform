@@ -26,6 +26,7 @@ export type Permission =
   | 'boxes.backups.manage'
   | 'boxes.devices.manage'
   | 'boxes.settings.manage'
+  | 'boxes.addresses.manage'
   | 'boxes.appearance.manage'
   | 'support.tickets'
   | 'boxes.tickets.manage'
@@ -64,6 +65,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Change a box's user-owned connector fields (routes/connector.ts).
   'boxes.settings.manage': ['owner', 'admin'],
   // The agent's mascot on its card (routes/appearance.ts).
+  'boxes.addresses.manage': ['owner', 'admin'],
   'boxes.appearance.manage': ['owner', 'admin'],
   // Open, read and answer support tickets (routes/tickets.ts). A User sees
   // only the tickets they opened; Owners and Admins see every ticket.

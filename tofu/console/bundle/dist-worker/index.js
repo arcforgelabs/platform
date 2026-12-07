@@ -1266,7 +1266,7 @@ __name(inChunks, "inChunks");
 async function withAppearances(db, claws, records) {
   if (!db || claws.length === 0) return claws;
   const names2 = claws.map((c) => c.name);
-  const select2 = /* @__PURE__ */ __name(async () => ({
+  const select3 = /* @__PURE__ */ __name(async () => ({
     results: await inChunks(
       names2,
       (part) => db.prepare(
@@ -1274,7 +1274,7 @@ async function withAppearances(db, claws, records) {
       ).bind(...part).all()
     )
   }), "select");
-  let saved = await select2();
+  let saved = await select3();
   const known = new Set(saved.results.map((r) => r.box_id));
   const missing = claws.filter((c) => !known.has(c.name));
   const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id);
@@ -1329,7 +1329,7 @@ async function withAppearances(db, claws, records) {
         ).bind(pick(account2(box3), "mascot", mascots), box3)
       )
     ]);
-    saved = await select2();
+    saved = await select3();
   }
   const appearances = new Map(
     saved.results.map(({ box_id, label, ...appearance }) => [
@@ -1378,6 +1378,7 @@ var MATRIX = {
   // Change a box's user-owned connector fields (routes/connector.ts).
   "boxes.settings.manage": ["owner", "admin"],
   // The agent's mascot on its card (routes/appearance.ts).
+  "boxes.addresses.manage": ["owner", "admin"],
   "boxes.appearance.manage": ["owner", "admin"],
   // Open, read and answer support tickets (routes/tickets.ts). A User sees
   // only the tickets they opened; Owners and Admins see every ticket.
@@ -27485,6 +27486,28 @@ ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
 `
+  },
+  {
+    version: 3,
+    d1: ["0027"],
+    sql: `
+CREATE TABLE box_address_requests (
+  name TEXT PRIMARY KEY NOT NULL,
+  box_id TEXT UNIQUE NOT NULL,
+  account_id TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  verified_at BIGINT
+);
+ALTER TABLE box_address_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE box_address_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY account_rows ON box_address_requests TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()))
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
+CREATE POLICY system_all ON box_address_requests USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON box_address_requests TO console_app;
+GRANT SELECT, UPDATE (verified_at) ON box_address_requests TO console_system;
+`
   }
 ];
 
@@ -28271,6 +28294,8 @@ function stepUpFresh(identity, now = Date.now()) {
 }
 __name(stepUpFresh, "stepUpFresh");
 var MATRIX2 = {
+  "staff.addresses.read": { roles: ["admin"], stepUp: false },
+  "staff.addresses.verify": { roles: ["admin"], stepUp: true },
   "staff.read": { roles: ["admin", "support"], stepUp: false },
   "staff.invite": { roles: ["admin", "support"], stepUp: false },
   "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
@@ -28621,6 +28646,113 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   });
 }, "handleActivity");
 
+// worker/routes/addresses.ts
+var ZONE = "arcforge.space";
+var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/address$/;
+var STAFF = "/api/staff/box-address-requests";
+var VERIFY = /^\/api\/staff\/high\/box-address-requests\/([bc][0-9a-hjkmnp-tv-z]{5})$/;
+function inputName(input2) {
+  return nameOf(
+    input2 && typeof input2 === "object" && "name" in input2 ? input2.name : null
+  );
+}
+__name(inputName, "inputName");
+function nameOf(value) {
+  const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return /^agent-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 63 ? name : null;
+}
+__name(nameOf, "nameOf");
+var select2 = "SELECT name, verified_at FROM box_address_requests WHERE account_id = ? AND box_id = ?";
+var handleAddresses = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const box3 = PATH4.exec(path);
+  const verify2 = VERIFY.exec(path);
+  if (!box3 && !verify2 && path !== STAFF) return null;
+  if (!ctx.dir || !ctx.data) throw new HttpError(404, "not found");
+  if (!box3) {
+    if (!ctx.staffAccount) throw new HttpError(404, "not found");
+    await authorizeStaff(
+      ctx.dir,
+      ctx.staffAccount,
+      ctx.identity,
+      verify2 ? "staff.addresses.verify" : "staff.addresses.read"
+    );
+    const db2 = ctx.data.system();
+    if (path === STAFF && request.method === "GET") {
+      const rows2 = await db2.prepare(
+        "SELECT name, box_id, account_id, requested_at FROM box_address_requests WHERE verified_at IS NULL ORDER BY requested_at LIMIT 100"
+      ).all();
+      return json({ requests: rows2.results });
+    }
+    if (!verify2 || request.method !== "PUT")
+      return json({ error: "method not allowed" }, 405);
+    const input3 = await request.json().catch(() => null);
+    const name2 = inputName(input3);
+    if (!name2) throw new HttpError(400, "Give the exact verified name.");
+    const record2 = parseClaws(await ctx.claws.get("claws")).find(
+      (r) => r.name === verify2[1] && r.address_alias === name2 && r.account
+    );
+    if (!record2)
+      return json(
+        { error: "The address is not in the deployed console inventory." },
+        409
+      );
+    const result = await db2.prepare(
+      "UPDATE box_address_requests SET verified_at = ? WHERE name = ? AND box_id = ? AND account_id = ? AND verified_at IS NULL"
+    ).bind(Date.now(), name2, record2.name, record2.account).run();
+    return result.meta.changes ? json({ verified: true }) : json({ error: "No pending request" }, 409);
+  }
+  const records = parseClaws(await ctx.claws.get("claws"));
+  const record = records.find((r) => r.name === box3[1]);
+  if (!record?.account || record.address_pilot !== true || record.hostname !== `${record.name}.${ZONE}`)
+    throw new HttpError(404, "not found");
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    "boxes.addresses.manage"
+  );
+  const permanentUrl = `https://${record.hostname}/`;
+  const db = await ctx.data.forAccount(record.account);
+  const read2 = /* @__PURE__ */ __name(() => db.prepare(select2).bind(record.account, record.name).first(), "read");
+  const view4 = /* @__PURE__ */ __name((row) => {
+    const name2 = row && nameOf(row.name);
+    return {
+      permanentUrl,
+      request: name2 ? {
+        name: name2,
+        url: row?.verified_at != null && record.address_alias === name2 ? `https://${name2}.${ZONE}/` : null
+      } : null
+    };
+  }, "view");
+  if (request.method === "GET") return json(view4(await read2()));
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await request.json().catch(() => null);
+  const name = inputName(input2);
+  if (!name)
+    throw new HttpError(
+      400,
+      "Start with agent-. Use letters, numbers and single dashes."
+    );
+  const existing = await read2();
+  if (existing?.name === name) return json(view4(existing));
+  if (existing)
+    return json({ error: "This Gateway already has a name request." }, 409);
+  if (records.some(
+    (r) => r.address_alias === name || r.hostname === `${name}.${ZONE}`
+  ))
+    return json({ error: "This name is not available." }, 409);
+  await db.prepare(
+    "INSERT INTO box_address_requests (name, box_id, account_id, requested_by, requested_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+  ).bind(name, record.name, record.account, ctx.identity.uid, Date.now()).run();
+  const saved = await read2();
+  if (saved?.name !== name)
+    return json({ error: "This name is not available." }, 409);
+  return json(view4(saved));
+}, "handleAddresses");
+
 // worker/routes/adoptions.ts
 var ORIGIN = "staff-adoption";
 var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
@@ -28778,11 +28910,11 @@ async function claimAdoptedOrders(db, uid2, accounts, dir) {
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
 // worker/routes/appearance.ts
-var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
+var PATH5 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
 var LABEL_MAX = 60;
 var names = new Set(Object.keys(mascots_default));
 var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH4.exec(ctx.url.pathname);
+  const m = PATH5.exec(ctx.url.pathname);
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
@@ -29331,7 +29463,7 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 ), "handleBilling");
 
 // worker/routes/box-build-requests.ts
-var PATH5 = "/api/staff/box-build-requests";
+var PATH6 = "/api/staff/box-build-requests";
 var FIELDS3 = "id, account, recipient, agent_name, requested_by, requested_at";
 var REQUESTS = `SELECT ${FIELDS3}, box_id, status FROM staff_box_build_requests
   LEFT JOIN staff_box_build_results ON request_id = id`;
@@ -29348,7 +29480,7 @@ var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
 var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  if (path !== PATH5) return null;
+  if (path !== PATH6) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorizeStaff(
@@ -29571,7 +29703,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/routes/connector.ts
 var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
+var PATH7 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -29652,7 +29784,7 @@ async function change(request) {
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
-  const hit = PATH6.exec(ctx.url.pathname);
+  const hit = PATH7.exec(ctx.url.pathname);
   if (!hit) return null;
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
@@ -31078,7 +31210,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/resizes.ts
 var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH7 = new RegExp(`^/api/claws/${BOX8}/resize$`);
+var PATH8 = new RegExp(`^/api/claws/${BOX8}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -31123,7 +31255,7 @@ async function latest2(db, box3) {
 }
 __name(latest2, "latest");
 var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH7.exec(ctx.url.pathname);
+  const m = PATH8.exec(ctx.url.pathname);
   if (!m) return null;
   const sizes = boxSizes(ctx.resizeSizes);
   if (!sizes.length || !ctx.data || !ctx.dir)
@@ -31437,10 +31569,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH8 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH9 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH8.exec(ctx.url.pathname);
+  const match = PATH9.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -32057,9 +32189,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/routes/ticket-access.ts
-var PATH9 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var PATH10 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH9.exec(ctx.url.pathname);
+  const m = PATH10.exec(ctx.url.pathname);
   if (!m) return null;
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const box3 = m[1];
@@ -32097,7 +32229,7 @@ var T = "s[0-9a-hjkmnp-tv-z]{9}";
 var ACCOUNT7 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
 );
-var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
+var STAFF2 = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
 var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var PICK_BOX = "Pick one of the account's agents, or none.";
 async function accountBox(ctx, account2, value) {
@@ -32113,7 +32245,7 @@ async function accountBox(ctx, account2, value) {
 __name(accountBox, "accountBox");
 var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const staff = STAFF.exec(path);
+  const staff = STAFF2.exec(path);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2]);
   const m = ACCOUNT7.exec(path);
   if (!m) return null;
@@ -33148,6 +33280,7 @@ var routes = [
   handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
+  handleAddresses,
   handleAppearance,
   handleAccountName,
   handleRemovals,

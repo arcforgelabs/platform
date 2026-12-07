@@ -284,4 +284,10 @@
 {%- if openclaw_gateway_profile | default('customer') == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') in ['team-server', 'team-cloud'] -%}
 {%- set _ = setup.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}
 {%- endif -%}
+{#- The pilot alias supplements, and never replaces, the permanent origin. -#}
+{%- if openclaw_gateway_profile | default('customer') == 'customer' and c.address_alias is defined -%}
+{%- set _ = setup.gateway.update({'controlUi': {'allowedOrigins': [
+  'https://' ~ openclaw_gateway_hostname
+] + (['https://' ~ c.address_alias ~ '.' ~ (openclaw_gateway_hostname.split('.', 1)[1])] if c.address_alias else [])}}) -%}
+{%- endif -%}
 {{ setup | to_json }}

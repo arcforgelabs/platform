@@ -20,14 +20,15 @@ resource "random_bytes" "tunnel_secret" {
 }
 
 module "edge" {
-  source          = "../gateway-edge"
-  name            = local.box_id
-  hostname        = local.hostname
-  widget_hostname = local.widget_hostname
-  ssh_hostname    = local.ssh_hostname
-  voice_hostname  = local.voice_hostname
-  hooks_hostname  = local.hooks_hostname
-  hook_routes     = local.hook_routes
+  source            = "../gateway-edge"
+  name              = local.box_id
+  hostname          = local.hostname
+  address_hostnames = var.address_alias == null ? [] : ["${var.address_alias}.${var.zone_name}"]
+  widget_hostname   = local.widget_hostname
+  ssh_hostname      = local.ssh_hostname
+  voice_hostname    = local.voice_hostname
+  hooks_hostname    = local.hooks_hostname
+  hook_routes       = local.hook_routes
   # The token is built from this secret, never read.
   token_from_secret = true
   tunnel_secret     = random_bytes.tunnel_secret.base64

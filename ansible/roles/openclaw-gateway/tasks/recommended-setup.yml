@@ -27,6 +27,7 @@
       {{ now | box_settings_merge(rec, openclaw_gateway_enforced_settings,
            {'limited_access': openclaw_gateway_limited_access | default(false) | bool,
             'model_plan': (openclaw_gateway_customer | default({})).model_default | default('own') == 'plan',
+            'address_alias': openclaw_gateway_profile == 'customer' and ((openclaw_gateway_customer | default({})).address_alias is defined),
             'internal': openclaw_gateway_profile != 'customer'},
            openclaw_gateway_seed_whole, openclaw_gateway_removed_settings) }}
 
