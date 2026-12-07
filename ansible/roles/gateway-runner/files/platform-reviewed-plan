@@ -279,7 +279,12 @@ def main(argv):
         workspace = tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR)
         dest = workspace.name
         phase = "checkout"
-        rs.installed_source().checkout(sha, dest)
+        selected_source = rs.installed_source()
+        if stack == "tofu/console" and sha == "05729bf1220179d7f5cbc37d402806f482d4619d":
+            release_source = rs.load("console_release_source", f"{rs.LIBEXEC}/platform-console-release-source")
+            selected_source = release_source.source(rs, sha, stack)
+            print(f"platform-reviewed-plan: Console code {release_source.BASE}, artifact {sha}", file=sys.stderr)
+        selected_source.checkout(sha, dest)
         phase = "source-verification"
         if github_inventory:
             # Embedded installed code performs this read, never checkout

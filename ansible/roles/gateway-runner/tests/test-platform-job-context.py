@@ -1995,6 +1995,140 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "apply"])
         self.assertEqual([row["workspace"] for row in self.rows()], [None, "box-c235hc", "box-c235hc", "box-c235hc"])
 
+    def test_console_composition_real_job_and_child_boundaries(self):
+        # Same installed fixture and real /proc/socket/shell boundary as the
+        # other job tests. Only archive transport and physical installation
+        # custody are substituted. No native authorization is claimed.
+        import hashlib
+        release_sha = "05729bf1220179d7f5cbc37d402806f482d4619d"
+        base_sha = "729428aec294faa35d6bd00f0fc326ce535700d5"
+        base_store = self.store.parent / base_sha
+        self.store.rename(base_store)
+        self.store = base_store
+        self.store.chmod(0o700)
+        (self.store / "tofu/console").chmod(0o700)
+        bundle = self.store / "tofu/console/bundle"
+        bundle.mkdir(mode=0o700)
+        (bundle / "worker.js").write_bytes(b"old Worker")
+        loader = importlib.machinery.SourceFileLoader("fixture_console_approved", str(self.lib / "platform-approved-source"))
+        approved = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(approved)
+        for path in sorted(self.store.rglob("*"), reverse=True):
+            path.chmod(0o500 if path.is_dir() or path.stat().st_mode & 0o111 else 0o400)
+        self.store.chmod(0o500)
+        Path(str(self.store) + ".json").write_text(json.dumps({"source":base_sha, "verified_install":True,
+                                                            "tree":approved.manifest(str(self.store), immutable=True)}))
+        put(self.shelf / "installed-tools.json", json.dumps({"source":base_sha}))
+        files = {"tofu/console/bundle/worker.js":b"reviewed Worker"}
+        digest = hashlib.sha256(json.dumps({k:["file",False,hashlib.sha256(v).hexdigest()] for k,v in files.items()},
+                                          sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        release_code = (FILES / "platform-console-release-source").read_text()
+        release_code = re.sub(r'BUNDLE_HASH = "[0-9a-f]{64}"', 'BUNDLE_HASH = '+repr(digest), release_code)
+        put(self.lib / "platform-console-release-source",release_code)
+        # The actual adapter composes the private copy from a tar archive.
+        archive_path = self.base / "release.tar.gz"
+        import io, tarfile
+        with tarfile.open(archive_path,"w:gz") as archive:
+            for name,data,kind in [("tofu/console",b"","dir"),
+                                    ("tofu/console/main.tf",(self.store/"tofu/console/main.tf").read_bytes(),"file"),
+                                    ("tofu/console/bundle/worker.js",b"reviewed Worker","file")]:
+                item=tarfile.TarInfo("arcforgelabs-platform-"+release_sha+"/"+name)
+                item.type=tarfile.DIRTYPE if kind=="dir" else tarfile.REGTYPE
+                item.mode=0o755 if kind=="dir" else 0o644
+                item.size=len(data) if kind=="file" else 0
+                archive.addfile(item,io.BytesIO(data) if kind=="file" else None)
+        put(self.lib / "platform-plan-source", f'''
+def tarball(*args): return open({str(archive_path)!r},"rb")
+''')
+        put(self.lib / "platform-github-token", '''
+def installation_token(permissions): return "synthetic"
+def github(*args): return {}
+''')
+        role = self.shelf / "sbin/platform-role-self"
+        role.write_text(role.read_text()+'''
+def installed_source(): return load("console_approved", LIBEXEC+"/platform-approved-source")
+def resolve(*args, **kwargs): pass
+def ci_gate_passed(*args): pass
+''')
+        # A sentinel observes the credential boundary; no real secret is read.
+        credentials = self.base / "console-credential-boundary"
+        shell = self.tofu.read_text()
+        shell = function(shell,"load_env",'load_env() {'+chr(10)+'  printf reached >>'+str(credentials)+chr(10)+'}')
+        put(self.tofu,shell)
+        composed = self.base / "composed"
+        self.prelude += f'''
+SHA={release_sha!r}
+BASE={base_sha!r}
+COMPOSED={str(composed)!r}
+role = job.load({str(role)!r},"console_role")
+release = role.load("console_release",{str(self.lib / "platform-console-release-source")!r})
+if not Path(COMPOSED).exists(): release.ConsoleSource(role).checkout(SHA,COMPOSED)
+TREE=COMPOSED
+'''
+        correct=["tofu/console",release_sha,"0","1"]
+        # Reject constructor wires before any provider child or credential use.
+        for args in (["tofu/console",release_sha,"1","1"],["tofu/customers",release_sha,"0","1"]):
+            run=self.run_owner('''
+try: job.start(__file__,SHA,TREE,authority="installed")
+except ValueError: pass
+else: raise RuntimeError("wrong owner wire admitted")
+''',args=args)
+            self.assertEqual(run.returncode,0,run.stderr)
+            self.assertFalse(credentials.exists())
+        owner=self.owner
+        self.owner=self.shelf / "sbin/platform-order-runner"
+        run=self.run_owner('''
+try: job.start(__file__,SHA,TREE,authority="installed")
+except (ValueError,FileNotFoundError):pass
+else: raise RuntimeError("other owner admitted release authority")
+''',args=[release_sha])
+        self.owner=owner
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertFalse(credentials.exists())
+        run=self.run_owner('''
+marker=Path(TREE,".platform-approved-source")
+marker.write_text(SHA+chr(10))
+try: job.start(__file__,SHA,TREE,authority="installed")
+except (ValueError,FileNotFoundError):pass
+else:raise RuntimeError("artifact used as installed code marker")
+finally:marker.write_text(BASE+chr(10))
+''',args=correct)
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertFalse(credentials.exists())
+        run=self.run_owner('''
+with job.start(__file__,SHA,TREE,authority="installed") as context:
+    assert context.authority["code_sha"]==BASE
+    assert context.authority["artifact_sha"]==SHA
+    env={"PATH":"/usr/bin:/bin","PLATFORM_TOFU_JOB":"reviewed-apply"}
+    for state in ("tofu/customers","tofu/console@box-c0test"):
+        try:context.run([TOFU,"tofu",state,"init","-input=false","-lockfile=readonly","-no-color"],cwd=TREE,env=env,capture_output=True)
+        except ValueError:pass
+        else:raise RuntimeError("wrong child state admitted")
+    worker=Path(TREE,"tofu/console/bundle/worker.js")
+    data=worker.read_bytes();worker.write_bytes(b"changed after bind")
+    try:context.run([TOFU,"tofu","tofu/console","init","-input=false","-lockfile=readonly","-no-color"],cwd=TREE,env=env,capture_output=True)
+    except ValueError:pass
+    else:raise RuntimeError("post-bind mutation admitted")
+    finally:worker.write_bytes(data)
+''',args=correct)
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertFalse(credentials.exists())
+        # Positive execution traverses constructor, bind, Unix peer admission,
+        # real shell and saved-plan custody before the fake provider effect.
+        run=self.run_owner('''
+with job.start(__file__,SHA,TREE,authority="installed") as context:
+    env={"PATH":"/usr/bin:/bin","PLATFORM_TOFU_JOB":"reviewed-apply"}
+    for command in (["init","-input=false","-lockfile=readonly","-no-color"],
+                    ["plan","-input=false","-no-color","-out=reviewed.tfplan"],
+                    ["show","-json","reviewed.tfplan"],
+                    ["apply","-input=false","-no-color","reviewed.tfplan"]):
+        r=context.run([TOFU,"tofu","tofu/console",*command],cwd=TREE,env=env,capture_output=True)
+        assert r.returncode==0,r.stderr
+''',args=correct)
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertTrue(credentials.exists())
+        self.assertEqual([r["argv"][0] for r in self.rows()],["init","plan","show","apply"])
+
     def test_installed_source_actual_process_and_private_copy(self):
         dest = self.base / "copy"
         run = self.run_owner(f'''

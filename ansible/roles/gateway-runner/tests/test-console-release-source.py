@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Offline Console release proof. Real files and tar parsing; no provider or keys.
+
+Only installed snapshot custody/UID and GitHub transport are fixture boundaries.
+Ordinary snapshot activation remains covered by test-approved-source.py.
+"""
+import contextlib
+import copy
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import tarfile
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+FILES = Path(__file__).resolve().parents[1] / "files"
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(FILES / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+release = load("platform-console-release-source")
+approved = load("platform-approved-source")
+apply = load("platform-reviewed-apply")
+
+
+class ConsoleRelease(unittest.TestCase):
+    def setUp(self):
+        previous_umask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_umask)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name, "installed")
+        self.base.mkdir(mode=0o700)
+        for name, data in {"tofu/console/main.tf": b"# installed HCL", "tofu/console/bundle/old.js": b"old",
+                           "scripts/owner.py": b"installed code"}.items():
+            path = self.base / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.files = {release.PREFIX + "/worker.js": b"reviewed Worker", release.PREFIX + "/dist/index.html": b"reviewed assets"}
+        digest = hashlib.sha256(json.dumps(release.bundle_manifest(self.files), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.addCleanup(patch.stopall)
+        patch.object(release, "BUNDLE_HASH", digest).start()
+        original = os.lstat
+        def root_uid(path, *args, **kwargs):
+            values = list(original(path, *args, **kwargs)); values[4] = 0
+            return os.stat_result(values)
+        patch.object(approved.os, "lstat", side_effect=root_uid).start()
+        def snapshot(sha):
+            if sha != release.BASE:
+                raise ValueError("release is not installed code")
+            return str(self.base)
+        patch.object(approved, "snapshot", side_effect=snapshot).start()
+        token = types.SimpleNamespace(installation_token=lambda p: "fixture", github=lambda *a: {})
+        fetch = types.SimpleNamespace(tarball=lambda *a: contextlib.closing(self.archive()))
+        self.resolved, self.checked = [], []
+        self.rs = types.SimpleNamespace(installed_source=lambda: approved, LIBEXEC="/fixture",
+             resolve=lambda *a, **k:self.resolved.append((a, k)), ci_gate_passed=lambda *a:self.checked.append(a),
+             load=lambda name, path: token if name == "console_release_token" else fetch)
+        self.adapter = release.ConsoleSource(self.rs)
+        self.stack = {k:v for k,v in approved.manifest(str(self.base)).items()
+                      if (k == "tofu/console" or k.startswith("tofu/console/")) and not release.bundle_path(k)}
+
+    def archive(self, extra=(), omit=(), edits=None):
+        buffer = io.BytesIO()
+        entries = [(k, b"", "dir", 0o755) for k,v in self.stack.items() if v[0] == "dir"]
+        entries += [("tofu/console/main.tf", b"# installed HCL", "file", 0o644)]
+        entries += [(k,v,"file",0o644) for k,v in self.files.items()]
+        entries += list(extra)
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, data, kind, mode in entries:
+                if name in omit: continue
+                data = (edits or {}).get(name, data)
+                item = tarfile.TarInfo("arcforgelabs-platform-" + release.RELEASE + "/" + name)
+                item.mode = mode
+                item.type = {"file":tarfile.REGTYPE,"dir":tarfile.DIRTYPE,"link":tarfile.SYMTYPE,"hardlink":tarfile.LNKTYPE,"fifo":tarfile.FIFOTYPE}[kind]
+                item.linkname = "/outside"
+                item.size = len(data) if kind == "file" else 0
+                archive.addfile(item, io.BytesIO(data) if kind == "file" else None)
+        buffer.seek(0)
+        return buffer
+
+    def test_exact_bundle_preserves_installed_code_and_marker(self):
+        dest = str(Path(self.temp.name, "job"))
+        self.adapter.checkout(release.RELEASE, dest)
+        self.assertEqual(approved.source_identity(dest), release.BASE)
+        self.assertEqual(Path(dest,"scripts/owner.py").read_bytes(),b"installed code")
+        self.assertFalse(Path(dest, release.PREFIX, "old.js").exists())
+        self.assertEqual(Path(dest, release.PREFIX, "worker.js").read_bytes(),b"reviewed Worker")
+        self.assertTrue(self.resolved and self.checked)
+        with self.assertRaises(ValueError): approved.snapshot(release.RELEASE)
+        self.assertFalse(any(Path(self.temp.name).glob("*.json")))
+
+    def test_hcl_change_rejected_before_checkout(self):
+        with self.assertRaisesRegex(ValueError,"infrastructure"):
+            release.checked_bundle(self.archive(edits={"tofu/console/main.tf":b"provider injection"}),self.stack)
+
+    def test_artifact_mutations_are_rejected(self):
+        for edits, omit in [({next(iter(self.files)):b"different"},()), ({},(next(iter(self.files)),))]:
+            with self.subTest(edits=edits,omit=omit), self.assertRaises(ValueError):
+                release.checked_bundle(self.archive(edits=edits,omit=omit),self.stack)
+
+    def test_links_special_executable_traversal_duplicates_rejected(self):
+        for name,kind,mode in [(release.PREFIX+"/link","link",0o644), (release.PREFIX+"/hard","hardlink",0o644),
+                               (release.PREFIX+"/fifo","fifo",0o644),(release.PREFIX+"/run","file",0o755),
+                               (release.PREFIX+"/../escape","file",0o644),(next(iter(self.files)),"file",0o644)]:
+            with self.subTest(name=name,kind=kind),self.assertRaises(ValueError):
+                release.checked_bundle(self.archive(extra=[(name,b"x",kind,mode)]),self.stack)
+
+    def test_copy_changes_outside_bundle_and_bundle_are_rejected(self):
+        for name in ("scripts/owner.py","tofu/console/main.tf",release.PREFIX+"/worker.js"):
+            dest=Path(self.temp.name,"job")
+            if dest.exists():shutil.rmtree(dest)
+            self.adapter.checkout(release.RELEASE,str(dest))
+            (dest/name).write_bytes(b"changed")
+            with self.subTest(name=name),self.assertRaises(ValueError):self.adapter.verify_job_copy(release.RELEASE,str(dest))
+
+    def test_other_release_or_stack_uses_ordinary_installed_authority(self):
+        for sha,stack in ((release.RELEASE,"tofu/customers"),("a"*40,"tofu/console")):
+            self.assertIs(release.source(self.rs,sha,stack),approved)
+            with self.assertRaises(ValueError):release.source(self.rs,sha,stack).snapshot(sha)
+
+    def test_plan_accepts_only_worker_update_and_empty_postcheck(self):
+        before = {"content_sha256":"a"*64, "content_file":"bundle/dist-worker/index.js",
+                  "assets":{"directory":"bundle/dist", "asset_manifest_sha256":"b"*64,
+                            "config":{"run_worker_first":["/*"]}},
+                  "bindings":[{"name":"ACCESS_AUD", "text":"current-audience"}],
+                  "compatibility_date":"2026-10-01"}
+        after = copy.deepcopy(before)
+        after["content_sha256"] = "12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f"
+        after["assets"]["asset_manifest_sha256"] = "c"*64
+        valid = {"resource_changes":[{"address":'cloudflare_workers_script.console["console"]',
+                 "change":{"actions":["update"],"before":before,"after":after,"after_unknown":{}}}]}
+        with patch.object(apply,"CONSOLE_RELEASE_MODE",True):
+            self.assertEqual(apply.counts(valid,"tofu/console"),(0,1))
+            for field in ("bindings", "compatibility_date", "assets", "content_sha256", "unknown-binding", "unknown-config"):
+                candidate = copy.deepcopy(valid)
+                change = candidate["resource_changes"][0]["change"]
+                if field == "bindings":change["after"]["bindings"][0]["text"] = "other-audience"
+                elif field == "compatibility_date":change["after"][field] = "2026-12-01"
+                elif field == "assets":change["after"]["assets"]["config"]["run_worker_first"] = []
+                elif field == "content_sha256":change["after"][field] = "d"*64
+                elif field == "unknown-binding":change["after_unknown"] = {"bindings":[{"text":True}]}
+                else:change["after_unknown"] = {"assets":{"config":True}}
+                with self.subTest(field=field),self.assertRaises(apply.Refused):
+                    apply.counts(candidate,"tofu/console")
+            self.assertEqual(apply.counts({"resource_changes":[]},"tofu/console"),(0,0))
+            for plan in ({"resource_changes":[{"address":"other","change":{"actions":["update"]}}]},
+                         {"resource_drift":[{}]}, {"output_changes":{"x":{"actions":["update"]}}}):
+                with self.subTest(plan=plan),self.assertRaises(apply.Refused):apply.counts(plan,"tofu/console")
+
+
+if __name__ == "__main__":unittest.main()
