@@ -15,6 +15,8 @@ import importlib.util
 import ast
 import json
 import os
+import pty
+import select
 from pathlib import Path
 import re
 import shutil
@@ -653,6 +655,57 @@ if __name__ == "__main__":
 ''', args=["apply","tofu/console",SHA])
         self.assertEqual(run.returncode,0,run.stderr)
         self.assertEqual(self.rows(),[])
+
+    def test_ordinary_apply_reads_confirmation_from_real_terminal(self):
+        # Real terminal + actual owner/shell/context. Native SSH/custody and
+        # provider boundaries are the existing isolated pipeline fixture only.
+        self.ordinary_pipeline_fixture()
+        for answer in (b"yes\n", b"no\n", b"\x03"):
+            with self.subTest(answer=answer):
+                self.clear_pipeline_events()
+                self.checkout_before = self.caller_checkout_contents()
+                pid, terminal = pty.fork()
+                if pid == 0:
+                    env = dict(PATH="/usr/bin:/bin", LANG="C.UTF-8", **self.hostile)
+                    result = subprocess.run([str(self.tofu), "apply", "tofu/console", SHA],
+                                            cwd=self.tree, env=env)
+                    if os.tcgetpgrp(0) != os.getpgrp(): os._exit(99)
+                    print("TERMINAL-RESTORED", flush=True)
+                    os._exit(result.returncode % 256)
+                output, status = b"", None
+                try:
+                    deadline = time.monotonic() + 10
+                    while b"Type yes:" not in output and time.monotonic() < deadline:
+                        if select.select([terminal], [], [], 0.1)[0]:
+                            try: output += os.read(terminal, 65536)
+                            except OSError: break
+                    self.assertIn(b"Type yes:", output, output.decode(errors="replace"))
+                    os.write(terminal, answer)
+                    while time.monotonic() < deadline:
+                        done, current = os.waitpid(pid, os.WNOHANG)
+                        if done:
+                            status = current
+                            break
+                        if select.select([terminal], [], [], 0.1)[0]:
+                            try: output += os.read(terminal, 65536)
+                            except OSError: pass
+                    self.assertIsNotNone(status, "terminal confirmation hung: " + output.decode(errors="replace"))
+                    # Drain bytes written just before the supervisor exited.
+                    while select.select([terminal], [], [], 0)[0]:
+                        try: output += os.read(terminal, 65536)
+                        except OSError: break
+                    self.assertIn(b"TERMINAL-RESTORED", output)
+                    code = os.waitstatus_to_exitcode(status)
+                    if answer == b"yes\n":
+                        self.assert_pipeline_admitted(subprocess.CompletedProcess([], code, "", output.decode(errors="replace")), "apply")
+                    else:
+                        self.assertNotEqual(code, 0, output)
+                        self.assertNotIn("apply", [row["argv"][0] for row in self.rows()])
+                finally:
+                    if status is None:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
+                    os.close(terminal)
 
     def test_real_ordinary_owner_binds_exact_legacy_provider_operation(self):
         # Direct root output remains refused; public apply/destroy now acquire
