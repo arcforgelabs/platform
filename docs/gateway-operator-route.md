@@ -389,6 +389,48 @@ It changes nothing. Read its diff, then run `role-run SHA`. Each of the
 three takes a release tag (`vYYYY.M.N` or `vYYYY.M.N-beta.K`) in place of
 the commit.
 
+### c235hc stock Bubblewrap profile repair
+
+The fixed Arc/Haven operation is `customer-bubblewrap-profile c235hc SHA`.
+It does not extend the package-only operation. Each repair consumes one exact
+reviewed-source YubiKey approval through the installed customer owner.
+RoboForge, Aegis, other targets, caller-selected profiles and extra flags are
+not admitted, including nested sittings.
+
+This route is for the observed ordinary-user Bubblewrap loopback refusal.
+The error alone does not establish AppArmor as its cause. Before any write,
+the worker checks the fixed host/provider, supported Ubuntu and AppArmor,
+package-owned system Bubblewrap, the ordinary user's executable selection,
+namespace settings, profile custody and conflicts. Activation requires the
+existing restricted-namespace settings and a fresh relevant AppArmor rejection
+during the same bounded probe. Missing evidence refuses before writes.
+It refuses unsupported or ambiguous state instead of changing global policy.
+The stock Ubuntu profile attaches only to `/usr/bin/bwrap`; its child policy denies capabilities.
+
+Only the exact reviewed stock profile may be created and loaded. The worker
+must preserve existing differing content, local overrides, disabled profiles
+and unrelated loaded policy. No package transaction, global sysctl change,
+customer role deployment, Gateway restart or AppArmor service reload occurs.
+It retains a bounded ordinary-user read-only Codex probe and exports only a
+fixed receipt, refusal stage and profile digest, never raw diagnostics.
+The non-attaching child profile loads first. A partial load returns `uncertain`
+and retains its receipt; it does not unload policy or retry automatically.
+
+The new fixed selector and Arc-only sudo grant require a normal reviewed
+`role-check SHA` and gateway `role-run SHA`. A tools-only run cannot install
+these admission changes; do not weaken its non-shelf drift guard. Check the
+role diff and reconcile current jobs before the separately approved role run.
+This installs the permission owner on the admin gateway, not the customer role.
+
+After installation, verify custody, record the fresh lane fingerprint on
+[Deploy #1628](https://github.com/arcforgelabs/platform/issues/1628), and use
+non-writing admission before the exact repair approval. Retain the detached
+job ID and reconcile interrupted or uncertain effects before another attempt.
+A reversal may remove only file/profile state this operation created; never
+unload pre-existing or unidentified policy. The ordinary-user probe must pass,
+then the actual ClawSweeper flow must pass. Profile activation alone does not
+complete restoration.
+
 ### c235hc read-only Bubblewrap diagnostic
 
 The proposed Haven/Arc job `customer-bubblewrap-audit c235hc SHA` requires a

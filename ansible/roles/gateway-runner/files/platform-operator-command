@@ -350,7 +350,7 @@ def route(original):
         if island[1]:
             return [("/usr/local/sbin/platform-island", "plan", island[4])]
         return [("/usr/local/sbin/platform-island", island[2], island[3], island[4])]
-    bubblewrap = re.fullmatch(r"customer-(bubblewrap-only|bubblewrap-audit) c235hc ([0-9a-f]{40})", original)
+    bubblewrap = re.fullmatch(r"customer-(bubblewrap-only|bubblewrap-audit|bubblewrap-profile) c235hc ([0-9a-f]{40})", original)
     if bubblewrap:
         return [("/usr/local/sbin/platform-customer-gateway", bubblewrap[1], "c235hc", bubblewrap[2])]
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
@@ -451,6 +451,8 @@ def route(original):
 def own_box(rows):
     """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
+        if row[0] == "/usr/local/sbin/platform-customer-gateway" and row[1] == "bubblewrap-profile":
+            return True  # Arc only, including nested sittings.
         if row[0] == "/usr/local/sbin/platform-openbao" and row[1] in ("operator-client-haven", "operator-client-haven-check"):
             return True  # includes nested sittings: Arc only
         if row[0] == "/usr/local/sbin/platform-public-guard":
@@ -471,6 +473,8 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "bubblewrap-profile":
+        return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("operator-client-haven", "operator-client-haven-check"):
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-public-guard" or rows[0][1] == "roboforge-client-refresh":
@@ -483,7 +487,7 @@ def admitted(rows, account):
     if rows[0][0] == "/usr/local/sbin/platform-key-window" and len(rows[0]) > 3:
         for encoded in rows[0][3:]:
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
-            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "c0test-reset ", "1585 roboforge-client-refresh "))) and account != "arc-operator":
+            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1] in ("c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
         return account == "arc-operator"

@@ -1120,6 +1120,7 @@ jobs:
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
         "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-c235hc-bwrap-profile.py
         python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
         python3 -I scripts/cloudflare/test-team-tunnel-proof.py
     - name: platform-testbox runs one test-box sweep from a commit on main
