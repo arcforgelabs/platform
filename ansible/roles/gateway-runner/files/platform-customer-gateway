@@ -855,7 +855,13 @@ def valid_bwrap_profile_receipt(value):
             or value["prestate"] not in prestates or type(value["created"]) is not bool
             or value["probe_status"] not in ("not_run", "ok", "loopback_setup_denied", "failed")
             or value["stage"] not in ("identity", "namespace_settings", "source_custody", "include_custody",
-                                     "compile", "loaded_policy", "probe_evidence", "recheck", "create_source",
+                                     "compile", "loaded_policy",
+                                     "loaded_policy_metadata", "loaded_policy_limit", "loaded_policy_duplicate_name",
+                                     "loaded_policy_stock_conflict", "loaded_policy_stock_hash",
+                                     "loaded_policy_attachment", "loaded_policy_listing", "loaded_policy_partial_stock",
+                                     "loaded_policy_source_scan", "loaded_policy_source_closure",
+                                     "loaded_policy_source_names", "loaded_policy_source_hash",
+                                     "loaded_policy_source_missing", "probe_evidence", "recheck", "create_source",
                                      "load_child", "load_parent", "verify_policy", "verify_probe", "complete")
             or value["status"] == "ok" and (value["probe_status"] != "ok" or value["stage"] != "complete")):
         raise ValueError("invalid fixed profile receipt")
@@ -963,7 +969,10 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
         suffix = ("\ntry:\n    print(json.dumps(main(" + repr(operation) + ", " + repr(binding["server_id"])
                   + ", " + repr(snapshot) + ", " + repr(ident) + "), sort_keys=True))\n"
                   "except BaseException as error:\n"
-                  + ("    print(json.dumps({'state': 'check-refused', 'reason': check_failure(error)}))\n"
+                  + ("    failure = {'state': 'check-refused', 'reason': check_failure(error)}\n"
+                     "    evidence = package_evidence(error)\n"
+                     "    if evidence is not None: failure['package_evidence'] = evidence\n"
+                     "    print(json.dumps(failure))\n"
                      if operation == "check" else
                      "    print(json.dumps({'state': 'failed-or-uncertain', 'replay': 'blocked'}))\n")
                   + "    raise SystemExit(1)\n")
@@ -978,8 +987,21 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
         state = json.loads(raw)
         if result.returncode:
             if (operation == "check" and isinstance(state, dict)
-                    and set(state) == {"state", "reason"} and state["state"] == "check-refused"
+                    and set(state) in ({"state", "reason"}, {"state", "reason", "package_evidence"})
+                    and state["state"] == "check-refused"
                     and isinstance(state["reason"], str) and state["reason"] in helper.CHECK_FAILURE_REASONS):
+                if 'package_evidence' in state:
+                    evidence = state['package_evidence']
+                    if not isinstance(evidence, dict):
+                        raise ValueError('invalid package refusal evidence')
+                    public = helper.PackageEvidenceRefused(
+                        evidence.get('reason'), evidence.get('package'), evidence.get('selection'),
+                        evidence.get('os'), evidence.get('version'))
+                    if (set(evidence) != set(public.evidence) or helper.package_evidence(public) != evidence
+                            or state['reason'] != 'package-origin'):
+                        raise ValueError('invalid package refusal evidence')
+                    raise ValueError('Git check refused: package-origin; ' + json.dumps(evidence, sort_keys=True)
+                                     + '; no package install ran')
                 raise ValueError("Git check refused: " + state["reason"] + "; no package install ran")
             raise ValueError("Git worker refused or is uncertain; retain original job and never replay")
         return state

@@ -161,12 +161,27 @@ try:
         future = executor.submit(mt.master_from_openbao, wait=10, poll=0.1)
         accessor_file = Path(mt.ACCESSOR_DIR) / (str(os.getpid()) + ".accessor")
         deadline = time.monotonic() + 5
-        while not accessor_file.exists() and time.monotonic() < deadline:
+        # The producer creates the file before writing its accessor. Existence
+        # alone can race with that write and submit an empty approval request.
+        accessor = ""
+        while time.monotonic() < deadline:
+            try:
+                accessor = accessor_file.read_text().strip()
+            except FileNotFoundError:
+                accessor = ""
+            if accessor or future.done():
+                break
             time.sleep(0.05)
-        accessor = accessor_file.read_text().strip() if accessor_file.exists() else "missing"
-        approved = bao(["write", "sys/control-group/authorize", "accessor=" + accessor], approver)
-        value = future.result(timeout=15)
-        check(approved.returncode == 0 and value == "synthetic-master" and not accessor_file.exists(),
+        approved = (bao(["write", "sys/control-group/authorize", "accessor=" + accessor], approver)
+                    if accessor else None)
+        try:
+            value = future.result(timeout=15)
+        except SystemExit:
+            # Report the real failed read rather than ending the whole staff
+            # suite without its assertion and final failure count.
+            value = None
+        check(approved is not None and approved.returncode == 0
+              and value == "synthetic-master" and not accessor_file.exists(),
               "plain default mint exposes its accessor, waits for outside approval, reads once and cleans up")
 finally:
     mt.ACCESSOR_DIR = old_accessors

@@ -102,27 +102,73 @@ def managed_git():
     return {**state, 'path_sha256': hashlib.sha256(paths[0].encode()).hexdigest()}
 
 
-def official(version, codename):
-    if version is None or not VERSION.fullmatch(version.version) or version.source_name != 'git':
-        raise ValueError('package version unavailable')
+class PackageEvidenceRefused(ValueError):
+    """Only fixed check labels and public package versions may leave this error."""
+
+    def __init__(self, reason, package, selection, codename, version):
+        super().__init__('package evidence refused')
+        self.evidence = {'reason': reason, 'package': package, 'selection': selection,
+                         'os': codename, 'version': version}
+
+
+PACKAGE_REASONS = frozenset({'version-unavailable', 'source-name', 'origin-missing',
+    'origin-untrusted', 'origin-name', 'origin-label', 'origin-codename',
+    'archive-uri', 'archive-host', 'archive-missing', 'archive-hash'})
+
+
+def package_evidence(error):
+    if type(error) is not PackageEvidenceRefused:
+        return None
+    value = error.evidence
+    if (not isinstance(value, dict) or set(value) != {'reason', 'package', 'selection', 'os', 'version'}
+            or not all(isinstance(item, str) for item in value.values())
+            or value['reason'] not in PACKAGE_REASONS or value['package'] not in ('git', 'git-man')
+            or value['selection'] not in ('candidate', 'rollback')
+            or not isinstance(value['os'], str) or not re.fullmatch(r'[a-z]{1,32}', value['os'])
+            or not isinstance(value['version'], str)
+            or not (value['version'] == 'unavailable' or VERSION.fullmatch(value['version']))):
+        return None
+    return dict(value)
+
+
+def official(version, codename, package='git', selection='candidate'):
+    def refuse(reason):
+        number = getattr(version, 'version', '')
+        if not isinstance(number, str) or not VERSION.fullmatch(number):
+            number = 'unavailable'
+        raise PackageEvidenceRefused(reason, package, selection, codename, number)
+
+    if version is None or not VERSION.fullmatch(version.version):
+        refuse('version-unavailable')
+    if version.source_name != 'git':
+        refuse('source-name')
     # python3-apt also lists the unsigned dpkg status pseudo-origin for an
     # installed version. It is not a download source. Require real trusted
     # Ubuntu archive evidence independently; never accept status-only versions.
     origins = [origin for origin in version.origins if not (
         origin.archive == 'now' and not origin.origin and not origin.label
         and not origin.codename and not origin.site and not origin.trusted)]
-    if not origins or any(not origin.trusted or origin.origin != 'Ubuntu' or origin.label != 'Ubuntu'
-                          or origin.codename != codename for origin in origins):
-        raise ValueError('package is not from the configured official Ubuntu archive')
+    if not origins:
+        refuse('origin-missing')
+    for origin in origins:
+        for reason, valid in (('origin-untrusted', origin.trusted),
+                              ('origin-name', origin.origin == 'Ubuntu'),
+                              ('origin-label', origin.label == 'Ubuntu'),
+                              ('origin-codename', origin.codename == codename)):
+            if not valid:
+                refuse(reason)
     for uri in version.uris:
         host = urllib.parse.urlsplit(uri)
-        if (host.scheme not in ('https', 'http') or host.username or host.password or host.port
-                or not (host.hostname in ('archive.ubuntu.com', 'security.ubuntu.com', 'ports.ubuntu.com',
+        if host.scheme not in ('https', 'http') or host.username or host.password or host.port:
+            refuse('archive-uri')
+        if not (host.hostname in ('archive.ubuntu.com', 'security.ubuntu.com', 'ports.ubuntu.com',
                                           'mirrors.linode.com', 'mirrors.vultr.com')
-                        or (host.hostname or '').endswith('.archive.ubuntu.com'))):
-            raise ValueError('package archive URI is not official')
-    if not version.uris or not SHA.fullmatch(version.record.get('SHA256', '')):
-        raise ValueError('official package SHA256 unavailable')
+                        or (host.hostname or '').endswith('.archive.ubuntu.com')):
+            refuse('archive-host')
+    if not version.uris:
+        refuse('archive-missing')
+    if not SHA.fullmatch(version.record.get('SHA256', '')):
+        refuse('archive-hash')
     return {'version': version.version, 'sha256': version.record['SHA256'], 'architecture': version.architecture}
 
 
@@ -141,11 +187,11 @@ def observe():
         package = cache[name]
         if not package.is_installed or package.candidate is None:
             raise ValueError('managed Git packages are not installed')
-        candidate = official(package.candidate, codename)
+        candidate = official(package.candidate, codename, name, 'candidate')
         rollback = next((version for version in package.versions if version.version == package.installed.version), None)
         # Always retain a verified rollback package before installation. Never
         # automatically roll back an uncertain or failed package operation.
-        packages[name] = {'candidate': candidate, 'rollback': official(rollback, codename)}
+        packages[name] = {'candidate': candidate, 'rollback': official(rollback, codename, name, 'rollback')}
     if packages['git']['candidate']['version'] != packages['git-man']['candidate']['version']:
         raise ValueError('Git candidate versions differ')
     version = packages['git']['candidate']['version'].split(':')[-1]
@@ -262,6 +308,8 @@ CHECK_FAILURE_REASONS = frozenset(CHECK_FAILURES.values()) | {
 
 
 def check_failure(error):
+    if package_evidence(error) is not None:
+        return 'package-origin'
     if type(error) is ValueError:
         return CHECK_FAILURES.get(str(error), "unclassified")
     if type(error) is ModuleNotFoundError and error.name in ("apt", "apt_pkg"):
