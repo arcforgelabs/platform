@@ -530,6 +530,53 @@ else:
         (self.policy / "unrelated-link").symlink_to("/tmp/never-read")
         self.assertEqual(self.run_worker()["status"], "ok")
 
+    def test_loaded_policy_metadata_failure_has_fixed_stage_without_private_text(self):
+        original = self.worker.read_bounded
+        def read(path, limit=1048576):
+            if path == self.security / "profiles":
+                raise PermissionError("PRIVATE PROFILE PATH AND OUTPUT")
+            return original(path, limit)
+        with patch.object(self.worker, "read_bounded", side_effect=read):
+            receipt = self.assert_refused()
+        self.assertEqual(receipt["stage"], "loaded_policy_metadata")
+        self.assertNotIn("PRIVATE", json.dumps(receipt))
+        self.assertEqual(self.probes, 0)
+
+    def test_opaque_source_refusal_substages_preserve_existing_gates(self):
+        source = self.unknown_source()
+        hash_path = self.security / "policy/profiles/unrelated/raw_sha256"
+        original_hash = hash_path.read_bytes()
+        hash_path.write_text("0" * 64)
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_hash")
+        hash_path.write_bytes(original_hash)
+        source.write_text('profile unrelated "/usr/bin/*" {\n}\n')
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_attachment")
+        self.unknown_source()
+        # Keep the current conservative rejection, including the stock-include
+        # compatibility defect, until a separate evidence-backed correction.
+        (self.policy / "tunables/global").write_text('include <tunables/alias>\n')
+        (self.policy / "tunables/alias").write_text('# no active aliases\n')
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        self.assertEqual(self.probes, 0)
+        self.assertFalse(self.worker.DEST.exists())
+
+    def test_nested_kernel_local_name_listing_refuses_with_fixed_stage(self):
+        self.add_profile("parent", "/opt/parent")
+        self.add_profile("child", "/opt/child")
+        child = self.security / "policy/profiles/child"
+        nested = self.security / "policy/profiles/parent/profiles"
+        nested.mkdir()
+        child.rename(nested / "child")
+        (self.security / "profiles").write_text(
+            "parent (enforce)\nparent//child (enforce)\n")
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_listing")
+        self.assertEqual(self.probes, 0)
+
+    def test_partial_stock_profile_retains_fixed_refusal(self):
+        self.add_profile("unpriv_bwrap", "unpriv_bwrap")
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_partial_stock")
+        self.assertEqual(self.probes, 0)
+
     def test_command_drains_stdout_while_feeding_large_stdin(self):
         data = b"I" * 1048576
         script = ('import sys; sys.stdout.buffer.write(b"O" * 1048576); '

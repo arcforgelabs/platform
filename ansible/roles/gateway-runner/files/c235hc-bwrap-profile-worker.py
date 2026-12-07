@@ -353,46 +353,62 @@ def trusted_source_tree(source):
             pending.append(included)
 
 
+class PolicyInspectionFailure(ValueError):
+    """Only fixed call-site substages cross the receipt boundary."""
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__("policy inspection refused")
+
+
 def prove_unknown_attachment(name, digest):
     # An opaque attachment needs a directly declared path plus a hash match to
     # the complete trusted compiled source. Names alone prove nothing.
-    entries = list(itertools.islice(POLICY.iterdir(), 257))
-    require(len(entries) <= 256)
-    total = 0
-    for source in sorted(entries):
-        st = source.lstat()
-        if (source.name.startswith(".") or not stat.S_ISREG(st.st_mode) or
-                st.st_uid != 0 or st.st_gid != 0 or st.st_mode & 0o022 or st.st_size > 262144):
-            continue
-        trusted(source)
-        data = read_bounded(source, 262144)
-        total += len(data)
-        require(total <= 4194304)
-        try:
-            text = data.decode()
-        except UnicodeDecodeError:
-            continue
-        token = r'(?:"' + re.escape(name) + r'"|' + re.escape(name) + r')'
-        header = re.search(r'^\s*profile\s+' + token +
-                           r'\s+("/[^"\n]+"|/[^\s]+)(?:\s+flags=\([^)]*\))?\s*\{',
-                           text, re.M)
-        # Path-named profiles can omit the profile keyword and attachment.
-        if header:
-            attachment = header[1].strip('"')
-        elif name.startswith("/") and re.search(
-                r'^\s*(?:profile\s+)?' + token + r'(?:\s+flags=\([^)]*\))?\s*\{',
-                text, re.M):
-            attachment = name
-        else:
-            continue
-        require(disjoint_attachment(attachment))
-        trusted_source_tree(source)
-        args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
-        require(command([*args, "--names"], data).decode().splitlines() == [name])
-        compiled = command([*args, "--stdout"], data)
-        require(bool(compiled) and hashlib.sha256(compiled).hexdigest() == digest)
-        return
-    raise ValueError("precondition")
+    try:
+        substage = "loaded_policy_source_scan"
+        entries = list(itertools.islice(POLICY.iterdir(), 257))
+        require(len(entries) <= 256)
+        total = 0
+        for source in sorted(entries):
+            st = source.lstat()
+            if (source.name.startswith(".") or not stat.S_ISREG(st.st_mode) or
+                    st.st_uid != 0 or st.st_gid != 0 or st.st_mode & 0o022 or st.st_size > 262144):
+                continue
+            trusted(source)
+            data = read_bounded(source, 262144)
+            total += len(data)
+            require(total <= 4194304)
+            try:
+                text = data.decode()
+            except UnicodeDecodeError:
+                continue
+            token = r'(?:"' + re.escape(name) + r'"|' + re.escape(name) + r')'
+            header = re.search(r'^\s*profile\s+' + token +
+                               r'\s+("/[^"\n]+"|/[^\s]+)(?:\s+flags=\([^)]*\))?\s*\{',
+                               text, re.M)
+            # Path-named profiles can omit the profile keyword and attachment.
+            if header:
+                attachment = header[1].strip('"')
+            elif name.startswith("/") and re.search(
+                    r'^\s*(?:profile\s+)?' + token + r'(?:\s+flags=\([^)]*\))?\s*\{',
+                    text, re.M):
+                attachment = name
+            else:
+                continue
+            substage = "loaded_policy_attachment"
+            require(disjoint_attachment(attachment))
+            substage = "loaded_policy_source_closure"
+            trusted_source_tree(source)
+            args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
+            substage = "loaded_policy_source_names"
+            require(command([*args, "--names"], data).decode().splitlines() == [name])
+            substage = "loaded_policy_source_hash"
+            compiled = command([*args, "--stdout"], data)
+            require(bool(compiled) and hashlib.sha256(compiled).hexdigest() == digest)
+            return
+        substage = "loaded_policy_source_missing"
+        raise ValueError("precondition")
+    except Exception:
+        raise PolicyInspectionFailure(substage) from None
 
 
 def preflight_probe(receipt):
@@ -439,32 +455,47 @@ def preflight_probe(receipt):
 def loaded_state(compiled_digests):
     # A per-profile raw hash proves the corresponding compiled bytes. Names,
     # modes and even matching source alone do not establish loaded provenance.
-    listing = read_bounded(SECURITY / "profiles").decode().splitlines()
-    rows = {}
-    for path in (SECURITY / "policy/profiles").rglob("name"):
-        require(len(rows) < 4096)
-        name = read_bounded(path, 4096).decode().strip()
-        mode = read_bounded(path.parent / "mode", 128).decode().strip()
-        attach = read_bounded(path.parent / "attach", 4096).decode().strip()
-        require(name not in rows)
-        rows[name] = mode
-        if name in NAMES:
-            require(mode == "enforce" and
-                    attach in (("/usr/bin/bwrap", "<unknown>") if name == "bwrap"
-                               else ("unpriv_bwrap",)))
-            require(read_bounded(path.parent / "raw_sha256", 128).decode().strip()
-                    == compiled_digests[name])
-        else:
-            if attach == "<unknown>":
-                digest = read_bounded(path.parent / "raw_sha256", 128).decode().strip()
-                require(re.fullmatch(r"[0-9a-f]{64}", digest))
-                prove_unknown_attachment(name, digest)
+    try:
+        substage = "loaded_policy_metadata"
+        listing = read_bounded(SECURITY / "profiles").decode().splitlines()
+        rows = {}
+        for path in (SECURITY / "policy/profiles").rglob("name"):
+            substage = "loaded_policy_limit"
+            require(len(rows) < 4096)
+            substage = "loaded_policy_metadata"
+            name = read_bounded(path, 4096).decode().strip()
+            mode = read_bounded(path.parent / "mode", 128).decode().strip()
+            attach = read_bounded(path.parent / "attach", 4096).decode().strip()
+            substage = "loaded_policy_duplicate_name"
+            require(name not in rows)
+            rows[name] = mode
+            if name in NAMES:
+                substage = "loaded_policy_stock_conflict"
+                require(mode == "enforce" and
+                        attach in (("/usr/bin/bwrap", "<unknown>") if name == "bwrap"
+                                   else ("unpriv_bwrap",)))
+                substage = "loaded_policy_stock_hash"
+                require(read_bounded(path.parent / "raw_sha256", 128).decode().strip()
+                        == compiled_digests[name])
             else:
-                require(disjoint_attachment(attach))
-    require(sorted(listing) == sorted(name + " (" + mode + ")" for name, mode in rows.items()))
-    present = NAMES.intersection(rows)
-    require(not present or present == NAMES)
-    return "stock_loaded" if present else "unprofiled"
+                if attach == "<unknown>":
+                    substage = "loaded_policy_metadata"
+                    digest = read_bounded(path.parent / "raw_sha256", 128).decode().strip()
+                    require(re.fullmatch(r"[0-9a-f]{64}", digest))
+                    prove_unknown_attachment(name, digest)
+                else:
+                    substage = "loaded_policy_attachment"
+                    require(disjoint_attachment(attach))
+        substage = "loaded_policy_listing"
+        require(sorted(listing) == sorted(name + " (" + mode + ")" for name, mode in rows.items()))
+        present = NAMES.intersection(rows)
+        substage = "loaded_policy_partial_stock"
+        require(not present or present == NAMES)
+        return "stock_loaded" if present else "unprofiled"
+    except PolicyInspectionFailure:
+        raise
+    except Exception:
+        raise PolicyInspectionFailure(substage) from None
 
 
 def main(expected_server_id):
@@ -530,7 +561,9 @@ def main(expected_server_id):
         require(includes_state() == before_includes and loaded_state(digests) == "stock_loaded")
         receipt["stage"] = "complete"
         receipt["status"] = "ok"
-    except Exception:
+    except Exception as error:
+        if isinstance(error, PolicyInspectionFailure):
+            receipt["stage"] = error.stage
         # Fixed output even for an unexpected failure; never expose raw paths
         # or command output and never retry a possibly effective load.
         receipt["status"] = "uncertain" if effect_possible else "refused"

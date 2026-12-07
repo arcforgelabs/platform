@@ -855,7 +855,13 @@ def valid_bwrap_profile_receipt(value):
             or value["prestate"] not in prestates or type(value["created"]) is not bool
             or value["probe_status"] not in ("not_run", "ok", "loopback_setup_denied", "failed")
             or value["stage"] not in ("identity", "namespace_settings", "source_custody", "include_custody",
-                                     "compile", "loaded_policy", "probe_evidence", "recheck", "create_source",
+                                     "compile", "loaded_policy",
+                                     "loaded_policy_metadata", "loaded_policy_limit", "loaded_policy_duplicate_name",
+                                     "loaded_policy_stock_conflict", "loaded_policy_stock_hash",
+                                     "loaded_policy_attachment", "loaded_policy_listing", "loaded_policy_partial_stock",
+                                     "loaded_policy_source_scan", "loaded_policy_source_closure",
+                                     "loaded_policy_source_names", "loaded_policy_source_hash",
+                                     "loaded_policy_source_missing", "probe_evidence", "recheck", "create_source",
                                      "load_child", "load_parent", "verify_policy", "verify_probe", "complete")
             or value["status"] == "ok" and (value["probe_status"] != "ok" or value["stage"] != "complete")):
         raise ValueError("invalid fixed profile receipt")
