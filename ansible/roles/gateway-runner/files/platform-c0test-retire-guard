@@ -29,9 +29,13 @@ DELETE = {
 }
 
 
+class PlanRefusal(ValueError):
+    """A fixed reason from this guard, never a value from the plan."""
+
+
 def need(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise PlanRefusal(message)
 
 
 def known(mask):
@@ -123,5 +127,7 @@ if __name__ == "__main__":
     try:
         need(sys.argv[1:] in ([], ["complete"]), "unexpected guard arguments")
         print(json.dumps(check(json.load(sys.stdin), bool(sys.argv[1:])), sort_keys=True))
+    except PlanRefusal as error:
+        sys.exit(f"c0test retirement: {error}; no plan data disclosed")
     except (TypeError, KeyError, IndexError, AttributeError, ValueError):
         sys.exit("c0test retirement: plan does not prove the fixed retirement; no plan data disclosed")

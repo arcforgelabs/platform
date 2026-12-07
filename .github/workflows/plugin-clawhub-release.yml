@@ -112,7 +112,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    uses: openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd
+    uses: openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149
     with:
       dry_run: true
       package_artifact_name: clawpack-${{ inputs.plugin }}
@@ -179,7 +179,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: openclaw/clawhub
-        ref: 9df44b87850c142bee56db44d86417be0c0f0efd
+        ref: 9eff61d0da2252e143016651fe5846134e4e6149
         path: clawhub-source
         persist-credentials: false
     - name: Install pinned official CLI before exposing the token

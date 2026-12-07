@@ -236,6 +236,43 @@ def repair(snapshot, operation):
     return {'state': 'repaired', 'managed_git_pass': True, 'rollback_retained': True}
 
 
+# Only static labels can leave a refused read-only check. Never serialize
+# exception text, command output, local paths or authentication diagnostics.
+CHECK_FAILURES = {
+    "wrong pinned instance": "target-identity",
+    "unexpected managed account": "managed-account",
+    "managed service process unavailable": "managed-service",
+    "managed service environment exceeds bound": "service-environment",
+    "managed service PATH unavailable": "service-path",
+    "invalid managed Git observation": "managed-git-observation",
+    "package version unavailable": "package-version",
+    "package is not from the configured official Ubuntu archive": "package-origin",
+    "package archive URI is not official": "package-origin",
+    "official package SHA256 unavailable": "package-hash",
+    "only the installed Ubuntu archive is supported": "host-os",
+    "unqualified package architecture": "host-architecture",
+    "managed Git packages are not installed": "installed-packages",
+    "Git candidate versions differ": "candidate-versions",
+    "linked apt configuration is not qualified": "apt-configuration",
+    "fixed command failed": "host-command",
+}
+CHECK_FAILURE_REASONS = frozenset(CHECK_FAILURES.values()) | {
+    "apt-module", "required-host-file", "host-timeout", "unclassified",
+}
+
+
+def check_failure(error):
+    if type(error) is ValueError:
+        return CHECK_FAILURES.get(str(error), "unclassified")
+    if type(error) is ModuleNotFoundError and error.name in ("apt", "apt_pkg"):
+        return "apt-module"
+    if type(error) is FileNotFoundError:
+        return "required-host-file"
+    if type(error) is subprocess.TimeoutExpired:
+        return "host-timeout"
+    return "unclassified"
+
+
 def main(mode, server, expected=None, operation=None):
     instance(server)
     if mode == 'check':

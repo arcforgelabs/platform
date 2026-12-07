@@ -2410,6 +2410,22 @@ def load_tests(loader, tests, pattern):
 
 
 class ProviderParentWiring(unittest.TestCase):
+    def test_own_state_binding_uses_registered_provider_child(self):
+        server = "12345678-1234-1234-1234-123456789abc"
+        box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
+                   linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        job = mock.Mock()
+        job.run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"c235hc": box}))
+        with mock.patch.dict(pcg._PROVIDER_JOBS, {"/private/tree": job}), mock.patch.object(
+                pcg.subprocess, "run", side_effect=AssertionError("unregistered child")) as raw:
+            result = pcg.roboforge_binding("/private/tree", {"PATH": "fixed"})
+        self.assertEqual(result, dict(box="c235hc", account="c235hc", host=box["host"], server_id=server))
+        job.run.assert_called_once_with([pcg.PLATFORM_TOFU, "roboforge-binding-input"],
+                                       cwd="/private/tree", env={"PATH": "fixed"},
+                                       stdout=pcg.subprocess.PIPE, stderr=pcg.subprocess.DEVNULL, timeout=120)
+        raw.assert_not_called()
+
+
     def test_installed_reader_uses_explicit_source_context_not_an_environment_grant(self):
         context = mock.Mock()
         rs = types.SimpleNamespace(LIBEXEC="/installed/libexec", load=mock.Mock(return_value=context))

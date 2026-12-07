@@ -184,7 +184,7 @@ def metadata(mode, sha, data):
 # verifies the actual environment key in the trusted pack step. Pin the
 # workflow and both key-check owners; a changed contract needs fresh review.
 PROOF_SOURCES = {
-    PROOF_PATH: "a19c962e60644ed0a2c8e2fd8f1fff76866716158fe396248f192430cba4310e",
+    PROOF_PATH: "dff5051e900fa5150d646c89fc15e51d78732b63dc970a0471c6979ceb67b7eb",
     "extensions/fergus/scripts/stage-release.py": "971751ea249f747308b28c561fcb23d5c754b51554643469eb720d01fe0e307e",
     "scripts/public-guard/denylist.py": "724214a03a40e55526211d20b325de459413cf3ee77675f591d38fdf9cd22873",
 }

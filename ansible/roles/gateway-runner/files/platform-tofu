@@ -700,7 +700,8 @@ def unknown(value):
     return value is True
 
 address = "github_actions_repository_permissions.platform"
-pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149"
+previous_pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
 plan = json.load(sys.stdin)
 if (plan.get("errored") or plan.get("applyable") is False or plan.get("resource_drift")
         or plan.get("deferred_changes") or plan.get("output_changes")):
@@ -719,7 +720,11 @@ for settings in (before, after):
             or len(settings["allowed_actions_config"]) != 1):
         refuse()
 old, new = (settings["allowed_actions_config"][0].pop("patterns_allowed") for settings in (before, after))
-if before != after or old is None or new is None or set(old) ^ set(new) != {pin}:
+if before != after or old is None or new is None:
+    refuse()
+removed, added = set(old) - set(new), set(new) - set(old)
+if (removed, added) not in ((set(), {pin}), ({pin}, set()),
+                           ({previous_pin}, {pin}), ({pin}, {previous_pin})):
     refuse()
 if "importing" in change and (change["importing"].get("id") != "platform" or pin not in new):
     refuse()

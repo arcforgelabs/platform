@@ -25,6 +25,18 @@ ENV = dict(GITHUB_REPOSITORY='arcforgelabs/platform', GITHUB_REF='refs/heads/mai
            GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1')
 
 
+class WorkflowRuntime(unittest.TestCase):
+    def test_reusable_validator_uses_node_fix_and_remains_nonpublishing(self):
+        workflow = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
+        fixed = '9eff61d0da2252e143016651fe5846134e4e6149'
+        self.assertIn('openclaw/clawhub/.github/workflows/package-publish.yml@' + fixed, workflow)
+        self.assertEqual(workflow.count(fixed), 2)
+        validation = workflow.split('  validate:', 1)[1].split('  release-preflight:', 1)[0]
+        self.assertIn('dry_run: true', validation)
+        self.assertIn('needs: pack', validation)
+        self.assertNotIn('secrets:', validation)
+
+
 class Artifact(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

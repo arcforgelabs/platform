@@ -231,6 +231,42 @@ class ConsoleRelease(unittest.TestCase):
         self.assertEqual([args for args in calls if args[0] == "apply"],
                          [("apply", "-input=false", "-no-color", apply.PLAN)])
         self.assertEqual(sum(args[0] == "plan" for args in calls), 2)
+        # The provider can refresh an absent optional set as an empty set.
+        # Only that representation change may reach the saved apply.
+        for old, new in ((None, []), ([], None)):
+            candidate = provider_plan()
+            change = candidate["resource_changes"][0]["change"]
+            change["before"]["tail_consumers"] = new
+            prior = copy.deepcopy(change["before"])
+            prior["tail_consumers"] = old
+            candidate["resource_drift"] = [{"address": 'cloudflare_workers_script.console["console"]',
+                "change": {"actions": ["update"], "before": prior,
+                           "after": copy.deepcopy(change["before"]), "after_unknown": {}}}]
+            with self.subTest(empty_drift=(old, new)):
+                result, calls = run(candidate)
+                self.assertEqual(result, 0)
+                self.assertTrue(any(args[0] == "apply" for args in calls))
+            for mutation in ("old_consumer", "new_consumer", "configured", "other_field",
+                             "other_resource", "unknown", "missing_configuration", "disconnected",
+                             "extra_drift", "wrong_action", "moved", "imported"):
+                invalid = copy.deepcopy(candidate)
+                row = invalid["resource_drift"][0]
+                body = row["change"]
+                if mutation == "old_consumer": body["before"]["tail_consumers"] = [{"service": "private-reader"}]
+                elif mutation == "new_consumer": body["after"]["tail_consumers"] = [{"service": "private-reader"}]
+                elif mutation == "configured":
+                    invalid["configuration"]["root_module"]["resources"][0]["expressions"]["tail_consumers"] = {"constant_value": []}
+                elif mutation == "other_field": body["before"]["bindings"][0]["text"] = "other-audience"
+                elif mutation == "other_resource": row["address"] = "other"
+                elif mutation == "unknown": body["after_unknown"] = {"tail_consumers": True}
+                elif mutation == "missing_configuration": del invalid["configuration"]
+                elif mutation == "disconnected": body["after"]["content_file"] = "other.js"
+                elif mutation == "extra_drift": invalid["resource_drift"].append(copy.deepcopy(row))
+                elif mutation == "wrong_action": body["actions"] = ["delete", "create"]
+                elif mutation == "moved": row["previous_address"] = "other"
+                else: body["importing"] = {"id": "other"}
+                with self.subTest(empty_drift=(old, new), mutation=mutation), self.assertRaises(apply.Refused):
+                    run(invalid)
         for field in ("annotations", "placement", "tail_consumers"):
             for mutation in ("configured", "existing", "new", "no_configuration"):
                 candidate = provider_plan()
