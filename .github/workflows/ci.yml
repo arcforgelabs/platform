@@ -1054,6 +1054,9 @@ jobs:
     - name: platform-openbao takes one known step and one commit on main
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
+    - name: OpenBao public recovery preparation rejects unsafe scope and signatures
+      if: matrix.part == 'base'
+      run: python3 -I scripts/openbao/test-recovery-request2059.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
       if: matrix.part == 'base'
       run: python3 -I scripts/openbao/test-transit-check.py
@@ -1085,6 +1088,7 @@ jobs:
       # About 2.7 minutes. Runs only when its own inputs change (upstream declared inputs).
       if: matrix.part == 'openbao-server'
       run: |
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-recovery2059-policy.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no

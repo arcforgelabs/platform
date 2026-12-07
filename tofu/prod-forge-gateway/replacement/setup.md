@@ -41,15 +41,28 @@ It can request only the guarded `kv-admin/data/platform/stack-write` marker.
 Samuel remains the sole human approver through the existing staff YubiKey flow.
 This replaces the earlier human-requester proposal. Do not create that human login.
 
-This decision does not admit issuer installation, OpenBao host administration,
-a new execution location, provider access, R2 writes or an unrestricted shell.
-The OpenBao security owner must establish its independent route in a separate Deploy.
-The existing gateway identity, certificate role and policy stay unchanged.
-Neither the App-key decision nor this requester decision supplies issuer access.
+Samuel also approved a bounded OpenBao host recovery route independent of the
+old gateway and sign-in service. Its scope is enrollment, CSR signing, reconciliation
+and withdrawal of this requester, plus his independent approval of its one guarded
+read. This replaces the missing-access-purpose hold, not native approval gates.
+Keep the YubiKey, source review, required CI and exact-source physical approval.
+No general shell, copied keys, provider access, R2 writes, spend or service transfer
+is covered. Old gateway holds and existing machine roles stay unchanged.
+
+The OpenBao security owner must establish the independent route in a separate Deploy.
+No admitted bootstrap or issuer installation path exists yet. The current
+[source preparation and native findings](../../../scripts/openbao/recovery2059/README.md)
+do not install enrollment or approval. Direct certificate sign-in alone does not
+satisfy the required token lifecycle. Do not treat source preparation as live access.
 
 The intended requester has one data permission: read the exact stack-write marker.
 The existing `staff-approve` control group must guard that read with one approval.
-Keep its five-minute request limit. Require short-lived, non-renewable requester tokens.
+Keep its five-minute request limit. The proposed source contract uses individually
+revocable service tokens with no renewal capability and a 300-second issue-time
+hard cap. Native OpenBao 2.7.1 still reports renewable=true. This changes proposed
+source wording, not installed policy or a runtime gate. Independent exact-code
+review must examine the tradeoff before publication; see the linked source contract.
+It does not solve repeated login, total enrollment lifetime or one-read enforcement.
 The current placement owner still refuses private intake before this route exists.
 A staff token, mint device role or copied gateway certificate cannot replace it.
 Do not add approval rights, neighboring data or metadata access, list, write,
@@ -77,7 +90,10 @@ approver. Verify effective policies and inherited groups. Prove the machine
 requester cannot approve and Samuel's existing staff identity supplies the approval.
 
 Before private intake, prove the exact read returns only a wrapped request
-until approval. Bind it to the live signed placement challenge. Unwrap once,
+until approval. Bind it to the live signed placement challenge. Prove one-read
+enforcement before activation: the native fixture shows an approved control-group
+wrapper can repeat its deferred read until explicit revocation. A client-side
+unwrap/revoke sequence alone cannot exclude a second parallel read. Unwrap once,
 verify the nonsecret marker, revoke wrapping and requester tokens, and prove
 reuse fails. Test wrong identity, role and target, neighboring access, self-approval,
 denial, expiry and lost replies. Keep request handles, URLs and tokens private.
