@@ -401,8 +401,11 @@ and reports only its exit code and a fixed diagnostic category, not raw output.
 The worker captures at most 16 KiB of stderr privately for at most 60 seconds.
 Timeout or excess output kills and reaps the probe process group.
 `probe_status` is `ok`, `loopback_setup_denied`, `namespace_setup_denied`,
-`cli_usage`, `other_failure`, `timeout`, `unavailable` or `output_limit`.
-These categories describe observed error text, not the control that caused it.
+`cli_usage`, `directory_error`, `configuration_error`, `launcher_error`,
+`sandbox_start_error`, `other_failure`, `timeout`, `unavailable` or `output_limit`.
+Startup categories match fixed directory, configuration, launcher or sandbox-construction
+diagnostics. They do not report a policy denial. Generic permission errors stay
+`other_failure`. These categories describe observed error text, not the control that caused it.
 Unknown text stays `other_failure`; no stderr, path or exception text is emitted.
 No second route to that user is needed. The worker reads at most 128 kernel journal records from the
 preceding two minutes and emits counts, not messages. Zero matches do not
