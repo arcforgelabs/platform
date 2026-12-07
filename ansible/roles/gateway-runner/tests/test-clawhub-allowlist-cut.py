@@ -15,7 +15,7 @@ FUNCTIONS = FUNCTIONS[FUNCTIONS.index("check_clawhub_plan()") :].split("# One re
 ADDRESS = "github_actions_repository_permissions.platform"
 SHA = "a" * 40
 WORKFLOW = SCRIPT.parents[4] / ".github" / "workflows" / "plugin-clawhub-release.yml"
-PIN = re.search(r"openclaw/clawhub/\.github/workflows/package-publish\.yml@[a-f0-9]{40}", WORKFLOW.read_text())[0]
+PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@*"
 
 
 def plan():
@@ -79,7 +79,7 @@ workspace=''
         self.assertNotIn("tofu apply", result.stdout)
 
     def test_reviewed_pin_replacement_and_rollback(self):
-        previous = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+        previous = "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149"
         data = plan()
         change = data["resource_changes"][0]["change"]
         del change["importing"]
@@ -105,7 +105,7 @@ workspace=''
 
     def test_refuses_extra_effects_before_the_write(self):
         for case in ("label", "flag", "pattern", "unknown", "import-id", "import-removal",
-                     "not-applyable", "replacement", "drift", "outputs"):
+                     "not-applyable", "replacement", "drift", "outputs", "duplicate", "other-workflow", "repository-wildcard", "allow-all"):
             with self.subTest(case=case):
                 data = plan()
                 change = data["resource_changes"][0]["change"]
@@ -115,6 +115,13 @@ workspace=''
                     change["after"]["sha_pinning_required"] = True
                 elif case == "pattern":
                     change["after"]["allowed_actions_config"][0]["patterns_allowed"].append("openclaw/*")
+                elif case in ("other-workflow", "repository-wildcard", "allow-all"):
+                    change["after"]["allowed_actions_config"][0]["patterns_allowed"][-1] = {
+                        "other-workflow": "openclaw/clawhub/.github/workflows/other.yml@*",
+                        "repository-wildcard": "openclaw/clawhub/*", "allow-all": "*",
+                    }[case]
+                elif case == "duplicate":
+                    change["after"]["allowed_actions_config"][0]["patterns_allowed"].append("actions/*")
                 elif case == "unknown":
                     change["after_unknown"]["enabled"] = True
                 elif case == "import-id":
