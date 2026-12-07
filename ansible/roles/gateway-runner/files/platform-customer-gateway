@@ -680,7 +680,7 @@ def customer_outputs(dest: str, env: dict, client: str) -> dict:
 def roboforge_binding(dest: str, env: dict) -> dict:
     """Read the fixed box's own state; never fall back to shared or print raw output."""
     try:
-        outcome = subprocess.run(
+        outcome = provider_run(
             [PLATFORM_TOFU, "roboforge-binding-input"],
             cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
     except subprocess.TimeoutExpired:
