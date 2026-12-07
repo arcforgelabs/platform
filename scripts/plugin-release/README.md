@@ -5,7 +5,7 @@ checks existing environment protection before requesting approval, then re-reads
 that protection and environment-secret metadata after approval. A missing or
 denied read blocks publication; the workflow never creates the environment.
 
-Keep the direct pinned [official reusable workflow](https://github.com/openclaw/clawhub/blob/9df44b87850c142bee56db44d86417be0c0f0efd/.github/workflows/package-publish.yml).
+Keep the direct pinned [official reusable workflow](https://github.com/openclaw/clawhub/blob/9eff61d0da2252e143016651fe5846134e4e6149/.github/workflows/package-publish.yml).
 The metadata checks below are Platform additions, not upstream requirements.
 
 ## Read credential (source only; grant not applied)
