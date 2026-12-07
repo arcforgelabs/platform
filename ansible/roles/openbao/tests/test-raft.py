@@ -63,7 +63,8 @@ class RaftTest(unittest.TestCase):
                 "prod-forge-openbao-drill": {"openbao_seal": "transit", "expected_failure": True},
                 "prod-forge-openbao-2": {"openbao_seal": "static", "expected_failure": True},
                 "prod-forge-openbao-3": {"openbao_seal": "transit", "expected_failure": False},
-            }, "vars": {"ansible_connection": "local", "openbao_raft_peers": [],
+            }, "vars": {**yaml.safe_load((ROLE / "defaults/main.yml").read_text()),
+                        "ansible_connection": "local", "openbao_raft_peers": [],
                         "ansible_distribution": "Ubuntu", "ansible_distribution_release": "resolute",
                         "ansible_architecture": "x86_64"}}}
             play = [{"name": "Synthetic seal contract", "hosts": "all", "gather_facts": False,

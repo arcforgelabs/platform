@@ -1,14 +1,16 @@
 # Bounded OpenBao recovery source — #2059
 
-## Result: non-activating source subset
+## Result: installable hardware-entry source; recovery stays held
 
 - This source supplies public request checks, local custody and an inert requester policy.
 - Native OpenBao 2.7.1 tests qualify signing, token limits and external-group approval primitives.
 - The fixed host enrollment, approval, reconciliation and withdrawal owner is **not implemented**.
-- No installer, live pins, host receipt or independent OS login route is supplied.
-- No source success authorizes installation, enrollment, private intake or placement.
+- The existing OpenBao role now installs a fixed non-root hardware login on MAIN only.
+- No generic installer, privileged dispatcher, live receipt or completed recovery route is supplied.
+- Source proof does not prove installation, network access, physical approval or recovery.
 - Existing YubiKey gates, source review, required CI and exact-source physical approval stay in force.
-- Existing machine roles, policies, CAs, listeners, network rules and the old gateway stay unchanged.
+- Existing machine policies, CAs, listeners and privileged gateway menus stay unchanged.
+- The tailnet source adds only MAIN tcp:22 from the existing operator/workstation sources.
 
 A CSR is a public certificate request signed by its machine key.
 SSHSIG is an OpenSSH signature over exact public bytes.
@@ -16,6 +18,136 @@ An entity is OpenBao's record for one identity across its sign-in methods.
 An accessor identifies a token without revealing its secret value.
 A control group holds a read until a separate identity approves it.
 SPKI is the certificate's public-key data.
+
+## Fixed hardware entry — existing-role installation
+
+The OpenBao role owns the account, public keys, dispatcher and its complete 10-openbao.conf fragment.
+The inventory opts in only prod-forge-openbao, the MAIN host.
+The default openbao_recovery2059_status_enabled is false. Other voters, drill and unseal hosts do not opt in.
+A non-boolean flag or an enabled foreign host refuses before role effects.
+
+The fixed account and private primary group are openbao-recovery2059.
+The account has a locked password and no supplementary groups.
+It gets no sudo, OpenBao group, audit group, token, secret or general shell.
+Its home is /etc/ssh/openbao-recovery2059, owned by root and not writable by the account.
+Its login shell is /usr/local/libexec/openbao-recovery2059-status, owned by root with mode 0755.
+Only /etc/ssh/openbao-recovery2059/authorized_keys supplies its keys, with root ownership and mode 0644.
+The role uses only Samuel's existing keychain key and two backup hardware keys from gateway inventory.
+No caller key, new credential or CA parameter exists.
+Both key options and SSH settings require hardware signatures with PIN verification and touch.
+Only the plain sk-ssh-ed25519@openssh.com algorithm is admitted, not certificates.
+
+The role refuses a foreign account, a group without the owned account, extra group access and foreign paths.
+Root-owned account and file labels identify role custody. They are not a cryptographic installation receipt.
+A same-owner run resumes ordinary file placement and is idempotent.
+Interruption between group and account creation leaves uncertain custody and stops the next run.
+The human installation owner must reconcile that specific state. The role never deletes or adopts it blindly.
+Changed managed files keep Ansible backups. This change removes no backups or existing accounts.
+
+The SSH fragment keeps the gateway's root-by-key setup route.
+It adds only the fixed non-root account to AllowUsers.
+The role checks the complete installed configuration with native sshd -t and per-user sshd -T.
+It compares effective root settings before and after, apart from the added AllowUsers entry.
+These effective checks use a neutral tailnet client context, not every possible address-specific Match rule.
+Live acceptance must also use the actual admitted client and preserve its verified MAIN host key.
+A failed integration restores the prior fragment and requests no SSH reload.
+Only successful validation notifies the existing Reload sshd handler. No OpenBao handler is added.
+The role changes no OpenBao port, listener, service configuration, Raft state or seal state for this entry.
+The existing full playbook still reconciles its other owned resources. Its deploy diff must contain no unrelated changes.
+
+Locale acceptance such as AcceptEnv LANG LC_* is not a deployment blocker.
+The Python interpreter uses isolated mode and clears inherited environment before the fixed native child.
+The child receives only a fixed PATH and C locale. Tests prove this boundary.
+The role does not broaden AcceptEnv or change the host's locale policy.
+
+The only client command is the exact string status. Spaces, arguments, newlines and other verbs refuse.
+The dispatcher accepts only OpenSSH's fixed shell -c invocation, not a general shell invocation.
+It never reads client stdin. It refuses root, changed effective IDs, extra groups, a foreign account or another host.
+The only child is:
+
+    /usr/bin/systemctl --no-pager --no-ask-password is-active openbao.service
+
+The read lasts at most two seconds, plus at most 0.2 seconds for child cleanup.
+The output has fixed JSON fields and an allowlisted service state, never raw child text or errors.
+The entry has no OpenBao API, token, secret-file read, root generation, signing or approval code.
+Active means only that systemd reported an active service.
+The response keeps installation=not-attested and recovery_acceptance=not-qualified.
+An installed restricted login is useful access, **not completed admin recovery**.
+
+### Exact MAIN network binding
+
+The tofu/tailscale/policy.hujson host alias openbao-recovery2059-main binds only 100.120.55.81/32.
+The new grant admits only tcp:22 from the existing group:operators and tag:workstation source convention.
+It does not grant SSH to tag:openbao, which covers all five production voters.
+The other voters, unseal and drill keep their existing human SSH denial.
+
+On 7 December 2026, the local Tailscale peer map identified MAIN as prod-forge-openbao.tail652898.ts.net.
+Its peer ID was nDpAcr3vbF11CNTRL, with IPv4 100.120.55.81 and tag:openbao.
+The independent system resolver returned the same IPv4 address.
+This observation binds the reviewed source; it is not a host-key check or a live installation receipt.
+The policy does not continuously enforce that peer ID. Revalidate the binding before a cut or after a replacement/rejoin.
+Keep the verified MAIN SSH host key. Do not replace this alias with the voter tag.
+Only IPv4 is granted for this entry; the client example uses -4 explicitly.
+
+The native policy test cases require MAIN SSH for these two sources and retain cluster, unseal and drill denials.
+The focused source assertion rejects widening human OpenBao SSH to the voter tag or another OpenBao destination.
+The former tag-wide SSH deny samples cannot remain: that tag now contains one deliberately allowed address.
+The exact destination assertion protects the other voters without inventing their addresses.
+A journaled live policy apply and its native policy tests remain separate from host installation.
+Do not claim end-to-end human reachability until both deployment stages and actual hardware login pass.
+
+### Human-owned deployment stages
+
+1. Finish independent security-owner review, required CI and merge for the exact source.
+   Record that full main SHA, MAIN target and named Deploy. Preserve the shared installation slot; do not overlap Fergus.
+2. Activate that exact source through the existing gateway role owner, if its immutable snapshot is not already installed.
+   The supported command is sudo -n platform-role-self FULL_SHA.
+   Keep its existing exact-source YubiKey sitting and installation verification. A successful check does not activate source.
+   The pre-snapshot two-stage case is documented in docs/gateway-access.md; do not invent an alternative installer.
+3. Samuel uses his existing fresh hardware SSH session on prod-forge-gateway for the real role run:
+
+       sudo -n platform-openbao playbook FULL_SHA
+
+   The dispatcher copies executable source from that successfully installed immutable snapshot.
+   It does not fetch arbitrary executable source from the caller's checkout.
+   The fixed playbook targets openbao:!openbao_raft_new, which currently selects MAIN only.
+   It accepts no appended --limit, tags or extra Ansible arguments.
+   Arc's certificate sudo menu admits checks, not this installation. Do not bypass that boundary.
+   The wrapper holds the existing OpenBao lock and shared gateway role lock.
+   Collect its actual recap and verify only account/files/SSH changed, with no OpenBao restart or unrelated drift.
+4. The policy owner uses the existing journaled tailnet apply for this reviewed exact-MAIN grant:
+
+       sudo -n platform-tofu apply tofu/tailscale FULL_SHA
+
+   Keep the existing native admission and plan confirmation. Verify that the plan contains only the intended policy change.
+   The apply must pass the native policy tests. No live network write is part of this source task.
+5. Samuel uses a trusted personal client with the verified MAIN host key and existing resident hardware handle.
+   Disable SSH connection sharing and agent forwarding. Use the fixed account and status command, for example:
+
+       ssh -4 -T -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+         -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no \
+         -i ~/.ssh/arc-keychain-yk openbao-recovery2059@prod-forge-openbao status
+
+   Samuel supplies the PIN and touch. A real hardware login must return the fixed non-root response.
+   Prove shell, PTY, SFTP, forwarding, software-key and command-argument refusal through the actual client.
+   Verify that the existing gateway root setup route still works. Record installation and live acceptance separately.
+
+Setting the opt-in false removes the account from AllowUsers and removes its Match block on the next role run.
+It does not delete the account or keys, terminate existing sessions, or prove complete withdrawal.
+Do not claim withdrawal without a separately owned session cutoff and live residual-access check.
+The privileged root, signing and approval lifecycle below stays held.
+
+Focused proof from the repository root, using the existing pinned Ansible environment on PATH:
+
+    python3 -I ansible/roles/openbao/tests/test-recovery2059-status.py
+    python3 -I tofu/tailscale/test-policy.py PolicyTests
+    cd ansible && ansible-playbook --syntax-check playbooks/openbao.yml
+
+The suite reuses dispatcher, native child, hardware-pin and native SSH parser proof.
+It adds native Ansible account/path guard and whole-config placement, idempotency and restoration tests.
+These tests use temporary files and a synthetic host key. They open no listener and alter no system account.
+They do not prove production identity, installed root custody, hardware approval or live network access.
+CI runs the suite in the existing base lane after SSH parser setup.
 
 ## Scope and public preparation
 
@@ -187,13 +319,14 @@ Do not add callable live scaffolding while cleanup or one-read semantics remain 
    No IDs are invented here. Native configuration must refuse while these pins remain unset.
 7. The bootstrap owner must name an admitted independent OS installation route.
    The provider console currently reaches Linux login only. That is not an admitted install channel.
-   Do not create SSH/root/password/rescue grants, generic install commands or bypass instructions.
+   The selected non-root hardware entry above has an existing-role placement owner; live installation, network apply and hardware acceptance remain pending.
+   Do not create broader SSH, root/password/rescue grants, generic install commands or bypass instructions.
    A future candidate must refuse live action without a trusted root-owned source/install pin and custody.
 8. Independent exact-code review and required CI must pass before any physical approval or installation.
    Native live acceptance must then prove independence, bound approval, cleanup and unchanged old roles before private placement.
 
 No step opens 8210, changes listeners, restarts OpenBao, changes Raft/seal state or reads a real recovery kit.
-No live route, host pin, installer or source deployment is qualified by fake-data success.
+No live route, host pin or source deployment is qualified by fake-data success.
 
 ## Focused proof
 

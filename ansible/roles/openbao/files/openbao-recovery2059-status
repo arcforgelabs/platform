@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -I
+# Managed by Ansible role openbao: recovery2059
+"""Non-root hardware SSH login shell; one fixed command, never a shell."""
+import json
+import os
+import pwd
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+ENTRY = "/usr/local/libexec/openbao-recovery2059-status"
+ACCOUNT = "openbao-recovery2059"
+HOST = "prod-forge-openbao"
+SYSTEMCTL = "/usr/bin/systemctl"
+TIMEOUT = 2.0
+OUTPUT_LIMIT = 64
+STATES = {
+    (b"active\n", 0): "active",
+    (b"reloading\n", 0): "reloading",
+    (b"inactive\n", 3): "inactive",
+    (b"failed\n", 3): "failed",
+    (b"activating\n", 3): "activating",
+    (b"deactivating\n", 3): "deactivating",
+    (b"maintenance\n", 3): "maintenance",
+}
+
+
+def allowed_identity():
+    uid, gid = os.getuid(), os.getgid()
+    return (uid != 0 and uid == os.geteuid() and gid != 0 and gid == os.getegid()
+            and set(os.getgroups()) <= {gid}
+            and pwd.getpwuid(uid).pw_name == ACCOUNT
+            and socket.gethostname() == HOST)
+
+
+def service_state():
+    """One fixed native read. Bound time, output and child lifetime; emit no raw text."""
+    proc = None
+    deadline = time.monotonic() + TIMEOUT
+    data = bytearray()
+    try:
+        proc = subprocess.Popen(
+            [SYSTEMCTL, "--no-pager", "--no-ask-password", "is-active", "openbao.service"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"},
+            close_fds=True, start_new_session=True,
+        )
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+                return "unknown"
+            chunk = os.read(proc.stdout.fileno(), OUTPUT_LIMIT + 1 - len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+            if len(data) > OUTPUT_LIMIT:
+                return "unknown"
+        rc = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
+        return STATES.get((bytes(data), rc), "unknown")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "unknown"
+    finally:
+        if proc is not None:
+            # Also stop any child holding the pipe after its parent exits.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.stdout.close()
+            try:
+                proc.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def main():
+    # OpenSSH executes the account's login shell as shell -c ForceCommand.
+    # An interactive shell, subsystem, arguments or live verb cannot reach a read.
+    if sys.argv[1:] != ["-c", ENTRY] or os.environ.get("SSH_ORIGINAL_COMMAND") != "status":
+        print("refused", file=sys.stderr)
+        return 64
+    # No input protocol. Never read or wait for client stdin, even to reject it.
+    try:
+        os.close(0)
+    except OSError:
+        pass
+    os.environ.clear()
+    try:
+        allowed = allowed_identity()
+    except (OSError, KeyError):
+        allowed = False
+    if not allowed:
+        print("refused", file=sys.stderr)
+        return 64
+    state = service_state()
+    print(json.dumps({
+        "version": 1, "host": HOST, "entry": "status-only",
+        "installation": "not-attested", "openbao_service": state,
+        "recovery_acceptance": "not-qualified", "privileged_operations": "absent",
+    }, sort_keys=True, separators=(",", ":")))
+    return 0 if state != "unknown" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
