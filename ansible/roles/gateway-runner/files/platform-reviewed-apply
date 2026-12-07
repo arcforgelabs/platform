@@ -402,6 +402,45 @@ def console_artifact_fields(body, configuration):
         raise Refused("Console artifact Worker hash differs from reviewed release")
 
 
+def console_empty_tail_drift(plan: dict) -> bool:
+    """Accept only an unconfigured null/empty-set refresh, never a log reader."""
+    drift = plan.get("resource_drift")
+    if not isinstance(drift, list) or len(drift) != 1 or not isinstance(drift[0], dict):
+        return False
+    row = drift[0]
+    address = 'cloudflare_workers_script.console["console"]'
+    body = row.get("change")
+    if (row.get("address") != address or row.get("previous_address")
+            or not isinstance(body, dict) or body.get("actions") != ["update"]
+            or body.get("importing") is not None or body.get("after_unknown") not in (None, {})):
+        return False
+    before, after = body.get("before"), body.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    old, new = before.get("tail_consumers"), after.get("tail_consumers")
+    empty = lambda value: value is None or isinstance(value, list) and not value
+    if not empty(old) or not empty(new) or old == new:
+        return False
+    if ({key: value for key, value in before.items() if key != "tail_consumers"}
+            != {key: value for key, value in after.items() if key != "tail_consumers"}):
+        return False
+    configuration = plan.get("configuration")
+    root = configuration.get("root_module") if isinstance(configuration, dict) else None
+    resources = root.get("resources") if isinstance(root, dict) else None
+    if not isinstance(resources, list) or not all(isinstance(item, dict) for item in resources):
+        return False
+    selected = [item for item in resources if item.get("address") == "cloudflare_workers_script.console"]
+    expressions = selected[0].get("expressions") if len(selected) == 1 else None
+    if not isinstance(expressions, dict) or "tail_consumers" in expressions:
+        return False
+    changes = plan.get("resource_changes")
+    if not isinstance(changes, list) or not all(isinstance(item, dict) for item in changes):
+        return False
+    selected = [item for item in changes if item.get("address") == address]
+    change = selected[0].get("change") if len(selected) == 1 else None
+    return isinstance(change, dict) and change.get("before") == after
+
+
 def console_plan_refusal(plan: dict) -> str:
     """Fixed categories and field names only; never plan values or arbitrary names."""
     detail = {"errored": bool(plan.get("errored")),
@@ -432,7 +471,8 @@ def console_plan_refusal(plan: dict) -> str:
 def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates, and only the imports, deletes, forgets and moves listed for the stack."""
     if CONSOLE_RELEASE_MODE and stack == "tofu/console":
-        if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift") or outputs_change(plan):
+        if (plan.get("errored") or plan.get("deferred_changes") or outputs_change(plan)
+                or plan.get("resource_drift") and not console_empty_tail_drift(plan)):
             raise Refused(console_plan_refusal(plan))
         for row in plan.get("resource_changes", []):
             change_row = row["change"]
