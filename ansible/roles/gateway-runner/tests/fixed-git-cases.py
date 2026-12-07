@@ -212,7 +212,8 @@ class OwnerTests(unittest.TestCase):
                     entry = ast.Module(body=[tree.body[-1]], type_ignores=[])
                     with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
                         exec(compile(entry, '<fixed-git-remote-entry>', 'exec'),
-                             {'main': fail, 'json': json, 'check_failure': worker.check_failure})
+                             {'main': fail, 'json': json, 'check_failure': worker.check_failure,
+                              'package_evidence': worker.package_evidence})
                     self.assertEqual(stopped.exception.code, 1)
                     kw['stdout'].write(output.getvalue().encode())
                     return subprocess.CompletedProcess(argv, 1)
@@ -222,7 +223,8 @@ class OwnerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0)
             claim_boundary = Mock(side_effect=lambda tool, args: approved('support-git-repair c235hc ' + args[2] + ' ' + args[3]))
             helper = types.SimpleNamespace(digest=worker.digest, write_once=worker.write_once,
-                trusted_directory=lambda _: None, CHECK_FAILURE_REASONS=worker.CHECK_FAILURE_REASONS)
+                trusted_directory=lambda _: None, CHECK_FAILURE_REASONS=worker.CHECK_FAILURE_REASONS,
+                PackageEvidenceRefused=worker.PackageEvidenceRefused, package_evidence=worker.package_evidence)
             rs = types.SimpleNamespace(load=lambda name, path: helper if name == 'fixed_git_worker' else types.SimpleNamespace(require_owner=claim_boundary))
             with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_c235hc_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
                 (root / 'work').mkdir()
@@ -245,6 +247,28 @@ class OwnerTests(unittest.TestCase):
                 claim.assert_not_called()
                 self.assertFalse(effects)
                 self.assertEqual(list((root / 'work/git-repair').iterdir()), [])
+
+    def test_package_refusal_crosses_generated_entry_and_owner_without_effect(self):
+        error = worker.PackageEvidenceRefused('origin-untrusted', 'git-man', 'rollback',
+                                             'noble', '1:2.43.0-1ubuntu7')
+        with self.installed(host_error=error) as (source, rs, effects, calls, claim, root):
+            with self.assertRaises(ValueError) as stopped:
+                self.check(source, rs)
+            message = str(stopped.exception)
+            self.assertIn('no package install ran', message)
+            self.assertEqual(json.loads(message.split('; ', 2)[1]), error.evidence)
+            claim.assert_not_called()
+            self.assertFalse(effects)
+            self.assertEqual(list((root / 'work/git-repair').iterdir()), [])
+
+    def test_invalid_package_refusal_never_serializes_arbitrary_fields(self):
+        error = worker.PackageEvidenceRefused('secret text', 'git', 'candidate', 'noble', '1:2.43.0')
+        error.evidence['credential'] = 'private diagnostic'
+        with self.installed(host_error=error) as (source, rs, effects, calls, claim, root):
+            with self.assertRaisesRegex(ValueError, '^Git check refused: unclassified; no package install ran$'):
+                self.check(source, rs)
+            claim.assert_not_called()
+            self.assertFalse(effects)
 
     def test_repair_failure_keeps_uncertain_no_replay_receipt(self):
         with self.installed() as (source, rs, effects, calls, claim, root):
@@ -329,6 +353,28 @@ class OwnerTests(unittest.TestCase):
 
 
 class HostTests(unittest.TestCase):
+    def test_exact_public_package_reason_does_not_export_raw_origin_or_uri(self):
+        origin = types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu',
+            codename='noble', archive='noble-updates', site='archive.ubuntu.com')
+        version = types.SimpleNamespace(version='1:2.43.0-1ubuntu7', source_name='git',
+            architecture='amd64', origins=[origin],
+            uris=['http://archive.ubuntu.com/ubuntu/git.deb'], record={'SHA256': 'f' * 64})
+        for field, value, reason in (('trusted', False, 'origin-untrusted'),
+                                    ('origin', 'LP-PPA-private', 'origin-name'),
+                                    ('label', 'private label', 'origin-label'),
+                                    ('codename', 'other', 'origin-codename')):
+            bad = copy.deepcopy(version);setattr(bad.origins[0], field, value)
+            with self.subTest(reason=reason), self.assertRaises(worker.PackageEvidenceRefused) as stopped:
+                worker.official(bad, 'noble', 'git-man', 'rollback')
+            self.assertEqual(worker.package_evidence(stopped.exception), {
+                'reason': reason, 'package': 'git-man', 'selection': 'rollback',
+                'os': 'noble', 'version': version.version})
+        version.uris = ['https://user:private@unknown.example/git.deb']
+        with self.assertRaises(worker.PackageEvidenceRefused) as stopped:
+            worker.official(version, 'noble')
+        self.assertEqual(worker.package_evidence(stopped.exception)['reason'], 'archive-uri')
+        self.assertNotIn('private', json.dumps(worker.package_evidence(stopped.exception)))
+
     def test_check_does_no_host_writes_or_downloads(self):
         with patch.object(worker, 'instance'), patch.object(worker, 'observe', return_value=snapshot()), patch.object(worker.os, 'open', side_effect=AssertionError('write')), patch.object(worker, 'repair', side_effect=AssertionError('effect')):
             self.assertEqual(worker.main('check', 'fixed-instance'), snapshot())
