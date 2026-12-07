@@ -223,10 +223,14 @@ except (OSError, KeyError, ValueError, UnicodeError, subprocess.TimeoutExpired):
 
 
 BUBBLEWRAP_AUDIT = r'''import json
+import os
 import re
+import selectors
+import signal
 import socket
 import subprocess
 import sys
+import time
 
 
 def classify(lines):
@@ -239,35 +243,90 @@ def classify(lines):
 
 # The ordinary gateway user reproduces the failure just before the journal
 # read, in the same job, so no second route or caller timing is needed (#1628).
-# Only its exit code crosses the SSH boundary, never its output.
+# Only its exit code and a fixed diagnostic category cross the SSH boundary.
 PROBE = ["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash", "-lc",
          "exec codex sandbox --permission-profile :read-only -- /usr/bin/true"]
 
 
+PROBE_LIMIT = 16384
+PROBE_TIMEOUT = 60
+
+
+def diagnostic(code, captured):
+    if code == 0:
+        return "ok"
+    # Literal diagnostics only; categories describe text, not the denying control.
+    if any(b"bwrap:" in line and b"RTM_NEWADDR" in line and b"Operation not permitted" in line
+           for line in captured.splitlines()):
+        return "loopback_setup_denied"
+    if b"bwrap: Creating new namespace failed: Operation not permitted" in captured:
+        return "namespace_setup_denied"
+    if b"unexpected argument '--permission-profile'" in captured:
+        return "cli_usage"
+    return "other_failure"
+
+
 def probe():
     try:
-        return subprocess.run(PROBE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=60).returncode
-    except subprocess.TimeoutExpired:
-        return "timeout"
+        process = subprocess.Popen(PROBE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE, start_new_session=True)
     except OSError:
-        return "unavailable"
+        return "unavailable", "unavailable"
+    captured = bytearray()
+    deadline = time.monotonic() + PROBE_TIMEOUT
+    selector = selectors.DefaultSelector()
+    try:
+        os.set_blocking(process.stderr.fileno(), False)
+        selector.register(process.stderr, selectors.EVENT_READ)
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(PROBE, PROBE_TIMEOUT)
+            for key, _ in selector.select(remaining):
+                chunk = os.read(key.fileobj.fileno(), min(4096, PROBE_LIMIT + 1 - len(captured)))
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                captured.extend(chunk)
+                if len(captured) > PROBE_LIMIT:
+                    stop_probe(process)
+                    return "output_limit", "output_limit"
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        return code, diagnostic(code, captured)
+    except subprocess.TimeoutExpired:
+        stop_probe(process)
+        return "timeout", "timeout"
+    except OSError:
+        stop_probe(process)
+        return "unavailable", "unavailable"
+    finally:
+        selector.close()
+        process.stderr.close()
+
+
+def stop_probe(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 
 def main():
     if len(sys.argv) != 1 or socket.gethostname() != "prod-gw-c235hc-01":
         return 2
-    probe_exit = probe()
+    probe_exit, probe_status = probe()
     try:
         result = subprocess.run(
             ["/usr/bin/journalctl", "-q", "-k", "-b", "--since=-2min",
              "-n", "128", "--no-pager", "-o", "cat"], capture_output=True,
             timeout=5, check=True, env={"LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
-        print(json.dumps({"probe_exit": probe_exit, "journal": "unavailable"}))
+        print(json.dumps({"probe_exit": probe_exit, "probe_status": probe_status, "journal": "unavailable"}))
         return 1
     lines = result.stdout.decode(errors="replace").splitlines()
-    print(json.dumps({"probe_exit": probe_exit, "visible_lines": len(lines), **classify(lines)}))
+    print(json.dumps({"probe_exit": probe_exit, "probe_status": probe_status,
+                      "visible_lines": len(lines), **classify(lines)}))
     return 0
 
 

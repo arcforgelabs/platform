@@ -397,7 +397,14 @@ box lock, pinned SSH host and reviewed-worker comparison as the package job
 below, but never calls APT or changes sandbox settings. The worker itself
 first runs the read-only Codex sandbox probe as the ordinary gateway user
 `openclaw` (`codex sandbox --permission-profile :read-only -- /usr/bin/true`)
-and reports only its exit code, so no second route to that user is needed. The worker reads at most 128 kernel journal records from the
+and reports only its exit code and a fixed diagnostic category, not raw output.
+The worker captures at most 16 KiB of stderr privately for at most 60 seconds.
+Timeout or excess output kills and reaps the probe process group.
+`probe_status` is `ok`, `loopback_setup_denied`, `namespace_setup_denied`,
+`cli_usage`, `other_failure`, `timeout`, `unavailable` or `output_limit`.
+These categories describe observed error text, not the control that caused it.
+Unknown text stays `other_failure`; no stderr, path or exception text is emitted.
+No second route to that user is needed. The worker reads at most 128 kernel journal records from the
 preceding two minutes and emits counts, not messages. Zero matches do not
 rule out a denial; matches are not proof of which process caused this probe
 to fail. No local runner or policy change is authorized by the result.
