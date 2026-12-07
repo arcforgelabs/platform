@@ -4,7 +4,8 @@
 
 - This source supplies public request checks, local custody and an inert requester policy.
 - Native OpenBao 2.7.1 tests qualify signing, token limits and external-group approval primitives.
-- The fixed host enrollment, approval, reconciliation and withdrawal owner is **not implemented**.
+- The [fixed certificate owner](SIGNER.md) supplies source-only signing and exact certificate withdrawal.
+- Requester enrollment, token cleanup and independent approval are **not implemented**.
 - The existing OpenBao role now installs a fixed non-root hardware login on MAIN only.
 - No generic installer, privileged dispatcher, live receipt or completed recovery route is supplied.
 - Source proof does not prove installation, network access, physical approval or recovery.
@@ -150,7 +151,8 @@ Installation, actual hardware login and full recovery remain separate results.
 Setting the opt-in false removes the account from AllowUsers and removes its Match block on the next role run.
 It does not delete the account or keys, terminate existing sessions, or prove complete withdrawal.
 Do not claim withdrawal without a separately owned session cutoff and live residual-access check.
-The privileged root, signing and approval lifecycle below stays held.
+Root generation and the full requester/approval lifecycle stay held.
+The source-only certificate signer has a separate finite nonroot bootstrap prerequisite; see [SIGNER.md](SIGNER.md).
 
 Focused proof from the repository root, using the existing pinned Ansible environment on PATH:
 
@@ -299,16 +301,14 @@ Unknown wrapper provenance must not cause broad revocation of other users' wrapp
 
 ## Next source boundary — still blocked
 
-The full root and issuer lifecycle exceeds this bounded source subset.
-Do not add callable live scaffolding while cleanup or one-read semantics remain unresolved.
+The full requester lifecycle exceeds this bounded certificate-only source subset.
+[SIGNER.md](SIGNER.md) defines the implemented signing/withdrawal cut and its missing bootstrap authority.
+No installed invocation, requester enrollment or secret read follows from this source.
 
-1. The source owner must finish the existing root-generation/cleanup boundary first.
-   Reuse or safely refactor staff-setup.sh; do not copy its broad configure-staff operation.
-   Use only existing host-local loopback 8210 and privately decrypted material in pipes.
-   Never return root, place secrets in arguments/logs/files, or use an environment-supplied root as a live shortcut.
-   Generation start/update lost replies must preserve the same request and any unknown root outcome.
-   Cancel only a proven owned generation. Verify temporary-root revocation natively, including a lost revoke reply.
-   Current staff-setup.sh is not a complete crash-recovery owner for this new host route.
+1. Root generation stays HELD: a lost final native reply can leave unknown, non-expiring root authority.
+   Do not call generate-root, staff-setup.sh or configure-staff.sh for this recovery cut.
+   A separately admitted bootstrap owner must supply the finite nonroot signer delegation in SIGNER.md.
+   No existing token or permission is assumed. The helper installs and creates none of this authority.
 2. The source owner must bind one fixed trusted host reservation before signing.
    Bind exact source, Deploy, target, CSR digest, nonce, expiry and live signed placement challenge.
    Bind its later approval to one exact pending accessor and Samuel's verified existing native entity.
