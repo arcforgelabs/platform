@@ -35,6 +35,31 @@ approved = load("platform-approved-source")
 apply = load("platform-reviewed-apply")
 
 
+def provider_plan():
+    """Synthetic values with the field shapes from the pinned 5.29.0 provider."""
+    before = {"content_sha256": "a" * 64, "content_file": "bundle/dist-worker/index.js",
+              "assets": {"directory": "bundle/dist", "asset_manifest_sha256": "b" * 64},
+              "bindings": [{"name": "ACCESS_AUD", "text": "synthetic-audience"}],
+              "handlers": ["fetch", "scheduled"], "named_handlers": [{"name": "handleApi"}],
+              "migration_tag": None, "placement_mode": None, "placement_status": None,
+              "startup_time_ms": 10, "annotations": None, "placement": None, "tail_consumers": []}
+    after = copy.deepcopy(before)
+    after["content_sha256"] = "12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f"
+    after["assets"]["asset_manifest_sha256"] = "c" * 64
+    unknown = {}
+    for name in ("handlers", "named_handlers", "migration_tag", "placement_mode",
+                 "placement_status", "startup_time_ms", "annotations", "placement", "tail_consumers"):
+        after.pop(name)
+        unknown[name] = True
+    return {"configuration": {"root_module": {"resources": [{
+        "address": 'cloudflare_workers_script.console',
+        "expressions": {"content_file": {"constant_value": "bundle/dist-worker/index.js"},
+                        "bindings": {"references": ["local.account_bindings"]}}}]}},
+        "resource_changes": [{"address": 'cloudflare_workers_script.console["console"]',
+            "change": {"actions": ["update"], "before": before, "after": after,
+                       "after_unknown": unknown}}]}
+
+
 class ConsoleRelease(unittest.TestCase):
     def setUp(self):
         previous_umask = os.umask(0o077)
@@ -159,6 +184,53 @@ class ConsoleRelease(unittest.TestCase):
             for plan in ({"resource_changes":[{"address":"other","change":{"actions":["update"]}}]},
                          {"resource_drift":[{}]}, {"output_changes":{"x":{"actions":["update"]}}}):
                 with self.subTest(plan=plan),self.assertRaises(apply.Refused):apply.counts(plan,"tofu/console")
+
+    def test_provider_metadata_reaches_saved_apply_but_settings_never_do(self):
+        def run(plan):
+            calls = []
+            shown = iter([plan, {"resource_changes": []}])
+            def tofu(dest, stack, *args, **kwargs):
+                calls.append(args)
+                return types.SimpleNamespace(stdout=json.dumps(next(shown)) if args[0] == "show" else "")
+            with patch.object(apply, "tofu", side_effect=tofu), patch.object(apply, "CONSOLE_RELEASE_MODE", True), \
+                    patch.object(apply, "SOURCE_SHA", release.RELEASE, create=True), \
+                    patch.object(apply, "RS", types.SimpleNamespace(record=lambda *a: None)):
+                try:
+                    result = apply.run("tofu/console", (0, 1), self.temp.name)
+                except apply.Refused:
+                    self.assertFalse(any(args[0] == "apply" for args in calls))
+                    raise
+            return result, calls
+        result, calls = run(provider_plan())
+        self.assertEqual(result, 0)
+        self.assertEqual([args for args in calls if args[0] == "apply"],
+                         [("apply", "-input=false", "-no-color", apply.PLAN)])
+        self.assertEqual(sum(args[0] == "plan" for args in calls), 2)
+        for field in ("annotations", "placement", "tail_consumers"):
+            for mutation in ("configured", "existing", "new", "no_configuration"):
+                candidate = provider_plan()
+                change = candidate["resource_changes"][0]["change"]
+                if mutation == "configured":
+                    candidate["configuration"]["root_module"]["resources"][0]["expressions"][field] = {"constant_value": None}
+                elif mutation == "existing":
+                    change["before"][field] = [{"service": "private-log-reader"}]
+                elif mutation == "new":
+                    change["after"][field] = {"mode": "smart"}
+                else:
+                    del candidate["configuration"]
+                with self.subTest(field=field, mutation=mutation), self.assertRaises(apply.Refused):
+                    run(candidate)
+        for mutation in ("binding", "unknown_binding", "unknown_field"):
+            candidate = provider_plan()
+            change = candidate["resource_changes"][0]["change"]
+            if mutation == "binding":
+                change["after"]["bindings"][0]["text"] = "changed-audience"
+            elif mutation == "unknown_binding":
+                change["after_unknown"]["bindings"] = True
+            else:
+                change["after_unknown"]["future_config"] = True
+            with self.subTest(mutation=mutation), self.assertRaises(apply.Refused):
+                run(candidate)
 
 
 if __name__ == "__main__":unittest.main()
