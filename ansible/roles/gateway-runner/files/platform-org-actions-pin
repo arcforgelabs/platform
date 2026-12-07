@@ -26,7 +26,7 @@ import urllib.request
 
 ORG = "arcforgelabs"
 API = f"https://api.github.com/orgs/{ORG}/actions/permissions"
-PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149"
 TOKEN = re.compile(r"github_pat_[A-Za-z0-9_]{20,255}")
 HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
            "User-Agent": "platform-org-actions-pin"}
