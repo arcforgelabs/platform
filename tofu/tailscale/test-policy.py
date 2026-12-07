@@ -35,6 +35,29 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_human_openbao_ssh_is_exact_main_only(self) -> None:
+        p = policy()
+        main = "openbao-recovery2059-main"
+        self.assertEqual(p["hosts"][main], "100.120.55.81/32")
+        grants = [g for g in p["grants"] if main in g["dst"]]
+        self.assertEqual(grants, [{"src": ["group:operators", "tag:workstation"],
+                                  "dst": [main], "ip": ["tcp:22"]}])
+        # No operator/workstation SSH grant may widen this to the voter tag,
+        # the unseal/drill tags, a wildcard or another OpenBao host alias.
+        for g in p["grants"]:
+            if not set(g["src"]) & {"group:operators", "tag:workstation", "*"}:
+                continue
+            if not set(g["ip"]) & {"*", "tcp:*", "tcp:22"}:
+                continue
+            for dst in g["dst"]:
+                if "openbao" in dst or dst == "*":
+                    self.assertEqual(dst, main)
+        for src in ("group:operators", "tag:workstation"):
+            checks = [t for t in p["tests"] if t["src"] == src]
+            self.assertTrue(any(main + ":22" in t.get("accept", []) for t in checks))
+            for target in ("tag:openbao-unseal:22", "tag:openbao-drill:22", "tag:openbao:8201"):
+                self.assertTrue(any(target in t.get("deny", []) for t in checks))
+
     def test_raft_is_only_between_openbao_nodes(self) -> None:
         # The provider runs the native policy tests only at apply. Guard the
         # cluster-port grant before that too (#742).

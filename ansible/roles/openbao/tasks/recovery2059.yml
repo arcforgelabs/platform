@@ -1,0 +1,155 @@
+---
+# Only the existing OpenBao role owns placement. No sudo or privileged groups.
+- name: Read existing hardware-entry account
+  ansible.builtin.getent:
+    database: passwd
+    key: openbao-recovery2059
+    fail_key: false
+
+- name: Read existing hardware-entry group
+  ansible.builtin.getent:
+    database: group
+    key: openbao-recovery2059
+    fail_key: false
+
+- name: Refuse a foreign account or an uncertain partial account setup
+  ansible.builtin.assert:
+    that:
+      - >-
+        (getent_passwd['openbao-recovery2059'] == none and getent_group['openbao-recovery2059'] == none)
+        or
+        (getent_passwd['openbao-recovery2059'] != none and getent_group['openbao-recovery2059'] != none
+        and getent_passwd['openbao-recovery2059'][1] | int > 0
+        and getent_passwd['openbao-recovery2059'][2] == getent_group['openbao-recovery2059'][1]
+        and getent_passwd['openbao-recovery2059'][3] == 'Ansible openbao recovery2059'
+        and getent_passwd['openbao-recovery2059'][4] == '/etc/ssh/openbao-recovery2059'
+        and getent_passwd['openbao-recovery2059'][5] == '/usr/local/libexec/openbao-recovery2059-status'
+        and getent_group['openbao-recovery2059'][1] | int > 0
+        and getent_group['openbao-recovery2059'][2] == '')
+    fail_msg: Foreign or partial account custody; preserve it for human reconciliation.
+
+- name: Read existing account groups
+  ansible.builtin.command: id -G openbao-recovery2059
+  register: openbao_recovery2059_groups
+  changed_when: false
+  check_mode: false
+  when: getent_passwd['openbao-recovery2059'] != none
+
+- name: Refuse existing supplementary group access
+  ansible.builtin.assert:
+    that: openbao_recovery2059_groups.stdout.split() == [getent_group['openbao-recovery2059'][1]]
+  when: getent_passwd['openbao-recovery2059'] != none
+
+- name: Read primary group users without changing account custody
+  ansible.builtin.getent:
+    database: passwd
+  when: getent_passwd['openbao-recovery2059'] != none
+
+- name: Refuse other primary users of the private group
+  ansible.builtin.assert:
+    that: >-
+      getent_passwd | dict2items | selectattr('value.2', 'equalto', getent_group['openbao-recovery2059'][1]) |
+      map(attribute='key') | list == ['openbao-recovery2059']
+  when: getent_group['openbao-recovery2059'] != none
+
+- name: Inspect hardware-entry paths without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /usr
+    - /usr/local
+    - /etc
+    - /etc/ssh
+    - /etc/ssh/sshd_config.d
+    - /usr/local/libexec
+    - /etc/ssh/openbao-recovery2059
+    - /usr/local/libexec/openbao-recovery2059-status
+    - /etc/ssh/openbao-recovery2059/authorized_keys
+  register: openbao_recovery2059_paths
+
+- name: Refuse foreign or writable hardware-entry paths
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (not item.stat.islnk and item.stat.uid == 0 and item.stat.gid == 0
+        and (item.stat.mode == '0755' if item.stat.isdir else item.stat.mode in ['0755', '0644']))
+      - >-
+        not item.stat.exists or item.item in ['/usr', '/usr/local', '/etc', '/etc/ssh', '/etc/ssh/sshd_config.d', '/usr/local/libexec'] or
+        getent_passwd['openbao-recovery2059'] != none
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg and item.stat.nlink == 1 if item.item in ['/usr/local/libexec/openbao-recovery2059-status', '/etc/ssh/openbao-recovery2059/authorized_keys'] else item.stat.isdir)
+    fail_msg: Refuse foreign hardware-entry paths; do not adopt or remove them.
+  loop: "{{ openbao_recovery2059_paths.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read existing hardware-entry file ownership labels
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ openbao_recovery2059_paths.results }}"
+  when: item.stat.exists and item.stat.isreg
+  register: openbao_recovery2059_labels
+
+- name: Refuse unlabelled hardware-entry files
+  ansible.builtin.assert:
+    that: "'# Managed by Ansible role openbao: recovery2059' in (item.content | b64decode).splitlines()"
+  loop: "{{ openbao_recovery2059_labels.results }}"
+  when: not item.skipped | default(false)
+  loop_control:
+    label: "{{ item.item.item }}"
+
+# Render the public pins before the first write, including in --check mode.
+- name: Check the pinned public hardware keys
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.template', 'openbao-recovery2059-authorized_keys.j2') | length > 0
+
+- name: Create the private hardware-entry primary group
+  ansible.builtin.group:
+    name: openbao-recovery2059
+    system: true
+
+- name: Create the fixed non-root hardware-entry account
+  ansible.builtin.user:
+    name: openbao-recovery2059
+    comment: Ansible openbao recovery2059
+    system: true
+    group: openbao-recovery2059
+    groups: ''
+    append: false
+    password: '!'
+    password_lock: true
+    home: /etc/ssh/openbao-recovery2059
+    create_home: false
+    shell: /usr/local/libexec/openbao-recovery2059-status
+
+- name: Make root-owned hardware-entry directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /usr/local/libexec
+    - /etc/ssh/openbao-recovery2059
+
+- name: Place the fixed login-shell dispatcher
+  ansible.builtin.copy:
+    src: openbao-recovery2059-status
+    dest: /usr/local/libexec/openbao-recovery2059-status
+    owner: root
+    group: root
+    mode: '0755'
+    backup: true
+
+- name: Place only the existing pinned hardware keys
+  ansible.builtin.template:
+    src: openbao-recovery2059-authorized_keys.j2
+    dest: /etc/ssh/openbao-recovery2059/authorized_keys
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true

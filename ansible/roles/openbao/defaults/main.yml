@@ -54,3 +54,6 @@ openbao_audit_prefix: "openbao-audit/{{ inventory_hostname }}"
 
 # Empty for the standalone unseal box and isolated restore drill.
 openbao_raft_peers: []
+
+# Hardware-only, non-root fixed-command entry. MAIN opts in explicitly.
+openbao_recovery2059_status_enabled: false

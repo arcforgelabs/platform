@@ -1,0 +1,140 @@
+---
+- name: Inspect the role-owned SSH fragment
+  ansible.builtin.stat:
+    path: /etc/ssh/sshd_config.d/10-openbao.conf
+    follow: false
+  register: openbao_sshd_previous
+
+- name: Refuse a foreign SSH fragment path
+  ansible.builtin.assert:
+    that:
+      - >-
+        not openbao_sshd_previous.stat.exists or
+        (openbao_sshd_previous.stat.isreg and not openbao_sshd_previous.stat.islnk
+        and openbao_sshd_previous.stat.uid == 0 and openbao_sshd_previous.stat.gid == 0
+        and openbao_sshd_previous.stat.mode == '0644' and openbao_sshd_previous.stat.nlink == 1)
+
+- name: Preserve the current SSH fragment for validation failure
+  ansible.builtin.slurp:
+    src: /etc/ssh/sshd_config.d/10-openbao.conf
+  register: openbao_sshd_content
+  when: openbao_sshd_previous.stat.exists
+
+- name: Refuse an unrecognised SSH fragment instead of adopting it
+  ansible.builtin.assert:
+    that: >-
+      (openbao_sshd_content.content | b64decode).startswith(
+      '# Key only, from prod-forge-gateway over the tailnet. The Linode Cloud\n')
+  when: openbao_sshd_previous.stat.exists
+
+- name: Read the complete root SSH configuration before placement
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -T, -C, 'user=root,host=client.invalid,addr=100.64.0.1']
+  register: openbao_sshd_root_before
+  changed_when: false
+  check_mode: false
+  when: openbao_recovery2059_status_enabled
+
+- name: Validate the whole SSH configuration before requesting reload
+  block:
+    - name: Write the complete role-owned SSH fragment
+      ansible.builtin.template:
+        src: openbao-recovery2059-sshd.conf.j2
+        dest: /etc/ssh/sshd_config.d/10-openbao.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+        validate: /usr/sbin/sshd -t -f %s
+      register: openbao_sshd_placed
+
+    - name: Check the complete installed SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Read the complete effective hardware-entry SSH configuration
+      ansible.builtin.command:
+        argv: [/usr/sbin/sshd, -T, -C, 'user=openbao-recovery2059,host=client.invalid,addr=100.64.0.1']
+      register: openbao_sshd_entry
+      changed_when: false
+      when: openbao_recovery2059_status_enabled and not ansible_check_mode
+
+    - name: Refuse effective SSH overrides of the hardware entry
+      ansible.builtin.assert:
+        that: item in openbao_sshd_entry.stdout_lines
+      loop:
+        - allowusers root
+        - allowusers openbao-recovery2059
+        - authenticationmethods publickey
+        - pubkeyauthentication yes
+        - pubkeyacceptedalgorithms sk-ssh-ed25519@openssh.com
+        - pubkeyauthoptions touch-required verify-required
+        - authorizedkeysfile /etc/ssh/openbao-recovery2059/authorized_keys
+        - authorizedkeyscommand none
+        - authorizedprincipalsfile none
+        - authorizedprincipalscommand none
+        - trustedusercakeys none
+        - forcecommand /usr/local/libexec/openbao-recovery2059-status
+        - disableforwarding yes
+        - passwordauthentication no
+        - kbdinteractiveauthentication no
+        - hostbasedauthentication no
+        - gssapiauthentication no
+        - allowagentforwarding no
+        - allowtcpforwarding no
+        - allowstreamlocalforwarding no
+        - permitopen none
+        - permitlisten none
+        - x11forwarding no
+        - permittunnel no
+        - permittty no
+        - permituserrc no
+        - permituserenvironment no
+        - maxsessions 1
+      when: openbao_recovery2059_status_enabled and not ansible_check_mode
+
+    - name: Read the complete root SSH configuration after placement
+      ansible.builtin.command:
+        argv: [/usr/sbin/sshd, -T, -C, 'user=root,host=client.invalid,addr=100.64.0.1']
+      register: openbao_sshd_root_after
+      changed_when: false
+      when: openbao_recovery2059_status_enabled and not ansible_check_mode
+
+    - name: Preserve all effective gateway root settings except the added allowed user
+      ansible.builtin.assert:
+        that:
+          - >-
+            openbao_sshd_root_before.stdout_lines | reject('match', '^allowusers ') | list ==
+            openbao_sshd_root_after.stdout_lines | reject('match', '^allowusers ') | list
+          - "'permitrootlogin without-password' in openbao_sshd_root_after.stdout_lines"
+          - >-
+            openbao_sshd_root_after.stdout_lines | select('match', '^allowusers ') | list ==
+            ['allowusers root', 'allowusers openbao-recovery2059']
+      when: openbao_recovery2059_status_enabled and not ansible_check_mode
+
+  rescue:
+    - name: Restore the previous SSH fragment and keep the backup
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-openbao.conf
+        content: "{{ openbao_sshd_content.content | b64decode }}"
+        owner: root
+        group: root
+        mode: '0644'
+      when: openbao_sshd_previous.stat.exists
+
+    - name: Remove only the new invalid fragment when no previous file existed
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/10-openbao.conf
+        state: absent
+      when: not openbao_sshd_previous.stat.exists
+
+    - name: Stop without reloading an invalid SSH change
+      ansible.builtin.fail:
+        msg: SSH integration failed; the previous fragment is restored. Preserve backups and reconcile before retry.
+
+- name: Request the existing SSH reload only after validation
+  ansible.builtin.command: /usr/bin/true
+  changed_when: openbao_sshd_placed.changed
+  when: not ansible_check_mode
+  notify: Reload sshd

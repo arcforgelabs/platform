@@ -12,6 +12,12 @@
     "group:operators": ["samuel@arcforge.au"],
   },
 
+  "hosts": {
+    // MAIN only: peer nDpAcr3vbF11CNTRL, independently resolved 7 Dec 2026.
+    // A replacement/rejoin needs a reviewed binding update, never tag:openbao.
+    "openbao-recovery2059-main": "100.120.55.81/32",
+  },
+
   "tagOwners": {
     "tag:gateway": ["autogroup:owner"],
     // The forge server's apply OAuth client holds tag:tailscale-apply, so it
@@ -210,12 +216,18 @@
     },
     {
       // OpenBao API and web page for operators (sign-in through the staff
-      // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
+      // Keycloak later, platform#193). Human SSH is MAIN-only below.
       // tag:workstation: Samuel works from workstation-01, a tagged device
       // (2 Nov 2026, same reason as the staff Keycloak grant, #553).
       "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200"],
+    },
+    {
+      // Hardware-only fixed-command login on MAIN, not all OpenBao voters.
+      "src": ["group:operators", "tag:workstation"],
+      "dst": ["openbao-recovery2059-main"],
+      "ip": ["tcp:22"],
     },
     {
       // prod-forge-gateway: Ansible and the install scripts over normal SSH
@@ -477,8 +489,8 @@
     },
     {
       "src": "group:operators",
-      "accept": ["tag:openbao:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8201"],
+      "accept": ["tag:openbao:8200", "openbao-recovery2059-main:22"],
+      "deny": ["tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-drill:22"],
     },
     {
       "src": "tag:gateway",
@@ -552,10 +564,10 @@
       "accept": ["tag:openclaw-gateway:2222"],
     },
     {
-      // workstation-01 opens the OpenBao page (8200), never SSH or cluster.
+      // OpenBao page plus the MAIN-only hardware entry, never cluster SSH.
       "src": "tag:workstation",
-      "accept": ["tag:openbao:8200", "tag:wazuh:443"],
-      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:wazuh:22", "tag:wazuh:9200", "tag:wazuh:55000"],
+      "accept": ["tag:openbao:8200", "tag:wazuh:443", "openbao-recovery2059-main:22"],
+      "deny": ["tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-drill:22", "tag:wazuh:22", "tag:wazuh:9200", "tag:wazuh:55000"],
     },
     {
       // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's

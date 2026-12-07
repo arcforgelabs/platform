@@ -1,0 +1,31 @@
+{# No key argument or CA. Use only the existing public inventory pins. #}
+{% set enabled = openbao_recovery2059_status_enabled | default(false) %}
+{% if enabled is not sameas true and enabled is not sameas false %}
+{{ undef(hint='recovery2059 status requires a boolean opt-in') }}
+{% endif %}
+{% if enabled %}
+{% if inventory_hostname != 'prod-forge-openbao' %}
+{{ undef(hint='recovery2059 status is main-host only') }}
+{% endif %}
+{% set humans = hostvars['prod-forge-gateway']['platform_operators'] | selectattr('name', 'equalto', 'samuel') | list %}
+{% if humans | length != 1 %}
+{{ undef(hint='exactly one inventory human is required') }}
+{% endif %}
+{% set keys = [humans[0].ssh_public_key] + humans[0].ssh_backup_keys %}
+{% if keys | length != 3 or keys | unique | list | length != 3 %}
+{{ undef(hint='existing keychain and two distinct backups are required') }}
+{% endif %}
+# Managed by Ansible role openbao: recovery2059
+{% set seen = namespace(keys=[]) %}
+{% for pin in keys %}
+{% set parts = pin.split() %}
+{% if parts | length != 4 or parts[0] != 'verify-required' or parts[1] != 'sk-ssh-ed25519@openssh.com' or '\n' in pin or '\r' in pin %}
+{{ undef(hint='only existing verify-required hardware pins are allowed') }}
+{% endif %}
+{% if parts[2] in seen.keys %}
+{{ undef(hint='hardware key material must be distinct') }}
+{% endif %}
+{% set seen.keys = seen.keys + [parts[2]] %}
+restrict,verify-required,command="/usr/local/libexec/openbao-recovery2059-status" {{ parts[1] }} {{ parts[2] }}
+{% endfor %}
+{% endif %}
