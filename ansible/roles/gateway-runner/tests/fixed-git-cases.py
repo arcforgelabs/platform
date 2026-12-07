@@ -180,7 +180,7 @@ class IdentityTests(unittest.TestCase):
 
 class OwnerTests(unittest.TestCase):
     @contextlib.contextmanager
-    def installed(self):
+    def installed(self, host_error=None):
         import shutil
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -204,12 +204,25 @@ class OwnerTests(unittest.TestCase):
                 invocation = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'main')
                 values = [ast.literal_eval(arg) for arg in invocation.args]
                 transport_calls.append(values)
+                if host_error is not None:
+                    # Execute the real generated remote entry, not a copied handler.
+                    def fail(*args):
+                        raise host_error
+                    output = io.StringIO()
+                    entry = ast.Module(body=[tree.body[-1]], type_ignores=[])
+                    with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+                        exec(compile(entry, '<fixed-git-remote-entry>', 'exec'),
+                             {'main': fail, 'json': json, 'check_failure': worker.check_failure})
+                    self.assertEqual(stopped.exception.code, 1)
+                    kw['stdout'].write(output.getvalue().encode())
+                    return subprocess.CompletedProcess(argv, 1)
                 result = snapshot() if values[0] == 'check' else {'state': 'repaired', 'managed_git_pass': True, 'rollback_retained': True}
                 if values[0] == 'repair':effects.append(values)
                 kw['stdout'].write(json.dumps(result).encode())
                 return subprocess.CompletedProcess(argv, 0)
             claim_boundary = Mock(side_effect=lambda tool, args: approved('support-git-repair c235hc ' + args[2] + ' ' + args[3]))
-            helper = types.SimpleNamespace(digest=worker.digest, write_once=worker.write_once, trusted_directory=lambda _: None)
+            helper = types.SimpleNamespace(digest=worker.digest, write_once=worker.write_once,
+                trusted_directory=lambda _: None, CHECK_FAILURE_REASONS=worker.CHECK_FAILURE_REASONS)
             rs = types.SimpleNamespace(load=lambda name, path: helper if name == 'fixed_git_worker' else types.SimpleNamespace(require_owner=claim_boundary))
             with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_c235hc_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
                 (root / 'work').mkdir()
@@ -220,6 +233,43 @@ class OwnerTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(gateway.run_fixed_git(str(source), {}, 'git-check', SHA, '', rs, (17, 18)), 0)
         return json.loads(out.getvalue())
+
+    def test_read_only_failure_reports_fixed_reason_without_plan_claim_or_effect(self):
+        for error, reason in ((ValueError('package is not from the configured official Ubuntu archive'), 'package-origin'),
+                              (ModuleNotFoundError('private diagnostic', name='apt'), 'apt-module'),
+                              (ValueError('secret arbitrary host error'), 'unclassified')):
+            with self.subTest(reason=reason), self.installed(host_error=error) as (source, rs, effects, calls, claim, root):
+                with self.assertRaisesRegex(ValueError, '^Git check refused: ' + reason + '; no package install ran$'):
+                    self.check(source, rs)
+                self.assertEqual([call[0] for call in calls], ['check'])
+                claim.assert_not_called()
+                self.assertFalse(effects)
+                self.assertEqual(list((root / 'work/git-repair').iterdir()), [])
+
+    def test_repair_failure_keeps_uncertain_no_replay_receipt(self):
+        with self.installed() as (source, rs, effects, calls, claim, root):
+            plan = self.check(source, rs)
+            # The preliminary check succeeds; fail only the actual repair entry.
+            original_run = gateway.subprocess.run
+            def fail_repair(argv, **kw):
+                tree = ast.parse(kw['input'])
+                entry = next(node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                             and isinstance(node.func, ast.Name) and node.func.id == 'main')
+                if ast.literal_eval(entry.args[0]) != 'repair':
+                    return original_run(argv, **kw)
+                output = io.StringIO()
+                def fail(*args):raise ValueError('private diagnostic')
+                with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+                    exec(compile(ast.Module(body=[tree.body[-1]], type_ignores=[]), '<repair-entry>', 'exec'),
+                         {'main': fail, 'json': json})
+                self.assertEqual(json.loads(output.getvalue()), {'state': 'failed-or-uncertain', 'replay': 'blocked'})
+                kw['stdout'].write(output.getvalue().encode())
+                return subprocess.CompletedProcess(argv, 1)
+            with patch.object(gateway.subprocess, 'run', side_effect=fail_repair):
+                with self.assertRaisesRegex(ValueError, 'retain original job and never replay'):
+                    gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, plan['plan_id'], rs, (17, 18))
+            self.assertTrue((root / 'work/git-repair/action.intent').exists())
+            self.assertFalse(effects)
 
     def test_actual_owner_binds_packages_before_claim_and_durably_blocks_even_new_source(self):
         with self.installed() as (source, rs, effects, calls, approved_claim, root):
