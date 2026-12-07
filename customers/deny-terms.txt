@@ -26,3 +26,6 @@ Seazona
 lab-flow
 gandalf
 gandalf.arcforge
+
+# Keep retired customer identifiers private after inventory removal.
+Arc Forge golden test
