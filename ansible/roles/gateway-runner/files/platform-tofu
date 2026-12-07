@@ -2752,6 +2752,9 @@ c0test_retire_internal() {
   # Same variable/credential profile as the existing reviewed saved-plan
   # owner. Provider variables can be embedded in the encrypted binary.
   load_env apply customers
+  # Keep the installed shared WARP labels; this job retires c0test only.
+  # Saved-plan variables bind this value to apply; the second plan repeats it.
+  export TF_VAR_c0test_retirement=true
   "${run[@]}" init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 || die "retirement init failed"
   "${run[@]}" state pull >"$tmp/state.json" 2>"$tmp/state.log" || die "cannot read shared state"
   /usr/bin/python3 -I - "$tmp/state.json" <<'RETIRE_STATE'

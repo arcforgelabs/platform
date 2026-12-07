@@ -57,6 +57,12 @@ variable "zone_name" {
   default     = "arcforge.space"
 }
 
+variable "c0test_retirement" {
+  type        = bool
+  default     = false
+  description = "The fixed c0test retirement owner keeps existing shared support access and WARP labels. Normal plans retain their existing policy."
+}
+
 variable "team_name" {
   type        = string
   description = "The Zero Trust team name."
