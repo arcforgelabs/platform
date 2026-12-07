@@ -402,11 +402,38 @@ def console_artifact_fields(body, configuration):
         raise Refused("Console artifact Worker hash differs from reviewed release")
 
 
+def console_plan_refusal(plan: dict) -> str:
+    """Fixed categories and field names only; never plan values or arbitrary names."""
+    detail = {"errored": bool(plan.get("errored")),
+              "deferred_changes": bool(plan.get("deferred_changes")),
+              "output_changes": outputs_change(plan),
+              "resource_drift": bool(plan.get("resource_drift"))}
+    allowed = {"content_sha256", "assets", "bindings", "compatibility_date", "compatibility_flags",
+               "etag", "modified_on", "has_assets", "has_modules", "last_deployed_from",
+               "handlers", "named_handlers", "migration_tag", "placement_mode", "placement_status",
+               "startup_time_ms", "annotations", "placement", "tail_consumers"}
+    drift = plan.get("resource_drift")
+    detail["drift"] = []
+    for row in drift[:8] if isinstance(drift, list) else []:
+        row = row if isinstance(row, dict) else {}
+        body = row.get("change")
+        body = body if isinstance(body, dict) else {}
+        before, after = body.get("before"), body.get("after")
+        worker = row.get("address") == 'cloudflare_workers_script.console["console"]'
+        fields = {key for key in set(before) | set(after) if before.get(key) != after.get(key)} \
+            if worker and isinstance(before, dict) and isinstance(after, dict) else None
+        detail["drift"].append({"resource": "console_worker" if worker else "other",
+                                "fields": sorted(fields & allowed) if fields is not None else [],
+                                "other_fields": fields is None or bool(fields - allowed)})
+    detail["drift_truncated"] = isinstance(drift, list) and len(drift) > 8
+    return "Console artifact plan has drift, outputs or incomplete effects: " + json.dumps(detail, sort_keys=True)
+
+
 def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates, and only the imports, deletes, forgets and moves listed for the stack."""
     if CONSOLE_RELEASE_MODE and stack == "tofu/console":
         if plan.get("errored") or plan.get("deferred_changes") or plan.get("resource_drift") or outputs_change(plan):
-            raise Refused("Console artifact plan has drift, outputs or incomplete effects")
+            raise Refused(console_plan_refusal(plan))
         for row in plan.get("resource_changes", []):
             change_row = row["change"]
             if (change_row["actions"] not in (["no-op"], ["read"])
