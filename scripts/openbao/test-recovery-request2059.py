@@ -74,6 +74,32 @@ class PublicPreparation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'CSR armor'):
             r.csr_identity((self.work/'good.key').read_bytes())
 
+    def test_native_verification_accepts_only_positive_single_stream_output(self):
+        from unittest.mock import patch
+        native_run = subprocess.run
+        success = b'Certificate request self-signature verify OK\n'
+        failure = b'Certificate request self-signature verify failure\n'
+        for stdout, stderr, code, accepted in (
+                (b'', success, 0, True), (success, b'', 0, True),
+                (success, success, 0, False), (b'', b'', 0, False),
+                (failure, b'', 0, False), (success, failure, 0, False),
+                (success, b'', 1, False)):
+            def output_channel(argv, **kwargs):
+                result = native_run(argv, **kwargs)
+                if argv == ['/usr/bin/openssl', 'req', '-verify', '-noout']:
+                    # Native verification still runs; adapt its output channel
+                    # to both upstream contracts and explicit rejected replies.
+                    result.stdout, result.stderr, result.returncode = stdout, stderr, code
+                return result
+            with self.subTest(stdout=stdout, stderr=stderr, code=code):
+                with patch.object(r.subprocess, 'run', output_channel):
+                    if accepted:
+                        self.assertEqual(r.csr_identity(self.csrs['good']),
+                                         hashlib.sha256(self.csrs['good']).hexdigest())
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'crypto input refused'):
+                            r.csr_identity(self.csrs['good'])
+
     def test_public_csr_framing_rejects_hidden_private_and_trailing_bytes(self):
         good = self.csrs['good']
         footer = b'-----END CERTIFICATE REQUEST-----\n'

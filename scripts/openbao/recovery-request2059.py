@@ -93,8 +93,11 @@ def csr_identity(csr):
     # the fixed success result as well; never treat exit zero alone as proof.
     verification = subprocess.run(['/usr/bin/openssl', 'req', '-verify', '-noout'],
                                   input=csr, capture_output=True, env=ENV, timeout=10, check=False)
-    require(verification.returncode == 0 and not verification.stdout
-            and verification.stderr == b'Certificate request self-signature verify OK\n',
+    # OpenSSL 3.0 writes success to stderr; 3.5 writes it to stdout.
+    # Accept only the exact positive message on one stream, with the other empty.
+    success = b'Certificate request self-signature verify OK\n'
+    require(verification.returncode == 0
+            and (verification.stdout, verification.stderr) in ((b'', success), (success, b'')),
             'public crypto input refused')
     subject = command(['/usr/bin/openssl', 'req', '-noout', '-subject', '-nameopt', 'RFC2253'], csr)
     require(subject.strip() == b'subject=CN=' + ROLE.encode(), 'CSR identity')
