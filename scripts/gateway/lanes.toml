@@ -283,9 +283,9 @@ control = "Arc/Haven detached journal job; exact wire in YubiKey sitting attests
 
 [job."github-org.actions-pin"]
 lane = "yubikey"
-why = "add the one pinned ClawHub workflow to the arcforgelabs org Actions allowlist (#1644)"
+why = "add the fixed named ClawHub workflow pattern to the arcforgelabs org Actions allowlist (#1644)"
 owner = "Samuel"
-control = "fixed org and pattern; one-day token on stdin, never stored; reads both endpoints before and after; writes selected-actions only"
+control = "Samuel ordinary hardware SSH only; activated full source SHA and installed bytes; fixed org and pattern; private bounded stdin; policy/role locks; both endpoint readbacks; reconcile never writes; no certificate command"
 
 [job."customer-gateway.bubblewrap-audit"]
 lane = "yubikey"
