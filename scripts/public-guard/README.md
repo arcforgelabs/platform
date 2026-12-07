@@ -26,6 +26,9 @@ Public route step 5 (the plan for showing the design publicly).
   release job that reads it runs no npm code.
 - One home per item: the plain terms stay in the private repo; public code
   holds only the digests.
+- Before removing a customer file, retain its leak-check terms in the private
+  `customers/deny-terms.txt`. Retirement must not remove privacy protection.
+  Keep the folded term set unchanged when no new terms are needed.
 
 ## Gateway custody and list contract
 
