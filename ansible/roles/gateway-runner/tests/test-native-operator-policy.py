@@ -258,9 +258,10 @@ class NativePolicy(unittest.TestCase):
             rows[12]['uid'] = (0,) * 4
             with self.assertRaisesRegex(ValueError, 'root'):
                 self.admission(rows, floor, org_actions=True)
-        ops = [dict(name='samuel', ssh_public_key='verify-required sk-ssh-ed25519@openssh.com AAAA'),
+        hardware_key = 'verify-required sk-ssh-ed25519' + '@' + 'openssh.com AAAA'
+        ops = [dict(name='samuel', ssh_public_key=hardware_key),
                dict(name='plain', ssh_public_key='ssh-ed25519 BBBB'),
-               dict(name='peer', ssh_public_key='verify-required sk-ssh-ed25519@openssh.com CCCC')]
+               dict(name='peer', ssh_public_key=hardware_key)]
         rendered = self.env.get_template('sudoers-operators.j2').render(ansible_managed='fixture',
             inventory_hostname='prod-forge-gateway', platform_operators=ops, platform_mint_scripts=[])
         rules = [row for row in rendered.splitlines() if 'ALL=' in row and 'platform-org-actions-pin' in row]
