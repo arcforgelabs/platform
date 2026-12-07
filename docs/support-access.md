@@ -185,20 +185,28 @@ A Git repair must have its own sitting. Mixed key or operation lists are refused
 The sitting closes as soon as its one turn is consumed.
 The action grant closes with the detached operation's terminal receipt.
 
-The check reads only installed code and the existing official Ubuntu package cache.
-It does not download packages, update package lists or write host files.
-Its receipt names the candidate and rollback versions and SHA-256 package hashes.
+The check reads installed code and the trusted Ubuntu package cache for rollback.
+It also reads signed metadata from the fixed `git-core/ppa` authority approved by Samuel.
+This is the PPA listed on [Git's Linux install page](https://git-scm.com/install/linux).
+Only Ubuntu noble, amd64 Git and architecture-independent Git manuals qualify.
+The check writes only automatically removed private temporary metadata files.
+It does not download packages, change apt configuration or update system package lists.
+Its receipt binds candidate and rollback versions, filenames, sizes and SHA-256 hashes.
 The digest also binds the source, pinned instance, OS, apt configuration,
 normal managed Git wrapper bytes and service PATH hash.
-An unsupported official candidate reports `eligible: false`; do not add a PPA.
+No global PPA entry, trusted key, pin or apt package list is installed.
 The plan expires after 30 minutes. Another check refreshes only an unconsumed plan.
 
 The repair rechecks these choices before spending its exact one-use turn.
 It retains verified rollback packages before installing anything.
-It downloads only the approved `git` and `git-man` packages from official archives.
+It downloads only the approved `git` and `git-man` files from fixed HTTPS endpoints.
+Rollback bytes come from `archive.ubuntu.com/ubuntu/` using trusted Ubuntu filenames and hashes.
+The configured mirror hostname does not select the download host.
+Candidates come only from `ppa.launchpadcontent.net/git-core/ppa/ubuntu/`.
 It tests the extracted candidate with `--no-lazy-fetch --version` first.
-The apt simulation must touch only those two packages, with no removal.
-The install uses exact versions, `--only-upgrade`, `--no-download` and `--no-remove`.
+The apt simulation must upgrade and configure exactly those two local files, with no removal.
+Any missing action, different version or additional package causes a refusal.
+The install uses those same verified local files, `--only-upgrade`, `--no-download` and `--no-remove`.
 It never upgrades the full OS, adds a repository or restarts unrelated services.
 The final check runs `git --no-lazy-fetch --version` as the actual `openclaw`
 service account, through the normal wrapper selected by the live service PATH.
@@ -209,6 +217,27 @@ A timeout, disconnect, partial result, new plan or different source cannot reset
 Retain the original job ID and inspect its journal. Never automatically retry,
 clear the intent, downgrade packages or restore a previous credential state.
 Rollback packages are recovery material, not approval for an automatic rollback.
+
+### Fixed public key custody
+
+The reviewed worker embeds its public keyring, so the remote payload is self-contained.
+There is no runtime key download or authority from a customer-supplied URL.
+The [Launchpad API](https://api.launchpad.net/1.0/~git-core/+archive/ubuntu/ppa)
+reported current signing fingerprint `F911AB184317630C59970973E363C90F8F1B6217` on 8 December 2026.
+The matching public key came from the [Ubuntu keyserver](https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF911AB184317630C59970973E363C90F8F1B6217).
+Launchpad also signs with legacy same-PPA fingerprint `E1DD270288B4E6030699E45FA1715D88E1DF1F24`.
+Its [public key](https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xE1DD270288B4E6030699E45FA1715D88E1DF1F24)
+is bundled only to verify that second signature; the current signature remains mandatory.
+Stock `gpgv` verifies InRelease before stock `apt_pkg` parses it.
+The signed release binds the compressed Packages index by SHA-256 and size.
+That index binds each selected package by SHA-256, size, filename, version and architecture.
+Downloads refuse redirects and proxies and use fixed hosts with TLS verification.
+Metadata has 20-second transfer limits, a 128 KiB release limit and a 1 MiB compressed index limit.
+Decompressed metadata is limited to 4 MiB; each package is limited to 32 MiB and 90 seconds.
+The release date must be within 90 days, with at most ten minutes of clock skew.
+An earlier Valid-Until expiry also causes refusal.
+Key rotation requires a reviewed worker change and the exact-source installation gate.
+The host must already have stock Python apt bindings, `gpgv`, apt and dpkg tools.
 
 Each terminal receipt records the authenticated staff subject, holder, real
 approval ID, exact wire hash, source, plan and closed grant.

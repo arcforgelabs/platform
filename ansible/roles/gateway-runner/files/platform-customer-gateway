@@ -908,7 +908,7 @@ def run_bwrap_profile(dest: str, env: dict, sha: str, lock_fds: tuple[int, ...])
     return 0 if code == 0 and state["status"] == "ok" else 1
 def git_snapshot_valid(value):
     if (not isinstance(value, dict) or set(value) != {"os", "packages", "apt_config", "candidate_supports_feature", "managed_git"}
-            or not re.fullmatch(r"[a-z]+", value.get("os", ""))
+            or value.get("os") != "noble"
             or not re.fullmatch(r"[0-9a-f]{64}", value.get("apt_config", ""))
             or type(value.get("candidate_supports_feature")) is not bool):
         raise ValueError("invalid fixed Git snapshot")
@@ -919,10 +919,14 @@ def git_snapshot_valid(value):
         if not isinstance(choices, dict) or set(choices) != {"candidate", "rollback"}:
             raise ValueError("invalid fixed Git choices")
         for record in choices.values():
-            if (not isinstance(record, dict) or set(record) != {"version", "sha256", "architecture"}
+            if (not isinstance(record, dict) or set(record) != {"version", "sha256", "architecture", "filename", "size"}
                     or not re.fullmatch(r"[0-9][A-Za-z0-9.+:~_-]{0,99}", record.get("version", ""))
                     or not re.fullmatch(r"[0-9a-f]{64}", record.get("sha256", ""))
-                    or record["architecture"] != ("amd64" if name == "git" else "all")):
+                    or record["architecture"] != ("amd64" if name == "git" else "all")
+                    or type(record["size"]) is not int or not 0 < record["size"] <= 32 * 1024 * 1024
+                    or not isinstance(record["filename"], str) or not re.fullmatch(
+                        r"pool/main/g/git/" + re.escape(name) + r"_[A-Za-z0-9.+~_-]{1,120}_"
+                        + record["architecture"] + r"\.deb", record["filename"])):
                 raise ValueError("invalid fixed Git package")
     if (not isinstance(managed, dict) or set(managed) != {"path", "sha256", "supports", "path_sha256"}
             or not re.fullmatch(r"/[A-Za-z0-9/._+-]{1,511}", managed.get("path", ""))

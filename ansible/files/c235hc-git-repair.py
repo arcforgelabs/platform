@@ -1,9 +1,15 @@
 """Fixed host worker. The installed gateway owner supplies only reviewed constants.
 
-No CLI, stdin request, new repository, shell, apt update or automatic rollback.
-The check reads the stock python3-apt cache; missing evidence is a refusal.
+No CLI, stdin request, global repository, shell, apt update or automatic rollback.
+The check reads stock Ubuntu apt evidence and fixed signed Git PPA metadata.
+Only private temporary metadata files are written during a check.
 """
+import base64
+from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 import fcntl
+import gzip
+import io
 import hashlib
 import json
 import os
@@ -13,13 +19,45 @@ import re
 import socket
 import stat
 import subprocess
-import urllib.parse
+import tempfile
+import time
+import urllib.request
 
 ROOT = Path('/var/lib/platform-fixed-git-repair')
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root', 'LANG': 'C',
        'DEBIAN_FRONTEND': 'noninteractive', 'NEEDRESTART_MODE': 'l'}
 SHA = re.compile(r'[0-9a-f]{64}')
 VERSION = re.compile(r'[0-9][A-Za-z0-9.+:~_-]{0,99}')
+# Public Launchpad keys; custody and rotation: docs/support-access.md.
+PPA = 'https://ppa.launchpadcontent.net/git-core/ppa/ubuntu/'
+PPA_FINGERPRINT = 'F911AB184317630C59970973E363C90F8F1B6217'
+PPA_KEYRING = base64.b64decode(
+    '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'
+    'yf8OvoneUv9z2b1xPl8WnE4iwXg='
+)
+INDEX = 'main/binary-amd64/Packages.gz'
+MAX_DEB = 32 * 1024 * 1024
+
 # Runs only as the existing service account, never as root. It resolves the
 # service's normal PATH and actually invokes its normal Git wrapper.
 USER_PROBE = r'''
@@ -131,6 +169,122 @@ def package_evidence(error):
     return dict(value)
 
 
+def archive_path(filename, package, architecture):
+    # Metadata selects a filename, never a host or a URL.
+    if not isinstance(filename, str) or not re.fullmatch(
+            r'pool/main/g/git/' + re.escape(package) + r'_[A-Za-z0-9.+~_-]{1,120}_'
+            + re.escape(architecture) + r'\.deb', filename):
+        raise ValueError('invalid fixed archive filename')
+    return filename
+
+
+def fetch(url, limit, seconds=20):
+    # No proxy, ambient credentials, redirects or unbounded response.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            raise ValueError('archive redirect refused')
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    deadline, data = time.monotonic() + seconds, bytearray()
+    with opener.open(url, timeout=min(seconds, 10)) as response:
+        if response.status != 200 or response.headers.get('Content-Encoding', 'identity') != 'identity':
+            raise ValueError('invalid archive response')
+        while True:
+            if time.monotonic() > deadline:
+                raise ValueError('archive time bound exceeded')
+            # One socket read per deadline check (read() can wait for a full block).
+            block = response.read1(min(65536, limit + 1 - len(data)))
+            data.extend(block)
+            if len(data) > limit:
+                raise ValueError('archive size bound exceeded')
+            if not block:
+                return bytes(data)
+
+
+def paragraphs(data):
+    import apt_pkg
+    # Use the stock Debian control-file parser; reject duplicate fields.
+    for paragraph in data.decode('utf-8').strip().split('\n\n'):
+        keys = [line.split(':', 1)[0].lower() for line in paragraph.splitlines()
+                if line and not line[0].isspace()]
+        if len(keys) != len(set(keys)):
+            raise ValueError('duplicate metadata field')
+        yield apt_pkg.TagSection(paragraph + chr(10))
+
+
+def ppa_candidates():
+    import apt_pkg
+    signed = fetch(PPA + 'dists/noble/InRelease', 128 * 1024)
+    with tempfile.TemporaryDirectory(prefix='fixed-git-metadata-') as scratch:
+        directory = Path(scratch)
+        (directory / 'keys.gpg').write_bytes(PPA_KEYRING)
+        (directory / 'InRelease').write_bytes(signed)
+        # Launchpad dual-signs with the legacy key. Both are the same fixed PPA.
+        # Require gpgv success AND a valid signature from the current pinned key.
+        status = read('/usr/bin/gpgv', '--homedir', scratch, '--keyring', str(directory / 'keys.gpg'),
+                      '--status-fd', '1', '--output', str(directory / 'Release'),
+                      str(directory / 'InRelease'))
+        if not any(line.startswith('[GNUPG:] VALIDSIG ' + PPA_FINGERPRINT + ' ')
+                   and len(line.split()) >= 12 and line.split()[9] in ('8', '9', '10', '11')
+                   for line in status.splitlines()):
+            raise ValueError('fixed PPA signature missing')
+        release = list(paragraphs((directory / 'Release').read_bytes()))
+    if len(release) != 1:
+        raise ValueError('invalid fixed PPA release')
+    release = release[0]
+    for field, expected in (('Origin', 'LP-PPA-git-core'), ('Label', 'Git stable releases'),
+                            ('Suite', 'noble'), ('Codename', 'noble'), ('Components', 'main')):
+        if release.get(field) != expected:
+            raise ValueError('wrong fixed PPA release')
+    if 'amd64' not in release.get('Architectures', '').split():
+        raise ValueError('wrong fixed PPA architecture')
+    date, now = parsedate_to_datetime(release['Date']), datetime.now(timezone.utc)
+    if date.tzinfo is None or not now - timedelta(days=90) <= date <= now + timedelta(minutes=10):
+        raise ValueError('fixed PPA metadata expired')
+    if release.get('Valid-Until') and parsedate_to_datetime(release['Valid-Until']) < now:
+        raise ValueError('fixed PPA metadata expired')
+    entries = [line.split() for line in release.get('SHA256', '').splitlines() if line.strip()]
+    matched = [row for row in entries if len(row) == 3 and row[2] == INDEX]
+    if len(matched) != 1 or not SHA.fullmatch(matched[0][0]):
+        raise ValueError('fixed PPA index hash missing')
+    sha, size, _ = matched[0]
+    if not size.isdecimal() or not 0 < int(size) <= 1024 * 1024:
+        raise ValueError('fixed PPA index exceeds bound')
+    compressed = fetch(PPA + 'dists/noble/' + INDEX, int(size))
+    if len(compressed) != int(size) or hashlib.sha256(compressed).hexdigest() != sha:
+        raise ValueError('fixed PPA index hash differs')
+    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
+        metadata = stream.read(4 * 1024 * 1024 + 1)
+    if len(metadata) > 4 * 1024 * 1024:
+        raise ValueError('fixed PPA decompression exceeds bound')
+    choices = {'git': [], 'git-man': []}
+    for record in paragraphs(metadata):
+        name = record.get('Package')
+        if name not in choices:
+            continue
+        version, architecture = record.get('Version', ''), record.get('Architecture', '')
+        if (not VERSION.fullmatch(version) or record.get('Source', name).split()[0] != 'git'
+                or architecture != ('amd64' if name == 'git' else 'all')
+                or apt_pkg.version_compare(version.split(':')[-1], '2.45.0') < 0
+                or not SHA.fullmatch(record.get('SHA256', ''))
+                or not record.get('Size', '').isdecimal() or not 0 < int(record['Size']) <= MAX_DEB):
+            raise ValueError('invalid fixed PPA package')
+        choices[name].append({'version': version, 'sha256': record['SHA256'], 'architecture': architecture,
+                              'filename': archive_path(record.get('Filename'), name, architecture),
+                              'size': int(record['Size'])})
+    common = {item['version'] for item in choices['git']} & {item['version'] for item in choices['git-man']}
+    if not common:
+        raise ValueError('Git candidate versions differ')
+    from functools import cmp_to_key
+    version = max(common, key=cmp_to_key(apt_pkg.version_compare))
+    result = {}
+    for name, items in choices.items():
+        selected = [item for item in items if item['version'] == version]
+        if len(selected) != 1:
+            raise ValueError('duplicate fixed PPA package')
+        result[name] = selected[0]
+    return result
+
+
 def official(version, codename, package='git', selection='candidate'):
     def refuse(reason):
         number = getattr(version, 'version', '')
@@ -157,19 +311,15 @@ def official(version, codename, package='git', selection='candidate'):
                               ('origin-codename', origin.codename == codename)):
             if not valid:
                 refuse(reason)
-    for uri in version.uris:
-        host = urllib.parse.urlsplit(uri)
-        if host.scheme not in ('https', 'http') or host.username or host.password or host.port:
-            refuse('archive-uri')
-        if not (host.hostname in ('archive.ubuntu.com', 'security.ubuntu.com', 'ports.ubuntu.com',
-                                          'mirrors.linode.com', 'mirrors.vultr.com')
-                        or (host.hostname or '').endswith('.archive.ubuntu.com')):
-            refuse('archive-host')
-    if not version.uris:
-        refuse('archive-missing')
     if not SHA.fullmatch(version.record.get('SHA256', '')):
         refuse('archive-hash')
-    return {'version': version.version, 'sha256': version.record['SHA256'], 'architecture': version.architecture}
+    # Trusted Ubuntu metadata authorizes bytes, not the configured mirror host.
+    filename = archive_path(version.record.get('Filename'), package, version.architecture)
+    size = version.record.get('Size', '')
+    if not size.isdecimal() or not 0 < int(size) <= MAX_DEB:
+        refuse('archive-missing')
+    return {'version': version.version, 'sha256': version.record['SHA256'], 'architecture': version.architecture,
+            'filename': filename, 'size': int(size)}
 
 
 def observe():
@@ -177,17 +327,19 @@ def observe():
     import apt_pkg
     release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
     codename = release.get('VERSION_CODENAME', '').strip('"')
-    if release.get('ID', '').strip('"') != 'ubuntu' or not re.fullmatch(r'[a-z]+', codename):
+    if release.get('ID', '').strip('"') != 'ubuntu' or codename != 'noble':
         raise ValueError('only the installed Ubuntu archive is supported')
     if read('/usr/bin/dpkg', '--print-architecture') != 'amd64':
         raise ValueError('unqualified package architecture')
     cache = apt.Cache(memonly=True)
-    packages = {}
+    candidates, packages = ppa_candidates(), {}
     for name in ('git', 'git-man'):
         package = cache[name]
-        if not package.is_installed or package.candidate is None:
+        if not package.is_installed:
             raise ValueError('managed Git packages are not installed')
-        candidate = official(package.candidate, codename, name, 'candidate')
+        candidate = candidates[name]
+        if apt_pkg.version_compare(candidate['version'], package.installed.version) <= 0:
+            raise ValueError('fixed candidate is not an upgrade')
         rollback = next((version for version in package.versions if version.version == package.installed.version), None)
         # Always retain a verified rollback package before installation. Never
         # automatically roll back an uncertain or failed package operation.
@@ -206,13 +358,15 @@ def observe():
             'candidate_supports_feature': supported, 'managed_git': managed_git()}
 
 
-def package_args(snapshot):
-    return [name + '=' + snapshot['packages'][name]['candidate']['version'] for name in ('git', 'git-man')]
+def package_args(snapshot, directory):
+    return [str(directory / Path(snapshot['packages'][name]['candidate']['filename']).name)
+            for name in ('git', 'git-man')]
 
 
-def simulate(snapshot):
-    result = read('/usr/bin/apt-get', '-s', '--no-remove', '--no-install-recommends', '--only-upgrade',
-                  'install', *package_args(snapshot))
+def simulate(snapshot, directory):
+    result = read('/usr/bin/apt-get', '-s', '--no-download', '--no-remove', '--no-install-recommends', '--only-upgrade',
+                  'install', *package_args(snapshot, directory))
+    seen = {'Inst': set(), 'Conf': set()}
     for line in result.splitlines():
         if line.startswith(('Remv ', 'Purg ')):
             raise ValueError('package plan removes a package')
@@ -223,13 +377,24 @@ def simulate(snapshot):
             candidate = snapshot['packages'][parts[1]]['candidate']['version']
             if '(' + candidate not in line or not re.search(r'\(' + re.escape(candidate) + r'(?:\s|\))', line):
                 raise ValueError('package plan version differs')
+            if parts[1] in seen[parts[0]]:
+                raise ValueError('duplicate package plan action')
+            seen[parts[0]].add(parts[1])
+    if any(names != {'git', 'git-man'} for names in seen.values()):
+        raise ValueError('package plan omits an approved upgrade')
 
 
 def download(snapshot, directory, kind):
     directory.mkdir(mode=0o700)
-    args = [name + '=' + snapshot['packages'][name][kind]['version'] for name in ('git', 'git-man')]
-    run(['/usr/bin/apt-get', '-o', 'APT::Get::AllowUnauthenticated=false', 'download', *args],
-        cwd=directory, timeout=300)
+    base = PPA if kind == 'candidate' else 'https://archive.ubuntu.com/ubuntu/'
+    for name in ('git', 'git-man'):
+        expected = snapshot['packages'][name][kind]
+        filename = archive_path(expected['filename'], name, expected['architecture'])
+        data = fetch(base + filename, expected['size'], seconds=90)
+        if len(data) != expected['size'] or hashlib.sha256(data).hexdigest() != expected['sha256']:
+            raise ValueError('downloaded package differs from approval')
+        with (directory / Path(filename).name).open('xb') as stream:
+            stream.write(data)
     files = list(directory.iterdir())
     if len(files) != 2:
         raise ValueError('unexpected downloaded package set')
@@ -256,7 +421,6 @@ def download(snapshot, directory, kind):
 
 
 def repair(snapshot, operation):
-    simulate(snapshot)
     rollback = ROOT / (operation + '.rollback')
     candidate = ROOT / (operation + '.candidate')
     download(snapshot, rollback, 'rollback')
@@ -268,11 +432,11 @@ def repair(snapshot, operation):
     # Recheck all choices and wrapper bytes after download, before apt can write.
     if observe() != snapshot:
         raise ValueError('package, configuration or wrapper choices changed')
-    simulate(snapshot)
+    simulate(snapshot, candidate)
     (candidate / 'partial').mkdir(mode=0o700)
     run(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '--no-install-recommends', '--only-upgrade',
          '-o', 'Dir::Cache::archives=' + str(candidate), '-o', 'Dpkg::Options::=--force-confold',
-         'install', *package_args(snapshot)], timeout=600)
+         'install', *package_args(snapshot, candidate)], timeout=600)
     for name in ('git', 'git-man'):
         installed = read('/usr/bin/dpkg-query', '-W', '-f=${Version}', name)
         if installed != snapshot['packages'][name]['candidate']['version']:
@@ -324,7 +488,8 @@ def check_failure(error):
 def main(mode, server, expected=None, operation=None):
     instance(server)
     if mode == 'check':
-        # No mkdir, lock creation, download, apt update or installation on this path.
+        # No package/config writes, lock creation, apt update or installation.
+        # Only signed network metadata and automatically removed private scratch.
         return observe()
     if mode != 'repair' or expected is None or not isinstance(operation, str) or not SHA.fullmatch(operation):
         raise ValueError('invalid fixed action')
