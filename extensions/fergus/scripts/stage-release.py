@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
@@ -141,6 +142,10 @@ def _leak_guard():
     spec.loader.exec_module(module)
     return module
 
+class DeniedPayload(ValueError):
+    """The keyed scanner rejected content, not an unrelated scan failure."""
+
+
 def validate(root, deny=None):
     deny = deny or _deny_matcher()
     for path in root.rglob('*'):
@@ -158,18 +163,47 @@ def validate(root, deny=None):
             # The shared scanner calls this boundary for decompressed members too.
             if len(data) <= guard.MAX_FILE_BYTES and deny.hit(
                     data.decode('utf-8', errors='replace')):
-                raise ValueError('Denied name in payload')
+                raise DeniedPayload('Denied name in payload')
             return super().blob(where, data, depth)
 
     scanner = PayloadScanner(guard.load_rules(), guard.Names(deny))
     try:
         scanner.path(root, 'payload')
+    except DeniedPayload:
+        raise DeniedPayload('Denied name in payload') from None
     except Exception:
         # Refusals/read errors can contain an unsafe path or archive member.
         raise ValueError('Payload leak check could not complete; details withheld') from None
     if scanner.findings:
         # Never report findings: even their locations can contain private names.
         raise ValueError('Unsafe or unchecked payload; paths and content withheld')
+
+def qualify_key(deny=None, terms=None):
+    """Exercise the real scanner with the stored key; emit no private content."""
+    deny = deny or _deny_matcher()
+    if terms is None:
+        private = ROOT.parents[1] / 'customers' / 'deny-terms.txt'
+        terms = [line.strip() for line in private.read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+    term = next((value for value in terms if deny.hit(value)), None)
+    if term is None:
+        raise ValueError('Key qualification has no matching private term')
+    # This private fixture is outside the staged tree and is always removed.
+    # No key is written here; only the trusted scanner receives the matcher.
+    with tempfile.TemporaryDirectory(prefix='fergus-key-proof-') as folder:
+        root = Path(folder)
+        sample = root / 'README.md'
+        sample.write_text('Public package qualification sample.')
+        validate(root, deny)
+        sample.write_text(term)
+        try:
+            validate(root, deny)
+        except DeniedPayload:
+            pass
+        else:
+            raise ValueError('Key qualification accepted an unsafe payload')
+    print('Leak-check qualification passed: clean accepted; private payload rejected')
+
 
 def stage(output):
     if output.exists():
@@ -219,14 +253,19 @@ def stage(output):
     (output / 'PROVENANCE.json').write_text(json.dumps(provenance, indent=2) + '\n')
     print(output)
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--output', type=Path)
     action.add_argument('--build', action='store_true',
                         help='Compile without secrets and record installed SDK/source/output proof')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.build:
         build()
     else:
+        qualify_key()
         stage(args.output.resolve())
+
+
+if __name__ == '__main__':
+    main()

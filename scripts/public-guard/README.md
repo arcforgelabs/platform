@@ -171,6 +171,11 @@ The trusted `pack` job gives the actual environment key only to its
 `Stage the self-contained payload (leak and symlink checks)` step.
 That step calls `Matcher.ready()` through the existing Fergus stage owner.
 It rejects a missing or wrong key, an empty list and unsafe payload content.
+Before assembly, the trusted entrypoint uses that matcher to check a clean
+fixture and reject a fixture containing one matching private term.
+Only a keyed content denial counts; an unrelated scan failure stops the run.
+The private fixture stays outside the staged tree and is removed on exit.
+The result names no private term, file content or key.
 The earlier test job runs npm without the key. The pack step itself runs no
 npm or PR code with the key. The existing workflow supplies the secret to
 that isolated step through GitHub's normal step environment. The gateway

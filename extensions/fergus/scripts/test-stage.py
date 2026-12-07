@@ -60,6 +60,65 @@ def receipt_fixture(root):
          patch.dict(os.environ, {}, clear=True):
         stage.build()
 
+class KeyQualificationTests(unittest.TestCase):
+    def test_clean_and_private_payload_use_same_matcher_without_disclosure(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            stage.qualify_key(DENY, ['Acme Dental'])
+        self.assertIn('clean accepted; private payload rejected', output.getvalue())
+        self.assertNotIn('Acme', output.getvalue())
+
+    def test_entrypoint_qualifies_before_staging(self):
+        calls = []
+        with patch.object(stage, 'qualify_key', side_effect=lambda: calls.append('qualify')), patch.object(stage, 'stage', side_effect=lambda output: calls.append('stage')):
+            stage.main(['--output', '/unused-output'])
+        self.assertEqual(calls, ['qualify', 'stage'])
+
+    def test_entrypoint_never_stages_after_failed_qualification(self):
+        with patch.object(stage, 'qualify_key', side_effect=ValueError('proof failed')), patch.object(stage, 'stage') as assemble:
+            with self.assertRaisesRegex(ValueError, 'proof failed'):
+                stage.main(['--output', '/unused-output'])
+        assemble.assert_not_called()
+
+    def test_secretless_build_does_not_load_key(self):
+        with patch.object(stage, 'qualify_key') as qualify, patch.object(stage, 'build') as build:
+            stage.main(['--build'])
+        qualify.assert_not_called()
+        build.assert_called_once_with()
+
+    def test_no_matching_private_term_refuses(self):
+        with self.assertRaisesRegex(ValueError, 'no matching private term'):
+            stage.qualify_key(DENY, ['generic notes'])
+
+    def test_disabled_scanner_cannot_report_a_pass(self):
+        with patch.object(stage, 'validate'), self.assertRaisesRegex(
+                ValueError, 'accepted an unsafe payload'):
+            stage.qualify_key(DENY, ['Acme Dental'])
+
+    def test_unrelated_unsafe_scan_failure_is_not_denial_proof(self):
+        with patch.object(stage, 'validate', side_effect=[None, ValueError('scan failed')]):
+            with self.assertRaisesRegex(ValueError, 'scan failed'):
+                stage.qualify_key(DENY, ['Acme Dental'])
+
+    def test_clean_failure_stops_before_unsafe_test(self):
+        with patch.object(stage, 'validate', side_effect=ValueError('clean failed')) as scan:
+            with self.assertRaisesRegex(ValueError, 'clean failed'):
+                stage.qualify_key(DENY, ['Acme Dental'])
+        self.assertEqual(scan.call_count, 1)
+
+    def test_private_fixture_is_removed_on_refusal(self):
+        paths = []
+        def scan(root, deny):
+            paths.append(root)
+            if len(paths) == 2:
+                raise ValueError('scan failed')
+        with patch.object(stage, 'validate', side_effect=scan):
+            with self.assertRaises(ValueError):
+                stage.qualify_key(DENY, ['Acme Dental'])
+        self.assertTrue(paths)
+        self.assertFalse(paths[0].exists())
+
+
 class StageTests(unittest.TestCase):
     def test_private_profiles_and_customer_defaults_are_rejected(self):
         for name, content in [('ACCOUNT.md', 'private mapping'), ('README.md', 'https://field.' + 'globexearthmovers.test')]:
