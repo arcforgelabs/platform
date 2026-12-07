@@ -231,7 +231,9 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     rebuild = re.fullmatch(r"(?:c0test-rebuild(?:-plan)?|c0test-reset-plan) [0-9a-f]{40}|c0test-reset(?:-reconcile)? [0-9a-f]{40} [0-9a-f]{64}", command_checked)
-    apply = apply or rebuild
+    c0test_retire = (re.fullmatch(r"1515 c0test-retire-plan [0-9a-f]{40}", command_checked)
+                    or re.fullmatch(r"1515 c0test-retire-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked))
+    apply = apply or c0test_retire or rebuild
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
     apply = apply or re.fullmatch(r"1722 hooks-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
@@ -286,6 +288,8 @@ def request(command, config, data=None):
         raise Refused("unrecognized installed machine identity")
     if re.search(r"1118 warp-profile-(?:plan|apply) ", command_checked) and identity != "prod-arc-haven":
         raise Refused("shared WARP profile route is Arc only")
+    if (c0test_retire or any(wire.startswith("1515 c0test-retire-") for wire in wires)) and identity != "prod-arc-haven":
+        raise Refused("c0test retirement is Arc/Haven only")
     if (rebuild or re.search(r"(?:^| \| )c0test-reset [0-9a-f]{40} [0-9a-f]{64}(?:$| \| )", command_checked)) and identity != "prod-arc-haven":
         raise Refused("c0test rebuild is Arc/Haven only")
     if not (journal or reads) and re.search(r"(?:^| \| )1585 roboforge-client-refresh ", command_checked) and identity != "prod-arc-haven":

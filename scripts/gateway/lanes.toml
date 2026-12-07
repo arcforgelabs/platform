@@ -103,6 +103,18 @@ why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply 
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
+[job."reviewed-apply.c0test-retire-plan"]
+lane = "one-sitting"
+why = "prepares the bounded c0test retirement plan without applying it"
+owner = "Samuel"
+control = "Arc only; fixed customer and reviewed source"
+
+[job."reviewed-apply.c0test-retire-apply"]
+lane = "yubikey"
+why = "applies the reviewed c0test retirement plan"
+owner = "Samuel"
+control = "Arc only; hardware approval binds the exact source and retained plan ID"
+
 [job."reviewed-apply.c0test-reset-plan"]
 lane = "one-sitting"
 why = "fixed fresh-box replacement and complete-module output read proof only; no mint, purge, write, pin or floor mutation"

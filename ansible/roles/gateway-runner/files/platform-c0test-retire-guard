@@ -1,0 +1,127 @@
+#!/usr/bin/python3 -I
+"""Validate a full shared customers plan; emit only fixed public identifiers."""
+import json
+import sys
+
+PREFIX = 'module.gateway["c0test"].'
+OLD_BUCKET = PREFIX + "module.edge.cloudflare_r2_bucket.backups"
+BUCKET = "cloudflare_r2_bucket.retired_c0test[0]"
+BUCKET_ID = "c0test-gw-backups"
+HOST = PREFIX + "module.host.linode_instance.gateway"
+LOCAL_SECRET = PREFIX + "random_bytes.tunnel_secret"
+# Issue 1515, inventory job 20261207T034907Z-1eb505de. Some provider types
+# use their parent's ID. Never deduplicate records by ID alone.
+DELETE = {
+    PREFIX + 'module.edge.cloudflare_dns_record.gateway["c0test-hooks.arcforge.space"]': '06874b1a6f663a8a0d41bab0d1db4f48',
+    PREFIX + 'module.edge.cloudflare_dns_record.gateway["c0test-ssh.arcforge.space"]': 'fc7a88cfe8bdf951f2fcc19034250310',
+    PREFIX + 'module.edge.cloudflare_dns_record.gateway["c0test-widgets.arcforge.space"]': '76f1cd0b0478eed981a48978ba9538da',
+    PREFIX + 'module.edge.cloudflare_dns_record.gateway["c0test.arcforge.space"]': '592b401ee1fe1a277c46d826c148e2a7',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_application.gateway': '0f8a6f55-1b4a-4375-a5da-9aff58b4b9d7',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_application.ssh[0]': '8f85376a-bb20-496b-9cf0-da9394dc1bd7',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_group.staff': '7f6ad82e-7247-4b3b-ab92-b8242498f5ac',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_policy.build[0]': 'b0e16b12-e81e-445a-8e52-c947fda95eb5',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_policy.staff': '6269f5a0-8969-4c66-88c5-f5b280c3e053',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_policy.support': 'ee030a5b-61a0-4f23-aef4-bc3d9e33f543',
+    PREFIX + 'module.edge.cloudflare_zero_trust_access_short_lived_certificate.ssh[0]': '8f85376a-bb20-496b-9cf0-da9394dc1bd7',
+    PREFIX + 'module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway': 'b6e2500e-e9d3-459c-bfbf-e2c6fc9440a8',
+    PREFIX + 'module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway': 'b6e2500e-e9d3-459c-bfbf-e2c6fc9440a8',
+    PREFIX + 'module.host.linode_firewall.gateway': '233137659',
+}
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def known(mask):
+    if isinstance(mask, dict):
+        return all(known(v) for v in mask.values())
+    if isinstance(mask, list):
+        return all(known(v) for v in mask)
+    return mask is False
+
+
+def check(plan, complete):
+    need(plan["format_version"].split(".")[0] == "1" and not plan.get("errored")
+         and plan.get("complete", True) is True and not plan.get("deferred_changes")
+         and not plan.get("action_invocations"), "incomplete or unsupported plan")
+    need(isinstance(plan["checks"], list) and plan["checks"], "missing plan checks")
+    for rule in plan["checks"]:
+        # Some absent modules have no instances (vacuous check).
+        need(rule["status"] == "pass" and all(i["status"] == "pass" and not i.get("problems")
+             for i in rule.get("instances", [])), "unproved plan check")
+    deleted = set()
+    local_deleted = set()
+    seen = set()
+    for row in plan["resource_changes"]:
+        addr, change = row["address"], row["change"]
+        need(addr not in seen and not row.get("deposed") and not change.get("importing")
+             and not change.get("generated_config"), "duplicate, deposed or imported object")
+        seen.add(addr)
+        before, after = change.get("before"), change.get("after")
+        need(known(change.get("after_unknown", False)), "unknown planned resource value")
+        if addr == BUCKET:
+            need(change["actions"] == ["no-op"] and before == after
+                 and before["id"] == before["name"] == BUCKET_ID
+                 and row.get("previous_address") == (None if complete else OLD_BUCKET),
+                 "retained bucket identity or move differs")
+        elif addr == LOCAL_SECRET and not complete:
+            need(row["mode"] == "managed" and row["type"] == "random_bytes"
+                 and change["actions"] == ["delete"] and after is None
+                 and not row.get("previous_address") and before["length"] == 32,
+                 "unexpected local tunnel secret effect")
+            local_deleted.add(addr)
+        else:
+            need(not row.get("previous_address"), "unexpected address move")
+            if addr in DELETE and not complete:
+                need(row["mode"] == "managed" and change["actions"] == ["delete"]
+                     and str(before["id"]) == DELETE[addr] and after is None, "unexpected deletion")
+                if row["type"] == "linode_firewall":
+                    need("devices" in before and before["devices"] == []
+                         and all(not before.get(k) for k in ("linodes", "nodebalancers")),
+                         "retiring firewall still has attached devices")
+                deleted.add(addr)
+            else:
+                need(not addr.startswith(PREFIX) and change["actions"] == ["no-op"]
+                     and before == after, "unexpected managed or data change")
+                # A retained managed object must not itself claim or refer to a
+                # deleted object in this state. IDs shared by two deleted rows are OK.
+                if row["mode"] == "managed":
+                    encoded = json.dumps(after, sort_keys=True)
+                    need(not any(ident in encoded for ident in DELETE.values()),
+                         "retained resource references a retirement ID")
+    need(BUCKET in seen and deleted == (set() if complete else set(DELETE))
+         and local_deleted == (set() if complete else {LOCAL_SECRET}), "retirement inventory differs")
+    drift = plan.get("resource_drift", [])
+    need(len(drift) <= (0 if complete else 1), "unexpected refresh drift")
+    for row in drift:
+        change = row["change"]
+        need(row["address"] == HOST and not row.get("previous_address")
+             and change["actions"] == ["delete"] and str(change["before"]["id"]) == "110786270"
+             and change.get("after") is None, "unexpected refresh effect")
+
+    outputs = plan["output_changes"]
+    need(set(outputs) == {"gateways", "host_secrets", "build_service_token"}, "output set differs")
+    for name, change in outputs.items():
+        before, after = change.get("before"), change.get("after")
+        need(known(change.get("after_unknown", False)), "unknown output value")
+        if name == "build_service_token" or complete:
+            need(change["actions"] == ["no-op"] and before == after, "unexpected output change")
+            if complete and name != "build_service_token":
+                need(isinstance(after, dict) and "c0test" not in after, "retired output remains")
+        else:
+            need(change["actions"] == ["update"] and isinstance(before, dict) and "c0test" in before
+                 and after == {k: v for k, v in before.items() if k != "c0test"}, "unexpected output effect")
+    return dict(output_entries_removed={} if complete else {"gateways": "c0test", "host_secrets": "c0test"},
+                deletes=dict(sorted((a, DELETE[a]) for a in deleted)),
+                local_state_deletes=sorted(local_deleted), retained_bucket=BUCKET_ID,
+                state_move=None if complete else [OLD_BUCKET, BUCKET], absent_host="110786270")
+
+
+if __name__ == "__main__":
+    try:
+        need(sys.argv[1:] in ([], ["complete"]), "unexpected guard arguments")
+        print(json.dumps(check(json.load(sys.stdin), bool(sys.argv[1:])), sort_keys=True))
+    except (TypeError, KeyError, IndexError, AttributeError, ValueError):
+        sys.exit("c0test retirement: plan does not prove the fixed retirement; no plan data disclosed")

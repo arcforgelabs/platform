@@ -2710,6 +2710,128 @@ C0TEST_RESET_RESTORE
   esac
 }
 
+# Fixed native child only. The parent verifies main/floor under its customers
+# lock and supplies a fresh approved snapshot. Never leave the bound cwd:
+# job_check checks the shell's actual cwd, argv, owner and live registration.
+c0test_retire_internal() {
+  local op="${1:-}" sha="${2:-}" ident="${3:-}" guard floor="" saved v
+  local root=/var/lib/platform-tofu-c0test-retire planfile result=planned
+  local -a run=(tofu -chdir=tofu/customers)
+  case "$op" in
+    plan) [ $# -eq 2 ] || usage ;;
+    apply) [ $# -eq 3 ] && [[ "$ident" =~ ^[0-9a-f]{64}$ ]] || usage ;;
+    *) usage ;;
+  esac
+  main_commit "$sha"
+  [ -z "$workspace" ] && [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] &&
+    [[ "${PLATFORM_TOFU_STATE_LOCK:-}" =~ ^[0-9]+$ ]] || die "registered customers job required"
+  trusted "$LIBEXEC/platform-job-context"
+  job_check
+  root_tree
+  [[ "$TOOLS" =~ ^/opt/platform-tools/releases/[0-9a-f]{40}$ ]] &&
+    [ "$(<.platform-approved-source)" = "$sha" ] || die "approved shelf and source required"
+  guard="$(pwd -P)/ansible/roles/gateway-runner/files/platform-c0test-retire-guard"
+  [ -f "$guard" ] && [ "$(realpath "$guard")" = "$guard" ] || die "fixed guard required"
+  trusted "$guard"
+  cmp -s "$SELF" "$(dirname "$guard")/platform-tofu" || die "source and installed owner differ"
+  lock customers
+  root_dir "$APPLIED_DIR"
+  applied="$APPLIED_DIR/customers"
+  if [ -e "$applied" ] || [ -L "$applied" ]; then
+    [ -f "$applied" ] && [ ! -L "$applied" ] || die "invalid state floor"
+    trusted "$applied"
+    floor="$(cat "$applied")"
+    [[ "$floor" =~ ^[0-9a-f]{40}$ ]] || die "invalid state floor"
+  fi
+  mkdir -p -m 0700 "$root"
+  root_dir "$root"
+  trusted "$root"
+  while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(TF_|TOFU_|XDG_)' || true)
+  export HOME=/root TF_WORKSPACE=default
+  job_check
+  # Same variable/credential profile as the existing reviewed saved-plan
+  # owner. Provider variables can be embedded in the encrypted binary.
+  load_env apply customers
+  "${run[@]}" init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 || die "retirement init failed"
+  "${run[@]}" state pull >"$tmp/state.json" 2>"$tmp/state.log" || die "cannot read shared state"
+  /usr/bin/python3 -I - "$tmp/state.json" <<'RETIRE_STATE'
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))
+    if not (isinstance(s["lineage"], str) and s["lineage"] and
+            type(s["serial"]) is int and s["serial"] >= 0 and isinstance(s["resources"], list)):
+        raise ValueError()
+except Exception:
+    sys.exit("retirement state identity unavailable")
+RETIRE_STATE
+  if [ "$op" = plan ]; then
+    [ "$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)" -lt 32 ] || die "retirement custody full"
+    planfile="$tmp/tfplan"
+    "${run[@]}" plan -input=false -refresh=true -no-color -out="$planfile" >"$tmp/plan.log" 2>&1 || die "full customers plan failed"
+  else
+    saved="$root/$ident"
+    leak_guard_saved_record verify "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" fresh "$ident"
+    planfile="$saved/tfplan"
+  fi
+  "${run[@]}" show -json "$planfile" 2>"$tmp/show.log" |
+    /usr/bin/python3 -I "$guard" >"$tmp/summary.json" || die "retirement guard refused"
+  "${run[@]}" state pull >"$tmp/current.json" 2>"$tmp/state.log" || die "cannot reread shared state"
+  local before current
+  before="$(leak_guard_state_fingerprint "$tmp/state.json")"
+  current="$(leak_guard_state_fingerprint "$tmp/current.json")"
+  [ "$before" = "$current" ] || die "shared state changed"
+  job_check
+  if [ "$op" = plan ]; then
+    saved="$(mktemp -d "$root/.pending.XXXXXX")"
+    install -m 0600 "$planfile" "$saved/tfplan"
+    ident="$(leak_guard_saved_record create "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" fresh -)"
+    [ ! -e "$root/$ident" ] || die "retirement plan ID collision"
+    mv -T "$saved" "$root/$ident"
+    sync -f "$root"
+  else
+    leak_guard_saved_record claim "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" fresh "$ident"
+    applied_commit "$sha"
+    sync -f "$applied"
+    "${run[@]}" apply -json -input=false "$planfile" >"$tmp/events.jsonl" 2>"$tmp/apply.log" ||
+      die "retirement apply incomplete; ID consumed"
+    /usr/bin/python3 -I - "$tmp/summary.json" "$tmp/events.jsonl" >"$tmp/effects.json" <<'RETIRE_EFFECTS'
+import json, sys
+try:
+    summary = json.load(open(sys.argv[1]))
+    expected = set(summary["deletes"]) | set(summary["local_state_deletes"])
+    actual = []
+    for line in open(sys.argv[2]):
+        event = json.loads(line)
+        if event["type"] == "apply_complete":
+            hook = event["hook"]
+            if hook["action"] != "delete":
+                raise ValueError()
+            actual.append(hook["resource"]["addr"])
+    if len(actual) != len(expected) or set(actual) != expected:
+        raise ValueError()
+    print(json.dumps(sorted(actual)))
+except Exception:
+    sys.exit("retirement effects differ; ID consumed")
+RETIRE_EFFECTS
+    "${run[@]}" plan -input=false -refresh=true -detailed-exitcode -out="$tmp/second.tfplan" >"$tmp/second.log" 2>&1 ||
+      die "second customers plan failed or not empty; ID consumed"
+    "${run[@]}" show -json "$tmp/second.tfplan" 2>"$tmp/show.log" |
+      /usr/bin/python3 -I "$guard" complete >"$tmp/complete.json" || die "retirement postcondition refused; ID consumed"
+    leak_guard_saved_record done "$saved" "$sha" "$TOOLS" "$floor" "$tmp/state.json" fresh "$ident"
+    result=verified
+  fi
+  /usr/bin/python3 -I - "$tmp" "$ident" "$result" "$sha" <<'RETIRE_RECEIPT'
+import json, pathlib, sys
+folder, ident, result, source = sys.argv[1:]
+root = pathlib.Path(folder)
+body = dict(plan_id=ident, result=result, source=source, summary=json.loads((root/"summary.json").read_bytes()))
+if result == "verified":
+    body["actual_deletes"] = json.loads((root/"effects.json").read_bytes())
+    body["second_plan"] = json.loads((root/"complete.json").read_bytes())
+print(json.dumps(body, sort_keys=True))
+RETIRE_RECEIPT
+}
+
 shift || true
 # tofu/customers@box-<box id>: the own state of one box. The name is checked
 # here, once, before any mode reads it: it becomes a lock file name and
@@ -2760,6 +2882,7 @@ case "$mode" in
     rmdir "$tmp"
     exec "${SELF%/platform-tofu}/platform-reviewed-apply" c0test-reset-view "$@"
     ;;
+  c0test-retire-internal) c0test_retire_internal "$@" ;;
   c0test-reset-internal) c0test_reset_internal "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;

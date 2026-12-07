@@ -94,6 +94,10 @@ def _owner_wire(tool, args):
                      or (len(args) == 3 and args[0] in ("leak-guard-environment-apply", "leak-guard-environment-reconcile")
                          and re.fullmatch(r"[0-9a-f]{64}", args[2])))):
             return "1646 " + " ".join(args)
+        if ((len(args) == 2 and args[0] == "c0test-retire-plan")
+                or (len(args) == 3 and args[0] == "c0test-retire-apply" and re.fullmatch(r"[0-9a-f]{64}", args[2]))):
+            if re.fullmatch(sha, args[1]):
+                return "1515 " + " ".join(args)
         if len(args) == 2 and args[0] in ("c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan") and re.fullmatch(sha, args[1]):
             return " ".join(args)
         if (len(args) == 3 and args[0] in ("c0test-reset", "c0test-reset-reconcile")
