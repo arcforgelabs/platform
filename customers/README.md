@@ -23,6 +23,37 @@ The bucket move in `tofu/customers/retired-c0test.tf` preserves its protection.
 Reconcile the remaining resources and state through a separate reviewed operation.
 Old installed snapshots still contain the old definition. Do not use them to recreate this box.
 
+#### Final retirement ledger (Deploy 1515)
+
+Use only the installed operator route on `prod-forge-gateway`. Record the
+job and source in Deploy `2026-12-05-c0test-final-retirement`.
+
+| Scope | Decision and evidence |
+|---|---|
+| Customer network and access | Preview the 14 address/ID pairs from [inventory 1515](https://github.com/arcforgelabs/platform/issues/1515#issuecomment-7471237735). Hold all deletes until Samuel releases this exact list. |
+| Local tunnel secret | Remove only `module.gateway["c0test"].random_bytes.tunnel_secret` from state with the retired tunnel. This has no remote object. Never print its value. Hold this removal with the remote deletes. |
+| Linode 110786270 | Already absent. Do not recreate or issue a delete. Only its verified refresh removal may appear. |
+| Backup bucket | Keep `c0test-gw-backups` with the same ID; move only its state address. No object or bucket operation. |
+| Customer outputs | Remove only the c0test entries from `gateways` and `host_secrets`. Keep the shared build token unchanged. |
+| Golden Test organization and memberships | **Blocked.** Keycloak 26.8.1 can delete managed users with the organization. Before any separate writer, verify realm, organization ID, every member ID, managed status, identity-provider links and shared memberships. Keep Samuel, `internal_account_owner`, `application_staff` and the Arc Forge organization. A two-delete plan is not this proof. |
+| Router tenants, policies, grants and issued client keys | **Blocked.** Snapshot job `20261207T034743Z-b2c303c4` counted 9 policies, 4 tenants and 11 grants. It did not prove ownership of issued keys. Require exact IDs, issuer and references from other tenants; keep all unknown or shared keys. |
+| Bucket credentials | **Keep.** No exclusive ownership or absence of other users is proved. Do not revoke a key because the bucket is empty. |
+
+1. Compare the **whole role** at installed source and the proposed full main SHA.
+   Review unrelated changes with their owners before executing candidate code.
+   Use the normal hardware-approved `role-check SHA`, inspect the actual diff,
+   then `role-run SHA`. Require successful installation and snapshot verification.
+   Do not use `tools-run` to probe the source floor. Installing old reset code
+   does not request a reset.
+2. Run `1515 c0test-retire-plan SHA`. Review the returned ID, all 14 records,
+   the one local tunnel secret removal, both output changes and the same-bucket move.
+   A refusal is not a clean plan.
+3. **Stop.** Only after Samuel releases the exact list, use the native hardware
+   sitting for `1515 c0test-retire-apply SHA PLANID`. Do not substitute a
+   regenerated plan, manual delete, state forget or old reset command.
+4. Record the result and remaining blocked rows. If apply stops, treat effects
+   as unknown until reconciled. Do not replay it.
+
 The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says
 nothing about the client. Make one with `scripts/customers/client-id new`, never by

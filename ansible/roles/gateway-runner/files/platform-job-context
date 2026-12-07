@@ -430,6 +430,19 @@ class Job:
         if owner == "platform-openbao":
             self._drill_policy(args, env)
             return
+        retirement = {"c0test-retire-plan": "plan", "c0test-retire-apply": "apply"}
+        operation = retirement.get(self.owner_args[0]) if self.owner_args and owner == "platform-reviewed-apply" else None
+        if operation or mode == "c0test-retire-internal":
+            expected = ["c0test-retire-internal", operation, self.sha]
+            if operation == "apply":
+                expected += self.owner_args[2:]
+            if (not operation or self.owner_args[1:2] != [self.sha]
+                    or len(self.owner_args) != (3 if operation == "apply" else 2)
+                    or (operation == "apply" and not re.fullmatch(r"[0-9a-f]{64}", self.owner_args[2]))
+                    or args != expected or env.get("PLATFORM_TOFU_JOB") != "reviewed-apply"
+                    or env.get("PLATFORM_TOFU_PROFILE")):
+                raise ValueError("retirement child differs from its exact owner/source/plan wire")
+            return
         if owner == "platform-reviewed-apply" and self.owner_args and self.owner_args[0].startswith("leak-guard-environment-"):
             if args != self.owner_args or mode not in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
                 raise ValueError("environment child differs from its exact mode/source/saved-plan wire")
@@ -832,7 +845,7 @@ class Job:
             if self.source is None or cwd != self.source:
                 raise ValueError("tofu cwd is not the job's bound source")
             if not argv[1:] or argv[1] not in ("tofu", "output", "roboforge-binding-input", "roboforge-provider-id",
-                                              "roboforge-build-transport", "c0test-health-inputs", "c0test-reset-internal", "apply", "destroy-target",
+                                              "roboforge-build-transport", "c0test-health-inputs", "c0test-reset-internal", "c0test-retire-internal", "apply", "destroy-target",
                                               "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile"):
                 raise ValueError("not a bounded provider child mode")
         elif not (keycloak or haven) and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):
