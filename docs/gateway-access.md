@@ -61,6 +61,25 @@ The admitted identity and physical YubiKey gates remain mandatory.
 Use `sudo -n <command>` so that a command off the list fails at once instead
 of waiting at a prompt.
 
+## Host tool updates
+
+An OpenClaw account owner manages the app. A host maintainer is an operator
+authorized to install or update software on the computer that runs it. App
+ownership does not grant that access.
+
+For a host tool update, record the named host, exact package version and source,
+and the rollback package in the [deploy journal](tracking.md#deploys). Use only
+an installed command that admits the change for that operator and target. If
+none does, make the change in code, get it reviewed, and use the normal deploy
+route. Do not add general package-install access.
+
+Before applying an update, confirm that the prior package and any affected
+dependency versions are available for rollback. After applying it, verify the
+tool from a fresh agent session. For Git, use the
+[protected landing checks](github-alignment/platform-landing.md#activate-the-workflow).
+If the check fails, restore the prior versions through the approved deploy
+route and verify them again.
+
 ## Manual deployment cuts
 
 Merge is source publication, not a deployment trigger (Platform #960).

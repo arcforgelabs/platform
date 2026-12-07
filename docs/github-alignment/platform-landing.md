@@ -55,7 +55,11 @@ Use the native entrypoint from current trusted main for new PR work.
 Do not use an old checkout’s Python entrypoint.
 Do not replace another session’s checkout or active PR records.
 
-The operator host needs Git, Node 24, pnpm, jq, ripgrep, `gh`, Python 3 and stock Octopool.
+The operator host needs Git 2.45 or later, Node 24, pnpm, jq, ripgrep, `gh`, Python 3 and stock Octopool.
+From the same agent environment that runs `scripts/pr`, check `command -v git` and
+`git --no-lazy-fetch --version` before preparing a PR. Check through the existing
+OpenClaw Git wrapper where it is installed. A direct check of another Git binary
+does not prove that the merge tool can use it.
 The native wrapper verifies and materializes its frozen dependency closure.
 Keep package install scripts disabled.
 No provider credentials or infrastructure deployment belong to this activation.
@@ -67,6 +71,20 @@ Then use the ordinary protected sequence below for authorized PR work.
 An identity read with the capability header proves client negotiation only.
 Only a completed native merge proves live acceptance of that operation.
 Preserve legacy records until their original owner completes reconciliation.
+
+### If the Git version check fails
+
+The merge tool checks for an exact commit without automatically downloading
+missing data. If Git rejects `--no-lazy-fetch`, do not skip the check or bypass
+the OpenClaw wrapper. The wrapper protects the shared checkout from changes to
+its history and from large, unfiltered downloads. When the wrapper uses
+`/usr/bin/git`, a newer copy in the agent's home directory is not enough.
+
+Ask an operator authorized to update software on that host to use the
+[Gateway maintenance route](../gateway-access.md#host-tool-updates).
+Repeat the version check in a fresh agent session before retrying the protected
+merge. If a merge attempt may already have submitted a request, reconcile it
+before retrying.
 
 ## Ordinary protected landing
 
