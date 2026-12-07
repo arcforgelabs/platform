@@ -4,6 +4,9 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import copy
 import io
+import os
+import tempfile
+from unittest import mock
 from pathlib import Path
 import re
 import unittest
@@ -49,6 +52,41 @@ class OrgActionsPin(unittest.TestCase):
         finally:
             pin.call = original
         return out.getvalue()
+
+    def test_private_pipe_and_invalid_input(self):
+        for data, valid in ((b"github_pat_" + b"x" * 30 + b"\n", True),
+                            (b"github_pat_" + b"x" * 30, True),
+                            (b"x" * 514, False), (b"github_pat_x\nsecond", False)):
+            read_fd, write_fd = os.pipe()
+            try:
+                os.write(write_fd, data)
+                os.close(write_fd)
+                write_fd = None
+                if valid:
+                    self.assertTrue(pin.private_input(read_fd).startswith("github_pat_"))
+                else:
+                    with self.assertRaises(pin.Refused):
+                        pin.private_input(read_fd)
+            finally:
+                os.close(read_fd)
+                if write_fd is not None:
+                    os.close(write_fd)
+        with tempfile.TemporaryFile() as regular:
+            with self.assertRaises(pin.Refused):
+                pin.private_input(regular.fileno())
+
+    def test_reconcile_never_writes_when_missing(self):
+        github = GitHub()
+        with mock.patch.object(pin, "call", github):
+            pin.run("github_pat_" + "x" * 30, io.StringIO(), observe=True)
+        self.assertEqual(github.writes, [])
+
+    def test_bad_cli_refuses_before_private_input(self):
+        with mock.patch.object(pin, "private_input") as private, mock.patch("sys.stderr", io.StringIO()):
+            for argv in (["clawhub"], ["other", "a" * 40], ["clawhub", "main"],
+                         ["clawhub", "a" * 40, "extra"]):
+                self.assertEqual(pin.main(argv), 1)
+            private.assert_not_called()
 
     def test_named_pattern_and_immutable_release_source(self):
         workflow = WORKFLOW.read_text()

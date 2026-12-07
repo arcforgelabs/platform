@@ -411,13 +411,17 @@ as an undo (that would choose the full features), install an old SHA, move
 separate review of the complete replacement and the user-sync source.
 
 The organization allowance helper keeps its historical
-`platform-org-actions-pin clawhub` entry point. Its reviewed source now adds
+`platform-org-actions-pin clawhub FULL_SHA` entry point. Its reviewed source now adds
 only `openclaw/clawhub/.github/workflows/package-publish.yml@*`, not a selected
 commit. It preserves exact legacy entries, every other pattern, both allowances
 and the base policy. It keeps the protected-stdin credential contract and no-op
-repeat behavior. The helper has no shelf mapping or sudo admission; it remains source-only.
-A normal tools installation does not install or run this helper.
-Establish its admitted route separately without adding grants in this change.
+repeat behavior. The role now maps the helper to its installed shelf. Only Samuel's ordinary
+all-hardware SSH identity gets exact `clawhub|reconcile FULL_SHA` sudo forms.
+The helper verifies activated source, installed byte equality and native
+SSH/sudo lineage before private stdin. The certificate menu and generic mint
+menu stay unchanged. Full-role installation needs its own hardware-approved
+window; a tools-only install cannot add the sudo rule. The one-day organization
+policy credential stays with the attended operator and is never stored here.
 The repository apply guard permits only the matching named-workflow migration
 or reviewed rollback. General reviewed apply stays restricted to release rulesets.
 Follow [policy ownership and delivery](../../../tofu/github/README.md#private-platform-actions-allowlist)

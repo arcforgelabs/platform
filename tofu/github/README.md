@@ -394,21 +394,50 @@ verify current applicability before deployment. Repository state alone does
 not establish organization policy. No organization Actions resource is managed
 in this stack; do not introduce a second organization writer.
 
-`platform-org-actions-pin clawhub` owns the organization selected-actions
+`platform-org-actions-pin clawhub FULL_SHA` owns the organization selected-actions
 operation. It adds only the fixed named allowance. Existing exact entries stay
 intact as redundant allowances, preserving every other existing pattern.
 It keeps both allowances and the complete base policy, then checks readback.
 A repeated run writes nothing. It accepts no caller-selected pattern.
-The existing protected-stdin credential contract stays unchanged. Do not create
-credentials or add GitHub App grants as part of this source change.
+The private-stdin custody stays unchanged. The bounded access request below
+does not refresh the existing agent token or add GitHub App grants.
 
-The helper remains source-only: its original change (#1690) explicitly omitted
-shelf installation and sudo admission. The current role still has neither.
-Do not assume a tools install updates it or invoke it through another route.
-An admitted installation and execution route must exist before live use; this
-change adds no operator grant. The current caller also received HTTP 403 from
-both organization policy endpoints on 8 December 2026. Do not widen token
-scopes or use a different route to bypass that refusal.
+### Fixed attended production route
+
+The gateway role installs the helper on its tool shelf. Only Samuel's existing
+all-hardware SSH identity receives the two exact sudo forms:
+
+`platform-org-actions-pin clawhub|reconcile <full-reviewed-main-SHA>`.
+
+The helper verifies activated source and installed bytes, holds the role and
+policy locks, and reuses the native SSH/sudo lineage check. Root, certificate,
+plain-key and mixed-key sessions cannot replace that proof. The certificate
+selector has no new command. There is no general mint-script entry.
+
+Use only an attended private SSH stdin pipe. No token in chat, agent terminals,
+argv, files, journals or sudo input recordings. Input is bounded and times out.
+The helper disables core dumps and process inspection before it reads input.
+Redirects and environment proxies are disabled. It prints counts and fixed
+status only, never provider exception details. Reconcile reads both endpoints
+without PUT, including after an uncertain write. The apply mode keeps its
+idempotent add-only behavior.
+
+Samuel authorized requesting narrow organization policy access on 8 December
+2026. Request a one-day fine-grained credential for Arc Forge Labs with only
+organization "Actions policies: write", subject to endpoint admission.
+Do not grant repository content, secrets, billing, membership or workflow write
+permissions, upgrade an App, or refresh the agent's existing token. The prior
+caller received HTTP 403; this request is a new bounded grant, not a fallback.
+Keep issuance and private stdin delivery with the attended operator; no value
+is stored by this helper. Revoke the temporary credential after verification.
+No new long-lived key is created.
+
+A full reviewed role installation must first supply the mapping and sudo rule;
+a tools-only run cannot adopt a changed sudo policy. Follow the installed role
+owner and exact hardware approval. Do not install this alongside an active
+Fergus cut. Check active jobs and take a separate installation window without
+changing, delaying or taking ownership of that release. If no safe window or
+private credential delivery exists, retain the deployment blocker.
 
 ### Delivery and verification
 

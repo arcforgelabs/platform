@@ -133,10 +133,10 @@ class NativePolicy(unittest.TestCase):
                 rows[pid]['argv']=[rows[pid]['argv'][0].replace('sshd: ',fixture['title_prefix'],1)]
         return rows, dict(boot=boot,ticks=1)
 
-    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False,
+    def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
                   replacement_context=None, root_check=None):
         replacement = replacement_context is not None
-        context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
+        context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['clawhub',SHA] if org_actions else ['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
             if path==custody_failure:raise ValueError("native policy path lost root custody")
@@ -155,8 +155,8 @@ class NativePolicy(unittest.TestCase):
         # this test host's installed alternatives. Real chain validation is
         # covered separately, never replaced in actual-proc negatives.
         with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='samuel' if replacement else 'fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
-            argv = [SHA] if replacement else ['place', SHA] if fergus else ['apply', 'tofu/console', SHA]
-            return owner.native_admission(argv, fergus=fergus, replacement=replacement)
+            argv = ['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus else ['apply', 'tofu/console', SHA]
+            return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions)
 
     def test_replacement_native_role_requires_plain_installed_entrypoint(self):
         import yaml
@@ -248,6 +248,25 @@ class NativePolicy(unittest.TestCase):
             plain.symlink_to(copy)
             with self.assertRaisesRegex(ValueError, 'lost root custody'):
                 admit()
+
+    def test_fixed_org_actions_reuses_native_lineage_and_exact_sudo(self):
+        for split in (False, True):
+            rows, floor = self.model(split=split)
+            for pid in (10, 11):
+                rows[pid]['argv'] = ['sudo', '-n', '/usr/local/sbin/platform-org-actions-pin', 'clawhub', SHA]
+            self.admission(rows, floor, org_actions=True)
+            rows[12]['uid'] = (0,) * 4
+            with self.assertRaisesRegex(ValueError, 'root'):
+                self.admission(rows, floor, org_actions=True)
+        hardware_key = 'verify-required sk-ssh-ed25519' + '@' + 'openssh.com AAAA'
+        ops = [dict(name='samuel', ssh_public_key=hardware_key),
+               dict(name='plain', ssh_public_key='ssh-ed25519 BBBB'),
+               dict(name='peer', ssh_public_key=hardware_key)]
+        rendered = self.env.get_template('sudoers-operators.j2').render(ansible_managed='fixture',
+            inventory_hostname='prod-forge-gateway', platform_operators=ops, platform_mint_scripts=[])
+        rules = [row for row in rendered.splitlines() if 'ALL=' in row and 'platform-org-actions-pin' in row]
+        self.assertEqual(rules, ['samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-org-actions-pin ^(clawhub|reconcile) [0-9a-f]{40}$'])
+        self.assertNotIn('org-actions-pin', (ROLE/'files/platform-operator-command').read_text())
 
     def test_fixed_fergus_sibling_reuses_entire_native_hardware_lineage(self):
         for split in (False, True):

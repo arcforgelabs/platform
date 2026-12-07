@@ -44,7 +44,7 @@ def function(text, name, replacement):
 
 
 def stub_native_admission(source):
-    signature = "def native_admission(argv, *, fergus=False, replacement=False):"
+    signature = "def native_admission(argv, *, fergus=False, replacement=False, org_actions=False):"
     if source.count(signature) != 1:
         raise AssertionError("Expected exactly one native admission definition in fixture source")
     stub = signature + "\n    return  # fixture native SSH/sudo boundary only"
