@@ -78,6 +78,31 @@ workspace=''
         self.assertNotIn("floor", result.stdout)
         self.assertNotIn("tofu apply", result.stdout)
 
+    def test_reviewed_pin_replacement_and_rollback(self):
+        previous = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+        data = plan()
+        change = data["resource_changes"][0]["change"]
+        del change["importing"]
+        change["before"]["allowed_actions_config"][0]["patterns_allowed"].append(previous)
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                result = self.targeted(data)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                change["before"], change["after"] = change["after"], change["before"]
+        both = plan()
+        both_change = both["resource_changes"][0]["change"]
+        del both_change["importing"]
+        both_change["after"]["allowed_actions_config"][0]["patterns_allowed"].append(previous)
+        for _ in range(2):
+            result = self.targeted(both)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            both_change["before"], both_change["after"] = both_change["after"], both_change["before"]
+        change["before"]["allowed_actions_config"][0]["patterns_allowed"][-1] = previous[:-40] + "b" * 40
+        result = self.targeted(data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("tofu apply", result.stdout)
+
     def test_refuses_extra_effects_before_the_write(self):
         for case in ("label", "flag", "pattern", "unknown", "import-id", "import-removal",
                      "not-applyable", "replacement", "drift", "outputs"):
