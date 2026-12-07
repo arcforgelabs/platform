@@ -45,7 +45,13 @@ job and source in Deploy `2026-12-05-c0test-final-retirement`.
    then `role-run SHA`. Require successful installation and snapshot verification.
    Do not use `tools-run` to probe the source floor. Installing old reset code
    does not request a reset.
-2. Run `1515 c0test-retire-plan SHA`. Review the returned ID, all 14 records,
+2. Run `1515 c0test-retire-plan SHA`. This keeps Samuel in the shared support
+   group and holds the installed WARP labels with `c0test_retirement=true`.
+   It changes no shared record or permanent access policy. The owner sets this
+   value for preview, saved-plan apply and completion. The strict guard still
+   refuses any shared change. Normal WARP plans keep
+   the desired labels; this route does not apply their separate update.
+   Review the returned ID, all 14 records,
    the one local tunnel secret removal, both output changes and the same-bucket move.
    A refusal is not a clean plan.
 3. **Stop.** Only after Samuel releases the exact list, use the native hardware

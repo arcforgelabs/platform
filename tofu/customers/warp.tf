@@ -53,8 +53,8 @@ resource "cloudflare_zero_trust_device_default_profile" "warp" {
 
   account_id = var.account_id
   include = [
-    { host = "*.arcforge.space", description = "Arc Forge gateway domains" },
-    { host = "accounts.arcforge.au", description = "Arc Forge sign-in" },
+    { host = "*.arcforge.space", description = var.c0test_retirement ? "Agent boxes" : "Arc Forge gateway domains" },
+    { host = "accounts.arcforge.au", description = var.c0test_retirement ? "Arc Forge sign-in (tofu/keycloak issuer_host)" : "Arc Forge sign-in" },
     { host = "${var.team_name}.cloudflareaccess.com", description = "Cloudflare Access team domain" },
   ]
   allowed_to_leave = true

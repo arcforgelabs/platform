@@ -60,7 +60,9 @@ class ExactProof(unittest.TestCase):
         for name in [*MANIFEST['files'], *MANIFEST['test_files'], 'tofu/customers/.terraform.lock.hcl']:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            source = FROZEN_PLAN_TEST if name == PLAN_TEST else ROOT / name
+            frozen = FROZEN_PLAN_TEST.parent / Path(name).name
+            source = (FROZEN_PLAN_TEST if name == PLAN_TEST else
+                      frozen if name in {'tofu/customers/main.tf', 'tofu/customers/variables.tf', 'tofu/customers/warp.tf'} else ROOT / name)
             path.write_bytes(source.read_bytes())
         (self.source / 'customers').mkdir()
         (self.source / 'customers/c0test.yaml').write_text(VALID)

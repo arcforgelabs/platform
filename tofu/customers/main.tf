@@ -44,8 +44,12 @@ locals {
   cloud_boxes    = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-cloud" }
   standard_boxes = { for k, b in local.state_boxes : k => b if !contains(concat(keys(local.team_boxes), keys(local.cloud_boxes)), k) }
 
-  # Every customer's support address joins the one shared group.
-  support_emails = sort(distinct([for c in local.customers : c.support_email]))
+  # Retirement must not remove Samuel from the existing shared group.
+  # Normal plans keep the customer-derived policy; this adds no new member.
+  support_emails = sort(distinct(concat(
+    [for c in local.customers : c.support_email],
+    var.c0test_retirement ? ["samuel@arcforge.au"] : [],
+  )))
 
   # A grant opens access only when it names its end, who granted it and where
   # their written OK is recorded. The support_grants check
