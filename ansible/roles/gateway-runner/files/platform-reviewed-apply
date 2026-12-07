@@ -347,7 +347,7 @@ def support_policy_shape(before, after, matches) -> str:
     }, sort_keys=True, separators=(",", ":"))
 
 
-def console_artifact_fields(body):
+def console_artifact_fields(body, configuration):
     """The Worker address alone does not authorize its settings or bindings."""
     before, after = body.get("before"), body.get("after")
     if not isinstance(before, dict) or not isinstance(after, dict):
@@ -355,15 +355,33 @@ def console_artifact_fields(body):
     # The file paths and all configuration stay fixed. These two hashes are
     # the input deltas. The remaining fields are provider response metadata.
     artifact = {("content_sha256",), ("assets", "asset_manifest_sha256")}
-    computed = {(name,) for name in ("etag", "modified_on", "has_assets", "has_modules", "last_deployed_from")}
+    # cloudflare/cloudflare 5.29.0 marks these fields computed-only.
+    computed = {(name,) for name in ("etag", "modified_on", "has_assets", "has_modules", "last_deployed_from",
+                                     "handlers", "named_handlers", "migration_tag", "placement_mode",
+                                     "placement_status", "startup_time_ms")}
     allowed = artifact | computed
+    unknown = body.get("after_unknown", {})
+    if not isinstance(unknown, dict):
+        raise Refused("Console artifact plan lacks Worker unknown values")
+    # These fields are optional+computed, not response-only. Admit an unknown
+    # result only when the saved plan proves no configured or existing value.
+    resources = ((configuration or {}).get("root_module") or {}).get("resources", [])
+    selected = [row for row in resources if row.get("address") == "cloudflare_workers_script.console"]
+    expressions = selected[0].get("expressions") if len(selected) == 1 else None
+    for name, empty in (("annotations", (None,)), ("placement", (None,)), ("tail_consumers", (None, []))):
+        if unknown.get(name) is True:
+            if (not isinstance(expressions, dict) or name in expressions
+                    or before.get(name) not in empty or after.get(name) not in empty):
+                raise Refused("Console artifact plan hides configured Worker metadata")
+            allowed.add((name,))
     def unchanged(left, right, path=()):
         if path in allowed:
             return
         if isinstance(left, dict) and isinstance(right, dict):
-            if set(left) != set(right):
+            relevant = lambda keys: {key for key in keys if path + (key,) not in allowed}
+            if relevant(left) != relevant(right):
                 raise Refused("Console artifact plan changes Worker field set")
-            for key in left:
+            for key in relevant(left):
                 unchanged(left[key], right[key], path + (key,))
         elif left != right:
             raise Refused("Console artifact plan changes Worker configuration")
@@ -379,7 +397,7 @@ def console_artifact_fields(body):
                 known(child, path)
         elif value not in (None, False):
             raise Refused("Console artifact plan has unknown Worker configuration")
-    known(body.get("after_unknown", {}))
+    known(unknown)
     if after.get("content_sha256") != "12afab6b6fe5c310223bb164ea9ffb7f0a72271fb904e75d666f72d6bdf4180f":
         raise Refused("Console artifact Worker hash differs from reviewed release")
 
@@ -395,7 +413,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
                     and (row["address"] != 'cloudflare_workers_script.console["console"]' or change_row["actions"] != ["update"])):
                 raise Refused("Console artifact plan changes another resource")
             if change_row["actions"] == ["update"]:
-                console_artifact_fields(change_row)
+                console_artifact_fields(change_row, plan.get("configuration"))
     # A check block that fails is the stack's own stop rule (for example a
     # hand-built resource the plan cannot see). The apply never runs past it.
     for check in plan.get("checks") or []:
