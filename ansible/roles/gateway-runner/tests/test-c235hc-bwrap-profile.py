@@ -552,11 +552,50 @@ else:
         source.write_text('profile unrelated "/usr/bin/*" {\n}\n')
         self.assertEqual(self.assert_refused()["stage"], "loaded_policy_attachment")
         self.unknown_source()
-        # Keep the current conservative rejection, including the stock-include
-        # compatibility defect, until a separate evidence-backed correction.
+        # Active alias rules still invalidate the trusted attachment proof.
         (self.policy / "tunables/global").write_text('include <tunables/alias>\n')
-        (self.policy / "tunables/alias").write_text('# no active aliases\n')
+        (self.policy / "tunables/alias").write_text('alias /opt/example/ -> /usr/bin/,\n')
         self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        self.assertEqual(self.probes, 0)
+        self.assertFalse(self.worker.DEST.exists())
+
+    def test_opaque_source_stock_alias_include_is_not_an_active_rule(self):
+        self.unknown_source()
+        alias = self.policy / "tunables/alias"
+        alias.write_text('# No active aliases.\n')
+        for directive in ('include <tunables/alias>\n',
+                          '#include <tunables/alias>\n',
+                          '  # include <tunables/alias> # alias comment\n',
+                          'include "tunables/alias"\n',
+                          'include if exists <tunables/alias>\n'):
+            with self.subTest(directive=directive):
+                (self.policy / "tunables/global").write_text(directive)
+                self.assertEqual(self.worker.loaded_state({}), "unprofiled")
+        self.assertEqual(self.loads, 0)
+        self.assertEqual(self.probes, 0)
+        self.assertEqual(self.run_worker()["status"], "ok")
+        self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
+
+    def test_alias_include_retains_custody_bounds_and_active_rule_checks(self):
+        self.unknown_source()
+        (self.policy / "tunables/global").write_text('include <tunables/alias>\n')
+        alias = self.policy / "tunables/alias"
+        for content in ('alias /opt/example/ -> /usr/bin/,\n',
+                        'alias /opt/include/ -> /usr/bin/,\n',
+                        'include <../outside-alias>\n'):
+            alias.write_text(content)
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        alias.write_text('# safe\n')
+        alias.chmod(0o666)
+        self.assertEqual(self.assert_refused()["stage"], "include_custody")
+        alias.chmod(0o644)
+        alias.write_bytes(b"x" * 262145)
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        alias.unlink()
+        self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_closure")
+        alias.symlink_to(self.policy / "abi/4.0")
+        self.assertEqual(self.assert_refused()["stage"], "include_custody")
+        self.assertEqual(self.loads, 0)
         self.assertEqual(self.probes, 0)
         self.assertFalse(self.worker.DEST.exists())
 
