@@ -66,6 +66,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
     transit-check
                 scripts/openbao/transit-check.sh: read-only renewal evidence
                 for the deployed main seal token; never renews it
+    main-host-key
+                read MAIN public Ed25519 pin from root-owned known_hosts only;
+                no network, private key, credential or service operation
     snapshot-check
                 scripts/openbao/snapshot-check.sh: read-only, shows that
                 one voter (the leader) uploaded its hourly snapshot in the
@@ -147,6 +150,7 @@ STEPS = {
     "unseal-open": ("", ["scripts/openbao/unseal-open.sh"]),
     "unseal-reset": ("", ["scripts/openbao/unseal-reset.sh"]),
     "seal-migrate": ("", ["scripts/openbao/seal-migrate.sh"]),
+    "main-host-key": ("", ["scripts/openbao/main-host-key.py"]),
     "snapshot-check": ("", ["scripts/openbao/snapshot-check.sh"]),
     "transit-check": ("", ["scripts/openbao/transit-check.sh"]),
 }

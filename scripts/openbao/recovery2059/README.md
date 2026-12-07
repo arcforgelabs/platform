@@ -96,6 +96,21 @@ The exact destination assertion protects the other voters without inventing thei
 A journaled live policy apply and its native policy tests remain separate from host installation.
 Do not claim end-to-end human reachability until both deployment stages and actual hardware login pass.
 
+### Read the existing MAIN server pin
+
+After its exact source is installed, the existing owner supports:
+
+    sudo -n platform-openbao main-host-key FULL_SHA
+
+The certificate menu exposes only openbao-main-host-key FULL_SHA.
+It reads the existing root-owned /root/.ssh/known_hosts file, not a private key.
+It prints one Ed25519 public key for MAIN, or refuses missing/conflicting custody.
+Plain and hashed known-host entries use native OpenSSH matching for the fixed MAIN aliases.
+No scan, SSH connection, key creation, service restart or remote command occurs.
+The record comes from the gateway setup trust store; this does not re-prove its original enrollment.
+Use it with strict client checking; a later mismatch stops the login rather than replacing the pin.
+Installation, actual hardware login and full recovery remain separate results.
+
 ### Human-owned deployment stages
 
 1. Finish independent security-owner review, required CI and merge for the exact source.
