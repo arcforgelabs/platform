@@ -47,6 +47,7 @@ import { BACKUP_CRON, nightly } from './pg/backup'
 import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
+import { handleAddresses } from './routes/addresses'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
@@ -172,6 +173,7 @@ const routes: Route[] = [
   handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
+  handleAddresses,
   handleAppearance,
   handleAccountName,
   handleRemovals,

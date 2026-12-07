@@ -296,6 +296,9 @@ openclaw_gateway_enforced_settings:
     reason: Loopback only; the tunnel is the only way in.
   - path: gateway.publicOrigin
     reason: The address the tunnel and Cloudflare Access serve.
+  - path: gateway.controlUi.allowedOrigins
+    when: address_alias
+    reason: Limit browser connections to the permanent address and reviewed alias.
   - path: mcp.apps.sandboxOrigin
     reason: The widget host on the tunnel.
   - path: mcp.apps.sandboxPort

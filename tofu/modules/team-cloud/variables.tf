@@ -166,3 +166,9 @@ variable "hooks_host" {
   description = "The <box id>-hooks host (DNS name only, no route unless a webhook plugin is on). True for every box; false only in a box file whose rollout has not run yet."
   default     = true
 }
+
+variable "address_alias" {
+  type        = string
+  default     = null
+  description = "One reviewed Gateway alias label; the box ID address stays in place."
+}

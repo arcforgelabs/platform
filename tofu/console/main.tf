@@ -41,7 +41,9 @@ locals {
             emails        = try(c.staff.emails, [])
             email_domains = try(c.staff.email_domain, "") == "" ? [] : [c.staff.email_domain]
           }
-        }[try(c.login, "") == "arcforge" ? "arcforge" : "other"]
+        }[try(c.login, "") == "arcforge" ? "arcforge" : "other"],
+        try(box.address_pilot, c.address_pilot, false) == true ? { address_pilot = true } : {},
+        try(box.address_alias, c.address_alias, null) != null ? { address_alias = try(box.address_alias, c.address_alias) } : {}
       ) if try(box.console_listed, true)
     ]
   ])

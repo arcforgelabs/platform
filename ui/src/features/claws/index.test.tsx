@@ -480,6 +480,48 @@ describe('Agents page', () => {
     )
   })
 
+  it('lets an approved Admin request an address without backup data', async () => {
+    const permanentUrl = 'https://c7k2mq.arcforge.space/'
+    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
+      url === '/api/claws/c7k2mq/address'
+        ? Response.json({
+            permanentUrl,
+            request:
+              init?.method === 'POST'
+                ? { name: 'agent-maple', url: null }
+                : null,
+          })
+        : Response.json([], { status: 503 })
+    )
+    vi.stubGlobal('fetch', fetch)
+    const s = await renderRoute('/agents', {
+      claws: [
+        { ...claws[0], name: 'c7k2mq', account: 'c7k2mq', url: permanentUrl },
+      ],
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        secondStep: true,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'admin' }],
+      },
+    })
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await s.getByRole('menuitem', { name: 'Gateway address' }).click()
+    const dialog = s.getByRole('dialog', { name: 'Gateway address' })
+    await dialog
+      .getByRole('textbox', { name: 'Name before .arcforge.space' })
+      .fill('agent-maple')
+    await dialog.getByRole('button', { name: 'Request name' }).click()
+    await expect
+      .element(dialog.getByRole('status'))
+      .toHaveTextContent('agent-maple.arcforge.space is reserved.')
+    await expect
+      .element(dialog.getByRole('link', { name: permanentUrl }))
+      .toHaveAttribute('href', permanentUrl)
+    expect(dialog.getByRole('link').elements()).toHaveLength(1)
+  })
+
   it('shows no Delete box to an Admin', async () => {
     const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
     const admin = {

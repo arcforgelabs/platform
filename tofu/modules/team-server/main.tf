@@ -23,6 +23,7 @@ module "edge" {
   source                 = "../gateway-edge"
   name                   = local.box_id
   hostname               = local.hostname
+  address_hostnames      = var.address_alias == null ? [] : ["${var.address_alias}.${var.zone_name}"]
   widget_hostname        = local.widget_hostname
   ssh_hostname           = local.ssh_hostname
   hooks_hostname         = local.hooks_hostname

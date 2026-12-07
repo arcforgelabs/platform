@@ -17,6 +17,8 @@ import type { AccountsDirectory } from './keycloak'
 export type StaffRole = 'admin' | 'support'
 
 export type StaffAction =
+  | 'staff.addresses.read'
+  | 'staff.addresses.verify'
   | 'staff.read'
   | 'staff.invite'
   | 'staff.access.ask'
@@ -54,6 +56,8 @@ const MATRIX: Record<
   StaffAction,
   { roles: readonly StaffRole[]; stepUp: boolean }
 > = {
+  'staff.addresses.read': { roles: ['admin'], stepUp: false },
+  'staff.addresses.verify': { roles: ['admin'], stepUp: true },
   'staff.read': { roles: ['admin', 'support'], stepUp: false },
   'staff.invite': { roles: ['admin', 'support'], stepUp: false },
   'staff.access.ask': { roles: ['admin', 'support'], stepUp: false },

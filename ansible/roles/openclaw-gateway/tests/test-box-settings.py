@@ -127,7 +127,7 @@ class BoxSettings(unittest.TestCase):
     def test_every_item_has_a_reason(self):
         for item in ENFORCED + REMOVED:
             self.assertTrue(str(item.get('reason', '')).strip(), item['path'])
-            self.assertIn(item.get('when'), (None, 'limited_access', 'model_plan', 'internal'), item['path'])
+            self.assertIn(item.get('when'), (None, 'limited_access', 'model_plan', 'internal', 'address_alias'), item['path'])
 
     def test_a_new_box_gets_the_whole_recommended_setup(self):
         out = self.merge({})
@@ -176,6 +176,16 @@ class BoxSettings(unittest.TestCase):
         out = self.check_changed_box({'limited_access'}, limited=True)
         self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'off')
         self.assertEqual(out['want']['gateway']['roles']['definitions']['member']['sandbox'], 'required')
+
+    def test_reviewed_alias_keeps_the_permanent_origin(self):
+        alias = 'agent-maple'
+        out = self.merge({}, customer={**CUSTOMER, 'address_alias': alias})
+        gateway = out['want']['gateway']
+        permanent = gateway['publicOrigin']
+        self.assertEqual(gateway['controlUi']['allowedOrigins'],
+                         [permanent, 'https://' + alias + '.' + permanent.split('.', 1)[1]])
+        retired = self.merge(out['want'], customer={**CUSTOMER, 'address_alias': None})
+        self.assertEqual(retired['want']['gateway']['controlUi']['allowedOrigins'], [permanent])
 
     def test_model_default_plan_enforces_the_model(self):
         out = self.check_changed_box({'model_plan'}, customer={**CUSTOMER, 'model_default': 'plan'})

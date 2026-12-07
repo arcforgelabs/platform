@@ -60,9 +60,9 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   type       = "self_hosted"
   name       = "${var.name} OpenClaw"
   domain     = var.hostname
-  destinations = [{
+  destinations = [for address in concat([var.hostname], var.address_hostnames) : {
     type = "public"
-    uri  = var.hostname
+    uri  = address
   }]
 
   # Only the chosen login method, and instant authentication: Access goes

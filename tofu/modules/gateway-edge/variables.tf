@@ -149,3 +149,9 @@ variable "allow_warp" {
   type    = bool
   default = false
 }
+
+variable "address_hostnames" {
+  type        = list(string)
+  default     = []
+  description = "Extra private chat hostnames. They share the permanent hostname's Access app."
+}

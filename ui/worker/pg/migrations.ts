@@ -55,4 +55,30 @@ CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH C
 GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
 `,
   },
+  {
+    version: 3,
+    d1: ['0027'],
+    sql: `
+CREATE TABLE box_address_requests (
+  name TEXT PRIMARY KEY NOT NULL,
+  box_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  verified_at BIGINT,
+  declined_at BIGINT,
+  CHECK (verified_at IS NULL OR declined_at IS NULL)
+);
+CREATE UNIQUE INDEX box_address_requests_one_live
+  ON box_address_requests (box_id) WHERE declined_at IS NULL;
+ALTER TABLE box_address_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE box_address_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY account_rows ON box_address_requests TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()))
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
+CREATE POLICY system_all ON box_address_requests USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON box_address_requests TO console_app;
+GRANT SELECT, UPDATE (verified_at, declined_at) ON box_address_requests TO console_system;
+`,
+  },
 ]
