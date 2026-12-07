@@ -790,7 +790,7 @@ tofu() {
                 def launch(argv, **kwargs):
                     calls.append("probe")
                     self.assertEqual(argv, ["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash", "-lc",
-                                           "exec codex sandbox --permission-profile :read-only -- /usr/bin/true"])
+                                           'cd -- "$HOME" && exec codex sandbox --permission-profile :read-only -- /usr/bin/true'])
                     return real_popen([os.sys.executable, "-c", f"import os;os.write(2,{text!r});os._exit({code})"], **kwargs)
                 def journal(argv, **kwargs):
                     calls.append("journal")
@@ -806,6 +806,33 @@ tofu() {
                 self.assertEqual(json.loads(output.getvalue()), {"probe_exit": code, "probe_status": status,
                     "visible_lines": 1, "matching_denials": 1, "net_admin": 0, "userns_create": 1})
                 self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
+
+    def test_audit_probe_starts_from_user_home_when_inherited_cwd_is_deleted(self):
+        # Real shell and pipe reader; stand in only for sudo/account custody and Codex.
+        # A synthetic executable exercises getcwd without credentials or a model call.
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root, "home")
+            home.mkdir()
+            binary = home / "codex"
+            binary.write_text("#!/usr/bin/python3\nimport os,sys\n"
+                              "try: here=os.getcwd()\n"
+                              "except FileNotFoundError: sys.exit(1)\n"
+                              "sys.exit(0 if here == os.environ['HOME'] else 9)\n")
+            binary.chmod(0o700)
+            real_popen = subprocess.Popen
+            for corrected in (False, True):
+                with self.subTest(corrected=corrected):
+                    ns = {"__name__": "audit_test"}
+                    exec(pcg.BUBBLEWRAP_AUDIT, ns)
+                    dead = home / "deleted"
+                    dead.mkdir()
+                    def launch(argv, **kwargs):
+                        command = argv[-1] if corrected else "exec codex sandbox --permission-profile :read-only -- /usr/bin/true"
+                        return real_popen(["/bin/bash", "--noprofile", "--norc", "-c", command],
+                                          cwd=dead, preexec_fn=lambda: os.rmdir(dead),
+                                          env={"HOME": str(home), "PATH": str(home) + ":/usr/bin:/bin"}, **kwargs)
+                    with mock.patch.object(ns["subprocess"], "Popen", side_effect=launch):
+                        self.assertEqual(ns["probe"](), (0, "ok") if corrected else (1, "other_failure"))
 
     def test_audit_caps_stderr_and_reaps_timed_out_or_loud_probe(self):
         real_popen, real_killpg = subprocess.Popen, os.killpg

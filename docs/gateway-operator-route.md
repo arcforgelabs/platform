@@ -398,6 +398,10 @@ below, but never calls APT or changes sandbox settings. The worker itself
 first runs the read-only Codex sandbox probe as the ordinary gateway user
 `openclaw` (`codex sandbox --permission-profile :read-only -- /usr/bin/true`)
 and reports only its exit code and a fixed diagnostic category, not raw output.
+The login shell first changes to the ordinary user's home directory. `sudo -H`
+sets HOME but does not select a working directory; an inherited removed or
+unreadable admin directory must not become the sandbox test directory.
+This fixes the probe setup, not a proven customer sandbox failure.
 The worker captures at most 16 KiB of stderr privately for at most 60 seconds.
 Timeout or excess output kills and reaps the probe process group.
 `probe_status` is `ok`, `loopback_setup_denied`, `namespace_setup_denied`,
