@@ -6,6 +6,14 @@ that protection and environment-secret metadata after approval. A missing or
 denied read blocks publication; the workflow never creates the environment.
 
 Keep the direct pinned [official reusable workflow](https://github.com/openclaw/clawhub/blob/9eff61d0da2252e143016651fe5846134e4e6149/.github/workflows/package-publish.yml).
+The reviewed policy change permits versions of only that named workflow through
+`openclaw/clawhub/.github/workflows/package-publish.yml@*`.
+This does not select or update the executable version. Repository review must
+keep the reusable workflow and official CLI source at the same full immutable
+commit. Other eligible repositories need their own version-review controls.
+See [policy ownership and deployment](../../tofu/github/README.md#private-platform-actions-allowlist).
+Source merge does not install the helper or change live policy.
+
 The metadata checks below are Platform additions, not upstream requirements.
 
 ## Read credential (source only; grant not applied)

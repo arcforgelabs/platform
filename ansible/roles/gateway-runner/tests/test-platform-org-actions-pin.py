@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""platform-org-actions-pin writes only the one ClawHub pin (#1644). No network or token."""
+"""platform-org-actions-pin writes only the one named ClawHub pattern (#1644). No network or token."""
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import copy
@@ -50,18 +50,45 @@ class OrgActionsPin(unittest.TestCase):
             pin.call = original
         return out.getvalue()
 
-    def test_pin_matches_the_release_workflow(self):
-        self.assertIn(pin.PIN, WORKFLOW.read_text())
+    def test_named_pattern_and_immutable_release_source(self):
+        workflow = WORKFLOW.read_text()
+        prefix = "openclaw/clawhub/.github/workflows/package-publish.yml@"
+        self.assertEqual(pin.PATTERN, prefix + "*")
+        sha = re.search(re.escape(prefix) + r"([a-f0-9]{40})(?:\s|$)", workflow)[1]
+        cli = workflow.split("repository: openclaw/clawhub", 1)[1]
+        self.assertEqual(re.search(r"ref: ([a-f0-9]{40})(?:\s|$)", cli)[1], sha)
+        policy = (SCRIPT.parents[4] / "tofu/github/clawhub-actions.tf").read_text()
+        self.assertIn('"' + pin.PATTERN + '"', policy)
+        self.assertNotIn(prefix + sha, policy)
+        # Exercise this entry alone, not existing broader allowances.
+        import fnmatch
+        for revision in (sha, "b" * 40, "main", "v1"):
+            self.assertTrue(fnmatch.fnmatchcase(prefix + revision, pin.PATTERN))
+        for target in ("openclaw/clawhub/.github/workflows/other.yml@" + sha,
+                       "other/clawhub/.github/workflows/package-publish.yml@" + sha,
+                       "openclaw/other/.github/workflows/package-publish.yml@" + sha):
+            self.assertFalse(fnmatch.fnmatchcase(target, pin.PATTERN))
+
+    def test_migration_preserves_exact_entries_and_allowances(self):
+        selected = copy.deepcopy(SELECTED)
+        selected["github_owned_allowed"] = False
+        selected["verified_allowed"] = False
+        selected["patterns_allowed"].append(pin.PATTERN[:-1] + "9eff61d0da2252e143016651fe5846134e4e6149")
+        github = GitHub(selected=selected)
+        self.run_with(github)
+        self.assertEqual(github.selected, {**selected, "patterns_allowed": [*selected["patterns_allowed"], pin.PATTERN]})
+        self.run_with(github)
+        self.assertEqual(len(github.writes), 1)
 
     def test_adds_only_the_pin_and_keeps_every_other_setting(self):
         github = GitHub()
         out = self.run_with(github)
-        self.assertEqual(github.writes, [{**SELECTED, "patterns_allowed": [*SELECTED["patterns_allowed"], pin.PIN]}])
-        self.assertIn("after: 4 patterns, pin present: True; base policy unchanged", out)
+        self.assertEqual(github.writes, [{**SELECTED, "patterns_allowed": [*SELECTED["patterns_allowed"], pin.PATTERN]}])
+        self.assertIn("after: 4 patterns, pattern present: True; base policy unchanged", out)
         self.assertNotRegex(out, r"a/\*|github_pat_")
 
     def test_second_run_writes_nothing(self):
-        github = GitHub(selected={**SELECTED, "patterns_allowed": [*SELECTED["patterns_allowed"], pin.PIN]})
+        github = GitHub(selected={**SELECTED, "patterns_allowed": [*SELECTED["patterns_allowed"], pin.PATTERN]})
         self.assertIn("nothing written", self.run_with(github))
         self.assertEqual(github.writes, [])
 

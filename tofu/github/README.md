@@ -363,27 +363,80 @@ Tests: `tofu -chdir=tofu/github test`.
 
 ## Private Platform Actions allowlist
 
-`clawhub-actions.tf` imports the existing private repository policy. Keep the
-selected-actions mode, both existing patterns, and both existing allowances.
-The only new entry is the exact ClawHub workflow and commit used by
-`plugin-clawhub-release.yml`.
+The named allowance is
+`openclaw/clawhub/.github/workflows/package-publish.yml@*`.
+It permits versions of that workflow, not other workflow paths or repositories.
+[GitHub documents](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization#allowing-select-actions-and-reusable-workflows-to-run)
+workflow-path entries and the `*` wildcard.
 
-Apply only if the gateway plan imports the policy and adds that one entry,
-with no other live changes. Read back both Actions permissions endpoints after
-the cut. Then dispatch the HubSpot release with `dry_run=true`. If GitHub
-names a blocked dependency, review that dependency separately.
+With this policy, the organization does not select an exact executable version.
+Repository review still selects the full immutable workflow commit and matching
+CLI source in `plugin-clawhub-release.yml`. Keep those two commits equal.
+Other eligible repositories can select mutable refs unless their own controls
+prevent that. This allowance does not update any upstream source automatically.
+Existing GitHub-owned and verified-creator allowances remain unchanged; the
+named entry does not prove that all other workflows are globally denied.
 
-To roll back, remove only the ClawHub entry in a reviewed change. Do not
-remove the resource: deleting it can reset the Actions policy to allow all.
+### Separate policy owners
 
-GitHub disables the repository pattern field because Platform is private
-(Deploy #1644). The organization list is the one that counts: the enterprise
-lets each organization choose its own actions, and the organization uses
-selected actions. `platform-org-actions-pin clawhub` (gateway-runner role)
-adds only the same pin there. It takes a one-day fine-grained token with only
-organization Administration write on stdin, never stores it, and reads both
-organization endpoints before and after the one selected-actions write. The
-GitHub App keeps its current grants. Keep the imported repository resource.
+`clawhub-actions.tf` imports the private repository policy, not the organization
+policy. Keep its selected-actions mode, other two patterns, allowances,
+SHA setting, imported resource and `prevent_destroy`.
+Replace its existing exact ClawHub entry with the named allowance.
+The bounded `platform-tofu --clawhub-allowlist-only` guard admits that migration
+from either recorded legacy commit, addition, or a reviewed rollback only.
+It refuses unrelated plan changes. General `platform-reviewed-apply` still
+cannot write the Actions policy.
+
+For private Platform, the organization list supplies effective admission when
+the enterprise delegates policy. Deploy #1644 records that historical delegation;
+verify current applicability before deployment. Repository state alone does
+not establish organization policy. No organization Actions resource is managed
+in this stack; do not introduce a second organization writer.
+
+`platform-org-actions-pin clawhub` owns the organization selected-actions
+operation. It adds only the fixed named allowance. Existing exact entries stay
+intact as redundant allowances, preserving every other existing pattern.
+It keeps both allowances and the complete base policy, then checks readback.
+A repeated run writes nothing. It accepts no caller-selected pattern.
+The existing protected-stdin credential contract stays unchanged. Do not create
+credentials or add GitHub App grants as part of this source change.
+
+The helper remains source-only: its original change (#1690) explicitly omitted
+shelf installation and sudo admission. The current role still has neither.
+Do not assume a tools install updates it or invoke it through another route.
+An admitted installation and execution route must exist before live use; this
+change adds no operator grant. The current caller also received HTTP 403 from
+both organization policy endpoints on 8 December 2026. Do not widen token
+scopes or use a different route to bypass that refusal.
+
+### Delivery and verification
+
+1. Review source and focused proof, then pass required PR CI before merge.
+2. Separately authorize and review gateway tool installation from current main.
+   Compare the intended tool bytes with the installed state before deployment.
+3. Use a current Deploy record and the admitted policy route for each owner.
+   Independently review the saved repository plan before its bounded apply.
+4. Read both organization endpoints and both repository endpoints after writes:
+   `/actions/permissions` and `/actions/permissions/selected-actions`.
+   Verify the named allowance and every unrelated setting against the baseline.
+5. Verify managed repository convergence and organization helper idempotence.
+   Confirm the release workflow and CLI retain equal, full immutable commits.
+
+A successful write or readback does not prove private-repository admission.
+Use an authorized nonpublishing check after deployment. Release dispatch stays
+with the Release lead; this change must not alter or delay active Fergus work.
+Do not use the stale command or authority in Deploy #1644 for this new change.
+Source review, source merge, installation, policy application and live acceptance
+are separate results. No release, secret placement or protection change follows
+automatically.
+
+Rollback needs a new reviewed source change and Deploy record. Remove only the
+organization wildcard, preserving the existing exact entries and all other
+patterns. The repository guard permits removal of the wildcard or restoration
+of either recorded legacy exact entry. Never delete the repository resource:
+that can reset the policy to allow all. Read both endpoints before any retry
+after an uncertain result. Never reset the source floor.
 
 ## Shared ClawHub release environment
 
