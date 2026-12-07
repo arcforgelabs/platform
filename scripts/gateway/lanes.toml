@@ -473,6 +473,12 @@ why = "read-only peer list"
 owner = "Samuel"
 control = "no write path: the route runs the read-only or check mode only, with read keys"
 
+[job."openbao.main-host-key"]
+lane = "no-stop"
+why = "read MAIN public key from existing root-owned known_hosts only"
+owner = "Samuel"
+control = "fixed local public file and MAIN aliases; no network, private key or write"
+
 [job."openbao.snapshot-check"]
 lane = "no-stop"
 why = "read-only"
