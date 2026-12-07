@@ -48,7 +48,7 @@ def _owner_wire(tool, args):
         mode, box, source = args
         if mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test"):
             return "customer-" + mode + " " + box + " " + source
-        if box == "c235hc" and mode in ("bubblewrap-only", "bubblewrap-audit"):
+        if box == "c235hc" and mode in ("bubblewrap-only", "bubblewrap-audit", "bubblewrap-profile"):
             return "customer-" + mode + " c235hc " + source
         if box == "c235hc" and mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw", "roboforge-groups-recover-drained", "roboforge-client-refresh"):
             return "1585 " + mode + " " + source

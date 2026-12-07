@@ -11,7 +11,7 @@
     platform-customer-gateway roboforge-groups-inspect|roboforge-groups-recover-drained c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
-    platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
+    platform-customer-gateway bubblewrap-only|bubblewrap-audit|bubblewrap-profile c235hc <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
               (read-only: it takes the box lock shared, so checks on one box run together)
@@ -128,6 +128,7 @@ import re
 import secrets as random_secrets
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -610,7 +611,7 @@ ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if len(argv) == 3 and argv[:2] == ["health", "c0test"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
         return argv[0], argv[1], argv[2], ""
-    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES, *GROUP_MODES)
+    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", "bubblewrap-profile", *ROBOFORGE_MODES, *GROUP_MODES)
             and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
     with_id = ("restore", "device-approve", "device-reject", "device-remove")
@@ -759,14 +760,26 @@ def pinned_c235hc_inventory(dest: str, server_id: str):
         yield stream.name
 
 
-def bounded_observation(argv, env, timeout=120, limit=256):
+def bounded_exchange(argv, env, timeout=120, limit=256, input_data=None, pass_fds=()):
     """Read a tiny installed-command result; kill its transport group on every exit."""
     import selectors
     import signal
     import time
-    child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+    # Fixed program input is bounded before spooling; stdout is never spooled.
+    require_input = input_data is None or isinstance(input_data, bytes) and len(input_data) <= 131072
+    if not require_input:
+        raise ValueError("fixed transport input exceeds bound")
+    source = tempfile.TemporaryFile() if input_data is not None else None
+    try:
+        if source:
+            source.write(input_data)
+            source.seek(0)
+        child = subprocess.Popen(argv, env=env, stdin=source if source else subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 start_new_session=True, pass_fds=pass_fds)
+    finally:
+        if source:
+            source.close()
     observed = bytearray()
     deadline = time.monotonic() + timeout
     try:
@@ -786,9 +799,7 @@ def bounded_observation(argv, env, timeout=120, limit=256):
             code = child.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             raise ValueError("c235hc pinned host comparison timed out") from None
-        if code:
-            raise ValueError("c235hc pinned host comparison failed")
-        return bytes(observed)
+        return code, bytes(observed)
     finally:
         # Includes cloudflared children, not only ssh. Never leave a reader alive.
         with contextlib.suppress(ProcessLookupError):
@@ -796,6 +807,13 @@ def bounded_observation(argv, env, timeout=120, limit=256):
         child.wait()
         child.stdout.close()
 
+
+
+def bounded_observation(argv, env, timeout=120, limit=256):
+    code, observed = bounded_exchange(argv, env, timeout, limit)
+    if code:
+        raise ValueError("c235hc pinned host comparison failed")
+    return observed
 
 def compare_roboforge_provider(dest: str, env: dict) -> str:
     """Fixed installed reader; never run a candidate playbook with the SSH key."""
@@ -817,6 +835,63 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     if observed != ("prod-gw-c235hc-01\n" + server_id + "\n").encode():
         raise ValueError("c235hc pinned host comparison failed")
     return server_id
+
+
+def valid_bwrap_profile_receipt(value):
+    keys = {"status", "profile_sha256", "prestate", "created", "probe_status", "stage"}
+    prestates = {"unknown", *(source + "/" + loaded for source in ("absent", "stock")
+                              for loaded in ("unprofiled", "stock_loaded"))}
+    if (not isinstance(value, dict) or set(value) != keys
+            or value["status"] not in ("ok", "refused", "uncertain")
+            or value["profile_sha256"] != "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9"
+            or value["prestate"] not in prestates or type(value["created"]) is not bool
+            or value["probe_status"] not in ("not_run", "ok", "loopback_setup_denied", "failed")
+            or value["stage"] not in ("identity", "namespace_settings", "source_custody", "include_custody",
+                                     "compile", "loaded_policy", "probe_evidence", "recheck", "create_source",
+                                     "load_child", "load_parent", "verify_policy", "verify_probe", "complete")
+            or value["status"] == "ok" and (value["probe_status"] != "ok" or value["stage"] != "complete")):
+        raise ValueError("invalid fixed profile receipt")
+
+
+def run_bwrap_profile(dest: str, env: dict, sha: str, lock_fds: tuple[int, ...]) -> int:
+    # Both controller and non-executable worker must already be installed.
+    relative = "ansible/roles/gateway-runner/files/"
+    with open(os.path.join(dest, relative, "platform-customer-gateway"), "rb") as stream:
+        if stream.read() != INSTALLED_SOURCE:
+            raise ValueError("installed profile owner differs from reviewed main")
+    library = os.path.join(TOOLS, "libexec/platform-runner/c235hc-bwrap-profile-worker.py")
+    info = os.lstat(library)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o644:
+        raise ValueError("installed profile worker custody unavailable")
+    with open(library, "rb") as stream:
+        worker = stream.read(65537)
+    with open(os.path.join(dest, relative, "c235hc-bwrap-profile-worker.py"), "rb") as stream:
+        if len(worker) > 65536 or stream.read() != worker:
+            raise ValueError("installed profile worker differs from reviewed main")
+    binding = roboforge_binding(dest, env)
+    if compare_roboforge_provider(dest, env) != binding["server_id"]:
+        raise ValueError("c235hc profile provider binding mismatch")
+    # Reuse the exact bounded ordinary-user probe, without running its audit main.
+    prefix = BUBBLEWRAP_AUDIT.rsplit("\nif __name__ == \"__main__\":", 1)[0]
+    payload = prefix.encode() + b"\n" + worker + ("\nraise SystemExit(main(" + repr(binding["server_id"]) + "))\n").encode()
+    import shlex
+    ssh = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
+           "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+           "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space",
+           "sudo -n /usr/bin/python3 -I -"]
+    try:
+        code, raw = bounded_exchange(ssh, pinned_c235hc_env(dest, env), timeout=240,
+                                     limit=4096, input_data=payload, pass_fds=lock_fds)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise ValueError("profile repair transport uncertain; reconcile original job before retry") from None
+    # Only a fixed receipt crosses the target boundary.
+    try:
+        state = json.loads(raw) if len(raw) <= 4096 else None
+        valid_bwrap_profile_receipt(state)
+    except (ValueError, TypeError, UnicodeError):
+        raise ValueError("profile repair receipt unavailable; reconcile original job before retry") from None
+    print(json.dumps({"box": "c235hc", "source": sha, **state}, sort_keys=True))
+    return 0 if code == 0 and state["status"] == "ok" else 1
 
 
 def run_roboforge_groups(dest: str, env: dict, mode: str, sha: str, lock_fds: tuple[int, ...]) -> int:
@@ -1794,6 +1869,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if mode == "restore" and not POINT.fullmatch(point) or mode not in with_point and point:
         raise SystemExit("invalid Gateway deployment request")
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
+    profile_job = mode == "bubblewrap-profile" and not (maintenance or team) and client == "c235hc" and sha != "main"
     groups_job = mode in GROUP_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
@@ -1802,7 +1878,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job))):
+            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job or profile_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -2006,6 +2082,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                               "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "state": state}, sort_keys=True))
             return 0
+        if profile_job:
+            if account != "c235hc" or login != "arcforge":
+                raise ValueError("c235hc profile target identity mismatch")
+            return run_bwrap_profile(dest, env, sha, (target_fd, role_fd))
         if fixed_bwrap_job:
             name, worker = (("BUBBLEWRAP_ONLY", BUBBLEWRAP_ONLY) if mode == "bubblewrap-only"
                             else ("BUBBLEWRAP_AUDIT", BUBBLEWRAP_AUDIT))

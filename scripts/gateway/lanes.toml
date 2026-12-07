@@ -293,6 +293,12 @@ why = "count recent kernel denials on c235hc without exposing journal text"
 owner = "Samuel"
 control = "exact reviewed wire, fixed host, bounded journal query, one YubiKey admission"
 
+[job."customer-gateway.bubblewrap-profile"]
+lane = "yubikey"
+why = "guarded stock Ubuntu bwrap profile activation on c235hc; no global restriction changes"
+owner = "Samuel"
+control = "Arc/Haven only; reviewed installed owner and worker, exact one-use approval, pinned provider/SSH, conflict refusal, bounded ordinary-user probe"
+
 [job."customer-gateway.bubblewrap-only"]
 lane = "yubikey"
 why = "one-time bubblewrap package repair on c235hc without applying the customer role"

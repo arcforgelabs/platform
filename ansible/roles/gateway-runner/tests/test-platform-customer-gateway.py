@@ -150,7 +150,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
     def test_c235hc_root_and_nested_calls_cannot_skip_owner_hardware_gate(self):
         for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test",
-                     "bubblewrap-only", "bubblewrap-audit", "roboforge-install", "roboforge-withdraw",
+                     "bubblewrap-only", "bubblewrap-audit", "bubblewrap-profile", "roboforge-install", "roboforge-withdraw",
                      "roboforge-groups-recover-drained", "roboforge-client-refresh"):
             rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
             rs.operation_requires_go.return_value = True
@@ -859,6 +859,84 @@ tofu() {
         with mock.patch.object(ns["subprocess"], "Popen", side_effect=OSError("SYNTHETIC-SECRET")):
             self.assertEqual(ns["probe"](), ("unavailable", "unavailable"))
 
+
+    def test_profile_controller_binds_installed_worker_and_pinned_transport(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            library = root / "libexec/platform-runner/c235hc-bwrap-profile-worker.py"
+            library.parent.mkdir(parents=True)
+            worker = b"def main(expected_server_id): return 0\n"
+            library.write_bytes(worker)
+            library.chmod(0o644)
+            relative = root / "ansible/roles/gateway-runner/files"
+            relative.mkdir(parents=True)
+            (relative / "platform-customer-gateway").write_bytes(pcg.INSTALLED_SOURCE)
+            reviewed = relative / library.name
+            reviewed.write_bytes(worker)
+            receipt = {"status": "ok", "profile_sha256": "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9",
+                       "prestate": "absent/unprofiled", "created": True, "probe_status": "ok", "stage": "complete"}
+            real_lstat = os.lstat
+            def root_metadata(path):
+                st = real_lstat(path)
+                return types.SimpleNamespace(st_mode=st.st_mode, st_uid=0, st_gid=0)
+            def run(argv, env, **kwargs):
+                self.assertIn("StrictHostKeyChecking=yes", argv)
+                self.assertIn("IdentityAgent=none", argv)
+                self.assertIn("ControlMaster=no", argv)
+                self.assertEqual(argv[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertNotIn("SYNTHETIC-SECRET", " ".join(argv))
+                self.assertEqual(kwargs["pass_fds"], (41, 42))
+                self.assertEqual(env, {"PRIVATE": "SYNTHETIC-SECRET"})
+                program = kwargs["input_data"].decode()
+                self.assertNotIn('if __name__ == "__main__":', program)
+                compile(program, "fixed-profile-worker", "exec")
+                self.assertIn('cd -- "$HOME" && exec codex sandbox --permission-profile :read-only -- /usr/bin/true', program)
+                self.assertEqual(kwargs["limit"], 4096)
+                return 0, json.dumps(receipt).encode()
+            with mock.patch.object(pcg, "TOOLS", str(root)), mock.patch.object(pcg.os, "lstat", side_effect=root_metadata), \
+                    mock.patch.object(pcg, "roboforge_binding", return_value={"server_id": "fixed-instance"}), \
+                    mock.patch.object(pcg, "compare_roboforge_provider", return_value="fixed-instance"), \
+                    mock.patch.object(pcg, "pinned_c235hc_env", return_value={"PRIVATE": "SYNTHETIC-SECRET"}), \
+                    mock.patch.object(pcg, "bounded_exchange", side_effect=run) as remote, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(pcg.run_bwrap_profile(str(root), {}, SHA, (41, 42)), 0)
+                self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
+                reviewed.write_bytes(b"different worker")
+                with self.assertRaisesRegex(ValueError, "worker differs"):
+                    pcg.run_bwrap_profile(str(root), {}, SHA, (41, 42))
+                self.assertEqual(remote.call_count, 1)
+
+    def test_profile_exchange_caps_stream_and_reaps_on_overflow_or_timeout(self):
+        import sys
+        real_popen = subprocess.Popen
+        processes = []
+        def launch(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            processes.append(process)
+            return process
+        with mock.patch.object(pcg.subprocess, "Popen", side_effect=launch):
+            argv = [sys.executable, "-I", "-c", "import sys; assert sys.stdin.buffer.read()==b'fixed'; sys.stderr.write('SECRET'); print('ok'); sys.exit(1)"]
+            self.assertEqual(pcg.bounded_exchange(argv, {}, input_data=b"fixed", limit=4096), (1, b"ok\n"))
+            for body in ("import os; os.write(1,b'x'*65536)", "import time; time.sleep(10)"):
+                with self.assertRaises(ValueError):
+                    pcg.bounded_exchange([sys.executable, "-I", "-c", body], {}, timeout=0.2, limit=4096, input_data=b"fixed")
+                self.assertIsNotNone(processes[-1].returncode)
+                self.assertTrue(processes[-1].stdout.closed)
+            with self.assertRaisesRegex(ValueError, "input exceeds bound"):
+                pcg.bounded_exchange(argv, {}, input_data=b"x" * 131073)
+        self.assertEqual(len(processes), 3)
+
+    def test_profile_receipt_never_exports_arbitrary_target_text(self):
+        good = {"status": "ok", "profile_sha256": "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9",
+                "prestate": "absent/unprofiled", "created": True, "probe_status": "ok", "stage": "complete"}
+        pcg.valid_bwrap_profile_receipt(good)
+        for key, value in (("status", "SYNTHETIC-SECRET"), ("prestate", "/private/path"),
+                           ("created", 1), ("profile_sha256", "a" * 64), ("probe_status", "stderr"), ("stage", "/secret/path")):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid fixed profile receipt"):
+                pcg.valid_bwrap_profile_receipt({**good, key: value})
+        for bad in (None, [], {**good, "stderr": "secret"}, {**good, "probe_status": "failed"}):
+            with self.assertRaises(ValueError):
+                pcg.valid_bwrap_profile_receipt(bad)
 
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
         for mode, marker, payload in (("bubblewrap-only", "already installed", pcg.BUBBLEWRAP_ONLY),

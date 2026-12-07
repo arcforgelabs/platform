@@ -194,7 +194,7 @@ def request(command, config, data=None):
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
-    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) [0-9a-f]{40}", command_checked)
+    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit|profile) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
@@ -284,6 +284,8 @@ def request(command, config, data=None):
         raise Refused("retirement read-key setup is Haven only")
     if re.search(r"(?:^| \| )openbao-operator-client-haven(?:-check)? [0-9a-f]{40}(?:$| \| )", command_checked) and identity != "prod-arc-haven":
         raise Refused("client file refresh is Arc/Haven only")
+    if not (journal or reads) and re.search(r"(?:^| \| )customer-bubblewrap-profile ", command_checked) and identity != "prod-arc-haven":
+        raise Refused("c235hc profile repair is Arc/Haven only")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
     if re.search(r"1118 warp-profile-(?:plan|apply) ", command_checked) and identity != "prod-arc-haven":

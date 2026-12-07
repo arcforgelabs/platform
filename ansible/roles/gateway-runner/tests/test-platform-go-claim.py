@@ -67,6 +67,14 @@ class GoClaim(unittest.TestCase):
                 contextlib.redirect_stderr(err):
             return m.main(argv, path), err.getvalue()
 
+    def test_profile_owner_wire_requires_exact_box_and_sha(self):
+        sha = "a" * 40
+        self.assertEqual(m.owner_wire("platform-customer-gateway", ["bubblewrap-profile", "c235hc", sha]),
+                         "customer-bubblewrap-profile c235hc " + sha)
+        for args in (["bubblewrap-profile", "c0test", sha], ["bubblewrap-profile", "c235hc", "main"],
+                     ["bubblewrap-profile", "c235hc", sha, "--force"]):
+            self.assertIsNone(m.owner_wire("platform-customer-gateway", args))
+
     def test_source_reuse_keeps_runtime_permission_and_credential_keys(self):
         sha = "a" * 40
         self.assertFalse(m.operation_requires_go("platform-customer-gateway", ["users", "c235hc", sha]))

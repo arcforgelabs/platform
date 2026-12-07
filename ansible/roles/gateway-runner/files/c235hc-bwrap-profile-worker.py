@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""Fixed c235hc repair payload; no command-line entry point.
+
+The parent embeds audited BUBBLEWRAP_AUDIT definitions (without its main guard)
+first, then these bytes, then main(expected_server_id). Its bounded probe()
+runs ordinary openclaw Codex from HOME. No caller selects files or commands.
+
+Provenance: Ubuntu 24.04 apparmor extra-profiles/bwrap-userns-restrict, exact
+package-extracted source supplied for this repair; SHA-256 pinned below.
+No unload/replacement, global setting change, package change or service action.
+After any possible write, failure means uncertain: retain the JSON receipt and
+source file for reconciliation, not automatic retry. Reversal is not automatic:
+an operator must prove receipt ownership, unchanged source and loaded binary,
+and no intervening use/change before a separately admitted removal. Never
+unload an unproven policy. Real Ubuntu/AppArmor acceptance remains separate.
+"""
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import socket
+import selectors
+import signal
+import stat
+import subprocess
+import time
+
+PROFILE_SHA256 = "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9"
+PROFILE = b"""# This profile allows almost everything and only exists to allow
+# bwrap to work on a system with user namespace restrictions
+# being enforced.
+# bwrap is allowed access to user namespaces and capabilities
+# within the user namespace, but its children do not have
+# capabilities, blocking bwrap from being able to be used to
+# arbitrarily by-pass the user namespace restrictions.
+#
+# Note: the bwrap child is stacked against the bwrap profile due to
+# bwraps use of no-new-privs
+
+# disabled by default as it can break some use cases on a system that
+# doesn't have or has disable user namespace restrictions for unconfined
+# use aa-enforce to enable it
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {
+  allow capability,
+  # not allow all, to allow for pix stack
+  # sadly we have to allow  m every where to allow children to work under
+  # stacking.
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+  allow px /** -> bwrap//&unpriv_bwrap,
+
+  # the local include should not be used without understanding the userns
+  # restriction.
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/bwrap-userns-restrict>
+}
+
+profile unpriv_bwrap flags=(attach_disconnected) {
+  # not allow all, to allow for pix stack
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+
+  allow pix /** -> &unpriv_bwrap,
+
+  audit deny capability,
+
+  # the local include should not be used without understanding the userns
+  # restriction.
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/unpriv_bwrap>
+}
+"""
+
+POLICY = Path("/etc/apparmor.d")
+DEST = POLICY / "bwrap-userns-restrict"
+SECURITY = Path("/sys/kernel/security/apparmor")
+PARSER = "/usr/sbin/apparmor_parser"
+GLOBALS = (Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
+           Path("/proc/sys/kernel/unprivileged_userns_clone"))
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+NAMES = {"bwrap", "unpriv_bwrap"}
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("precondition")
+
+
+def read_bounded(path, limit=1048576):
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    require(len(data) <= limit)
+    return data
+
+
+def trusted(path, directory=False):
+    # No symlink or writable ancestor, including the destination parent.
+    for node in [*reversed(path.parents), path]:
+        st = node.lstat()
+        require(st.st_uid == 0 and st.st_gid == 0 and not st.st_mode & 0o022)
+        require(stat.S_ISDIR(st.st_mode) if node != path or directory
+                else stat.S_ISREG(st.st_mode))
+    return path.lstat()
+
+
+def command(args, data=None, output_limit=4194304, timeout=15):
+    # Drain stdout while feeding stdin: compiler output can precede its final
+    # input read. Bound allocation before capture, not after communicate().
+    require(data is None or isinstance(data, bytes) and len(data) <= 4194304)
+    process = subprocess.Popen(args, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               start_new_session=True, env=ENV)
+    selector = None
+    try:
+        captured = bytearray()
+        selector = selectors.DefaultSelector()
+        deadline = time.monotonic() + timeout
+        offset = 0
+        os.set_blocking(process.stdout.fileno(), False)
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if data:
+            os.set_blocking(process.stdin.fileno(), False)
+            selector.register(process.stdin, selectors.EVENT_WRITE)
+        elif data is not None:
+            process.stdin.close()
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(args, timeout)
+            for key, event in selector.select(remaining):
+                if event & selectors.EVENT_READ:
+                    chunk = os.read(key.fd, min(65536, output_limit + 1 - len(captured)))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    else:
+                        captured.extend(chunk)
+                        require(len(captured) <= output_limit)
+                else:
+                    offset += os.write(key.fd, memoryview(data)[offset:offset + 65536])
+                    if offset == len(data):
+                        selector.unregister(key.fileobj)
+                        process.stdin.close()
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        if code:
+            raise subprocess.CalledProcessError(code, args)
+        return bytes(captured)
+    except BaseException:
+        # Kill the entire session, including children holding pipe ends open.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise
+    finally:
+        if selector is not None:
+            selector.close()
+        process.stdout.close()
+        if process.stdin is not None:
+            process.stdin.close()
+
+
+def identity(expected_server_id):
+    require(os.geteuid() == 0 and os.getegid() == 0 and
+            socket.gethostname() == "prod-gw-c235hc-01")
+    require(isinstance(expected_server_id, str) and
+            re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", expected_server_id))
+    require(command(["/usr/bin/cloud-init", "query", "instance_id"]).decode().strip()
+            == expected_server_id)
+    release = dict(line.split("=", 1) for line in read_bounded(Path("/etc/os-release"))
+                   .decode().splitlines() if "=" in line)
+    require(release.get("ID", "").strip('"') == "ubuntu" and
+            release.get("VERSION_ID", "").strip('"') == "24.04")
+    # Require the existing kernel interfaces needed to prove loaded bytes.
+    # Never enable them or discover their absence after installing the source.
+    for name in ("enabled", "hash_policy", "export_binary"):
+        require(read_bounded(Path("/sys/module/apparmor/parameters") / name).strip() == b"Y")
+    require((SECURITY / "policy/profiles").is_dir())
+    trusted(Path(PARSER))
+    st = trusted(Path("/usr/bin/bwrap"))
+    require(stat.S_IMODE(st.st_mode) == 0o755)
+    require(command(["/usr/bin/dpkg-query", "--search", "/usr/bin/bwrap"]).strip()
+            == b"bubblewrap: /usr/bin/bwrap")
+    require(not command(["/usr/bin/dpkg", "--verify", "bubblewrap"]).strip())
+    require(not command(["/usr/sbin/getcap", "/usr/bin/bwrap"]).strip())
+    account = pwd.getpwnam("openclaw")
+    require(account.pw_uid != 0 and account.pw_dir.startswith("/home/"))
+    # Same login PATH/cwd as the audited ordinary Codex probe. This does not run
+    # bwrap with a different sandbox or weaken any ordinary-user restriction.
+    ordinary = command(["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash", "-lc",
+                        'cd -- "$HOME" && command -v bwrap && '
+                        '/usr/bin/id -u && /usr/bin/cat /proc/self/attr/current'])
+    require(ordinary.strip() == ("/usr/bin/bwrap\n%d\nunconfined" % account.pw_uid).encode())
+
+
+def global_state():
+    values = tuple(read_bounded(path, 32).strip() for path in GLOBALS)
+    require(values == (b"1", b"1"))
+    return values
+
+
+def source_state():
+    trusted(POLICY, directory=True)
+    if not os.path.lexists(DEST):
+        return "absent"
+    st = trusted(DEST)
+    require(stat.S_IMODE(st.st_mode) == 0o644 and read_bounded(DEST) == PROFILE)
+    return "stock"
+
+
+def includes_state():
+    # Check and fingerprint every possible stock include before parser use.
+    # The stock ABI/tunables trees may include further files in these trees.
+    result = {}
+    for root in (POLICY / "abi", POLICY / "tunables"):
+        trusted(root, directory=True)
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            require(len(result) + len(dirs) + len(files) <= 1024)
+            for name in dirs:
+                trusted(Path(directory) / name, directory=True)
+            for name in files:
+                path = Path(directory) / name
+                trusted(path)
+                result[str(path)] = hashlib.sha256(read_bounded(path)).hexdigest()
+    require((POLICY / "abi/4.0").is_file() and (POLICY / "tunables/global").is_file())
+    local = POLICY / "local"
+    if os.path.lexists(local):
+        trusted(local, directory=True)
+    for name in ("bwrap-userns-restrict", "unpriv_bwrap"):
+        path = local / name
+        if os.path.lexists(path):
+            trusted(path)
+            require(read_bounded(path) == b"")
+        result[str(path)] = os.path.lexists(path)
+    for name in ("disable", "force-complain"):
+        root = POLICY / name
+        if os.path.lexists(root):
+            trusted(root, directory=True)
+            entries = list(root.iterdir())
+            require(len(entries) <= 1024)
+            for entry in entries:
+                require("bwrap" not in entry.name and
+                        entry.resolve() != DEST and
+                        "bwrap" not in str(entry.resolve()))
+    return result
+
+
+def compile_profiles():
+    # The parser serializes each named profile separately. On Ubuntu 24.04,
+    # each kernel raw_sha256 matches that profile's compiled bytes, NOT the
+    # concatenated --stdout output for this two-profile source. Split only our
+    # pinned stock bytes; no input chooses sections, profiles or include paths.
+    first = PROFILE.index(b"profile bwrap ")
+    second = PROFILE.index(b"profile unpriv_bwrap ")
+    sections = {"bwrap": PROFILE[:second],
+                "unpriv_bwrap": PROFILE[:first] + PROFILE[second:]}
+    args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
+    require(command([*args, "--names"], PROFILE).decode().splitlines()
+            == ["bwrap", "unpriv_bwrap"])
+    compiled = {}
+    for name, source in sections.items():
+        require(command([*args, "--names"], source).decode().splitlines() == [name])
+        compiled[name] = command([*args, "--stdout"], source)
+        require(bool(compiled[name]))
+    # Independently check that splitting did not change the emitted policy.
+    require(command([*args, "--stdout"], PROFILE) == b"".join(compiled.values()))
+    return compiled
+
+
+def disjoint_attachment(attachment):
+    # A literal prefix before any AARE metacharacter is enough when it already
+    # differs from the reviewed executable. Never interpret braces as fnmatch.
+    if re.fullmatch(r"[A-Za-z0-9_.+-]+", attachment):
+        return attachment not in NAMES
+    if not attachment.startswith("/"):
+        return False
+    prefix = re.match(r"[A-Za-z0-9_./+-]*", attachment).group()
+    if "//" in prefix or any(part in (".", "..") for part in prefix.split("/")):
+        return False
+    return bool(prefix) and not "/usr/bin/bwrap".startswith(prefix)
+
+
+def trusted_source_tree(source):
+    # Validate a small literal include closure before invoking the parser.
+    # Unsupported variable/outside paths refuse; no general policy adapter.
+    pending, seen, total = [source], set(), 0
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        require(len(seen) < 128)
+        seen.add(path)
+        trusted(path, directory=path.is_dir())
+        if path.is_dir():
+            entries = list(itertools.islice(path.iterdir(), 129))
+            require(len(entries) <= 128)
+            pending.extend(entries)
+            continue
+        data = read_bounded(path, 262144)
+        total += len(data)
+        require(total <= 4194304)
+        for line in data.decode().splitlines():
+            if line.lstrip().startswith("#"):
+                if not re.match(r"^\s*#\s*include\b", line):
+                    continue
+                line = re.sub(r"^(\s*)#\s*include\b", r"\1include", line)
+            code = line.split("#", 1)[0]
+            # Aliases can change path meaning; a literal header alone cannot
+            # establish non-overlap when active aliases are present.
+            require(not re.search(r"\balias\b", code))
+            if not re.search(r"\b(?:include|abi)\b", code):
+                continue
+            match = re.fullmatch(r'\s*(?:#?include\s+(if exists\s+)?|abi\s+)(?:<([^>]+)>|"([^" ]+)")\s*,?\s*(?:#.*)?', line)
+            require(match is not None)
+            relative = match[2] or match[3]
+            require(re.fullmatch(r"[A-Za-z0-9_./+-]+", relative) and
+                    not relative.startswith("/") and ".." not in Path(relative).parts)
+            included = POLICY / relative
+            if match[1] and not os.path.lexists(included):
+                parent = included.parent
+                while not os.path.lexists(parent):
+                    parent = parent.parent
+                trusted(parent, directory=True)
+                continue
+            pending.append(included)
+
+
+def prove_unknown_attachment(name, digest):
+    # An opaque attachment needs a directly declared path plus a hash match to
+    # the complete trusted compiled source. Names alone prove nothing.
+    entries = list(itertools.islice(POLICY.iterdir(), 257))
+    require(len(entries) <= 256)
+    total = 0
+    for source in sorted(entries):
+        st = source.lstat()
+        if (source.name.startswith(".") or not stat.S_ISREG(st.st_mode) or
+                st.st_uid != 0 or st.st_gid != 0 or st.st_mode & 0o022 or st.st_size > 262144):
+            continue
+        trusted(source)
+        data = read_bounded(source, 262144)
+        total += len(data)
+        require(total <= 4194304)
+        try:
+            text = data.decode()
+        except UnicodeDecodeError:
+            continue
+        token = r'(?:"' + re.escape(name) + r'"|' + re.escape(name) + r')'
+        header = re.search(r'^\s*profile\s+' + token +
+                           r'\s+("/[^"\n]+"|/[^\s]+)(?:\s+flags=\([^)]*\))?\s*\{',
+                           text, re.M)
+        # Path-named profiles can omit the profile keyword and attachment.
+        if header:
+            attachment = header[1].strip('"')
+        elif name.startswith("/") and re.search(
+                r'^\s*(?:profile\s+)?' + token + r'(?:\s+flags=\([^)]*\))?\s*\{',
+                text, re.M):
+            attachment = name
+        else:
+            continue
+        require(disjoint_attachment(attachment))
+        trusted_source_tree(source)
+        args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
+        require(command([*args, "--names"], data).decode().splitlines() == [name])
+        compiled = command([*args, "--stdout"], data)
+        require(bool(compiled) and hashlib.sha256(compiled).hexdigest() == digest)
+        return
+    raise ValueError("precondition")
+
+
+def preflight_probe(receipt):
+    # One ordinary bounded probe, one fresh bounded journal read. These records
+    # are internal evidence only; no raw journal field enters the receipt.
+    start = time.time_ns() // 1000
+    code, status = probe()
+    end = time.time_ns() // 1000
+    receipt["probe_status"] = status if status in ("ok", "loopback_setup_denied") else "failed"
+    require(0 <= end - start <= 65000000)
+    require(isinstance(code, int) and code != 0 and status == "loopback_setup_denied")
+
+    def stamp(value):
+        return "@%d.%06d" % divmod(value, 1000000)
+
+    raw = command(["/usr/bin/journalctl", "-q", "-k", "-b", "--no-pager",
+                   "--since=" + stamp(start), "--until=" + stamp(end), "-n", "129",
+                   "--output=json", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP"],
+                  output_limit=131072, timeout=5)
+    lines = raw.splitlines()
+    require(len(lines) <= 128)
+    relevant = False
+    for line in lines:
+        record = json.loads(line)
+        timestamp = int(record["__REALTIME_TIMESTAMP"])
+        require(start <= timestamp <= end)
+        message = record.get("MESSAGE")
+        require(isinstance(message, str))
+        fields = {}
+        # Reject duplicate fields rather than let a later value mask a mismatch.
+        for key, quoted, plain in re.findall(r'\b([a-z_]+)=(?:"([^"\n]*)"|([^\s]+))', message):
+            require(key not in fields)
+            fields[key] = quoted or plain
+        if (fields.get("apparmor") == "DENIED" and fields.get("comm") == "bwrap" and
+                fields.get("profile") in ("unconfined", "unprivileged_userns") and
+                (fields.get("operation") == "userns_create" or
+                 fields.get("operation") == "capable" and fields.get("capname") == "net_admin" and
+                 fields.get("capability") == "12")):
+            relevant = True
+    require(relevant)
+    return code, status
+
+
+def loaded_state(compiled_digests):
+    # A per-profile raw hash proves the corresponding compiled bytes. Names,
+    # modes and even matching source alone do not establish loaded provenance.
+    listing = read_bounded(SECURITY / "profiles").decode().splitlines()
+    rows = {}
+    for path in (SECURITY / "policy/profiles").rglob("name"):
+        require(len(rows) < 4096)
+        name = read_bounded(path, 4096).decode().strip()
+        mode = read_bounded(path.parent / "mode", 128).decode().strip()
+        attach = read_bounded(path.parent / "attach", 4096).decode().strip()
+        require(name not in rows)
+        rows[name] = mode
+        if name in NAMES:
+            require(mode == "enforce" and
+                    attach in (("/usr/bin/bwrap", "<unknown>") if name == "bwrap"
+                               else ("unpriv_bwrap",)))
+            require(read_bounded(path.parent / "raw_sha256", 128).decode().strip()
+                    == compiled_digests[name])
+        else:
+            if attach == "<unknown>":
+                digest = read_bounded(path.parent / "raw_sha256", 128).decode().strip()
+                require(re.fullmatch(r"[0-9a-f]{64}", digest))
+                prove_unknown_attachment(name, digest)
+            else:
+                require(disjoint_attachment(attach))
+    require(sorted(listing) == sorted(name + " (" + mode + ")" for name, mode in rows.items()))
+    present = NAMES.intersection(rows)
+    require(not present or present == NAMES)
+    return "stock_loaded" if present else "unprofiled"
+
+
+def main(expected_server_id):
+    receipt = {"status": "refused", "profile_sha256": PROFILE_SHA256,
+               "prestate": "unknown", "created": False, "probe_status": "not_run", "stage": "identity"}
+    effect_possible = False
+    try:
+        require(hashlib.sha256(PROFILE).hexdigest() == PROFILE_SHA256)
+        require(callable(globals().get("probe")))
+        identity(expected_server_id)
+        receipt["stage"] = "namespace_settings"
+        before_globals = global_state()
+        receipt["stage"] = "source_custody"
+        before_source = source_state()
+        receipt["stage"] = "include_custody"
+        before_includes = includes_state()
+        receipt["stage"] = "compile"
+        compiled = compile_profiles()
+        digests = {name: hashlib.sha256(data).hexdigest() for name, data in compiled.items()}
+        receipt["stage"] = "loaded_policy"
+        before_loaded = loaded_state(digests)
+        receipt["prestate"] = before_source + "/" + before_loaded
+        receipt["stage"] = "probe_evidence"
+        code, status = probe() if before_loaded == "stock_loaded" else preflight_probe(receipt)
+        receipt["probe_status"] = status if status in ("ok", "loopback_setup_denied") else "failed"
+        if before_loaded == "stock_loaded":
+            require(before_source == "stock" and code == 0 and status == "ok")
+        else:
+            require(isinstance(code, int) and code != 0 and status == "loopback_setup_denied")
+        # Recheck mutable evidence immediately before any write/load. Exclusive
+        # parent job ownership is still required; this is not a system lock.
+        receipt["stage"] = "recheck"
+        require(global_state() == before_globals and source_state() == before_source)
+        require(includes_state() == before_includes and loaded_state(digests) == before_loaded)
+        if before_loaded == "unprofiled":
+            if before_source == "absent":
+                receipt["stage"] = "create_source"
+                fd = os.open(DEST, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                effect_possible = receipt["created"] = True
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(PROFILE)
+                    stream.flush()
+                    os.fchmod(stream.fileno(), 0o644)
+                    os.fsync(stream.fileno())
+            effect_possible = True
+            # Add only; never replace. Each input is one verified profile's
+            # compiled bytes, the exact unit hashed by kernel raw_sha256.
+            # A partial add is uncertain; never unload or retry it here.
+            # The non-attaching child comes first. A failed second add must not
+            # leave /usr/bin/bwrap attached to an incomplete profile set.
+            for name in ("unpriv_bwrap", "bwrap"):
+                receipt["stage"] = "load_child" if name == "unpriv_bwrap" else "load_parent"
+                command([PARSER, "--skip-cache", "--add", "--binary"], compiled[name])
+        receipt["stage"] = "verify_policy"
+        require(source_state() == "stock" and includes_state() == before_includes)
+        require(loaded_state(digests) == "stock_loaded" and global_state() == before_globals)
+        if before_loaded == "unprofiled":
+            receipt["stage"] = "verify_probe"
+            code, status = probe()
+            receipt["probe_status"] = "ok" if code == 0 and status == "ok" else "failed"
+        require(receipt["probe_status"] == "ok")
+        require(global_state() == before_globals and source_state() == "stock")
+        require(includes_state() == before_includes and loaded_state(digests) == "stock_loaded")
+        receipt["stage"] = "complete"
+        receipt["status"] = "ok"
+    except Exception:
+        # Fixed output even for an unexpected failure; never expose raw paths
+        # or command output and never retry a possibly effective load.
+        receipt["status"] = "uncertain" if effect_possible else "refused"
+    print(json.dumps(receipt, sort_keys=True))
+    return 0 if receipt["status"] == "ok" else 1
