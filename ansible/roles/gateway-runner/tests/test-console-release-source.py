@@ -185,6 +185,31 @@ class ConsoleRelease(unittest.TestCase):
                          {"resource_drift":[{}]}, {"output_changes":{"x":{"actions":["update"]}}}):
                 with self.subTest(plan=plan),self.assertRaises(apply.Refused):apply.counts(plan,"tofu/console")
 
+    def test_plan_refusal_names_the_failed_check_without_private_values(self):
+        cases = [("errored", True), ("deferred_changes", [{"secret": "private-sentinel"}]),
+                 ("output_changes", {"private-sentinel": {"actions": ["update"]}}),
+                 ("resource_drift", [{"address": 'cloudflare_workers_script.console["console"]',
+                    "change": {"before": {"startup_time_ms": 10, "private-sentinel": "old-secret"},
+                               "after": {"startup_time_ms": 11, "private-sentinel": "new-secret"}}}]),
+                 ("resource_drift", [{"address": "private-sentinel", "change": None}]),
+                 ("resource_drift", True)]
+        with patch.object(apply, "CONSOLE_RELEASE_MODE", True):
+            for reason, value in cases:
+                plan = provider_plan()
+                plan[reason] = value
+                with self.subTest(reason=reason, value=value), self.assertRaises(apply.Refused) as caught:
+                    apply.counts(plan, "tofu/console")
+                message = str(caught.exception)
+                self.assertIn("effects: {", message)
+                detail = json.loads(message.split(": ", 1)[1])
+                self.assertEqual(detail[reason], True)
+                self.assertNotIn("private-sentinel", message)
+                self.assertNotIn("old-secret", message)
+                self.assertNotIn("new-secret", message)
+                if reason == "resource_drift" and isinstance(value, list) and value[0]["change"]:
+                    self.assertEqual(detail["drift"], [{"resource": "console_worker",
+                        "fields": ["startup_time_ms"], "other_fields": True}])
+
     def test_provider_metadata_reaches_saved_apply_but_settings_never_do(self):
         def run(plan):
             calls = []
