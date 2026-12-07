@@ -962,7 +962,11 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
     def remote(operation, snapshot=None, ident=None):
         suffix = ("\ntry:\n    print(json.dumps(main(" + repr(operation) + ", " + repr(binding["server_id"])
                   + ", " + repr(snapshot) + ", " + repr(ident) + "), sort_keys=True))\n"
-                  "except BaseException:\n    print(json.dumps({'state': 'failed-or-uncertain', 'replay': 'blocked'}))\n    raise SystemExit(1)\n")
+                  "except BaseException as error:\n"
+                  + ("    print(json.dumps({'state': 'check-refused', 'reason': check_failure(error)}))\n"
+                     if operation == "check" else
+                     "    print(json.dumps({'state': 'failed-or-uncertain', 'replay': 'blocked'}))\n")
+                  + "    raise SystemExit(1)\n")
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(ssh, input=payload + suffix.encode(), env=transport, stdout=output,
                                     stderr=subprocess.DEVNULL, timeout=1200 if operation == "repair" else 90,
@@ -973,6 +977,10 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
             raise ValueError("Git worker response exceeds bound")
         state = json.loads(raw)
         if result.returncode:
+            if (operation == "check" and isinstance(state, dict)
+                    and set(state) == {"state", "reason"} and state["state"] == "check-refused"
+                    and isinstance(state["reason"], str) and state["reason"] in helper.CHECK_FAILURE_REASONS):
+                raise ValueError("Git check refused: " + state["reason"] + "; no package install ran")
             raise ValueError("Git worker refused or is uncertain; retain original job and never replay")
         return state
 
