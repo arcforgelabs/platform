@@ -46,6 +46,49 @@ def known(mask):
     return mask is False
 
 
+# Diagnostics use source literals only. Never echo a plan key or value.
+CATEGORIES = {
+    BUCKET: "retained-bucket", LOCAL_SECRET: "local-secret",
+    "cloudflare_zero_trust_access_group.support[0]": "shared-support",
+    "cloudflare_zero_trust_access_service_token.build[0]": "shared-build-token",
+    "cloudflare_zero_trust_device_default_profile.warp[0]": "warp-profile",
+    "cloudflare_zero_trust_access_policy.warp_enrol[0]": "warp-policy",
+    "cloudflare_zero_trust_access_application.warp_enrol[0]": "warp-application",
+    "cloudflare_zero_trust_gateway_logging.warp[0]": "warp-logging",
+    "data.cloudflare_zone.space": "zone-data",
+    "data.cloudflare_zero_trust_access_identity_providers.all": "idp-data",
+    **{address: "retirement-delete" for address in DELETE},
+}
+FIELDS = ("id", "policy_id", "include", "result", "policies", "allowed_idps", "zone_id")
+
+
+def unknown_summary(plan):
+    """Report rejecting mask categories, never values or collection sizes."""
+    found = set()
+    for row in plan["resource_changes"]:
+        change = row["change"]
+        mask = change.get("after_unknown", False)
+        if known(mask):
+            continue
+        category = CATEGORIES.get(row["address"], "other-resource")
+        actions = change["actions"]
+        action = next((label for expected, label in (
+            (["no-op"], "no-op"), (["update"], "update"), (["delete"], "delete"),
+            (["create"], "create"), (["read"], "read"),
+            (["delete", "create"], "replace"), (["create", "delete"], "replace"))
+            if actions == expected), "invalid-action")
+        fields = [key for key in FIELDS if isinstance(mask, dict)
+                  and key in mask and not known(mask[key])]
+        if not isinstance(mask, dict) or any(key not in FIELDS and not known(value)
+                                           for key, value in mask.items()):
+            fields.append("other-field")
+        kind = "unknown" if mask is True else "nested-or-invalid"
+        found.update((category, action, field, kind) for field in fields)
+    rows = sorted(found)
+    return "; ".join("/".join(row) for row in rows[:16]) + (
+        "; more-categories" if len(rows) > 16 else "")
+
+
 def check(plan, complete):
     need(plan["format_version"].split(".")[0] == "1" and not plan.get("errored")
          and plan.get("complete", True) is True and not plan.get("deferred_changes")
@@ -126,8 +169,15 @@ def check(plan, complete):
 if __name__ == "__main__":
     try:
         need(sys.argv[1:] in ([], ["complete"]), "unexpected guard arguments")
-        print(json.dumps(check(json.load(sys.stdin), bool(sys.argv[1:])), sort_keys=True))
+        plan = json.load(sys.stdin)
+        print(json.dumps(check(plan, bool(sys.argv[1:])), sort_keys=True))
     except PlanRefusal as error:
+        if str(error) == "unknown planned resource value":
+            try:
+                summary = unknown_summary(plan)
+            except (TypeError, KeyError, IndexError, AttributeError, ValueError, RecursionError):
+                summary = "diagnostic-unavailable"
+            print("c0test retirement masks: " + summary, file=sys.stderr)
         sys.exit(f"c0test retirement: {error}; no plan data disclosed")
     except (TypeError, KeyError, IndexError, AttributeError, ValueError):
         sys.exit("c0test retirement: plan does not prove the fixed retirement; no plan data disclosed")
