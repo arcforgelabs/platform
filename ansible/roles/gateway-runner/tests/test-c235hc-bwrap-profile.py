@@ -466,6 +466,107 @@ else:
         self.add_profile("unrelated", "/opt/example/{bin,lib}/**")
         self.assertEqual(self.run_worker()["status"], "ok")
 
+    def stock_man_fixture(self):
+        source = self.policy / "usr.bin.man"
+        data = (WORKER.parent.parent / "tests/fixtures/man-db-usr.bin.man").read_bytes()
+        source.write_bytes(data)
+        for include in ("abstractions/base", "abstractions/consoles", "local/usr.bin.man"):
+            path = self.policy / include
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("# fixture include" + chr(10))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), self.worker.MAN_SOURCE_SHA256)
+        names = list(self.worker.MAN_NAMES)
+        binaries = {name: ("fixture stock man " + name).encode() for name in names}
+        for name in names:
+            self.add_profile(name, "<unknown>", digest=hashlib.sha256(binaries[name]).hexdigest())
+        # Model only the parser boundary; this cannot parse or load policy.
+        lines = data.splitlines(keepends=True)
+        preamble = b"".join(lines[:4])
+        sections = {preamble + b"".join(lines[4:55]): names[0],
+                    preamble + b"".join(lines[55:85]): names[2],
+                    preamble + b"".join(lines[85:]): names[1]}
+        original = self.worker.command
+        def command(args, input_data=None, **kwargs):
+            if input_data == data or input_data in sections:
+                emitted = names if input_data == data else [sections[input_data]]
+                if "--names" in args:
+                    return ("\n".join(emitted) + "\n").encode()
+                self.assertIn("--stdout", args)
+                return b"".join(binaries[name] for name in emitted)
+            return original(args, input_data, **kwargs)
+        return source, data, names, binaries, command
+
+    def test_pinned_stock_man_proves_all_three_profiles_and_preserves_load_order(self):
+        source, data, names, binaries, command = self.stock_man_fixture()
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.worker.loaded_state({}), "unprofiled")
+            self.assertEqual(self.probes, 0)
+            self.assertEqual(self.loads, 0)
+            self.assertEqual(self.run_worker()["status"], "ok")
+        self.assertEqual(source.read_bytes(), data)
+        self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
+
+    def test_pinned_stock_man_complete_load_hash_is_exact(self):
+        source, data, names, binaries, command = self.stock_man_fixture()
+        complete_digest = hashlib.sha256(b"".join(binaries[n] for n in names)).hexdigest()
+        for name in names:
+            path = self.security / "policy/profiles" / name.replace("/", "_") / "raw_sha256"
+            path.write_text(complete_digest)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.worker.loaded_state({}), "unprofiled")
+        self.assertEqual(self.loads, 0)
+        self.assertEqual(self.probes, 0)
+        # Another section's hash never proves the requested profile.
+        path = self.security / "policy/profiles" / names[0].replace("/", "_") / "raw_sha256"
+        path.write_text(hashlib.sha256(binaries[names[1]]).hexdigest())
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_hash")
+
+    def test_pinned_stock_man_rejects_inventory_binary_and_loaded_hash_mismatch(self):
+        source, data, names, binaries, original = self.stock_man_fixture()
+        cases = ("extra", "missing", "duplicate", "section", "recombine", "empty")
+        for case in cases:
+            def command(args, input_data=None, **kwargs):
+                if input_data == data and "--names" in args:
+                    changed = {"extra": names + ["PRIVATE"], "missing": names[:-1],
+                               "duplicate": [names[0], names[0], names[2]]}
+                    if case in changed:
+                        return ("\n".join(changed[case]) + "\n").encode()
+                if input_data != data and input_data and b"/usr/bin/man {" in input_data:
+                    if case == "section" and "--names" in args:
+                        return b"PRIVATE\n"
+                    if case == "empty" and "--stdout" in args:
+                        return b""
+                if case == "recombine" and input_data == data and "--stdout" in args:
+                    return b"PRIVATE EXTRA BINARY"
+                return original(args, input_data, **kwargs)
+            with self.subTest(case=case), patch.object(self.worker, "command", side_effect=command):
+                receipt = self.assert_refused()
+                self.assertNotIn("PRIVATE", json.dumps(receipt))
+                self.assertEqual(self.probes, 0)
+        for name in names:
+            path = self.security / "policy/profiles" / name.replace("/", "_") / "raw_sha256"
+            old = path.read_bytes()
+            path.write_text("0" * 64)
+            with self.subTest(name=name), patch.object(self.worker, "command", side_effect=original):
+                self.assertEqual(self.assert_refused()["stage"], "loaded_policy_source_hash")
+            path.write_bytes(old)
+        self.assertFalse(self.worker.DEST.exists())
+
+    def test_pinned_stock_man_preserves_source_custody_and_alias_guards(self):
+        source, data, names, binaries, command = self.stock_man_fixture()
+        with self.assertRaises(ValueError):
+            self.worker.compile_stock_man(data + b"# changed\n", [], names)
+        source.chmod(0o666)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assert_refused()
+        source.chmod(0o644)
+        (self.policy / "tunables/global").write_text("alias /usr/bin/man -> /usr/bin/bwrap,\n")
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_alias")
+        self.assertEqual(self.probes, 0)
+        self.assertFalse(self.worker.DEST.exists())
+
     def unknown_source(self, attachment="/opt/example/{bin,lib}/**"):
         source = self.policy / "example"
         source.write_text('include <tunables/global>\nprofile unrelated "' + attachment +

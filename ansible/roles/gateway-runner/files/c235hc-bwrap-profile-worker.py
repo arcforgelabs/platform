@@ -336,6 +336,13 @@ def trusted_source_tree(source):
             require(total <= 4194304)
             substage = "loaded_policy_closure_decode"
             for line in data.decode().splitlines():
+                # The pinned stock man source contains this reviewed prose
+                # comment. It is not an include; all other closure rules stay
+                # strict, including comments in every included source file.
+                if (path == source and
+                        hashlib.sha256(data).hexdigest() == MAN_SOURCE_SHA256 and
+                        line == "  # include the programs that actually parse input data in a non-trivial"):
+                    continue
                 if line.lstrip().startswith("#"):
                     if not re.match(r"^\s*#\s*include\b", line):
                         continue
@@ -376,6 +383,35 @@ class PolicyInspectionFailure(ValueError):
         super().__init__("policy inspection refused")
 
 
+# Ubuntu Noble man-db 2.12.0-4build2's unmodified usr.bin.man conffile.
+# Only these exact reviewed bytes have fixed section/attachment semantics.
+MAN_SOURCE_SHA256 = "6411519f3019def6856034162aab6bec49c125b542f2be0dcdab5a59b18e3da1"
+MAN_NAMES = ("/usr/bin/man", "man_filter", "man_groff")
+
+
+def compile_stock_man(data, args, names):
+    # No arbitrary policy splitter: the digest fixes every header and boundary.
+    require(hashlib.sha256(data).hexdigest() == MAN_SOURCE_SHA256)
+    require(names == list(MAN_NAMES))
+    lines = data.splitlines(keepends=True)
+    require(len(lines) == 113)
+    preamble = b"".join(lines[:4])
+    sections = {"/usr/bin/man": preamble + b"".join(lines[4:55]),
+                "man_groff": preamble + b"".join(lines[55:85]),
+                "man_filter": preamble + b"".join(lines[85:])}
+    compiled = {}
+    for profile in MAN_NAMES:
+        require(command([*args, "--names"], sections[profile]).decode().splitlines()
+                == [profile])
+        compiled[profile] = command([*args, "--stdout"], sections[profile])
+        require(bool(compiled[profile]))
+    # Parser order differs from declaration order. Prove nothing was omitted,
+    # added or changed by splitting, including profiles introduced by includes.
+    complete = command([*args, "--stdout"], data)
+    require(complete == b"".join(compiled[profile] for profile in MAN_NAMES))
+    return compiled, complete
+
+
 def prove_unknown_attachment(name, digest):
     # An opaque attachment needs a directly declared path plus a hash match to
     # the complete trusted compiled source. Names alone prove nothing.
@@ -401,8 +437,14 @@ def prove_unknown_attachment(name, digest):
             header = re.search(r'^\s*profile\s+' + token +
                                r'\s+("/[^"\n]+"|/[^\s]+)(?:\s+flags=\([^)]*\))?\s*\{',
                                text, re.M)
+            # The pinned file has one disjoint path attachment and two named
+            # helpers with no attachment. A generic header cannot prove helpers.
+            stock_man = (name in MAN_NAMES and
+                         hashlib.sha256(data).hexdigest() == MAN_SOURCE_SHA256)
             # Path-named profiles can omit the profile keyword and attachment.
-            if header:
+            if stock_man:
+                attachment = "/usr/bin/man"
+            elif header:
                 attachment = header[1].strip('"')
             elif name.startswith("/") and re.search(
                     r'^\s*(?:profile\s+)?' + token + r'(?:\s+flags=\([^)]*\))?\s*\{',
@@ -420,11 +462,22 @@ def prove_unknown_attachment(name, digest):
             substage = "loaded_policy_source_names_decode"
             names = names_output.decode().splitlines()
             substage = "loaded_policy_source_names_count"
-            require(len(names) == 1)
-            substage = "loaded_policy_source_names_mismatch"
-            require(names == [name])
-            substage = "loaded_policy_source_hash"
-            compiled = command([*args, "--stdout"], data)
+            if stock_man:
+                require(names == list(MAN_NAMES))
+                substage = "loaded_policy_source_hash"
+                sections, complete = compile_stock_man(data, args, names)
+                # raw_sha256 hashes the original load buffer: one section or
+                # the complete source. Both are proved byte-for-byte, with
+                # every attachment fixed and disjoint. No other section hash.
+                require(digest in (hashlib.sha256(sections[name]).hexdigest(),
+                                   hashlib.sha256(complete).hexdigest()))
+                return
+            else:
+                require(len(names) == 1)
+                substage = "loaded_policy_source_names_mismatch"
+                require(names == [name])
+                substage = "loaded_policy_source_hash"
+                compiled = command([*args, "--stdout"], data)
             require(bool(compiled) and hashlib.sha256(compiled).hexdigest() == digest)
             return
         substage = "loaded_policy_source_missing"
