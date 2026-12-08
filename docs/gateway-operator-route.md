@@ -1250,3 +1250,22 @@ applies, including new-owner same-SHA activation. This exception cannot install
 its own permission or source. Report installation, access, WARP and audit
 separately. This file refresh proves none of the latter three and does not
 authorize an unrelated rollout.
+
+### Pinned stock multi-profile provenance
+
+The Bubblewrap worker also recognizes the unmodified Noble man-db 2.12.0-4build2
+usr.bin.man conffile (SHA-256
+6411519f3019def6856034162aab6bec49c125b542f2be0dcdab5a59b18e3da1).
+Its reviewed fixed sections declare one disjoint /usr/bin/man attachment and
+non-attaching man_filter and man_groff helpers. This is not a general splitter.
+Trusted closure, alias refusal, exact full and singleton parser names, nonempty
+compiled sections, complete binary recombination in parser order, and each
+requested profile's loaded hash remain required. The digest must equal its exact
+section bytes or the exact complete load bytes, never another section's bytes.
+Linux v6.8 assigns the original load buffer to each profile (policy.c
+aa_replace_profiles; policy_unpack.c aa_unpack). This is exact byte proof, not
+an assumption about the customer kernel. Different source bytes refuse.
+The fixture is the stock man-db conffile; fake-parser tests prove worker contracts
+only. Local AppArmor 4.0.1 no-load compilation proves recombination on that host,
+not customer state or restoration. No target source identity is inferred from a
+name-count refusal.
