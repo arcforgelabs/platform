@@ -418,13 +418,51 @@ stock conflicts/hashes, attachments, listing, partial stock policy and opaque
 source scan/closure/names/hash/missing-source failures. Closure labels further
 distinguish limits, custody, directory entries, reads, decoding, active aliases,
 include syntax, include paths and optional-include parent custody. Name labels
-distinguish parser command failure, output decoding, non-singleton output and
-singleton mismatch. Count refusals further distinguish empty generic output,
-multiple generic names, and a pinned stock inventory mismatch. These labels do
-not identify a source or export names or counts. The exact-name requirement is
-unchanged. These are fixed labels,
-not profile names, paths or exception text. They do not establish the denying
-control or relax any policy acceptance check.
+distinguish parser command failure, output decoding, empty output and singleton
+mismatch. The pinned stock inventory still has its own refusal. Generic
+multi-profile sources use the complete-source proof below. Its fixed labels
+are inventory, member, preprocess, structure, equivalence, binding and hash.
+These labels do not export names, paths, counts, command output or exceptions.
+They do not identify the denying control.
+
+For generic sources with more than one parser name, the worker retains the
+trusted include closure, root custody, alias rejection and input/output bounds.
+It preprocesses the complete original source with kernel loading disabled.
+It reads every expanded line and builds one unique map of top-level headers.
+Both original and expanded parser inventories must be unique and exactly match
+that map. The requested name must occur once. A discovery regex is not an
+attachment proof, including when it finds a nested declaration first.
+Includes can introduce headers, but those headers must pass the same map check.
+
+The bounded grammar accepts these forms:
+
+- Literal normalized absolute path attachments, with no pattern or variable.
+  Each attachment must differ from /usr/bin/bwrap. Stock profile names refuse.
+- Explicit profile NAME /absolute/path declarations and path-named declarations.
+  A simple named helper can use profile NAME without an attachment.
+- No flags, or only flags=(attach_disconnected).
+- Each opening header brace ends its code line. Each closing brace stands alone.
+- ABI declarations and @{NAME}= or @{NAME}+= assignments before the first profile.
+  Assignment values use restricted quoted or unquoted pattern/variable tokens.
+- Comma-ended body rules, with quotes and comments handled separately.
+  Balanced path/AARE/variable tokens can contain braces. An AARE is an AppArmor
+  path pattern. Other body braces refuse.
+
+Nested profiles, hats, namespaces, qualified names, conditional blocks,
+qualifier blocks, late assignments, leftover includes, escapes and uncertain
+lexical forms refuse. This subset can reject valid AppArmor policy.
+The real parser must compile the complete original and expanded text to equal,
+nonempty bytes. SHA-256 of that complete buffer must equal the requested
+profile's loaded raw_sha256. A member hash, split section or name match cannot
+replace that equality. This proves only the requested row's source binding.
+It does not establish atomic group state or the state of other loaded rows.
+The existing singleton and pinned stock-man proofs retain their own behavior.
+Candidate discovery is conservative and closure-first. An include-only candidate
+with a unique inventory that lacks the requested name is skipped. A conflicting
+lexical target declaration still refuses. An unsupported earlier candidate can
+refuse before a later matching source. No fallback bypasses a matching refusal.
+Local fixtures and no-load parser experiments are not live kernel acceptance.
+
 The non-attaching child profile loads first. A partial load returns `uncertain`
 and retains its receipt; it does not unload policy or retry automatically.
 

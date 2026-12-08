@@ -570,6 +570,192 @@ else:
         self.assertEqual(self.probes, 0)
         self.assertFalse(self.worker.DEST.exists())
 
+    def complete_fixture(self, source=None, expanded=None, names=None, target="unrelated"):
+        source = source or (b'profile unrelated /opt/example {\n}\n'
+                            b'profile helper {\n}\n')
+        expanded = expanded or source
+        names = names or ["unrelated", "helper"]
+        path = self.policy / "example"
+        path.write_bytes(source)
+        binary = b"fixture complete original load buffer\x00"
+        self.add_profile(target, "<unknown>", digest=hashlib.sha256(binary).hexdigest())
+        original = self.worker.command
+        def command(args, data=None, **kwargs):
+            if data in (source, expanded) and "--binary" not in args:
+                if "--preprocess" in args:
+                    return expanded
+                if "--names" in args:
+                    return ("\n".join(names) + "\n").encode()
+                if "--stdout" in args:
+                    return binary
+            return original(args, data, **kwargs)
+        return source, expanded, binary, command
+
+    def test_complete_top_level_disjoint_accept(self):
+        source, expanded, binary, command = self.complete_fixture()
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+        self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
+
+    def test_complete_unattached_helper_accept(self):
+        source, expanded, binary, command = self.complete_fixture(target="helper")
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+        self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
+
+    def test_complete_full_buffer_not_member_hash(self):
+        source, expanded, binary, command = self.complete_fixture()
+        hash_path = self.security / "policy/profiles/unrelated/raw_sha256"
+        hash_path.write_text(hashlib.sha256(b"fixture member bytes only").hexdigest())
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_hash")
+
+    def test_complete_path_named_profile_accept(self):
+        source = b'/opt/example {\n}\nprofile helper {\n}\n'
+        source, expanded, binary, command = self.complete_fixture(
+            source, names=["/opt/example", "helper"], target="/opt/example")
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+
+    def test_complete_flags_without_explicit_attachment_accept(self):
+        cases = ((b"profile helper", "helper"),
+                 (b"/opt/example", "/opt/example"),
+                 (b"profile /opt/example", "/opt/example"))
+        for header, target in cases:
+            with self.subTest(header=header):
+                source = bytes([10]).join((header + b" flags=(attach_disconnected) {",
+                                          b"}", b"profile other {", b"}", b""))
+                source, expanded, binary, command = self.complete_fixture(
+                    source, names=[target, "other"], target=target)
+                with patch.object(self.worker, "command", side_effect=command):
+                    self.worker.prove_unknown_attachment(target, hashlib.sha256(binary).hexdigest())
+
+    def test_complete_unrelated_include_inventory_does_not_shadow_target(self):
+        source, expanded, binary, original = self.complete_fixture()
+        unrelated = bytes([10]).join((b"include <local/unused>",
+                    b"profile first /opt/first {", b"}",
+                    b"profile second /opt/second {", b"}", b""))
+        (self.policy / "00-unrelated").write_bytes(unrelated)
+        (self.policy / "local/unused").write_text("# fixture include" + chr(10))
+        def command(args, data=None, **kwargs):
+            if data == unrelated and "--names" in args:
+                return bytes([10]).join((b"first", b"second", b""))
+            return original(args, data, **kwargs)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+        self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
+
+    def test_complete_duplicate_structural_header_refuse(self):
+        source = b'profile unrelated /opt/example {\n}\nprofile unrelated /opt/other {\n}\n'
+        source, expanded, binary, command = self.complete_fixture(source)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+
+    def test_complete_include_introduced_header_accept(self):
+        source = b'include <local/group>\n'
+        expanded = b'profile unrelated /opt/example {\n}\nprofile helper {\n}\n'
+        (self.policy / "local/group").write_bytes(expanded)
+        source, expanded, binary, command = self.complete_fixture(source, expanded)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+
+    def test_complete_body_braces_quotes_comments_and_preamble_accept(self):
+        source = (b'@{ROOT}=/opt\n@{CHOICE}={bin,lib}\n'
+                  b'profile unrelated /opt/example flags=(attach_disconnected) {\n'
+                  b' # } profile evil /usr/bin/bwrap {\n'
+                  b' /{usr,etc}/** r, # {\n'
+                  b' "@{ROOT}/{bin,lib}/**" r,\n'
+                  b' "/opt/a#b" r,\n}\nprofile helper {\n}\n')
+        source, expanded, binary, command = self.complete_fixture(source)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.run_worker()["status"], "ok")
+
+    def test_complete_rejects_nested_header_then_top_level_bwrap_target(self):
+        source = (b'profile outer /opt/outer {\n'
+                  b' profile unrelated /opt/safe {\n }\n}\n'
+                  b'profile unrelated /usr/bin/bwrap {\n}\n')
+        source, expanded, binary, command = self.complete_fixture(source, names=["outer", "unrelated"])
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+
+    def test_complete_rejects_unsupported_structure_and_attachments(self):
+        cases = [
+            b'profile unrelated /opt/* {\n}\n',
+            b'profile unrelated @{EXE} {\n}\n',
+            b'profile unrelated /opt/../usr/bin/bwrap {\n}\n',
+            b'profile unrelated /opt//example {\n}\n',
+            b'profile unrelated /opt/example/ {\n}\n',
+            b'profile unrelated /opt/example flags=(complain) {\n}\n',
+            b'profile unrelated /opt/example {\n ^hat {\n }\n}\n',
+            b'profile unrelated /opt/example {\n if defined @{V} {\n }\n}\n',
+            b'profile unrelated /opt/example {\n audit {\n }\n}\n',
+            b'profile unrelated /opt/example {\n /opt/{x,y r,\n}\n',
+            b'profile unrelated /opt/example {\n "unterminated r,\n}\n',
+            b'profile unrelated /opt/example {\n /opt/a\\b r,\n}\n',
+            b'profile unrelated /opt/example {\n}\nprofile :ns:extra /opt/extra {\n}\n',
+            b'profile unrelated /opt/example {\n}\nprofile extra//child /opt/extra {\n}\n',
+            b'profile unrelated /opt/example {\n}\n@{LATE}=/opt\n',
+            b'profile unrelated /opt/example {\n} /opt/file r,\n',
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                source += b'profile helper {\n}\n'
+                source, expanded, binary, command = self.complete_fixture(source)
+                with patch.object(self.worker, "command", side_effect=command):
+                    self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+                self.assertEqual(self.probes, 0)
+
+    def test_complete_binding_rejects_any_bwrap_attachment(self):
+        source = b'profile unrelated /opt/example {\n}\nprofile helper /usr/bin/bwrap {\n}\n'
+        source, expanded, binary, command = self.complete_fixture(source)
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_binding")
+
+    def test_complete_inventory_member_hash_preprocess_and_equivalence_refuse(self):
+        source, expanded, binary, original = self.complete_fixture(
+            expanded=b'# expanded\nprofile unrelated /opt/example {\n}\nprofile helper {\n}\n')
+        for case, stage in (("duplicate", "inventory"), ("missing", "inventory"),
+                            ("member", "member"), ("expanded_duplicate", "inventory"),
+                            ("expanded_mismatch", "inventory"), ("preprocess", "preprocess"),
+                            ("leftover_include", "structure"), ("different", "equivalence"),
+                            ("empty", "equivalence"), ("compile", "equivalence"),
+                            ("hash", "hash")):
+            def command(args, data=None, **kwargs):
+                if data == source and "--names" in args:
+                    if case == "duplicate": return b'unrelated\nunrelated\n'
+                    if case == "missing": return b'unrelated\nextra\n'
+                    if case == "member": return b'helper\nextra\n'
+                if data == expanded and "--names" in args:
+                    if case == "expanded_duplicate": return b'unrelated\nunrelated\n'
+                    if case == "expanded_mismatch": return b'unrelated\nextra\n'
+                if data == source and "--preprocess" in args:
+                    if case == "preprocess": raise ValueError("PRIVATE PREPROCESS OUTPUT")
+                    if case == "leftover_include": return b'include <local/group>\n' + expanded
+                if data == expanded and "--stdout" in args and case == "different":
+                    return b"different expanded bytes"
+                if data == source and "--stdout" in args:
+                    if case == "empty": return b""
+                    if case == "compile": raise ValueError("undefined variable PRIVATE")
+                return original(args, data, **kwargs)
+            hash_path = self.security / "policy/profiles/unrelated/raw_sha256"
+            hash_path.write_text(("0" * 64 if case == "hash" else hashlib.sha256(binary).hexdigest()) + "\n")
+            with self.subTest(case=case), patch.object(self.worker, "command", side_effect=command):
+                receipt = self.assert_refused()
+                self.assertEqual(receipt["stage"], "loaded_policy_complete_" + stage)
+                self.assertNotIn("PRIVATE", json.dumps(receipt))
+                self.assertEqual(self.probes, 0)
+
+    def test_complete_closure_alias_and_custody_still_refuse(self):
+        source, expanded, binary, command = self.complete_fixture(
+            b'include <local/group>\nprofile unrelated /opt/example {\n}\nprofile helper {\n}\n')
+        included = self.policy / "local/group"
+        included.write_text('alias /opt/example -> /usr/bin/bwrap,\n')
+        with patch.object(self.worker, "command", side_effect=command):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_alias")
+            included.write_text('# no aliases\n')
+            included.chmod(0o666)
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_closure_custody")
+
     def unknown_source(self, attachment="/opt/example/{bin,lib}/**"):
         source = self.policy / "example"
         source.write_text('include <tunables/global>\nprofile unrelated "' + attachment +
@@ -587,7 +773,7 @@ else:
         source_data = self.unknown_source().read_bytes()
         original = self.worker.command
         cases = (("command", None), ("decode", b"\xff"),
-                 ("multiple", b"unrelated\nextra\n"), ("empty", b""),
+                 ("empty", b""),
                  ("mismatch", b"PRIVATE-PROFILE\n"))
         for suffix, output in cases:
             def command(args, data=None, **kwargs):
