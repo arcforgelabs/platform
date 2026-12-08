@@ -412,47 +412,84 @@ def compile_stock_man(data, args, names):
     return compiled, complete
 
 
+COMPLETE_STRUCTURE_STAGES = frozenset((
+    "loaded_policy_complete_structure_decode",
+    "loaded_policy_complete_structure_directive",
+    "loaded_policy_complete_structure_charset",
+    "loaded_policy_complete_structure_escape",
+    "loaded_policy_complete_structure_quote",
+    "loaded_policy_complete_structure_tokens",
+    "loaded_policy_complete_structure_pattern",
+    "loaded_policy_complete_structure_header",
+    "loaded_policy_complete_structure_name",
+    "loaded_policy_complete_structure_attachment",
+    "loaded_policy_complete_structure_body_abi",
+    "loaded_policy_complete_structure_body_construct",
+    "loaded_policy_complete_structure_body_terminator",
+    "loaded_policy_complete_structure_body_brace",
+    "loaded_policy_complete_structure_duplicate",
+    "loaded_policy_complete_structure_limit",
+    "loaded_policy_complete_structure_end",
+))
+
+
+def structure_require(condition, stage):
+    if not condition:
+        raise PolicyInspectionFailure(
+            stage if stage in COMPLETE_STRUCTURE_STAGES else "loaded_policy_complete_structure")
+
+
 def proof_line(line):
     # Comments start only outside quotes; no continuations or escapes.
-    require(all(c == "\t" or 32 <= ord(c) <= 126 for c in line))
+    structure_require(all(c == "\t" or 32 <= ord(c) <= 126 for c in line),
+                      "loaded_policy_complete_structure_charset")
     quoted = False
     for i, char in enumerate(line):
-        require(char != "\\")
+        structure_require(char != "\\",
+                          "loaded_policy_complete_structure_escape")
         if char == '"':
             quoted = not quoted
         elif char == "#" and not quoted:
             return line[:i].strip()
-    require(not quoted)
+    structure_require(not quoted,
+                      "loaded_policy_complete_structure_quote")
     return line.strip()
 
 
 def proof_tokens(line):
     tokens = re.findall(r'"[^"\n]*"|[^\s"]+', line)
-    require("".join(tokens) == re.sub(r"\s+", "", line))
+    structure_require("".join(tokens) == re.sub(r"\s+", "", line),
+                      "loaded_policy_complete_structure_tokens")
     return tokens
 
 
 def proof_pattern(token):
     # Balanced path/AARE/variable tokens, never structural blocks.
     if token.startswith('"'):
-        require(token.endswith('"'))
+        structure_require(token.endswith('"'),
+                          "loaded_policy_complete_structure_quote")
         token = token[1:-1]
-    require(bool(token) and re.fullmatch(r"[A-Za-z0-9_./+*,?\[\]!^{}@:-]+", token))
+    structure_require(bool(token) and re.fullmatch(r"[A-Za-z0-9_./+*,?\[\]!^{}@:-]+", token),
+                      "loaded_policy_complete_structure_pattern")
     depth, i = 0, 0
     while i < len(token):
         if token.startswith("@{", i):
             end = token.find("}", i + 2)
-            require(end != -1 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token[i + 2:end]))
+            structure_require(end != -1 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token[i + 2:end]),
+                              "loaded_policy_complete_structure_pattern")
             i = end + 1
             continue
         if token[i] == "{":
             depth += 1
-            require(depth <= 32)
+            structure_require(depth <= 32,
+                              "loaded_policy_complete_structure_pattern")
         elif token[i] == "}":
             depth -= 1
-            require(depth >= 0)
+            structure_require(depth >= 0,
+                              "loaded_policy_complete_structure_pattern")
         i += 1
-    require(depth == 0)
+    structure_require(depth == 0,
+                      "loaded_policy_complete_structure_pattern")
 
 
 def complete_source_map(expanded):
@@ -465,9 +502,14 @@ def complete_source_map(expanded):
     header = re.compile(r'(?:(profile)\s+)?(' + atom + r')'
                         r'(?:\s+(' + atom + r'))?'
                         r'(?:\s+flags=\((attach_disconnected)\))?\s+\{')
-    for raw in expanded.decode().splitlines():
+    try:
+        lines = expanded.decode().splitlines()
+    except UnicodeDecodeError:
+        raise PolicyInspectionFailure("loaded_policy_complete_structure_decode") from None
+    for raw in lines:
         # Leftover directives must not disappear as ordinary comments.
-        require(not re.match(r'\s*#?\s*include\b', raw))
+        structure_require(not re.match(r'\s*#?\s*include\b', raw),
+                          "loaded_policy_complete_structure_directive")
         line = proof_line(raw)
         if not line:
             continue
@@ -480,37 +522,52 @@ def complete_source_map(expanded):
                     proof_pattern(token)
                 continue
             match = header.fullmatch(line)
-            require(match is not None)
+            structure_require(match is not None,
+                              "loaded_policy_complete_structure_header")
             keyword, name, attachment, flags = match.groups()
             name = name.strip('"')
             attachment = attachment.strip('"') if attachment else None
-            require(re.fullmatch(simple, name) or re.fullmatch(literal, name))
-            require('//' not in name)
+            structure_require(re.fullmatch(simple, name) or re.fullmatch(literal, name),
+                              "loaded_policy_complete_structure_name")
+            structure_require('//' not in name,
+                              "loaded_policy_complete_structure_name")
             if not keyword:
-                require(name.startswith('/') and attachment is None)
+                structure_require(name.startswith('/') and attachment is None,
+                                  "loaded_policy_complete_structure_attachment")
             if name.startswith('/'):
-                require(attachment is None)
+                structure_require(attachment is None,
+                                  "loaded_policy_complete_structure_attachment")
                 attachment = name
             if attachment is not None:
-                require(re.fullmatch(literal, attachment) and '//' not in attachment and
+                structure_require(re.fullmatch(literal, attachment) and '//' not in attachment and
                         os.path.normpath(attachment) == attachment and
-                        all(part not in ('.', '..') for part in attachment.split('/')))
-            require(name not in inventory)
+                        all(part not in ('.', '..') for part in attachment.split('/')),
+                                  "loaded_policy_complete_structure_attachment")
+            structure_require(name not in inventory,
+                              "loaded_policy_complete_structure_duplicate")
             inventory[name] = attachment
-            require(len(inventory) <= 256)
+            structure_require(len(inventory) <= 256,
+                              "loaded_policy_complete_structure_limit")
             inside, started = True, True
         elif line == '}':
             inside = False
         else:
+            # ABI already refuses below; this branch only distinguishes its label.
+            if re.match(r'abi\b', line):
+                raise PolicyInspectionFailure("loaded_policy_complete_structure_body_abi")
             # No nested profiles/hats, namespaces, conditions or qualifier blocks.
-            require(not re.match(r'(?:profile|hat|namespace|if|else|alias|abi|include)\b|\^|@\{[^}]+\}\s*\+?=', line))
-            require(line.endswith(','))
+            structure_require(not re.match(r'(?:profile|hat|namespace|if|else|alias|abi|include)\b|\^|@\{[^}]+\}\s*\+?=', line),
+                              "loaded_policy_complete_structure_body_construct")
+            structure_require(line.endswith(','),
+                              "loaded_policy_complete_structure_body_terminator")
             for token in proof_tokens(line):
                 if '{' in token or '}' in token:
                     value = token.rstrip(',')
-                    require(value.strip('"').startswith(('/', '@{')))
+                    structure_require(value.strip('"').startswith(('/', '@{')),
+                                      "loaded_policy_complete_structure_body_brace")
                     proof_pattern(value)
-    require(not inside and bool(inventory))
+    structure_require(not inside and bool(inventory),
+                      "loaded_policy_complete_structure_end")
     return inventory
 
 
@@ -538,7 +595,11 @@ def prove_complete_source(data, args, names, name, digest):
         require(bool(original_binary) and original_binary == expanded_binary)
         substage = "loaded_policy_complete_hash"
         require(hashlib.sha256(original_binary).hexdigest() == digest)
-    except Exception:
+    except Exception as error:
+        # A nested exception must not inject target text into the fixed receipt.
+        if (isinstance(error, PolicyInspectionFailure) and type(error.stage) is str and
+                error.stage in COMPLETE_STRUCTURE_STAGES):
+            substage = error.stage
         raise PolicyInspectionFailure(substage) from None
 
 

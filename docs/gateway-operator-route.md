@@ -422,7 +422,19 @@ distinguish parser command failure, output decoding, empty output and singleton
 mismatch. The pinned stock inventory still has its own refusal. Generic
 multi-profile sources use the complete-source proof below. Its fixed labels
 are inventory, member, preprocess, structure, equivalence, binding and hash.
-These labels do not export names, paths, counts, command output or exceptions.
+The structure stage has these exact fixed suffixes:
+
+- decode, directive, charset, escape, quote, tokens and pattern.
+- header, name, attachment, duplicate, limit and end.
+- body_abi, body_construct, body_terminator and body_brace.
+
+Each suffix extends loaded_policy_complete_structure_ in the receipt.
+The generic loaded_policy_complete_structure label remains for unexpected failures.
+Nested structural failures retain only exact fixed labels. The controller rejects other labels.
+These labels are diagnostic only. They change no accepted map, command or effect order.
+The body_abi label distinguishes an existing rejection; ABI declarations inside bodies still refuse.
+These labels do not export names, paths, line numbers, counts, source text, hashes,
+command output or exceptions. The existing fixed stock profile digest remains unchanged.
 They do not identify the denying control.
 
 For generic sources with more than one parser name, the worker retains the
@@ -451,6 +463,10 @@ The bounded grammar accepts these forms:
 Nested profiles, hats, namespaces, qualified names, conditional blocks,
 qualifier blocks, late assignments, leftover includes, escapes and uncertain
 lexical forms refuse. This subset can reject valid AppArmor policy.
+Existing token and comment limits remain unchanged. Quoted spaces in body or
+assignment tokens refuse. Non-ASCII text refuses even inside comments.
+A comment that starts with # include also refuses as a leftover directive.
+These diagnostic labels do not repair those known false refusals.
 The real parser must compile the complete original and expanded text to equal,
 nonempty bytes. SHA-256 of that complete buffer must equal the requested
 profile's loaded raw_sha256. A member hash, split section or name match cannot
