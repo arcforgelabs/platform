@@ -869,7 +869,12 @@ def valid_bwrap_profile_receipt(value):
                                      "loaded_policy_closure_syntax",
                                      "loaded_policy_closure_path",
                                      "loaded_policy_closure_optional_custody",
-                                     "loaded_policy_source_names", "loaded_policy_source_hash",
+                                     "loaded_policy_source_names",
+                                     "loaded_policy_source_names_command",
+                                     "loaded_policy_source_names_decode",
+                                     "loaded_policy_source_names_count",
+                                     "loaded_policy_source_names_mismatch",
+                                     "loaded_policy_source_hash",
                                      "loaded_policy_source_missing", "probe_evidence", "recheck", "create_source",
                                      "load_child", "load_parent", "verify_policy", "verify_probe", "complete")
             or value["status"] == "ok" and (value["probe_status"] != "ok" or value["stage"] != "complete")):
