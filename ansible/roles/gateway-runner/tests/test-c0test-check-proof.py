@@ -70,6 +70,7 @@ class ExactProof(unittest.TestCase):
             frozen = FROZEN_PLAN_TEST.parent / Path(name).name
             source = (FROZEN_PLAN_TEST.parent / 'provider-inputs' / name if name in FROZEN_PROVIDER_INPUTS else
                       FROZEN_PLAN_TEST if name == PLAN_TEST else
+                      frozen if name in {'tofu/customers/tests/team-server-host.tftest.hcl', 'tofu/customers/tests/team-server.tftest.hcl'} else
                       frozen if name in {'tofu/customers/main.tf', 'tofu/customers/variables.tf', 'tofu/customers/warp.tf'} else ROOT / name)
             path.write_bytes(source.read_bytes())
         (self.source / 'customers').mkdir()
@@ -328,7 +329,8 @@ class ExactProof(unittest.TestCase):
         # module trees. Use actual 1.13.1 metadata, not a mocked init response.
         tests = self.source / 'tofu/customers/tests'
         shutil.copytree(ROOT / 'tofu/customers/tests', tests, dirs_exist_ok=True)
-        (self.source / PLAN_TEST).write_bytes(FROZEN_PLAN_TEST.read_bytes())
+        for name in ('plan.tftest.hcl', 'team-server-host.tftest.hcl', 'team-server.tftest.hcl'):
+            (tests / name).write_bytes((FROZEN_PLAN_TEST.parent / name).read_bytes())
         # copytree preserves checkout modes, unlike the private fixture writes.
         # Keep proof inputs private even when the checkout itself is group-writable.
         for path in (tests, *tests.rglob('*')):
