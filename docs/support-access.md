@@ -235,6 +235,41 @@ Retain the original job ID and inspect its journal. Never automatically retry,
 clear the intent, downgrade packages or restore a previous credential state.
 Rollback packages are recovery material, not approval for an automatic rollback.
 
+### Evidence after a consumed repair
+
+Use the same exact wire, `support-git-check c235hc SHA`, after a failed or uncertain repair.
+There is no new selector, operation argument or caller path.
+The controller derives the operation from its consumed action intent and original retained plan.
+It checks custody, the plan digest, the original source and the pinned instance binding.
+It also checks any retained controller result against that operation's receipt.
+The target checks both consumed intents before it inspects operation artifacts.
+An expired plan can supply evidence only. The check never renews a consumed plan.
+The diagnostic is outside the snapshot and plan digest.
+The original plan, intents and results stay unchanged, including across a new source.
+Replay remains blocked. No diagnostic result claims a new approval.
+
+The diagnostic reports only fixed labels and the three named package versions.
+It reports installed status and hold state for Git, Git manuals and libcurl3t64-gnutls.
+Unrelated pending configure and trigger states appear as counts, never package names.
+Artifact labels distinguish missing, unsafe or different, hash-verified and control-verified files.
+The extraction label proves directory presence only, not a passed feature test.
+At most four retained archives qualify, each no larger than 32 MiB.
+Archive reads use no-follow opens, custody checks and bounded hashing.
+The diagnostic never invokes apt or a package simulation; `simulation` always reports `not-run`.
+Even an apt simulation can execute inherited installation hooks.
+An exact candidate control requirement can show whether installed libcurl meets its minimum version.
+Other dependency grammar reports no requirement comparison.
+
+The diagnostic does not fetch metadata or packages, extract files, run extracted code, or call ldd.
+It creates no lock or file and changes no package, hold, configuration, intent or result.
+It collects command output within byte and time limits and discards stderr.
+Retained evidence is collected before the ordinary observation fetches signed metadata.
+If observation fails, the response includes an allowlisted `observation_failure` label and retained evidence.
+It includes no snapshot or plan ID and sets `eligible` to false.
+A consumed operation is never eligible, even when observation succeeds.
+The ordinary unconsumed check keeps its existing response and behavior.
+Source fixtures do not identify the cause of a production failure.
+
 ### Fixed public key custody
 
 The reviewed worker embeds its public keyring, so the remote payload is self-contained.

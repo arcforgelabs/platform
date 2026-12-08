@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import tempfile
 import threading
@@ -58,6 +59,16 @@ def snapshot():
 def approved(wire):
     return {'staff_subject': SUBJECT, 'holder': SUBJECT, 'approval_id': APPROVAL,
             'action': 'c235hc/git-repair', 'wire_hash': forced.go_hash(wire)}
+
+
+def evidence(operation):
+    return {'operation': operation, 'intent': 'matched', 'result': 'failed-or-uncertain',
+            'artifacts': {kind: {name: 'missing' for name in ('git', 'git-man')}
+                          for kind in ('candidate', 'rollback')}, 'extracted': 'missing',
+            'installed': {name: {'version': '1.0', 'status': 'installed', 'hold': False}
+                          for name in ('git', 'git-man', 'libcurl3t64-gnutls')},
+            'unrelated_pending': {'configure': 0, 'triggers': 0},
+            'curl_requirement': 'unavailable', 'curl_relation': 'unavailable', 'simulation': 'not-run'}
 
 
 class RouteTests(unittest.TestCase):
@@ -184,7 +195,7 @@ class IdentityTests(unittest.TestCase):
 
 class OwnerTests(unittest.TestCase):
     @contextlib.contextmanager
-    def installed(self, host_error=None):
+    def installed(self, host_error=None, diagnostic_result=None, observation_error=None, observed=None, response_override=None):
         import shutil
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -228,13 +239,25 @@ class OwnerTests(unittest.TestCase):
                     kw['stdout'].write(output.getvalue().encode())
                     return subprocess.CompletedProcess(argv, 1)
                 result = snapshot() if values[0] == 'check' else {'state': 'repaired', 'managed_git_pass': True, 'rollback_retained': True}
+                if len(values) == 5:
+                    # Execute the generated suffix and actual read-only main.
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output), patch.object(worker, 'instance'), \
+                            patch.object(worker, 'observe', return_value=observed or snapshot(), side_effect=observation_error), \
+                            patch.object(worker, 'diagnose', return_value=diagnostic_result or evidence(values[4]['operation'])):
+                        exec(compile(ast.Module(body=[tree.body[-1]], type_ignores=[]), '<diagnostic-entry>', 'exec'),
+                             {'main': worker.main, 'json': json, 'check_failure': worker.check_failure,
+                              'package_evidence': worker.package_evidence})
+                    result = json.loads(output.getvalue())
+                    if response_override is not None:result = response_override
                 if values[0] == 'repair':effects.append(values)
                 kw['stdout'].write(json.dumps(result).encode())
                 return subprocess.CompletedProcess(argv, 0)
             claim_boundary = Mock(side_effect=lambda tool, args: approved('support-git-repair c235hc ' + args[2] + ' ' + args[3]))
             helper = types.SimpleNamespace(digest=worker.digest, write_once=worker.write_once,
                 trusted_directory=lambda _: None, CHECK_FAILURE_REASONS=worker.CHECK_FAILURE_REASONS,
-                PackageEvidenceRefused=worker.PackageEvidenceRefused, package_evidence=worker.package_evidence)
+                PackageEvidenceRefused=worker.PackageEvidenceRefused, package_evidence=worker.package_evidence,
+                diagnostic_json=lambda path: json.loads(path.read_text()), diagnostic_valid=worker.diagnostic_valid)
             rs = types.SimpleNamespace(load=lambda name, path: helper if name == 'fixed_git_worker' else types.SimpleNamespace(require_owner=claim_boundary))
             with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_c235hc_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
                 (root / 'work').mkdir()
@@ -337,7 +360,10 @@ class OwnerTests(unittest.TestCase):
             self.assertEqual(renewed['plan_id'], ident)
             self.assertEqual(json.loads(saved.read_text())['expires'], 1001800)
             # Action-wide consumption forbids renewing expiry as a retry path.
-            worker.write_once(root / 'work/git-repair/action.intent', {'state': 'consumed'})
+            receipt = {'box': 'c235hc', 'source': SHA, 'plan_id': ident, 'state': 'consumed',
+                       **approved('support-git-repair c235hc ' + SHA + ' ' + ident)}
+            worker.write_once(root / 'work/git-repair/action.intent', receipt)
+            worker.write_once(root / 'work/git-repair' / (ident + '.intent'), receipt)
             original = saved.read_bytes()
             with patch.object(gateway.time, 'time', return_value=2000000):
                 stopped = self.check(source, rs)
@@ -360,9 +386,171 @@ class OwnerTests(unittest.TestCase):
                 self.assertFalse(effects)
                 if fault != 'staff':approved_claim.assert_not_called()
 
+    def test_consumed_check_uses_original_expired_plan_without_rewriting_any_evidence(self):
+        with self.installed() as (source, rs, effects, calls, claim, root):
+            plan = self.check(source, rs)
+            ident = plan['plan_id']
+            with contextlib.redirect_stdout(io.StringIO()):
+                gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+            directory = root / 'work/git-repair'
+            saved = directory / (ident + '.plan')
+            stored = json.loads(saved.read_text()); stored['expires'] = 1
+            saved.write_text(json.dumps(stored))
+            before = {path.name: path.read_bytes() for path in directory.iterdir()}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                gateway.run_fixed_git(str(source), {}, 'git-check', 'f' * 40, '', rs, (17, 18))
+            checked = json.loads(out.getvalue())
+            self.assertTrue(checked['replay_blocked'])
+            self.assertFalse(checked['eligible'])
+            self.assertEqual(checked['retained_result'], 'repaired')
+            self.assertEqual(checked['snapshot'], snapshot())
+            self.assertEqual(checked['diagnostic']['operation'], ident)
+            self.assertEqual(calls[-1][4], {'snapshot': snapshot(), 'operation': ident})
+            self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                gateway.run_fixed_git(str(source), {}, 'git-repair', 'f' * 40, checked['plan_id'], rs, (17, 18))
+            self.assertEqual(len(effects), 1); claim.assert_called_once()
+
+    def test_retained_evidence_survives_observation_refusal_without_plan_renewal(self):
+        for error, reason in ((ValueError('package is not from the configured official Ubuntu archive'), 'package-origin'),
+                              (ValueError('private /path https://private.invalid/token'), 'unclassified'),
+                              (ValueError('managed Git packages are not installed'), 'installed-packages')):
+            with self.subTest(reason=reason), self.installed(observation_error=error) as (source, rs, effects, calls, claim, root):
+                plan = self.check(source, rs); ident = plan['plan_id']
+                with contextlib.redirect_stdout(io.StringIO()):
+                    gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+                directory = root / 'work/git-repair'
+                saved = directory / (ident + '.plan')
+                stored = json.loads(saved.read_text()); stored['expires'] = 1
+                saved.write_text(json.dumps(stored))
+                before = {path.name: path.read_bytes() for path in directory.iterdir()}
+                checked = self.check(source, rs)
+                self.assertEqual(checked['diagnostic'], evidence(ident))
+                self.assertEqual(checked['observation_failure'], reason)
+                self.assertFalse(checked['eligible']); self.assertTrue(checked['replay_blocked'])
+                self.assertNotIn('snapshot', checked); self.assertNotIn('plan_id', checked)
+                self.assertNotIn('private', json.dumps(checked))
+                self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
+                with self.assertRaises(ValueError):
+                    gateway.run_fixed_git(str(source), {}, 'git-repair', SHA, ident, rs, (17, 18))
+                self.assertEqual(len(effects), 1); claim.assert_called_once()
+
+    def test_consumed_candidate_already_installed_still_collects_evidence(self):
+        current = snapshot(); current['managed_git']['supports'] = True
+        with self.installed(observed=current) as (source, rs, effects, calls, claim, root):
+            plan = self.check(source, rs); ident = plan['plan_id']
+            directory = root / 'work/git-repair'
+            receipt = {'box': 'c235hc', 'source': SHA, 'plan_id': ident, 'state': 'consumed',
+                       **approved('support-git-repair c235hc ' + SHA + ' ' + ident)}
+            worker.write_once(directory / 'action.intent', receipt)
+            worker.write_once(directory / (ident + '.intent'), receipt)
+            before = {path.name: path.read_bytes() for path in directory.iterdir()}
+            checked = self.check(source, rs)
+            self.assertEqual(checked['snapshot'], current)
+            self.assertEqual(checked['diagnostic'], evidence(ident))
+            self.assertFalse(checked['eligible']); self.assertTrue(checked['replay_blocked'])
+            self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
+            self.assertFalse(effects); claim.assert_not_called()
+
+    def test_retained_observation_response_rejects_raw_labels_and_mixed_snapshots(self):
+        for fault in ('reason', 'reason-type', 'snapshot', 'extra', 'simulation'):
+            bad = {'diagnostic': evidence(IDENT), 'observation_failure': 'package-origin'}
+            if fault == 'reason':bad['observation_failure'] = '/private https://private.invalid'
+            if fault == 'reason-type':bad['observation_failure'] = []
+            if fault == 'snapshot':bad['snapshot'] = snapshot()
+            if fault == 'extra':bad['stderr'] = 'private'
+            if fault == 'simulation':bad['diagnostic']['simulation'] = 'retained-pair-only'
+            with self.subTest(fault=fault), self.installed(response_override=bad) as (source, rs, effects, calls, claim, root):
+                plan = self.check(source, rs); ident = plan['plan_id']
+                bad['diagnostic']['operation'] = ident
+                directory = root / 'work/git-repair'
+                receipt = {'box': 'c235hc', 'source': SHA, 'plan_id': ident, 'state': 'consumed',
+                           **approved('support-git-repair c235hc ' + SHA + ' ' + ident)}
+                worker.write_once(directory / 'action.intent', receipt)
+                worker.write_once(directory / (ident + '.intent'), receipt)
+                before = {path.name: path.read_bytes() for path in directory.iterdir()}
+                with self.assertRaises(ValueError):self.check(source, rs)
+                self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
+                self.assertFalse(effects); claim.assert_not_called()
+
+    def test_retained_binding_and_remote_diagnostic_injection_fail_closed(self):
+        for fault in ('intent-path', 'plan-binding', 'intent-binding', 'result-binding', 'receipt-path', 'receipt-count', 'receipt-operation'):
+            bad = evidence(IDENT)
+            if fault == 'receipt-path':bad['stderr'] = '/private/secret'
+            if fault == 'receipt-count':bad['unrelated_pending']['configure'] = True
+            with self.subTest(fault=fault), self.installed(diagnostic_result=bad) as (source, rs, effects, calls, claim, root):
+                plan = self.check(source, rs); ident = plan['plan_id']
+                directory = root / 'work/git-repair'
+                receipt = {'box': 'c235hc', 'source': SHA, 'plan_id': ident, 'state': 'consumed',
+                           **approved('support-git-repair c235hc ' + SHA + ' ' + ident)}
+                if fault == 'intent-path':receipt['plan_id'] = '../../private/secret'
+                if fault == 'intent-binding':receipt['source'] = 'f' * 40
+                worker.write_once(directory / 'action.intent', receipt)
+                worker.write_once(directory / (ident + '.intent'), receipt)
+                if fault == 'result-binding':
+                    worker.write_once(directory / (ident + '.result'), {**receipt, 'source': 'f' * 40,
+                                      'state': 'failed-or-uncertain', 'grant': 'closed', 'replay': 'blocked'})
+                if fault == 'plan-binding':
+                    saved = directory / (ident + '.plan')
+                    stored = json.loads(saved.read_text()); stored['plan']['server_id'] = APPROVAL
+                    saved.write_text(json.dumps(stored))
+                if fault != 'receipt-operation':bad['operation'] = ident
+                before = {path.name: path.read_bytes() for path in directory.iterdir()}
+                with self.assertRaises(ValueError):self.check(source, rs)
+                self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
+                self.assertFalse(effects); claim.assert_not_called()
+
 
 
 class HostTests(unittest.TestCase):
+    def test_retained_diagnostic_precedes_observation(self):
+        events = []
+        def diagnose(*args):
+            events.append('diagnose'); return evidence(IDENT)
+        def observe():
+            events.append('observe'); raise ValueError('private /path https://private.invalid')
+        with patch.object(worker, 'instance'), patch.object(worker, 'diagnose', side_effect=diagnose), \
+                patch.object(worker, 'observe', side_effect=observe):
+            response = worker.main('check', 'fixed', diagnostic={'snapshot': snapshot(), 'operation': IDENT})
+        self.assertEqual(events, ['diagnose', 'observe'])
+        self.assertEqual(response, {'diagnostic': evidence(IDENT), 'observation_failure': 'unclassified'})
+
+    def test_diagnostic_parameter_is_not_a_write_route(self):
+        with patch.object(worker, 'instance'), patch.object(worker, 'observe') as observe, \
+                patch.object(worker, 'repair') as repair, patch.object(worker, 'write_once') as write, \
+                patch.object(worker.fcntl, 'flock') as lock:
+            with self.assertRaisesRegex(ValueError, '^diagnostics are read-only$'):
+                worker.main('repair', 'fixed', snapshot(), IDENT,
+                            diagnostic={'snapshot': snapshot(), 'operation': IDENT})
+            observe.assert_not_called(); repair.assert_not_called()
+            write.assert_not_called(); lock.assert_not_called()
+
+    def test_diagnostic_collector_bounds_stdout_stderr_and_time(self):
+        for stream in ('stdout', 'stderr'):
+            program = "import sys; sys." + stream + ".write('private-output' * 10000)"
+            with self.subTest(stream=stream), self.assertRaisesRegex(ValueError, '^diagnostic command bound$'):
+                worker.diagnostic_run(['/usr/bin/python3', '-I', '-c', program], limit=1024)
+        with self.assertRaisesRegex(ValueError, '^diagnostic command bound$'):
+            worker.diagnostic_run(['/usr/bin/python3', '-I', '-c', 'while True: pass'], timeout=0.05)
+
+    def test_diagnostic_reader_rejects_custody_links_and_size_before_read(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker, 'trusted_directory'):
+            path = Path(directory) / 'artifact'; path.write_bytes(b'{}')
+            info = path.stat()
+            for fault in ('owner', 'group', 'writable', 'hardlink', 'oversize'):
+                fields = [info.st_mode, info.st_ino, info.st_dev, 1, 0, 0, 2,
+                          info.st_atime, info.st_mtime, info.st_ctime]
+                if fault == 'owner':fields[4] = 12345
+                if fault == 'group':fields[5] = 12345
+                if fault == 'writable':fields[0] |= 0o020
+                if fault == 'hardlink':fields[3] = 2
+                if fault == 'oversize':fields[6] = 16385
+                with self.subTest(fault=fault), patch.object(os, 'fstat', return_value=os.stat_result(fields)), \
+                        patch.object(os, 'read', side_effect=AssertionError('unsafe read')), self.assertRaises(ValueError):
+                    worker.diagnostic_json(path)
+            link = Path(directory) / 'link'; link.symlink_to(path)
+            with self.assertRaises(OSError):worker.diagnostic_json(link)
+
     def test_fetch_refuses_redirects_encoded_or_oversized_responses(self):
         for fault in (None, 'encoding', 'oversized', 'redirect'):
             response = Mock(status=200, headers={})
@@ -531,7 +719,7 @@ class AptTransactionTests(unittest.TestCase):
     """Real apt, real locks, private state, fake dpkg. Never host package writes."""
 
     @contextlib.contextmanager
-    def fixture(self):
+    def fixture(self, dependency=None):
         with tempfile.TemporaryDirectory(prefix='fixed-git-apt-') as temporary:
             root = Path(temporary)
             for name in ('state/lists/partial', 'cache/archives/partial', 'log', 'etc/parts',
@@ -549,6 +737,7 @@ class AptTransactionTests(unittest.TestCase):
                 control.mkdir(parents=True)
                 (control / 'control').write_text(chr(10).join([
                     'Package: ' + name, 'Version: 2.0', 'Architecture: ' + arch,
+                    *(['Depends: ' + dependency] if dependency and name == 'git' else []),
                     'Maintainer: Fixture <fixture@example.invalid>', 'Description: fixture', '']))
                 archive = root / Path(package['candidate']['filename']).name
                 subprocess.run(['/usr/bin/dpkg-deb', '--build', str(control.parent), str(archive)],
@@ -557,6 +746,7 @@ class AptTransactionTests(unittest.TestCase):
             fake = root / 'fake-dpkg'
             fake.write_text(chr(10).join([
                 '#!/usr/bin/python3', 'import json, sys',
+                "if sys.argv[1:] == ['--print-foreign-architectures']: raise SystemExit(0)",
                 'with open(' + repr(str(root / 'dpkg-calls')) + ', "a") as stream:',
                 '    stream.write(json.dumps(sys.argv[1:]) + chr(10))', '']))
             fake.chmod(0o700)
@@ -589,6 +779,128 @@ class AptTransactionTests(unittest.TestCase):
         calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [args for args in calls if any(action in args for action in
                 ('--unpack', '--configure', '--remove', '--purge', '--triggers-only', '--set-selections'))]
+
+    @contextlib.contextmanager
+    def diagnostic_fixture(self, dependency=None):
+        import shutil
+        with self.fixture(dependency) as (root, state):
+            target = root / 'repair'; target.mkdir(mode=0o700)
+            worker.write_once(target / 'action.intent', {'operation': IDENT, 'state': 'consumed'})
+            worker.write_once(target / (IDENT + '.intent'), {'operation': IDENT, 'state': 'consumed'})
+            worker.write_once(target / (IDENT + '.result'), {'state': 'failed-or-uncertain', 'replay': 'blocked'})
+            candidate = target / (IDENT + '.candidate'); candidate.mkdir(mode=0o700)
+            for name in ('git', 'git-man'):
+                record = state['packages'][name]['candidate']
+                path = root / Path(record['filename']).name
+                record['size'] = path.stat().st_size
+                shutil.copy(path, candidate / path.name)
+            extracted = target / (IDENT + '.extract'); extracted.mkdir(mode=0o700)
+            (extracted / 'must-not-run').write_text('not executable evidence')
+            with (root / 'dpkg/status').open('a') as stream:
+                stream.write('Package: libcurl3t64-gnutls\nStatus: hold ok installed\nArchitecture: amd64\nVersion: 8.0.1\nDescription: fixture\n\n')
+            # Only fixture custody is translated. All file opens, reads, hashes,
+            # control commands and bounded collectors are real. No apt is called.
+            original_fstat, original_run = os.fstat, worker.diagnostic_run
+            def root_fstat(fd):
+                st = original_fstat(fd)
+                return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, 0, 0,
+                                       st.st_size, st.st_atime, st.st_mtime, st.st_ctime))
+            def custody(path):
+                path.relative_to(root)
+                for directory in (path, *path.parents):
+                    info = directory.lstat()
+                    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+                        raise ValueError('unsafe fixture directory')
+                    if directory == root:break
+            calls = []
+            def run(argv, **kw):
+                calls.append(argv)
+                if argv[0] == '/usr/bin/dpkg-query':
+                    argv = [argv[0], '--admindir=' + str(root / 'dpkg'), *argv[1:]]
+                return original_run(argv, **kw)
+            with patch.object(worker, 'ROOT', target), patch.object(worker, 'trusted_directory', side_effect=custody), \
+                    patch.object(os, 'fstat', side_effect=root_fstat), \
+                    patch.object(worker, 'diagnostic_run', side_effect=run), \
+                    patch.object(worker, 'instance'), patch.object(worker, 'observe', return_value=state), \
+                    patch.object(worker, 'fetch', side_effect=AssertionError('diagnostic network')), \
+                    patch.object(worker, 'write_once', side_effect=AssertionError('diagnostic write')), \
+                    patch.object(worker.fcntl, 'flock', side_effect=AssertionError('diagnostic lock')):
+                yield root, target, state, calls
+
+    def test_read_only_evidence_runs_real_control_without_apt_or_changes(self):
+        with self.diagnostic_fixture() as (root, target, state, calls):
+            self.status(root, 'triggers-pending')
+            # Keep curl installed and held while adding unrelated pending data.
+            with (root / 'dpkg/status').open('a') as stream:
+                stream.write('Package: libcurl3t64-gnutls\nStatus: hold ok installed\nArchitecture: amd64\nVersion: 8.0.1\nDescription: fixture\n\n')
+            def retained():
+                return {str(p.relative_to(root)): (p.is_dir(), p.stat().st_mtime_ns,
+                        p.read_bytes() if p.is_file() else None) for p in root.rglob('*')}
+            before = retained()
+            response = worker.main('check', 'fixed', diagnostic={'snapshot': state, 'operation': IDENT})
+            result = response['diagnostic']
+            self.assertEqual(response['snapshot'], state)
+            self.assertEqual(result['artifacts']['candidate'], {'git': 'control-verified', 'git-man': 'control-verified'})
+            self.assertEqual(result['simulation'], 'not-run')
+            self.assertEqual(result['unrelated_pending'], {'configure': 0, 'triggers': 1})
+            self.assertEqual(result['installed']['libcurl3t64-gnutls'], {'version': '8.0.1', 'status': 'installed', 'hold': True})
+            self.assertEqual(result['extracted'], 'present')
+            self.assertEqual(result['result'], 'failed-or-uncertain')
+            self.assertEqual(before, retained())
+            self.assertFalse(self.effects(root))
+            self.assertEqual([call[0] for call in calls], ['/usr/bin/dpkg-query', '/usr/bin/dpkg-deb', '/usr/bin/dpkg-deb'])
+
+    def test_inherited_install_hook_never_runs_during_diagnostic(self):
+        with self.diagnostic_fixture('libcurl3t64-gnutls (>= 8.3.0)') as (root, target, state, calls):
+            marker = root / 'inherited-hook-marker'
+            # A real inherited apt hook, not a mocked apt response. All apt
+            # state and the marker stay inside this private fixture.
+            (root / 'etc/parts/99-install-hook').write_text(
+                'APT::Install::Pre-Invoke { "touch ' + str(marker) + '"; };' + chr(10))
+            config = subprocess.run(['/usr/bin/apt-config', 'dump'], env=worker.ENV,
+                                    check=True, capture_output=True, text=True, timeout=10)
+            self.assertIn('APT::Install::Pre-Invoke', config.stdout)
+            self.assertIn(str(marker), config.stdout)
+            response = worker.main('check', 'fixed', diagnostic={'snapshot': state, 'operation': IDENT})
+            result = response['diagnostic']
+            self.assertEqual(result['artifacts']['candidate'], {'git': 'control-verified', 'git-man': 'control-verified'})
+            self.assertEqual(result['simulation'], 'not-run')
+            self.assertEqual(result['curl_relation'], 'below-required')
+            self.assertFalse(marker.exists())
+            self.assertFalse(any(call[0] == '/usr/bin/apt-get' for call in calls))
+            self.assertFalse(self.effects(root))
+
+    def test_dependency_mismatch_is_evidence_not_a_production_cause(self):
+        with self.diagnostic_fixture('libcurl3t64-gnutls (>= 8.3.0)') as (root, target, state, calls):
+            result = worker.diagnose(state, IDENT)
+            self.assertEqual(result['curl_requirement'], '8.3.0')
+            self.assertEqual(result['curl_relation'], 'below-required')
+            self.assertEqual(result['simulation'], 'not-run')
+            self.assertNotIn('review-unrelated', json.dumps(result))
+            self.assertFalse(self.effects(root))
+
+    def test_unsafe_or_changed_artifacts_never_invoke_apt(self):
+        for fault in ('symlink', 'directory-link', 'oversize', 'different', 'control', 'intent', 'injected-operation'):
+            with self.subTest(fault=fault), self.diagnostic_fixture() as (root, target, state, calls):
+                candidate = target / (IDENT + '.candidate')
+                path = candidate / Path(state['packages']['git']['candidate']['filename']).name
+                if fault == 'symlink':
+                    path.unlink(); path.symlink_to(root / path.name)
+                elif fault == 'directory-link':
+                    candidate.rename(target / 'retained'); candidate.symlink_to(target / 'retained')
+                elif fault == 'oversize':
+                    with path.open('r+b') as stream:stream.truncate(worker.MAX_DEB + 1)
+                elif fault == 'different':path.write_bytes(b'different')
+                elif fault == 'control':state['packages']['git']['candidate']['version'] = '3.0'
+                elif fault == 'intent':(target / 'action.intent').write_text(json.dumps({'operation': '9' * 64, 'state': 'consumed'}))
+                if fault == 'injected-operation':
+                    with self.assertRaises(ValueError):worker.diagnose(state, '../private')
+                else:
+                    result = worker.diagnose(state, IDENT)
+                    self.assertEqual(result['simulation'], 'not-run')
+                    worker.diagnostic_valid(result, IDENT)
+                self.assertFalse(any(call[0] == '/usr/bin/apt-get' for call in calls))
+                self.assertFalse(self.effects(root))
 
     def test_actual_hook_refuses_unrelated_pending_before_any_dpkg_effect(self):
         for pending in ('unpacked', 'half-configured'):

@@ -5,6 +5,8 @@ The check reads stock Ubuntu apt evidence and fixed signed Git PPA metadata.
 Only private temporary metadata files are written during a check.
 """
 import base64
+import contextlib
+import selectors
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 import fcntl
@@ -563,12 +565,235 @@ def check_failure(error):
     return "unclassified"
 
 
-def main(mode, server, expected=None, operation=None):
+# Separate from the repair collector: bound both pipes during collection.
+# No raw output is written to disk or returned in a diagnostic receipt.
+def diagnostic_run(argv, *, pass_fds=(), limit=1024 * 1024, timeout=15):
+    with subprocess.Popen(argv, env=ENV, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          pass_fds=pass_fds) as child:
+        output, total = bytearray(), 0
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                selector.register(child.stderr, selectors.EVENT_READ)
+                deadline = time.monotonic() + timeout
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError('diagnostic command bound')
+                    for key, _ in selector.select(remaining):
+                        block = os.read(key.fd, min(65536, limit + 1 - total))
+                        total += len(block)
+                        if total > limit:
+                            raise ValueError('diagnostic command bound')
+                        if key.fileobj is child.stdout:
+                            output.extend(block)
+                        if not block:
+                            selector.unregister(key.fileobj)
+                code = child.wait(timeout=max(0.001, deadline - time.monotonic()))
+                return code, output.decode('utf-8')
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+
+
+@contextlib.contextmanager
+def diagnostic_file(path, limit):
+    trusted_directory(path.parent)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_gid != 0
+                or st.st_mode & 0o022 or st.st_nlink != 1 or not 0 < st.st_size <= limit):
+            raise ValueError('unsafe diagnostic file')
+        yield fd, st.st_size
+    finally:
+        os.close(fd)
+
+
+def diagnostic_json(path):
+    with diagnostic_file(path, 16384) as (fd, size):
+        data = os.read(fd, size + 1)
+        if len(data) != size:
+            raise ValueError('changed diagnostic file')
+        return json.loads(data)
+
+
+DIAGNOSTIC_PACKAGES = ('git', 'git-man', 'libcurl3t64-gnutls')
+ARTIFACT_LABELS = ('missing', 'unsafe-or-different', 'hash-verified', 'control-verified')
+PACKAGE_STATES = ('not-installed', 'config-files', 'half-installed', 'unpacked',
+                  'half-configured', 'triggers-awaited', 'triggers-pending', 'installed')
+
+
+def diagnostic_valid(value, operation):
+    if (not isinstance(value, dict) or set(value) != {'operation', 'intent', 'result', 'artifacts',
+            'extracted', 'installed', 'unrelated_pending', 'curl_requirement', 'curl_relation', 'simulation'}
+            or value['operation'] != operation
+            or value['intent'] not in ('matched', 'unavailable')
+            or value['result'] not in ('failed-or-uncertain', 'repaired', 'unavailable')
+            or value['extracted'] not in ('present', 'missing', 'unsafe')
+            or value['simulation'] != 'not-run'
+            or value['curl_relation'] not in ('satisfied', 'below-required', 'not-installed', 'unavailable')
+            or not isinstance(value['curl_requirement'], str)
+            or not (value['curl_requirement'] == 'unavailable' or VERSION.fullmatch(value['curl_requirement']))):
+        raise ValueError('invalid Git diagnostic receipt')
+    artifacts, installed, counts = value['artifacts'], value['installed'], value['unrelated_pending']
+    if (not isinstance(artifacts, dict) or set(artifacts) != {'candidate', 'rollback'}
+            or not isinstance(installed, dict) or set(installed) != set(DIAGNOSTIC_PACKAGES)
+            or not isinstance(counts, dict) or set(counts) != {'configure', 'triggers'}
+            or any(type(n) is not int or not 0 <= n <= 100000 for n in counts.values())):
+        raise ValueError('invalid Git diagnostic receipt')
+    for records in artifacts.values():
+        if (not isinstance(records, dict) or set(records) != {'git', 'git-man'}
+                or any(label not in ARTIFACT_LABELS for label in records.values())):
+            raise ValueError('invalid Git diagnostic receipt')
+    for record in installed.values():
+        if (not isinstance(record, dict) or set(record) != {'version', 'status', 'hold'}
+                or record['status'] not in (*PACKAGE_STATES, 'unavailable')
+                or type(record['hold']) is not bool or not isinstance(record['version'], str)
+                or not (record['version'] == 'unavailable' or VERSION.fullmatch(record['version']))):
+            raise ValueError('invalid Git diagnostic receipt')
+
+
+def diagnostic_installed():
+    code, output = diagnostic_run(['/usr/bin/dpkg-query', '-W',
+        '-f=${binary:Package}\t${Version}\t${Status}\n'], limit=4 * 1024 * 1024)
+    if code:
+        raise ValueError('diagnostic package query')
+    installed = {name: {'version': 'unavailable', 'status': 'not-installed', 'hold': False}
+                 for name in DIAGNOSTIC_PACKAGES}
+    counts, seen = {'configure': 0, 'triggers': 0}, set()
+    for line in output.splitlines():
+        name, version, status = line.split('\t')
+        selection, error, state = status.split()
+        if (selection not in ('unknown', 'install', 'hold', 'deinstall', 'purge')
+                or error not in ('ok', 'reinstreq') or state not in PACKAGE_STATES):
+            raise ValueError('invalid diagnostic package status')
+        fixed = name.split(':')[0]
+        if fixed in installed:
+            if fixed in seen or (version and not VERSION.fullmatch(version)):
+                raise ValueError('invalid diagnostic package version')
+            seen.add(fixed)
+            installed[fixed] = {'version': version or 'unavailable', 'status': state, 'hold': selection == 'hold'}
+        elif state in ('half-installed', 'unpacked', 'half-configured') or error == 'reinstreq':
+            counts['configure'] += 1
+        elif state in ('triggers-awaited', 'triggers-pending'):
+            counts['triggers'] += 1
+    return installed, counts
+
+
+def diagnose(snapshot, operation):
+    # Only the controller's original hash-bound plan supplies archive metadata.
+    if not isinstance(operation, str) or not SHA.fullmatch(operation):
+        raise ValueError('invalid diagnostic operation')
+    value = {'operation': operation, 'intent': 'unavailable', 'result': 'unavailable',
+             'artifacts': {kind: {name: 'missing' for name in ('git', 'git-man')}
+                           for kind in ('candidate', 'rollback')},
+             'extracted': 'missing', 'installed': {}, 'unrelated_pending': {},
+             'curl_requirement': 'unavailable', 'curl_relation': 'unavailable', 'simulation': 'not-run'}
+    value['installed'], value['unrelated_pending'] = diagnostic_installed()
+    try:
+        intent = {'operation': operation, 'state': 'consumed'}
+        if (diagnostic_json(ROOT / 'action.intent') != intent
+                or diagnostic_json(ROOT / (operation + '.intent')) != intent):
+            raise ValueError('diagnostic operation mismatch')
+        value['intent'] = 'matched'
+    except (OSError, ValueError):
+        return value
+    try:
+        terminal = diagnostic_json(ROOT / (operation + '.result'))
+        if terminal == {'state': 'failed-or-uncertain', 'replay': 'blocked'}:
+            value['result'] = 'failed-or-uncertain'
+        elif terminal == {'state': 'repaired', 'managed_git_pass': True, 'rollback_retained': True}:
+            value['result'] = 'repaired'
+    except (OSError, ValueError):
+        pass
+    try:
+        trusted_directory(ROOT / (operation + '.extract'))
+        value['extracted'] = 'present'
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        value['extracted'] = 'unsafe'
+    # Keep descriptors open through control inspection; four 32 MiB
+    # files maximum. Never execute anything from an archive or extraction.
+    with contextlib.ExitStack() as stack:
+        for kind in ('rollback', 'candidate'):
+            directory = ROOT / (operation + '.' + kind)
+            for name in ('git', 'git-man'):
+                expected = snapshot['packages'][name][kind]
+                filename = archive_path(expected['filename'], name, expected['architecture'])
+                path = directory / Path(filename).name
+                try:
+                    fd, size = stack.enter_context(diagnostic_file(path, MAX_DEB))
+                    value['artifacts'][kind][name] = 'unsafe-or-different'
+                    if size != expected['size']:
+                        continue
+                    hashed, remaining = hashlib.sha256(), size
+                    while remaining:
+                        block = os.read(fd, min(65536, remaining))
+                        if not block:
+                            raise ValueError('short diagnostic archive')
+                        hashed.update(block)
+                        remaining -= len(block)
+                    if os.read(fd, 1) or hashed.hexdigest() != expected['sha256']:
+                        continue
+                    value['artifacts'][kind][name] = 'hash-verified'
+                    archive = '/proc/self/fd/' + str(fd)
+                    code, output = diagnostic_run(['/usr/bin/dpkg-deb', '-f', archive,
+                        'Package', 'Version', 'Architecture', 'Depends'], pass_fds=(fd,), limit=16384)
+                    fields = dict(line.split(': ', 1) for line in output.splitlines())
+                    if (code or fields.get('Package') != name or fields.get('Version') != expected['version']
+                            or fields.get('Architecture') != expected['architecture']):
+                        continue
+                    value['artifacts'][kind][name] = 'control-verified'
+                    if kind == 'candidate':
+                        if name == 'git':
+                            requirements = [part.strip() for part in fields.get('Depends', '').split(',')
+                                            if 'libcurl3t64-gnutls' in part]
+                            match = re.fullmatch(r'libcurl3t64-gnutls \(>= ([0-9][A-Za-z0-9.+:~_-]{0,99})\)',
+                                                 requirements[0]) if len(requirements) == 1 else None
+                            if match:
+                                value['curl_requirement'] = match[1]
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    value['artifacts'][kind][name] = 'unsafe-or-different'
+        requirement = value['curl_requirement']
+        installed = value['installed']['libcurl3t64-gnutls']
+        if requirement != 'unavailable':
+            if installed['status'] != 'installed':
+                value['curl_relation'] = 'not-installed'
+            elif installed['version'] != 'unavailable':
+                import apt_pkg
+                apt_pkg.init_system()
+                value['curl_relation'] = ('satisfied' if apt_pkg.version_compare(installed['version'], requirement) >= 0
+                                          else 'below-required')
+    diagnostic_valid(value, operation)
+    return value
+
+
+def main(mode, server, expected=None, operation=None, diagnostic=None):
     instance(server)
     if mode == 'check':
         # No package/config writes, lock creation, apt update or installation.
         # Only signed network metadata and automatically removed private scratch.
+        if diagnostic is not None:
+            if (expected is not None or operation is not None or not isinstance(diagnostic, dict)
+                    or set(diagnostic) != {'snapshot', 'operation'}):
+                raise ValueError('invalid diagnostic request')
+            evidence = diagnose(diagnostic['snapshot'], diagnostic['operation'])
+            try:
+                snapshot = observe()
+            except Exception as error:
+                # Retained evidence does not depend on current metadata. Never
+                # return raw errors or a stale/current plan on this path.
+                return {'diagnostic': evidence, 'observation_failure': check_failure(error)}
+            return {'snapshot': snapshot, 'diagnostic': evidence}
         return observe()
+    if diagnostic is not None:
+        raise ValueError('diagnostics are read-only')
     if mode != 'repair' or expected is None or not isinstance(operation, str) or not SHA.fullmatch(operation):
         raise ValueError('invalid fixed action')
     if not expected['candidate_supports_feature'] or expected['managed_git']['supports']:
