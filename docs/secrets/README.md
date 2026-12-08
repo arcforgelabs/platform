@@ -40,13 +40,13 @@ Grafana sends the reminders (Samuel's choice, 12 Nov 2026). The daily GitHub job
 
 | Rule | Severity | Fires when |
 |---|---|---|
-| Key due within 30 days | high: email every 12 hours | A row's next date is 30 days away or less |
-| Key past its date | critical: email every hour until fixed, and a phone page once IRM is on | The next date has come (00:00 UTC on that date) |
+| Key due within 30 days | warning: email once a day, no page | A row's next date is 30 days away or less |
+| Key past its date | warning: email once a day, no page | The next date has come (00:00 UTC on that date) |
 | Key register not read | high | No complete read for 2 days, or the gateway's Alloy reports and no register series exists |
 
 A register with a problem (`--check` fails) writes nothing. The old file stays, and "Key register not read" fires 2 days later. So keep `--check` green: it runs in CI.
 
-The alert closes when the row has a new date and a role run has copied it. Until then a key past its date sends a critical email every hour. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a journal.
+The alert closes when the row has a new date and a role run has copied it. Until then a key past its date stays visible and sends a warning email once a day. Existing IRM groups need acknowledgement and manual closure; the severity change does not close them. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a journal.
 
 Run it by hand:
 

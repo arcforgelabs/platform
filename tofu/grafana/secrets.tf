@@ -1,6 +1,6 @@
 # Key expiry reminders from the secret register (docs/secrets/README.md,
-# Alerts). Samuel chose this route on 12 Nov 2026 (decision card: Grafana
-# emails at 30 days and pages on the date). A daily timer on prod-forge-gateway
+# Alerts). Key dates are maintenance reminders: warning-level email only,
+# including overdue review and rotation dates. A daily timer on prod-forge-gateway
 # (gateway-runner role, tasks/secret-register.yml) writes one
 # arcforge_secret_next_date_timestamp_seconds series per live or retire row
 # into Alloy's text file folder. Its labels are the row id, vendor, owner,
@@ -28,18 +28,18 @@ locals {
     "Key due within 30 days" = [
       local.prom,
       "(${local.secret_left} <= bool 2592000) and ${local.secret_left} > 0",
-      "high", "5m", "OK",
+      "warning", "5m", "OK",
       "Key {{ $labels.id }} ({{ $labels.vendor }}): {{ $labels.why }} on {{ $labels.date }}. Owner: {{ $labels.owner }}",
       "gt",
       local.secret_annotations,
     ]
-    # On the date itself: the critical route, so the phone pages once IRM
-    # is on. It stays until the row has a new date and a role run, and the
-    # critical route sends it again each hour.
+    # An overdue date is still a maintenance reminder, not proof of an
+    # outage or compromise. Keep it visible and send warning email daily;
+    # never send it to the critical phone escalation chain.
     "Key past its date" = [
       local.prom,
       "${local.secret_left} <= bool 0",
-      "critical", "5m", "OK",
+      "warning", "5m", "OK",
       "Key {{ $labels.id }} ({{ $labels.vendor }}): {{ $labels.why }} date {{ $labels.date }} has come. Owner: {{ $labels.owner }}",
       "gt",
       local.secret_annotations,
