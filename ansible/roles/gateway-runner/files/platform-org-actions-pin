@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Add the one pinned ClawHub workflow to the org Actions allowlist (#1644). Root only.
+"""Allow versions of one named ClawHub workflow in the org allowlist (#1644). Root only.
 
     <short-lived org token> | sudo platform-org-actions-pin clawhub
 
@@ -8,14 +8,17 @@ fine-grained token that Samuel makes for this one change, with only the
 organization "Administration: write" permission, and that expires in one day.
 
 The job reads both organization Actions endpoints first. It stops, with
-nothing written, unless the organization uses selected actions and the pin is
+nothing written, unless the organization uses selected actions and the pattern is
 missing. It then writes only selected-actions, keeping every existing pattern
 and both allowances, and reads both endpoints back. It prints counts and the
-check results only. A second run after success writes nothing.
+check results only. A second run after success writes nothing. Existing exact entries stay intact.
+Repository review still selects the exact workflow commit and matching CLI.
+This pattern also permits mutable refs in other eligible repositories; their
+own review controls must select safe versions. No upstream update runs here.
 
 Enterprise "Arc Forge Labs" allows every organization to choose its own
 actions (read on #1644, 23 Nov 2026), so the organization list is the owner.
-Undo: a reviewed change that removes only the pin, under a new journal.
+Undo: a reviewed change that removes only the pattern, under a new journal.
 """
 import json
 import os
@@ -26,7 +29,7 @@ import urllib.request
 
 ORG = "arcforgelabs"
 API = f"https://api.github.com/orgs/{ORG}/actions/permissions"
-PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149"
+PATTERN = "openclaw/clawhub/.github/workflows/package-publish.yml@*"
 TOKEN = re.compile(r"github_pat_[A-Za-z0-9_]{20,255}")
 HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
            "User-Agent": "platform-org-actions-pin"}
@@ -74,11 +77,11 @@ def run(token, out):
     if base.get("allowed_actions") != "selected":
         raise Refused("the organization does not use selected actions; nothing written")
     patterns = check_selected(selected)
-    print(f"before: {len(patterns)} patterns, pin present: {PIN in patterns}", file=out)
-    if PIN in patterns:
-        print("pin already present; nothing written", file=out)
+    print(f"before: {len(patterns)} patterns, pattern present: {PATTERN in patterns}", file=out)
+    if PATTERN in patterns:
+        print("pattern already present; nothing written", file=out)
         return
-    wanted = {**selected, "patterns_allowed": [*patterns, PIN]}
+    wanted = {**selected, "patterns_allowed": [*patterns, PATTERN]}
     status, _ = call(token, "PUT", f"{API}/selected-actions", wanted)
     if status != 204:
         raise Refused(f"selected-actions write returned HTTP {status}; read both endpoints before any retry")
@@ -86,10 +89,10 @@ def run(token, out):
     after_patterns = check_selected(after)
     if after_base != base:
         raise Refused("the base organization policy changed; check it before anything else")
-    if (set(after_patterns) != set(patterns) | {PIN} or after["github_owned_allowed"] != selected["github_owned_allowed"]
+    if (set(after_patterns) != set(patterns) | {PATTERN} or after["github_owned_allowed"] != selected["github_owned_allowed"]
             or after["verified_allowed"] != selected["verified_allowed"]):
-        raise Refused("readback differs from the one-pin change; check it before anything else")
-    print(f"after: {len(after_patterns)} patterns, pin present: True; base policy unchanged", file=out)
+        raise Refused("readback differs from the one-pattern change; check it before anything else")
+    print(f"after: {len(after_patterns)} patterns, pattern present: True; base policy unchanged", file=out)
 
 
 def main(argv):

@@ -690,7 +690,7 @@ check_clawhub_plan() {
 import json, sys
 
 def refuse():
-    sys.exit("platform-tofu: expected only the pinned ClawHub allowlist change; nothing applied")
+    sys.exit("platform-tofu: expected only the named ClawHub workflow allowlist change; nothing applied")
 
 def unknown(value):
     if isinstance(value, dict):
@@ -700,18 +700,23 @@ def unknown(value):
     return value is True
 
 address = "github_actions_repository_permissions.platform"
-pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149"
-previous_pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+pattern = "openclaw/clawhub/.github/workflows/package-publish.yml@*"
+legacy_pins = {
+    "openclaw/clawhub/.github/workflows/package-publish.yml@9eff61d0da2252e143016651fe5846134e4e6149",
+    "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd",
+}
 plan = json.load(sys.stdin)
 if (plan.get("errored") or plan.get("applyable") is False or plan.get("resource_drift")
         or plan.get("deferred_changes") or plan.get("output_changes")):
     refuse()
 changes = [row for row in plan["resource_changes"]
            if row["change"]["actions"] != ["no-op"] or "importing" in row["change"] or "previous_address" in row]
-if len(changes) != 1 or changes[0]["address"] != address or "previous_address" in changes[0]:
+if (len(changes) != 1 or changes[0]["address"] != address
+        or "previous_address" in changes[0] or changes[0].get("deposed") is not None):
     refuse()
 change = changes[0]["change"]
-if change["actions"] != ["update"] or unknown(change.get("after_unknown", {})):
+if (change["actions"] != ["update"] or unknown(change.get("after_unknown", {}))
+        or "generated_config" in change):
     refuse()
 before, after = change["before"], change["after"]
 for settings in (before, after):
@@ -720,13 +725,17 @@ for settings in (before, after):
             or len(settings["allowed_actions_config"]) != 1):
         refuse()
 old, new = (settings["allowed_actions_config"][0].pop("patterns_allowed") for settings in (before, after))
-if before != after or old is None or new is None:
+if (before != after or not all(isinstance(items, list) and
+        all(isinstance(item, str) for item in items) and len(set(items)) == len(items)
+        for items in (old, new))):
     refuse()
 removed, added = set(old) - set(new), set(new) - set(old)
-if (removed, added) not in ((set(), {pin}), ({pin}, set()),
-                           ({previous_pin}, {pin}), ({pin}, {previous_pin})):
+allowed = [(set(), {pattern}), ({pattern}, set())]
+for legacy in legacy_pins:
+    allowed.extend([({legacy}, {pattern}), ({pattern}, {legacy})])
+if (removed, added) not in allowed:
     refuse()
-if "importing" in change and (change["importing"].get("id") != "platform" or pin not in new):
+if "importing" in change and (change["importing"].get("id") != "platform" or pattern not in new):
     refuse()
 '
 }

@@ -410,6 +410,21 @@ as an undo (that would choose the full features), install an old SHA, move
 `current` by hand, or reset the floor. Retire the selection only with a
 separate review of the complete replacement and the user-sync source.
 
+The organization allowance helper keeps its historical
+`platform-org-actions-pin clawhub` entry point. Its reviewed source now adds
+only `openclaw/clawhub/.github/workflows/package-publish.yml@*`, not a selected
+commit. It preserves exact legacy entries, every other pattern, both allowances
+and the base policy. It keeps the protected-stdin credential contract and no-op
+repeat behavior. The helper has no shelf mapping or sudo admission; it remains source-only.
+A normal tools installation does not install or run this helper.
+Establish its admitted route separately without adding grants in this change.
+The repository apply guard permits only the matching named-workflow migration
+or reviewed rollback. General reviewed apply stays restricted to release rulesets.
+Follow [policy ownership and delivery](../../../tofu/github/README.md#private-platform-actions-allowlist)
+for separate source, tool installation, policy application and live verification.
+Rehearse against the actual installed shelf; historical selections below are
+not an installation instruction or current authorization.
+
 The `clawhub-allowlist` selection starts from the verified Octopool shelf
 `4386f01ca91031c70b9b770cb719bdba5a3c588d`. It changes only `platform-tofu`
 and selects shelf `9a68d104aa262c526dcb5e37db71aff693dbec54`. It keeps the

@@ -1,8 +1,11 @@
-"""Offline proof at the fixed Git action's owning boundaries. No live apt/SSH."""
+"""Fixed Git boundary proof. Isolated apt state and fake dpkg; no live host/SSH."""
 import ast
 import base64
 import contextlib
 import copy
+from datetime import datetime, timezone
+import gzip
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -46,7 +49,8 @@ def snapshot():
     return {'os': 'noble', 'apt_config': 'c' * 64, 'candidate_supports_feature': True,
             'managed_git': {'path': '/usr/local/bin/git', 'sha256': 'd' * 64, 'path_sha256': 'e' * 64, 'supports': False},
             'packages': {name: {kind: {'version': version, 'sha256': ('f' if kind == 'candidate' else '1') * 64,
-                                      'architecture': 'amd64' if name == 'git' else 'all'}
+                                      'architecture': 'amd64' if name == 'git' else 'all',
+                                      'filename': 'pool/main/g/git/' + name + '_2.45.2-1ubuntu1_' + ('amd64' if name == 'git' else 'all') + '.deb', 'size': 123}
                                for kind, version in [('candidate', '1:2.45.2-1ubuntu1'), ('rollback', '1:2.43.0-1ubuntu1')]}
                          for name in ('git', 'git-man')}}
 
@@ -200,6 +204,12 @@ class OwnerTests(unittest.TestCase):
                 self.assertIn('StrictHostKeyChecking=yes', argv)
                 self.assertIn('IdentityAgent=none', argv)
                 self.assertEqual(kw['pass_fds'], (17, 18))
+                payload = (ROOT / 'ansible/files/c235hc-git-repair.py').read_bytes()
+                self.assertTrue(kw['input'].startswith(payload))
+                namespace = {}
+                exec(compile(payload, '<fixed-git-payload>', 'exec'), namespace)
+                self.assertEqual(namespace['PPA_KEYRING'], worker.PPA_KEYRING)
+                self.assertEqual(namespace['PPA_FINGERPRINT'], worker.PPA_FINGERPRINT)
                 tree = ast.parse(kw['input'])
                 invocation = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'main')
                 values = [ast.literal_eval(arg) for arg in invocation.args]
@@ -353,12 +363,80 @@ class OwnerTests(unittest.TestCase):
 
 
 class HostTests(unittest.TestCase):
+    def test_fetch_refuses_redirects_encoded_or_oversized_responses(self):
+        for fault in (None, 'encoding', 'oversized', 'redirect'):
+            response = Mock(status=200, headers={})
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            response.read1 = Mock(side_effect=[b'abcd' if fault == 'oversized' else b'abc', b''])
+            if fault == 'encoding':response.headers = {'Content-Encoding': 'gzip'}
+            def opener(*handlers):
+                self.assertEqual(handlers[0].proxies, {})
+                if fault == 'redirect':handlers[1].redirect_request(None, None, None, None, None)
+                return Mock(open=Mock(return_value=response))
+            with patch.object(worker.urllib.request, 'build_opener', side_effect=opener):
+                if fault is None:self.assertEqual(worker.fetch(worker.PPA + 'fixed', 3), b'abc')
+                else:
+                    with self.subTest(fault=fault), self.assertRaises(ValueError):worker.fetch(worker.PPA + 'fixed', 3)
+
+    def test_signed_metadata_linkage_fixed_authority_and_bounds(self):
+        import apt_pkg
+        apt_pkg.init()
+        packages = '\n\n'.join(
+            '\n'.join(['Package: ' + name, 'Source: git', 'Version: 1:2.56.1-0ppa1~ubuntu24.04.1',
+                       'Architecture: ' + arch, 'Size: 123', 'SHA256: ' + 'f' * 64,
+                       'Filename: pool/main/g/git/' + name + '_2.56.1-0ppa1~ubuntu24.04.1_' + arch + '.deb'])
+            for name, arch in [('git', 'amd64'), ('git-man', 'all')]).encode()
+        compressed = gzip.compress(packages)
+        release = ('Origin: LP-PPA-git-core\nLabel: Git stable releases\nSuite: noble\nCodename: noble\n'
+                   'Architectures: amd64\nComponents: main\nDate: '
+                   + datetime.now(timezone.utc).strftime('%a, %d %b %Y %H:%M:%S +0000')
+                   + '\nSHA256:\n ' + hashlib.sha256(compressed).hexdigest() + ' '
+                   + str(len(compressed)) + ' ' + worker.INDEX + '\n').encode()
+        status = '[GNUPG:] VALIDSIG ' + worker.PPA_FINGERPRINT + ' 2026-12-08 1 0 4 0 1 10 01 ' + worker.PPA_FINGERPRINT
+        for fault in (None, 'signature', 'wrong-key', 'index-hash', 'authority', 'filename', 'old', 'bomb'):
+            current = release
+            if fault == 'authority':current = current.replace(b'Codename: noble', b'Codename: jammy')
+            if fault == 'old':current = current.replace(current.split(b'Date: ')[1].split(b'\n')[0], b'Tue, 01 Jan 2019 00:00:00 +0000')
+            index = compressed
+            if fault == 'index-hash':index += b'changed'
+            if fault in ('filename', 'bomb'):
+                index = gzip.compress(packages.replace(b'pool/main/g/git/git_', b'https://other/git_')) if fault == 'filename' else gzip.compress(b'x' * (4 * 1024 * 1024 + 1))
+                current = current.replace(hashlib.sha256(compressed).hexdigest().encode(), hashlib.sha256(index).hexdigest().encode()).replace(str(len(compressed)).encode(), str(len(index)).encode())
+            def verify(*argv):
+                self.assertEqual(argv[0], '/usr/bin/gpgv')
+                self.assertEqual(Path(argv[argv.index('--keyring') + 1]).read_bytes(), worker.PPA_KEYRING)
+                if fault == 'signature':raise ValueError('fixed command failed')
+                Path(argv[argv.index('--output') + 1]).write_bytes(current)
+                return status.replace(worker.PPA_FINGERPRINT, '0' * 40) if fault == 'wrong-key' else status
+            with patch.object(worker, 'fetch', side_effect=[b'signed', index]) as network, patch.object(worker, 'read', side_effect=verify):
+                if fault is None:
+                    self.assertEqual(set(worker.ppa_candidates()), {'git', 'git-man'})
+                    self.assertEqual([call.args[0] for call in network.call_args_list], [worker.PPA + 'dists/noble/InRelease', worker.PPA + 'dists/noble/' + worker.INDEX])
+                else:
+                    with self.subTest(fault=fault), self.assertRaises(ValueError):worker.ppa_candidates()
+
+    def test_snapshot_binds_only_fixed_filenames_sizes_and_os(self):
+        gateway.git_snapshot_valid(snapshot())
+        for field, value in [('filename', 'https://other/git.deb'), ('filename', 'pool/main/g/git/../git.deb'),
+                             ('size', True), ('size', worker.MAX_DEB + 1)]:
+            bad = snapshot();bad['packages']['git']['candidate'][field] = value
+            with self.assertRaises(ValueError):gateway.git_snapshot_valid(bad)
+        bad = snapshot();bad['os'] = 'jammy'
+        with self.assertRaises(ValueError):gateway.git_snapshot_valid(bad)
+
+    def test_download_uses_canonical_host_not_configured_mirror_and_rejects_hash(self):
+        state = snapshot()
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker, 'fetch', return_value=b'wrong') as network:
+            with self.assertRaises(ValueError):worker.download(state, Path(directory) / 'rollback', 'rollback')
+            self.assertEqual(network.call_args.args[0], 'https://archive.ubuntu.com/ubuntu/' + state['packages']['git']['rollback']['filename'])
+
     def test_exact_public_package_reason_does_not_export_raw_origin_or_uri(self):
         origin = types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu',
             codename='noble', archive='noble-updates', site='archive.ubuntu.com')
         version = types.SimpleNamespace(version='1:2.43.0-1ubuntu7', source_name='git',
             architecture='amd64', origins=[origin],
-            uris=['http://archive.ubuntu.com/ubuntu/git.deb'], record={'SHA256': 'f' * 64})
+            uris=['http://archive.ubuntu.com/ubuntu/git.deb'], record={'SHA256': 'f' * 64, 'Filename': 'pool/main/g/git/git_2.43.0-1ubuntu7_amd64.deb', 'Size': '123'})
         for field, value, reason in (('trusted', False, 'origin-untrusted'),
                                     ('origin', 'LP-PPA-private', 'origin-name'),
                                     ('label', 'private label', 'origin-label'),
@@ -369,32 +447,29 @@ class HostTests(unittest.TestCase):
             self.assertEqual(worker.package_evidence(stopped.exception), {
                 'reason': reason, 'package': 'git-man', 'selection': 'rollback',
                 'os': 'noble', 'version': version.version})
-        version.uris = ['https://user:private@unknown.example/git.deb']
-        with self.assertRaises(worker.PackageEvidenceRefused) as stopped:
-            worker.official(version, 'noble')
-        self.assertEqual(worker.package_evidence(stopped.exception)['reason'], 'archive-uri')
-        self.assertNotIn('private', json.dumps(worker.package_evidence(stopped.exception)))
+        version.record['Filename'] = 'https://private@unknown.example/git.deb'
+        with self.assertRaises(ValueError):worker.official(version, 'noble')
 
-    def test_check_does_no_host_writes_or_downloads(self):
+    def test_check_delegates_observation_without_action_or_package_writes(self):
         with patch.object(worker, 'instance'), patch.object(worker, 'observe', return_value=snapshot()), patch.object(worker.os, 'open', side_effect=AssertionError('write')), patch.object(worker, 'repair', side_effect=AssertionError('effect')):
             self.assertEqual(worker.main('check', 'fixed-instance'), snapshot())
 
     def test_official_origin_hash_and_version_are_required(self):
         version = types.SimpleNamespace(version='1:2.45.2-1ubuntu1', source_name='git', architecture='amd64',
             origins=[types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu', codename='noble', archive='noble-updates', site='archive.ubuntu.com')],
-            uris=['http://archive.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64})
+            uris=['http://archive.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64, 'Filename': 'pool/main/g/git/git_2.43.0-1ubuntu7_amd64.deb', 'Size': '123'})
         self.assertEqual(worker.official(version, 'noble')['sha256'], 'f' * 64)
         for attr, value in [('trusted', False), ('origin', 'LP-PPA-git-core'), ('codename', 'resolute')]:
             bad = copy.deepcopy(version); setattr(bad.origins[0], attr, value)
             with self.assertRaises(ValueError):worker.official(bad, 'noble')
         version.uris = ['https://unknown.example/git.deb']
-        with self.assertRaises(ValueError):worker.official(version, 'noble')
+        self.assertEqual(worker.official(version, 'noble')['filename'], version.record['Filename'])
 
     def test_status_pseudo_origin_is_not_authority_or_a_false_refusal(self):
         status = types.SimpleNamespace(trusted=False, origin='', label='', codename='', archive='now', site='')
         official = types.SimpleNamespace(trusted=True, origin='Ubuntu', label='Ubuntu', codename='noble', archive='noble-security', site='security.ubuntu.com')
         version = types.SimpleNamespace(version='1:2.45.2-1ubuntu1', source_name='git', architecture='amd64',
-            origins=[official, status], uris=['http://security.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64})
+            origins=[official, status], uris=['http://security.ubuntu.com/ubuntu/pool/main/g/git/git.deb'], record={'SHA256': 'f' * 64, 'Filename': 'pool/main/g/git/git_2.43.0-1ubuntu7_amd64.deb', 'Size': '123'})
         self.assertEqual(worker.official(version, 'noble')['version'], version.version)
         version.origins = [status]
         with self.assertRaises(ValueError):worker.official(version, 'noble')
@@ -413,10 +488,10 @@ class HostTests(unittest.TestCase):
             self.assertTrue(worker.managed_git()['supports'])
 
     def test_package_plan_refuses_unrelated_changes_and_wrong_version(self):
-        for output in ('Inst git [1:2.43.0] (1:2.45.2-1ubuntu1 Ubuntu:24.04/amd64)\nConf git (1:2.45.2-1ubuntu1 Ubuntu)',):
-            with patch.object(worker, 'read', return_value=output):worker.simulate(snapshot())
-        for output in ('Inst openssh-server (1:9.0 Ubuntu)', 'Remv git', 'Inst git (1:2.46.0 Ubuntu)'):
-            with patch.object(worker, 'read', return_value=output), self.assertRaises(ValueError):worker.simulate(snapshot())
+        for output in ('Inst git [1:2.43.0] (1:2.45.2-1ubuntu1 local-deb [amd64])\nConf git (1:2.45.2-1ubuntu1 local-deb)\nInst git-man (1:2.45.2-1ubuntu1 local-deb [all])\nConf git-man (1:2.45.2-1ubuntu1 local-deb)',):
+            with patch.object(worker, 'read', return_value=output):worker.simulate(snapshot(), Path('/private'))
+        for output in ('', 'Conf git (1:2.45.2-1ubuntu1 local-deb)', 'Inst openssh-server (1:9.0 Ubuntu)', 'Remv git', 'Inst git (1:2.46.0 Ubuntu)'):
+            with patch.object(worker, 'read', return_value=output), self.assertRaises(ValueError):worker.simulate(snapshot(), Path('/private'))
 
     def test_predownload_candidate_and_rollback_then_feature_before_exact_install(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -431,7 +506,7 @@ class HostTests(unittest.TestCase):
             self.assertEqual(commands[1][-2:], ['--no-lazy-fetch', '--version'])
             install = commands[-1]
             self.assertIn('--no-download', install); self.assertIn('--no-remove', install)
-            self.assertEqual(install[-3:], ['install', 'git=1:2.45.2-1ubuntu1', 'git-man=1:2.45.2-1ubuntu1'])
+            self.assertEqual(install[-3:], ['install', *worker.package_args(snapshot(), Path(directory) / (IDENT + '.candidate'))])
             self.assertNotIn('upgrade', install); self.assertNotIn('update', install)
             self.assertEqual(worker.ENV['NEEDRESTART_MODE'], 'l')
 
@@ -451,5 +526,153 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(effect.call_count, 1)
                 self.assertEqual(json.loads(Path(directory, IDENT + '.result').read_text())['replay'], 'blocked')
 
+
+class AptTransactionTests(unittest.TestCase):
+    """Real apt, real locks, private state, fake dpkg. Never host package writes."""
+
+    @contextlib.contextmanager
+    def fixture(self):
+        with tempfile.TemporaryDirectory(prefix='fixed-git-apt-') as temporary:
+            root = Path(temporary)
+            for name in ('state/lists/partial', 'cache/archives/partial', 'log', 'etc/parts',
+                         'etc/sources.list.d', 'etc/preferences.d', 'dpkg/updates', 'dpkg/info', 'dpkg/triggers'):
+                (root / name).mkdir(parents=True)
+            (root / 'etc/sources.list').touch()
+            state = snapshot()
+            for name in ('git', 'git-man'):
+                package = state['packages'][name]
+                package['rollback']['version'] = '1.0'
+                package['candidate']['version'] = '2.0'
+                arch = package['candidate']['architecture']
+                package['candidate']['filename'] = 'pool/main/g/git/' + name + '_2.0_' + arch + '.deb'
+                control = root / (name + '-package/DEBIAN')
+                control.mkdir(parents=True)
+                (control / 'control').write_text(chr(10).join([
+                    'Package: ' + name, 'Version: 2.0', 'Architecture: ' + arch,
+                    'Maintainer: Fixture <fixture@example.invalid>', 'Description: fixture', '']))
+                archive = root / Path(package['candidate']['filename']).name
+                subprocess.run(['/usr/bin/dpkg-deb', '--build', str(control.parent), str(archive)],
+                               check=True, capture_output=True, timeout=10)
+                package['candidate']['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            fake = root / 'fake-dpkg'
+            fake.write_text(chr(10).join([
+                '#!/usr/bin/python3', 'import json, sys',
+                'with open(' + repr(str(root / 'dpkg-calls')) + ', "a") as stream:',
+                '    stream.write(json.dumps(sys.argv[1:]) + chr(10))', '']))
+            fake.chmod(0o700)
+            config = root / 'apt.conf'
+            config.write_text(chr(10).join([
+                'Dir "' + str(root) + '";', 'Dir::Etc "etc";', 'Dir::Etc::parts "parts";',
+                'Dir::Etc::main "missing";', 'Dir::State "state";',
+                'Dir::State::status "' + str(root / 'dpkg/status') + '";',
+                'Dir::Cache "cache";', 'Dir::Cache::archives "' + str(root) + '";',
+                'Dir::Log "log";', 'Dir::Bin::dpkg "' + str(fake) + '";',
+                'DPkg::Use-Pty "false";', '']))
+            with patch.dict(worker.ENV, {'APT_CONFIG': str(config)}):
+                self.status(root)
+                yield root, state
+
+    def status(self, root, unrelated='installed'):
+        text = ''
+        for name in ('git', 'git-man', 'review-unrelated'):
+            text += chr(10).join(['Package: ' + name,
+                'Status: install ok ' + (unrelated if name == 'review-unrelated' else 'installed'),
+                'Priority: optional', 'Section: utils',
+                'Architecture: ' + ('all' if name == 'git-man' else 'amd64'),
+                'Version: 1.0', 'Description: fixture',
+                *(['Triggers-Pending: fixture-trigger'] if unrelated == 'triggers-pending'
+                  and name == 'review-unrelated' else []), '', ''])
+        (root / 'dpkg/status').write_text(text)
+
+    def effects(self, root):
+        path = root / 'dpkg-calls'
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [args for args in calls if any(action in args for action in
+                ('--unpack', '--configure', '--remove', '--purge', '--triggers-only', '--set-selections'))]
+
+    def test_actual_hook_refuses_unrelated_pending_before_any_dpkg_effect(self):
+        for pending in ('unpacked', 'half-configured'):
+            with self.subTest(pending=pending), self.fixture() as (root, state):
+                self.status(root, pending)
+                before = (root / 'dpkg/status').read_bytes()
+                with self.assertRaises(ValueError):
+                    worker.install(state, root)
+                self.assertFalse(self.effects(root))
+                self.assertEqual((root / 'dpkg/status').read_bytes(), before)
+
+    def test_change_after_simulation_is_refused_at_actual_apt_boundary(self):
+        with self.fixture() as (root, state):
+            worker.simulate(state, root)
+            # Another operation finishes before apt acquires its normal locks.
+            self.status(root, 'unpacked')
+            with self.assertRaises(ValueError):
+                worker.install(state, root)
+            self.assertFalse(self.effects(root))
+
+    def test_exact_transaction_reaches_only_named_dpkg_calls_without_trigger_sweep(self):
+        with self.fixture() as (root, state):
+            worker.simulate(state, root)
+            # Fake dpkg proves actual invocations, not a completed installation.
+            worker.install(state, root)
+            calls = self.effects(root)
+            self.assertEqual(len(calls), 2, calls)
+            self.assertTrue(any('--unpack' in args for args in calls))
+            configure = next(args for args in calls if '--configure' in args)
+            self.assertEqual(set(configure[configure.index('--configure') + 1:]), {'git:amd64', 'git-man:all'})
+            unpack = next(args for args in calls if '--unpack' in args)
+            self.assertEqual(unpack[-2:], worker.package_args(state, root))
+            for args in calls:
+                self.assertIn('--no-triggers', args)
+                self.assertNotIn('--pending', args)
+                self.assertNotIn('--triggers-only', args)
+                self.assertFalse(any('review-unrelated' in arg for arg in args))
+
+    def test_existing_unrelated_triggers_are_not_run_or_drained(self):
+        with self.fixture() as (root, state):
+            self.status(root, 'triggers-pending')
+            before = (root / 'dpkg/status').read_bytes()
+            worker.install(state, root)
+            for args in self.effects(root):
+                self.assertIn('--no-triggers', args)
+                self.assertNotIn('--pending', args)
+                self.assertNotIn('--triggers-only', args)
+                self.assertFalse(any('review-unrelated' in arg for arg in args))
+            self.assertEqual((root / 'dpkg/status').read_bytes(), before)
+
+    def test_stock_lock_contention_is_not_bypassed(self):
+        import fcntl
+        with self.fixture() as (root, state):
+            lock = root / 'dpkg/lock-frontend'
+            with lock.open('w') as stream:
+                fcntl.lockf(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaises(ValueError):
+                    worker.install(state, root)
+            self.assertFalse(self.effects(root))
+
+    def test_hook_refuses_other_protocols_actions_versions_and_changed_bytes(self):
+        with self.fixture() as (root, state):
+            lines = []
+            for name, archive in zip(('git', 'git-man'), worker.package_args(state, root)):
+                arch = state['packages'][name]['candidate']['architecture']
+                for action in (archive, '**CONFIGURE**'):
+                    lines.append(' '.join([name, '1.0', arch, 'none', '<', '2.0', arch, 'none', action]))
+            valid = chr(10).join(['VERSION 3', '', *lines, ''])
+            program = worker.transaction_guard(state, root)
+            env = {**worker.ENV, 'APT_HOOK_INFO_FD': '0', 'DPKG_FRONTEND_LOCKED': 'true'}
+            def check(payload, wanted, environment=env):
+                result = subprocess.run(['/usr/bin/python3', '-I', '-c', program], input=payload.encode(),
+                                        env=environment, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, wanted, result.stderr)
+            check(valid, True)
+            for bad in (valid.replace('VERSION 3', 'VERSION 2'), valid.replace('2.0', '3.0'),
+                        valid.replace('**CONFIGURE**', '**REMOVE**', 1),
+                        valid.replace('**CONFIGURE**', '**TRIGGERS**', 1),
+                        valid.replace('amd64', 'i386', 1), valid + lines[0] + chr(10),
+                        chr(10).join(valid.splitlines()[:-1]),
+                        valid + 'review-unrelated 1.0 amd64 none = 1.0 amd64 none **CONFIGURE**' + chr(10)):
+                check(bad, False)
+            check(valid, False, {**env, 'DPKG_FRONTEND_LOCKED': 'false'})
+            Path(worker.package_args(state, root)[0]).write_bytes(b'changed')
+            check(valid, False)
 
 if __name__ == '__main__':unittest.main()
