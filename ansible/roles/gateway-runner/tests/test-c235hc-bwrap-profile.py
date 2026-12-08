@@ -479,6 +479,28 @@ else:
         self.assertTrue(source.exists())
         self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
 
+    def test_opaque_source_name_refusals_are_fixed_and_effect_free(self):
+        source_data = self.unknown_source().read_bytes()
+        original = self.worker.command
+        cases = (("command", None), ("decode", b"\xff"),
+                 ("count", b"unrelated\nextra\n"), ("count", b""),
+                 ("mismatch", b"PRIVATE-PROFILE\n"))
+        for suffix, output in cases:
+            def command(args, data=None, **kwargs):
+                if "--names" in args and data == source_data:
+                    if output is None:
+                        raise ValueError("PRIVATE PARSER ERROR")
+                    return output
+                return original(args, data, **kwargs)
+            with self.subTest(suffix=suffix, output=output), patch.object(
+                    self.worker, "command", side_effect=command):
+                receipt = self.assert_refused()
+            self.assertEqual(receipt["stage"], "loaded_policy_source_names_" + suffix)
+            self.assertNotIn("PRIVATE", json.dumps(receipt))
+            self.assertEqual(self.loads, 0)
+            self.assertEqual(self.probes, 0)
+            self.assertFalse(self.worker.DEST.exists())
+
     def test_opaque_source_wrong_hash_overlap_and_untrusted_include_refuse(self):
         source = self.unknown_source()
         hash_path = self.security / "policy/profiles/unrelated/raw_sha256"

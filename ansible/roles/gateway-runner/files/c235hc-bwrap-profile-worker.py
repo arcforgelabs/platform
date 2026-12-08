@@ -415,8 +415,14 @@ def prove_unknown_attachment(name, digest):
             substage = "loaded_policy_source_closure"
             trusted_source_tree(source)
             args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
-            substage = "loaded_policy_source_names"
-            require(command([*args, "--names"], data).decode().splitlines() == [name])
+            substage = "loaded_policy_source_names_command"
+            names_output = command([*args, "--names"], data)
+            substage = "loaded_policy_source_names_decode"
+            names = names_output.decode().splitlines()
+            substage = "loaded_policy_source_names_count"
+            require(len(names) == 1)
+            substage = "loaded_policy_source_names_mismatch"
+            require(names == [name])
             substage = "loaded_policy_source_hash"
             compiled = command([*args, "--stdout"], data)
             require(bool(compiled) and hashlib.sha256(compiled).hexdigest() == digest)
