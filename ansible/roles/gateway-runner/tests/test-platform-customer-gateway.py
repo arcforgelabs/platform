@@ -938,6 +938,23 @@ tofu() {
             "source_names_stock_inventory", "source_names_mismatch", "source_hash", "source_missing",
             "complete_inventory", "complete_member", "complete_hash", "complete_preprocess",
             "complete_structure", "complete_equivalence", "complete_binding",
+            "complete_structure_decode",
+            "complete_structure_directive",
+            "complete_structure_charset",
+            "complete_structure_escape",
+            "complete_structure_quote",
+            "complete_structure_tokens",
+            "complete_structure_pattern",
+            "complete_structure_header",
+            "complete_structure_name",
+            "complete_structure_attachment",
+            "complete_structure_body_abi",
+            "complete_structure_body_construct",
+            "complete_structure_body_terminator",
+            "complete_structure_body_brace",
+            "complete_structure_duplicate",
+            "complete_structure_limit",
+            "complete_structure_end",
             "closure_limit",
             "closure_custody",
             "closure_directory",
@@ -951,8 +968,15 @@ tofu() {
             pcg.valid_bwrap_profile_receipt(dict(good, status="refused", created=False,
                                              probe_status="not_run", prestate="unknown",
                                              stage="loaded_policy_" + suffix))
-        with self.assertRaises(ValueError):
-            pcg.valid_bwrap_profile_receipt(dict(good, stage="loaded_policy_PRIVATE-PATH"))
+        refused = dict(good, status="refused", created=False, probe_status="not_run", prestate="unknown")
+        # No prefix/wildcard acceptance: suffixes cannot carry target details.
+        for stage in ("loaded_policy_PRIVATE-PATH", "loaded_policy_complete_structure_PRIVATE",
+                      "loaded_policy_complete_structure_header/private/path",
+                      "loaded_policy_complete_structure_header:17",
+                      "loaded_policy_complete_structure_header_" + "a" * 64,
+                      "loaded_policy_complete_structure_header\nPRIVATE"):
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                pcg.valid_bwrap_profile_receipt(dict(refused, stage=stage))
         for key, value in (("status", "SYNTHETIC-SECRET"), ("prestate", "/private/path"),
                            ("created", 1), ("profile_sha256", "a" * 64), ("probe_status", "stderr"), ("stage", "/secret/path")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid fixed profile receipt"):

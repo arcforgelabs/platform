@@ -30,6 +30,85 @@ BINARIES = {"bwrap": b"fixture bwrap policy\x00v1",
 STOCK_DIGEST = "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9"
 
 
+def structure_cases():
+    # Expected maps/stages are independent fixtures, including known false refusals.
+    good = b'profile unrelated /opt/example {\n}\nprofile helper {\n}\n'
+    inventory = {"unrelated": "/opt/example", "helper": None}
+    def body(rule):
+        return b'profile unrelated /opt/example {\n' + rule + b'\n}\nprofile helper {\n}\n'
+    def header(line):
+        return line + b'\n}\nprofile helper {\n}\n'
+    cases = [
+        ("simple", good, inventory),
+        ("preamble_abi", b'abi <abi/4.0>,\n' + good, inventory),
+        ("assignments", b'@{ROOT}=/opt\n@{ROOT}+=/usr\n@{CHOICE}={bin,lib}\n' + good, inventory),
+        ("quoted_header", header(b'profile "unrelated" "/opt/example" {'), inventory),
+        ("flags", header(b'profile unrelated /opt/example flags=(attach_disconnected) {'), inventory),
+        ("path_named", header(b'/opt/example {'), {"/opt/example": "/opt/example", "helper": None}),
+        ("explicit_path", header(b'profile /opt/example flags=(attach_disconnected) {'),
+         {"/opt/example": "/opt/example", "helper": None}),
+        ("unattached_flags", header(b'profile unrelated flags=(attach_disconnected) {'),
+         {"unrelated": None, "helper": None}),
+        ("path_flags", header(b'/opt/example flags=(attach_disconnected) {'),
+         {"/opt/example": "/opt/example", "helper": None}),
+        ("body_braces_quotes_comments", body(b' # } profile evil /usr/bin/bwrap {\n'
+             b' /{usr,etc}/** r, # {\n "@{ROOT}/{bin,lib}/**" r,\n "/opt/a#b" r,'), inventory),
+        ("comment_escape_quote", body(b' /opt/file r, # \\ "'), inventory),
+        ("tabs", body(b'\t/opt/file\tr,'), inventory),
+        ("decode", good + b'\xff', "decode"),
+        ("leftover_include", b'include <local/PRIVATE>\n' + good, "directive"),
+        ("spaced_include_comment", b'# include PRIVATE comment\n' + good, "directive"),
+        ("spaced_include", b' #  include <local/PRIVATE>\n' + good, "directive"),
+        ("unicode_comment", b'# PRIVATE ' + chr(0x2603).encode() + b'\n' + good, "charset"),
+        ("unicode_body_comment", body(b'/opt/file r, # PRIVATE ' + chr(0x2603).encode()), "charset"),
+        ("unicode_quoted", body(('"/opt/PRIVATE' + chr(0x2603) + '" r,').encode()), "charset"),
+        ("control", body(b'/opt/PRIVATE\x01 r,'), "charset"),
+        ("escape", body(b'/opt/PRIVATE\\b r,'), "escape"),
+        ("unclosed_quote", body(b'"/opt/PRIVATE r,'), "quote"),
+        ("quoted_spaces_body", body(b'"/opt/PRIVATE space" r,'), "tokens"),
+        ("quoted_spaces_assignment", b'@{ROOT}="/opt/PRIVATE space"\n' + good, "tokens"),
+        ("quoted_spaces_attachment", header(b'profile unrelated "/opt/PRIVATE space" {'), "attachment"),
+        ("assignment_pattern", b'@{ROOT}=/opt/PRIVATE$\n' + good, "pattern"),
+        ("assignment_variable", b'@{ROOT}=@{1PRIVATE}\n' + good, "pattern"),
+        ("assignment_missing_variable_end", b'@{ROOT}=@{PRIVATE\n' + good, "pattern"),
+        ("assignment_negative_brace", b'@{ROOT}=/opt/PRIVATE}\n' + good, "pattern"),
+        ("assignment_depth", b'@{ROOT}=/opt/' + b'{' * 33 + b'PRIVATE' + b'}' * 33 + b'\n' + good, "pattern"),
+        ("unbalanced_pattern", body(b'/opt/{PRIVATE,x r,'), "pattern"),
+        ("unsupported_flags", header(b'profile unrelated /opt/example flags=(complain) {'), "header"),
+        ("late_assignment", good + b'@{LATE}=/opt/PRIVATE\n', "header"),
+        ("namespace_name", header(b'profile :ns:PRIVATE /opt/example {'), "name"),
+        ("qualified_name", header(b'profile extra//PRIVATE /opt/example {'), "name"),
+        ("attachment_pattern", header(b'profile unrelated /opt/* {'), "attachment"),
+        ("attachment_variable", header(b'profile unrelated @{PRIVATE} {'), "header"),
+        ("attachment_parent", header(b'profile unrelated /opt/../usr/bin/bwrap {'), "attachment"),
+        ("attachment_double_slash", header(b'profile unrelated /opt//example {'), "attachment"),
+        ("attachment_trailing_slash", header(b'profile unrelated /opt/example/ {'), "attachment"),
+        ("implicit_named", header(b'unrelated {'), "attachment"),
+        ("path_and_attachment", header(b'profile /opt/example /opt/PRIVATE {'), "attachment"),
+        ("body_abi", body(b'abi <abi/4.0>,'), "body_abi"),
+        ("body_abi_invalid", body(b'abi PRIVATE'), "body_abi"),
+        ("nested", body(b'profile PRIVATE /opt/private {\n}'), "body_construct"),
+        ("hat", body(b'^PRIVATE {\n}'), "body_construct"),
+        ("hat_keyword", body(b'hat PRIVATE {\n}'), "body_construct"),
+        ("namespace", body(b'namespace PRIVATE {\n}'), "body_construct"),
+        ("condition", body(b'if defined @{PRIVATE} {\n}'), "body_construct"),
+        ("else", body(b'else {\n}'), "body_construct"),
+        ("body_alias", body(b'alias /opt/PRIVATE -> /opt/other,'), "body_construct"),
+        ("body_assignment", body(b'@{PRIVATE}=/opt/private'), "body_construct"),
+        ("qualifier", body(b'audit {\n}'), "body_terminator"),
+        ("terminator", body(b'/opt/PRIVATE r'), "body_terminator"),
+        ("closing_brace_not_alone", body(b'} /opt/PRIVATE r,'), "body_brace"),
+        ("qualifier_brace", body(b'audit {,'), "body_brace"),
+        ("duplicate", good + b'profile unrelated /opt/PRIVATE {\n}\n', "duplicate"),
+        ("empty", b'# PRIVATE empty\n', "end"),
+        ("unclosed", b'profile PRIVATE /opt/private {\n', "end"),
+    ]
+    for count, expected in ((256, {"n" + str(i): None for i in range(256)}), (257, "limit")):
+        cases.append(("profile_limit_" + str(count),
+                      b''.join(('profile n%d {\n}\n' % i).encode() for i in range(count)), expected))
+    return cases
+
+
 class ProfileRepair(unittest.TestCase):
     def setUp(self):
         previous_umask = os.umask(0o022)
@@ -649,7 +728,7 @@ else:
         source = b'profile unrelated /opt/example {\n}\nprofile unrelated /opt/other {\n}\n'
         source, expanded, binary, command = self.complete_fixture(source)
         with patch.object(self.worker, "command", side_effect=command):
-            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure_duplicate")
 
     def test_complete_include_introduced_header_accept(self):
         source = b'include <local/group>\n'
@@ -676,34 +755,95 @@ else:
                   b'profile unrelated /usr/bin/bwrap {\n}\n')
         source, expanded, binary, command = self.complete_fixture(source, names=["outer", "unrelated"])
         with patch.object(self.worker, "command", side_effect=command):
-            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure_body_construct")
 
-    def test_complete_rejects_unsupported_structure_and_attachments(self):
-        cases = [
-            b'profile unrelated /opt/* {\n}\n',
-            b'profile unrelated @{EXE} {\n}\n',
-            b'profile unrelated /opt/../usr/bin/bwrap {\n}\n',
-            b'profile unrelated /opt//example {\n}\n',
-            b'profile unrelated /opt/example/ {\n}\n',
-            b'profile unrelated /opt/example flags=(complain) {\n}\n',
-            b'profile unrelated /opt/example {\n ^hat {\n }\n}\n',
-            b'profile unrelated /opt/example {\n if defined @{V} {\n }\n}\n',
-            b'profile unrelated /opt/example {\n audit {\n }\n}\n',
-            b'profile unrelated /opt/example {\n /opt/{x,y r,\n}\n',
-            b'profile unrelated /opt/example {\n "unterminated r,\n}\n',
-            b'profile unrelated /opt/example {\n /opt/a\\b r,\n}\n',
-            b'profile unrelated /opt/example {\n}\nprofile :ns:extra /opt/extra {\n}\n',
-            b'profile unrelated /opt/example {\n}\nprofile extra//child /opt/extra {\n}\n',
-            b'profile unrelated /opt/example {\n}\n@{LATE}=/opt\n',
-            b'profile unrelated /opt/example {\n} /opt/file r,\n',
-        ]
-        for source in cases:
-            with self.subTest(source=source):
-                source += b'profile helper {\n}\n'
-                source, expanded, binary, command = self.complete_fixture(source)
+    def test_complete_structure_stages_privacy_and_no_effects(self):
+        for label, expanded, expected in structure_cases():
+            with self.subTest(case=label):
+                if isinstance(expected, dict):
+                    self.assertEqual(self.worker.complete_source_map(expanded), expected)
+                    continue
+                source, expanded, binary, command = self.complete_fixture(expanded=expanded)
+                before = {p.relative_to(self.root): p.read_bytes()
+                          for p in self.root.rglob("*") if p.is_file()}
                 with patch.object(self.worker, "command", side_effect=command):
-                    self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
+                    receipt = self.assert_refused()
+                self.assertEqual(receipt, {
+                    "status": "refused", "profile_sha256": STOCK_DIGEST,
+                    "prestate": "unknown", "created": False, "probe_status": "not_run",
+                    "stage": "loaded_policy_complete_structure_" + expected})
                 self.assertEqual(self.probes, 0)
+                self.assertEqual(self.journal_reads, 0)
+                self.assertFalse(self.worker.DEST.exists())
+                self.assertEqual(before, {p.relative_to(self.root): p.read_bytes()
+                                         for p in self.root.rglob("*") if p.is_file()})
+
+    def test_complete_structure_acceptance_invariant_against_047f3042(self):
+        revision = "047f30429aeeaa6017fa0c24c0b44f88adbfbbc5"
+        relative = "ansible/roles/gateway-runner/files/c235hc-bwrap-profile-worker.py"
+        result = subprocess.run(["git", "show", revision + ":" + relative],
+                                cwd=WORKER.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode:
+            self.skipTest("Pinned git baseline unavailable in this checkout")
+        self.assertEqual(hashlib.sha256(result.stdout).hexdigest(),
+                         "2657bfc8362ab174c9284c86d87928762d716c924314c231a37a002337397ac1")
+        baseline = types.ModuleType("baseline_worker")
+        exec(compile(result.stdout, "git:047f3042", "exec"), baseline.__dict__)
+        binary = b"fixture complete original load buffer\x00"
+        for label, expanded, expected in structure_cases():
+            traces = []
+            for worker in (baseline, self.worker):
+                with self.subTest(case=label, worker=worker.__name__):
+                    if isinstance(expected, dict):
+                        self.assertEqual(worker.complete_source_map(expanded), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            worker.complete_source_map(expanded)
+                    trace = []
+                    def command(args, data=None, **kwargs):
+                        trace.append((args, data, kwargs))
+                        if "--preprocess" in args:
+                            return expanded
+                        if "--names" in args:
+                            return ("\n".join(expected) + "\n").encode()
+                        if "--stdout" in args:
+                            return binary
+                        self.fail("Unexpected command")
+                    with patch.object(worker, "command", side_effect=command):
+                        args = (b"original source", ["fixture-parser", "--skip-kernel-load"],
+                                list(expected) if isinstance(expected, dict) else ["unrelated", "helper"],
+                                next(iter(expected)) if isinstance(expected, dict) else "unrelated",
+                                hashlib.sha256(binary).hexdigest())
+                        if isinstance(expected, dict):
+                            worker.prove_complete_source(*args)
+                        else:
+                            with self.assertRaises(worker.PolicyInspectionFailure):
+                                worker.prove_complete_source(*args)
+                    traces.append(trace)
+            self.assertEqual(traces[0], traces[1], label)
+        self.assertEqual(self.probes, 0)
+        self.assertEqual(self.loads, 0)
+        self.assertFalse(self.worker.DEST.exists())
+
+    def test_complete_structure_nested_failures_are_fixed_or_generic(self):
+        source, expanded, binary, command = self.complete_fixture()
+        for stage in ("loaded_policy_complete_structure_header",
+                      "loaded_policy_complete_structure_/PRIVATE/name:7",
+                      "loaded_policy_complete_structure_header_PRIVATE",
+                      "loaded_policy_complete_hash", ["PRIVATE"], None):
+            expected = (stage if stage == "loaded_policy_complete_structure_header"
+                        else "loaded_policy_complete_structure")
+            error = self.worker.PolicyInspectionFailure(stage)
+            with self.subTest(stage=stage), patch.object(self.worker, "command", side_effect=command), \
+                    patch.object(self.worker, "complete_source_map", side_effect=error):
+                receipt = self.assert_refused()
+                self.assertEqual(receipt["stage"], expected)
+                self.assertNotIn("PRIVATE", json.dumps(receipt))
+                self.assertEqual(self.probes, 0)
+                self.assertFalse(self.worker.DEST.exists())
+        with patch.object(self.worker, "command", side_effect=command), \
+                patch.object(self.worker, "complete_source_map", side_effect=OSError("PRIVATE")):
+            self.assertEqual(self.assert_refused()["stage"], "loaded_policy_complete_structure")
 
     def test_complete_binding_rejects_any_bwrap_attachment(self):
         source = b'profile unrelated /opt/example {\n}\nprofile helper /usr/bin/bwrap {\n}\n'
@@ -717,7 +857,7 @@ else:
         for case, stage in (("duplicate", "inventory"), ("missing", "inventory"),
                             ("member", "member"), ("expanded_duplicate", "inventory"),
                             ("expanded_mismatch", "inventory"), ("preprocess", "preprocess"),
-                            ("leftover_include", "structure"), ("different", "equivalence"),
+                            ("leftover_include", "structure_directive"), ("different", "equivalence"),
                             ("empty", "equivalence"), ("compile", "equivalence"),
                             ("hash", "hash")):
             def command(args, data=None, **kwargs):
