@@ -341,11 +341,13 @@ def trusted_source_tree(source):
                         continue
                     line = re.sub(r"^(\s*)#\s*include\b", r"\1include", line)
                 code = line.split("#", 1)[0]
-                if not re.search(r"\b(?:include|abi)\b", code):
+                # Keywords inside path components are file names, not rules.
+                # Bare or inline directive tokens still take the strict parser.
+                if not re.search(r"(?<![A-Za-z0-9_./+-])(?:include|abi)(?![A-Za-z0-9_./+-])", code):
                     # Active aliases can change attachment meaning. An include path
                     # named alias is not a rule: validate and visit its file below.
                     substage = "loaded_policy_closure_alias"
-                    require(not re.search(r"\balias\b", code))
+                    require(not re.search(r"(?<![A-Za-z0-9_./+-])alias(?![A-Za-z0-9_./+-])", code))
                     continue
                 substage = "loaded_policy_closure_syntax"
                 match = re.fullmatch(r'\s*(?:#?include\s+(if exists\s+)?|abi\s+)(?:<([^>]+)>|"([^" ]+)")\s*,?\s*(?:#.*)?', line)

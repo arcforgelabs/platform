@@ -576,6 +576,16 @@ else:
         self.assertEqual(self.run_worker()["status"], "ok")
         self.assertEqual(self.load_order, ["unpriv_bwrap", "bwrap"])
 
+    def test_path_components_are_not_directive_or_alias_tokens(self):
+        source = self.unknown_source()
+        with source.open("a") as stream:
+            stream.write("/usr/include/python*/pyconfig.h r,\n"
+                         "@{etc_ro}/locale.alias r,\n"
+                         "/usr/share/abi/data r,\n")
+        self.assertEqual(self.worker.loaded_state({}), "unprofiled")
+        self.assertEqual(self.loads, 0)
+        self.assertEqual(self.probes, 0)
+
     def test_alias_include_retains_custody_bounds_and_active_rule_checks(self):
         self.unknown_source()
         (self.policy / "tunables/global").write_text('include <tunables/alias>\n')
@@ -585,7 +595,6 @@ else:
                         'include <../outside-alias>\n'):
             alias.write_text(content)
             expected = ("loaded_policy_closure_path" if content.startswith("include")
-                        else "loaded_policy_closure_syntax" if "/include/" in content
                         else "loaded_policy_closure_alias")
             self.assertEqual(self.assert_refused()["stage"], expected)
         alias.write_text('# safe\n')
