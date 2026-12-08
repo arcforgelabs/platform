@@ -415,7 +415,9 @@ It retains a bounded ordinary-user read-only Codex probe and exports only a
 fixed receipt, refusal stage and profile digest, never raw diagnostics.
 Loaded-policy refusal stages distinguish metadata, limits, duplicate names,
 stock conflicts/hashes, attachments, listing, partial stock policy and opaque
-source scan/closure/names/hash/missing-source failures. These are fixed labels,
+source scan/closure/names/hash/missing-source failures. Closure labels further
+distinguish limits, custody, directory entries, reads, decoding, active aliases,
+include syntax, include paths and optional-include parent custody. These are fixed labels,
 not profile names, paths or exception text. They do not establish the denying
 control or relax any policy acceptance check.
 The non-attaching child profile loads first. A partial load returns `uncertain`

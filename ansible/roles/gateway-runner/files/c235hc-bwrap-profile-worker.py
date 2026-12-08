@@ -311,46 +311,60 @@ def disjoint_attachment(attachment):
 def trusted_source_tree(source):
     # Validate a small literal include closure before invoking the parser.
     # Unsupported variable/outside paths refuse; no general policy adapter.
-    pending, seen, total = [source], set(), 0
-    while pending:
-        path = pending.pop()
-        if path in seen:
-            continue
-        require(len(seen) < 128)
-        seen.add(path)
-        trusted(path, directory=path.is_dir())
-        if path.is_dir():
-            entries = list(itertools.islice(path.iterdir(), 129))
-            require(len(entries) <= 128)
-            pending.extend(entries)
-            continue
-        data = read_bounded(path, 262144)
-        total += len(data)
-        require(total <= 4194304)
-        for line in data.decode().splitlines():
-            if line.lstrip().startswith("#"):
-                if not re.match(r"^\s*#\s*include\b", line):
+    try:
+        substage = "loaded_policy_source_closure"
+        pending, seen, total = [source], set(), 0
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            substage = "loaded_policy_closure_limit"
+            require(len(seen) < 128)
+            seen.add(path)
+            substage = "loaded_policy_closure_custody"
+            trusted(path, directory=path.is_dir())
+            if path.is_dir():
+                substage = "loaded_policy_closure_directory"
+                entries = list(itertools.islice(path.iterdir(), 129))
+                require(len(entries) <= 128)
+                pending.extend(entries)
+                continue
+            substage = "loaded_policy_closure_read"
+            data = read_bounded(path, 262144)
+            total += len(data)
+            substage = "loaded_policy_closure_limit"
+            require(total <= 4194304)
+            substage = "loaded_policy_closure_decode"
+            for line in data.decode().splitlines():
+                if line.lstrip().startswith("#"):
+                    if not re.match(r"^\s*#\s*include\b", line):
+                        continue
+                    line = re.sub(r"^(\s*)#\s*include\b", r"\1include", line)
+                code = line.split("#", 1)[0]
+                if not re.search(r"\b(?:include|abi)\b", code):
+                    # Active aliases can change attachment meaning. An include path
+                    # named alias is not a rule: validate and visit its file below.
+                    substage = "loaded_policy_closure_alias"
+                    require(not re.search(r"\balias\b", code))
                     continue
-                line = re.sub(r"^(\s*)#\s*include\b", r"\1include", line)
-            code = line.split("#", 1)[0]
-            if not re.search(r"\b(?:include|abi)\b", code):
-                # Active aliases can change attachment meaning. An include path
-                # named alias is not a rule: validate and visit its file below.
-                require(not re.search(r"\balias\b", code))
-                continue
-            match = re.fullmatch(r'\s*(?:#?include\s+(if exists\s+)?|abi\s+)(?:<([^>]+)>|"([^" ]+)")\s*,?\s*(?:#.*)?', line)
-            require(match is not None)
-            relative = match[2] or match[3]
-            require(re.fullmatch(r"[A-Za-z0-9_./+-]+", relative) and
-                    not relative.startswith("/") and ".." not in Path(relative).parts)
-            included = POLICY / relative
-            if match[1] and not os.path.lexists(included):
-                parent = included.parent
-                while not os.path.lexists(parent):
-                    parent = parent.parent
-                trusted(parent, directory=True)
-                continue
-            pending.append(included)
+                substage = "loaded_policy_closure_syntax"
+                match = re.fullmatch(r'\s*(?:#?include\s+(if exists\s+)?|abi\s+)(?:<([^>]+)>|"([^" ]+)")\s*,?\s*(?:#.*)?', line)
+                require(match is not None)
+                substage = "loaded_policy_closure_path"
+                relative = match[2] or match[3]
+                require(re.fullmatch(r"[A-Za-z0-9_./+-]+", relative) and
+                        not relative.startswith("/") and ".." not in Path(relative).parts)
+                included = POLICY / relative
+                if match[1] and not os.path.lexists(included):
+                    parent = included.parent
+                    while not os.path.lexists(parent):
+                        parent = parent.parent
+                    substage = "loaded_policy_closure_optional_custody"
+                    trusted(parent, directory=True)
+                    continue
+                pending.append(included)
+    except Exception:
+        raise PolicyInspectionFailure(substage) from None
 
 
 class PolicyInspectionFailure(ValueError):
@@ -407,6 +421,8 @@ def prove_unknown_attachment(name, digest):
             return
         substage = "loaded_policy_source_missing"
         raise ValueError("precondition")
+    except PolicyInspectionFailure:
+        raise
     except Exception:
         raise PolicyInspectionFailure(substage) from None
 
