@@ -28,6 +28,13 @@ MANIFEST = json.loads((FILES / 'c0test-check-projection.json').read_text())
 # Keep its exact reviewed test input for historical positive cases only.
 FROZEN_PLAN_TEST = Path(__file__).parent / 'fixtures/c0test-proof/plan.tftest.hcl'
 PLAN_TEST = 'tofu/customers/tests/plan.tftest.hcl'
+# Provider input changes must not rewrite the stopped reset proof contract.
+FROZEN_PROVIDER_INPUTS = {
+    'tofu/customers/versions.tf', 'tofu/customers/.terraform.lock.hcl',
+    'tofu/modules/customer-gateway/versions.tf', 'tofu/modules/gateway-edge/versions.tf',
+    'tofu/modules/team-server/versions.tf', 'tofu/modules/team-cloud/versions.tf',
+}
+
 VALID = '''login: arcforge
 agent_name: Synthetic
 support_email: support@example.invalid
@@ -61,7 +68,9 @@ class ExactProof(unittest.TestCase):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             frozen = FROZEN_PLAN_TEST.parent / Path(name).name
-            source = (FROZEN_PLAN_TEST if name == PLAN_TEST else
+            source = (FROZEN_PLAN_TEST.parent / 'provider-inputs' / name if name in FROZEN_PROVIDER_INPUTS else
+                      FROZEN_PLAN_TEST if name == PLAN_TEST else
+                      frozen if name in {'tofu/customers/tests/team-server-host.tftest.hcl', 'tofu/customers/tests/team-server.tftest.hcl'} else
                       frozen if name in {'tofu/customers/main.tf', 'tofu/customers/variables.tf', 'tofu/customers/warp.tf'} else ROOT / name)
             path.write_bytes(source.read_bytes())
         (self.source / 'customers').mkdir()
@@ -320,7 +329,8 @@ class ExactProof(unittest.TestCase):
         # module trees. Use actual 1.13.1 metadata, not a mocked init response.
         tests = self.source / 'tofu/customers/tests'
         shutil.copytree(ROOT / 'tofu/customers/tests', tests, dirs_exist_ok=True)
-        (self.source / PLAN_TEST).write_bytes(FROZEN_PLAN_TEST.read_bytes())
+        for name in ('plan.tftest.hcl', 'team-server-host.tftest.hcl', 'team-server.tftest.hcl'):
+            (tests / name).write_bytes((FROZEN_PLAN_TEST.parent / name).read_bytes())
         # copytree preserves checkout modes, unlike the private fixture writes.
         # Keep proof inputs private even when the checkout itself is group-writable.
         for path in (tests, *tests.rglob('*')):

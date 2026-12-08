@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Three local checks for fixed retirement refusal messages. No provider calls."""
+"""Local checks for fixed retirement refusal messages. No provider calls."""
 import ast
 import json
 from pathlib import Path
@@ -62,6 +62,44 @@ class RefusalOutput(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr.strip(),
                          "c0test retirement: incomplete or unsupported plan; no plan data disclosed")
+        self.assertNotIn(CANARY, result.stderr)
+
+    def test_saved_bool_input_labels_do_not_change_refusal(self):
+        # OpenTofu 1.13.1 saves environment input before module conversion.
+        cases = [(True, "boolean-true"), (False, "boolean-false"),
+                 ("true", "string-true"), ("false", "string-false"),
+                 (CANARY, "other"), (1, "other"), ({"value": CANARY}, "other")]
+        for raw, label in cases:
+            with self.subTest(label=label, raw=raw):
+                value = plan()
+                value["variables"] = {"c0test_retirement": {"value": raw}}
+                value["resource_changes"].append(dict(
+                    address="cloudflare_zero_trust_device_default_profile.warp[0]",
+                    mode="managed", type="cloudflare_zero_trust_device_default_profile",
+                    change=dict(actions=["update"], before={"policy_id": CANARY},
+                                after={}, after_unknown={"policy_id": True})))
+                result = invoke(value)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("saved-retirement-input/" + label, result.stderr)
+                self.assertIn("policy-id-mask/true", result.stderr)
+                self.assertIn("unknown planned resource value", result.stderr)
+                self.assertNotIn(CANARY, result.stderr)
+
+    def test_profile_schema_fields_are_named_without_values(self):
+        value = plan()
+        value["resource_changes"].append(dict(
+            address="cloudflare_zero_trust_device_default_profile.warp[0]",
+            change=dict(actions=["update"], before={},
+                        after={"service_mode_v2": CANARY,
+                               "enable_device_credential_authentication": CANARY},
+                        after_unknown={"policy_id": True})))
+        result = invoke(value)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("saved-retirement-input/missing", result.stderr)
+        self.assertIn("warp-profile/service_mode_v2/missing", result.stderr)
+        self.assertIn("warp-profile/enable_device_credential_authentication/missing", result.stderr)
         self.assertNotIn(CANARY, result.stderr)
 
     def test_schema_failure_keeps_generic_message(self):
