@@ -89,18 +89,21 @@ def unknown_summary(plan):
         "; more-categories" if len(rows) > 16 else "")
 
 
-# Pinned Cloudflare 5.27 default-profile schema names; never plan-derived keys.
-WARP_FIELDS = ('account_id', 'allow_mode_switch', 'allow_updates', 'allowed_to_leave', 'auto_connect', 'captive_portal', 'default', 'disable_auto_fallback', 'dns_search_suffixes', 'enabled', 'exclude', 'exclude_office_ips', 'fallback_domains', 'gateway_unique_id', 'global_acceleration', 'id', 'include', 'lan_allow_minutes', 'lan_allow_subnet_size', 'policy_id', 'profile_type', 'register_interface_ip_with_dns', 'sccm_vpn_boundary_support', 'support_url', 'switch_locked', 'tunnel_protocol', 'uninstall_protection', 'virtual_networks')
+# Pinned Cloudflare 5.29 default-profile schema names; never plan-derived keys.
+WARP_FIELDS = ('account_id', 'allow_mode_switch', 'allow_updates', 'allowed_to_leave', 'auto_connect', 'captive_portal', 'default', 'disable_auto_fallback', 'dns_search_suffixes', 'enabled', 'enable_device_credential_authentication', 'exclude', 'exclude_office_ips', 'fallback_domains', 'gateway_unique_id', 'global_acceleration', 'id', 'include', 'lan_allow_minutes', 'lan_allow_subnet_size', 'policy_id', 'profile_type', 'register_interface_ip_with_dns', 'sccm_vpn_boundary_support', 'service_mode_v2', 'support_url', 'switch_locked', 'tunnel_protocol', 'uninstall_protection', 'virtual_networks')
 
 
 def warp_summary(plan):
     """Explain only the fixed profile comparison from this refused plan."""
+    # OpenTofu saves primitive environment input before bool conversion.
+    # This label describes the saved input, not a module evaluation trace.
     flag = plan.get("variables", {}).get("c0test_retirement", {})
     missing = isinstance(flag, dict) and "value" not in flag
     flag = flag.get("value") if isinstance(flag, dict) else None
-    flag_label = ("missing" if missing else "true" if flag is True else
-                  "false" if flag is False else "invalid")
-    rows = ["retirement-flag/" + flag_label]
+    flag_label = ("missing" if missing else "boolean-true" if flag is True else
+                  "boolean-false" if flag is False else "string-true" if flag == "true" else
+                  "string-false" if flag == "false" else "other")
+    rows = ["saved-retirement-input/" + flag_label]
     for row in plan["resource_changes"]:
         if row.get("address") != "cloudflare_zero_trust_device_default_profile.warp[0]":
             continue
