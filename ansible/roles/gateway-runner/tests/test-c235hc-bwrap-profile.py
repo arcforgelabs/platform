@@ -542,6 +542,9 @@ else:
                 return original(args, input_data, **kwargs)
             with self.subTest(case=case), patch.object(self.worker, "command", side_effect=command):
                 receipt = self.assert_refused()
+                if case in ("extra", "missing", "duplicate"):
+                    self.assertEqual(receipt["stage"],
+                                     "loaded_policy_source_names_stock_inventory")
                 self.assertNotIn("PRIVATE", json.dumps(receipt))
                 self.assertEqual(self.probes, 0)
         for name in names:
@@ -584,7 +587,7 @@ else:
         source_data = self.unknown_source().read_bytes()
         original = self.worker.command
         cases = (("command", None), ("decode", b"\xff"),
-                 ("count", b"unrelated\nextra\n"), ("count", b""),
+                 ("multiple", b"unrelated\nextra\n"), ("empty", b""),
                  ("mismatch", b"PRIVATE-PROFILE\n"))
         for suffix, output in cases:
             def command(args, data=None, **kwargs):

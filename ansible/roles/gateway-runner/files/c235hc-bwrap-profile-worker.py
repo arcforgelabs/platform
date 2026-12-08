@@ -463,6 +463,7 @@ def prove_unknown_attachment(name, digest):
             names = names_output.decode().splitlines()
             substage = "loaded_policy_source_names_count"
             if stock_man:
+                substage = "loaded_policy_source_names_stock_inventory"
                 require(names == list(MAN_NAMES))
                 substage = "loaded_policy_source_hash"
                 sections, complete = compile_stock_man(data, args, names)
@@ -473,6 +474,8 @@ def prove_unknown_attachment(name, digest):
                                    hashlib.sha256(complete).hexdigest()))
                 return
             else:
+                substage = ("loaded_policy_source_names_empty" if not names else
+                            "loaded_policy_source_names_multiple")
                 require(len(names) == 1)
                 substage = "loaded_policy_source_names_mismatch"
                 require(names == [name])
