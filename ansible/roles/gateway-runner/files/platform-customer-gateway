@@ -993,9 +993,10 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
            "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
            "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"]
 
-    def remote(operation, snapshot=None, ident=None):
+    def remote(operation, snapshot=None, ident=None, diagnostic=None):
         suffix = ("\ntry:\n    print(json.dumps(main(" + repr(operation) + ", " + repr(binding["server_id"])
-                  + ", " + repr(snapshot) + ", " + repr(ident) + "), sort_keys=True))\n"
+                  + ", " + repr(snapshot) + ", " + repr(ident)
+                  + (", " + repr(diagnostic) if diagnostic is not None else "") + "), sort_keys=True))\n"
                   "except BaseException as error:\n"
                   + ("    failure = {'state': 'check-refused', 'reason': check_failure(error)}\n"
                      "    evidence = package_evidence(error)\n"
@@ -1006,7 +1007,8 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
                   + "    raise SystemExit(1)\n")
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(ssh, input=payload + suffix.encode(), env=transport, stdout=output,
-                                    stderr=subprocess.DEVNULL, timeout=1200 if operation == "repair" else 90,
+                                    stderr=subprocess.DEVNULL,
+                                    timeout=1200 if operation == "repair" else (180 if diagnostic is not None else 90),
                                     pass_fds=lock_fds)
             output.seek(0)
             raw = output.read(16385)
@@ -1038,17 +1040,74 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
     directory.mkdir(mode=0o700, exist_ok=True)
     helper.trusted_directory(directory)
     if mode == "git-check":
-        snapshot = remote("check")
+        diagnostic = None
+        retained_result = "unavailable"
+        consumed = os.path.lexists(directory / "action.intent")
+        if consumed:
+            # Only the original retained plan supplies evidence paths. Expiry
+            # is ignored for evidence, never renewed or used to permit replay.
+            intent = helper.diagnostic_json(directory / "action.intent")
+            ident = intent.get("plan_id") if isinstance(intent, dict) else None
+            if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{64}", ident):
+                raise ValueError("invalid retained Git operation")
+            stored = helper.diagnostic_json(directory / (ident + ".plan"))
+            original = stored.get("plan") if isinstance(stored, dict) else None
+            if (not isinstance(original, dict)
+                    or set(original) != {"box", "source", "server_id", "snapshot"}
+                    or helper.digest(original) != ident or original["box"] != "c235hc"
+                    or original["server_id"] != binding["server_id"]
+                    or not isinstance(original["source"], str)
+                    or not re.fullmatch(r"[0-9a-f]{40}", original["source"])
+                    or intent.get("source") != original["source"] or intent.get("box") != "c235hc"
+                    or intent.get("state") != "consumed"
+                    or helper.diagnostic_json(directory / (ident + ".intent")) != intent):
+                raise ValueError("retained Git operation binding mismatch")
+            wire = "support-git-repair c235hc " + original["source"] + " " + ident
+            git_approval_valid({key: intent.get(key) for key in
+                ("staff_subject", "holder", "action", "approval_id", "wire_hash")}, wire)
+            git_snapshot_valid(original["snapshot"])
+            result_path = directory / (ident + ".result")
+            if os.path.lexists(result_path):
+                terminal = helper.diagnostic_json(result_path)
+                receipt = {key: value for key, value in intent.items() if key != "state"}
+                failed = {**receipt, "state": "failed-or-uncertain", "grant": "closed", "replay": "blocked"}
+                repaired = {**receipt, "state": "repaired", "managed_git_pass": True,
+                            "rollback_retained": True, "grant": "closed", "replay": "blocked"}
+                if terminal not in (failed, repaired):
+                    raise ValueError("retained Git result binding mismatch")
+                retained_result = terminal["state"]
+            diagnostic = {"operation": ident, "snapshot": original["snapshot"]}
+        response = remote("check", diagnostic=diagnostic)
+        evidence = None
+        if diagnostic is not None:
+            if (not isinstance(response, dict) or set(response) not in
+                    ({"snapshot", "diagnostic"}, {"observation_failure", "diagnostic"})):
+                raise ValueError("invalid Git diagnostic response")
+            evidence = response["diagnostic"]
+            helper.diagnostic_valid(evidence, diagnostic["operation"])
+            if "observation_failure" in response:
+                reason = response["observation_failure"]
+                if not isinstance(reason, str) or reason not in helper.CHECK_FAILURE_REASONS:
+                    raise ValueError("invalid Git diagnostic observation failure")
+                print(json.dumps({"box": "c235hc", "source": sha, "server_id": binding["server_id"],
+                                  "diagnostic": evidence, "retained_result": retained_result,
+                                  "observation_failure": reason, "eligible": False,
+                                  "replay_blocked": True}, sort_keys=True))
+                return 0
+            snapshot = response["snapshot"]
+        else:
+            snapshot = response
         git_snapshot_valid(snapshot)
         plan = {"box": "c235hc", "source": sha, "server_id": binding["server_id"], "snapshot": snapshot}
         ident = helper.digest(plan)
         path = directory / (ident + ".plan")
-        if not (directory / "action.intent").exists():
+        if not consumed:
             pending = directory / (ident + ".plan-" + random_secrets.token_hex(8))
             helper.write_once(pending, {"plan": plan, "expires": int(time.time()) + 1800})
             os.replace(pending, path)
-        print(json.dumps({**plan, "plan_id": ident, "replay_blocked": (directory / "action.intent").exists(),
-                          "eligible": snapshot["candidate_supports_feature"] and not snapshot["managed_git"]["supports"]}, sort_keys=True))
+        print(json.dumps({**plan, "plan_id": ident, "replay_blocked": consumed,
+                          **({"diagnostic": evidence, "retained_result": retained_result} if evidence is not None else {}),
+                          "eligible": not consumed and snapshot["candidate_supports_feature"] and not snapshot["managed_git"]["supports"]}, sort_keys=True))
         return 0
     stored = json.loads((directory / (point + ".plan")).read_text())
     plan = stored["plan"]
