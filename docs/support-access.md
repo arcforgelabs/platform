@@ -207,7 +207,24 @@ It tests the extracted candidate with `--no-lazy-fetch --version` first.
 The apt simulation must upgrade and configure exactly those two local files, with no removal.
 Any missing action, different version or additional package causes a refusal.
 The install uses those same verified local files, `--only-upgrade`, `--no-download` and `--no-remove`.
+A stock apt `Pre-Install-Pkgs` version 3 hook checks the actual transaction under apt locks.
+It requires exactly two unpack actions and two configure actions before any dpkg effect.
+The hook checks package names, architectures, old and new versions, archive paths and hashes.
+A pending unrelated configure or removal causes refusal, including changes after simulation.
+Pending configure and trigger sweeps are disabled for this invocation only.
+`DPkg::Selection::Remove::Approved=false` retains the checked explicit configure list instead of a pending sweep.
+Every dpkg call receives `--no-triggers`, so unrelated trigger scripts cannot run implicitly.
+Trigger activations can remain pending for the normal package owner; this action never drains them.
+These options neither disable apt locks nor change global configuration.
 It never upgrades the full OS, adds a repository or restarts unrelated services.
+
+The [stock apt protocol](https://github.com/Debian/apt/blob/6d98bc854e5e6d2f5d288bed4f6800146d446153/doc/apt.conf.5.xml)
+defines the version 3 fields and aborts apt when a hook fails.
+The [apt execution source](https://github.com/Debian/apt/blob/6d98bc854e5e6d2f5d288bed4f6800146d446153/apt-pkg/deb/dpkgpm.cc)
+expands pending package actions before the hook, but omits package-less sweeps from its protocol.
+This is why the repair disables those sweeps as well as checking the hook.
+Stock `dpkg(1)` defines `--no-triggers`: it records activations without running implicit trigger scripts.
+
 The final check runs `git --no-lazy-fetch --version` as the actual `openclaw`
 service account, through the normal wrapper selected by the live service PATH.
 It does not restart OpenClaw or alter customer files.

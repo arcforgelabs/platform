@@ -420,6 +420,86 @@ def download(snapshot, directory, kind):
     return git
 
 
+def transaction_guard(snapshot, directory):
+    """A self-contained stock apt v3 hook; the SSH worker has no script path."""
+    expected = {}
+    for name, archive in zip(('git', 'git-man'), package_args(snapshot, directory)):
+        package = snapshot['packages'][name]
+        expected[name] = {'old': package['rollback']['version'],
+                          'new': package['candidate']['version'],
+                          'architecture': package['candidate']['architecture'],
+                          'archive': archive, 'sha256': package['candidate']['sha256']}
+    return 'EXPECTED = ' + repr(expected) + chr(10) + TRANSACTION_GUARD
+
+
+# apt 2.8's Go expands pending configure/removal calls before this hook.
+# v3 includes architecture, unlike v2. A missing/older protocol fails closed.
+# No pending sweep is permitted: v3 omits package-less trigger/pending items.
+# --no-triggers on EVERY dpkg call prevents implicit unrelated trigger scripts.
+TRANSACTION_GUARD = r'''
+import hashlib, os, sys
+from pathlib import Path
+
+def validate():
+    if os.environ.get('APT_HOOK_INFO_FD') != '0' or os.environ.get('DPKG_FRONTEND_LOCKED') != 'true':
+        raise ValueError()
+    data = sys.stdin.buffer.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError()
+    header, actions = data.decode('utf-8').split(chr(10) * 2, 1)
+    if header.splitlines()[0] != 'VERSION 3':
+        raise ValueError()
+    seen = set()
+    for line in actions.splitlines():
+        fields = line.split()
+        if len(fields) != 9:
+            raise ValueError()
+        name, old, old_arch, old_multi, direction, new, arch, multi, action = fields
+        package = EXPECTED[name]
+        if (old != package['old'] or new != package['new'] or direction != '<'
+                or old_arch != package['architecture'] or arch != package['architecture']
+                or old_multi not in ('none', 'no', 'foreign', 'allowed', 'same')
+                or multi not in ('none', 'no', 'foreign', 'allowed', 'same')
+                or action not in (package['archive'], '**CONFIGURE**')
+                or (name, action) in seen):
+            raise ValueError()
+        seen.add((name, action))
+    if seen != {(name, action) for name, package in EXPECTED.items()
+                for action in (package['archive'], '**CONFIGURE**')}:
+        raise ValueError()
+    for package in EXPECTED.values():
+        path = Path(package['archive'])
+        if (path.is_symlink() or not path.is_file()
+                or hashlib.sha256(path.read_bytes()).hexdigest() != package['sha256']):
+            raise ValueError()
+
+try:
+    validate()
+except Exception:
+    sys.exit(1)
+'''
+
+
+def install(snapshot, directory):
+    # The private hook remains with the one-use operation's recovery material.
+    # apt owns its normal frontend/backend locks. Never emulate or disable them.
+    # Selection::Remove::Approved=false retains the hook's explicit Configure
+    # list; apt's default replaces it with the forbidden --configure --pending.
+    hook = directory / 'transaction-guard'
+    with hook.open('x') as stream:
+        stream.write('#!/usr/bin/python3 -I' + chr(10) + transaction_guard(snapshot, directory))
+    hook.chmod(0o700)
+    run(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '--no-install-recommends', '--only-upgrade',
+         '-o', 'Dir::Cache::archives=' + str(directory), '-o', 'Dpkg::Options::=--force-confold',
+         '-o', 'Dpkg::Options::=--no-triggers', '-o', 'DPkg::NoTriggers=true',
+         '-o', 'DPkg::ConfigurePending=false', '-o', 'DPkg::TriggersPending=false',
+         '-o', 'DPkg::Selection::Remove::Approved=false',
+         '-o', 'DPkg::Pre-Install-Pkgs::=' + str(hook),
+         '-o', 'DPkg::Tools::Options::' + str(hook) + '::Version=3',
+         '-o', 'DPkg::Tools::Options::' + str(hook) + '::InfoFD=0',
+         'install', *package_args(snapshot, directory)], timeout=600)
+
+
 def repair(snapshot, operation):
     rollback = ROOT / (operation + '.rollback')
     candidate = ROOT / (operation + '.candidate')
@@ -434,9 +514,7 @@ def repair(snapshot, operation):
         raise ValueError('package, configuration or wrapper choices changed')
     simulate(snapshot, candidate)
     (candidate / 'partial').mkdir(mode=0o700)
-    run(['/usr/bin/apt-get', '-y', '--no-download', '--no-remove', '--no-install-recommends', '--only-upgrade',
-         '-o', 'Dir::Cache::archives=' + str(candidate), '-o', 'Dpkg::Options::=--force-confold',
-         'install', *package_args(snapshot, candidate)], timeout=600)
+    install(snapshot, candidate)
     for name in ('git', 'git-man'):
         installed = read('/usr/bin/dpkg-query', '-W', '-f=${Version}', name)
         if installed != snapshot['packages'][name]['candidate']['version']:

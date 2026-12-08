@@ -1,4 +1,4 @@
-"""Offline proof at the fixed Git action's owning boundaries. No live apt/SSH."""
+"""Fixed Git boundary proof. Isolated apt state and fake dpkg; no live host/SSH."""
 import ast
 import base64
 import contextlib
@@ -526,5 +526,153 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(effect.call_count, 1)
                 self.assertEqual(json.loads(Path(directory, IDENT + '.result').read_text())['replay'], 'blocked')
 
+
+class AptTransactionTests(unittest.TestCase):
+    """Real apt, real locks, private state, fake dpkg. Never host package writes."""
+
+    @contextlib.contextmanager
+    def fixture(self):
+        with tempfile.TemporaryDirectory(prefix='fixed-git-apt-') as temporary:
+            root = Path(temporary)
+            for name in ('state/lists/partial', 'cache/archives/partial', 'log', 'etc/parts',
+                         'etc/sources.list.d', 'etc/preferences.d', 'dpkg/updates', 'dpkg/info', 'dpkg/triggers'):
+                (root / name).mkdir(parents=True)
+            (root / 'etc/sources.list').touch()
+            state = snapshot()
+            for name in ('git', 'git-man'):
+                package = state['packages'][name]
+                package['rollback']['version'] = '1.0'
+                package['candidate']['version'] = '2.0'
+                arch = package['candidate']['architecture']
+                package['candidate']['filename'] = 'pool/main/g/git/' + name + '_2.0_' + arch + '.deb'
+                control = root / (name + '-package/DEBIAN')
+                control.mkdir(parents=True)
+                (control / 'control').write_text(chr(10).join([
+                    'Package: ' + name, 'Version: 2.0', 'Architecture: ' + arch,
+                    'Maintainer: Fixture <fixture@example.invalid>', 'Description: fixture', '']))
+                archive = root / Path(package['candidate']['filename']).name
+                subprocess.run(['/usr/bin/dpkg-deb', '--build', str(control.parent), str(archive)],
+                               check=True, capture_output=True, timeout=10)
+                package['candidate']['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            fake = root / 'fake-dpkg'
+            fake.write_text(chr(10).join([
+                '#!/usr/bin/python3', 'import json, sys',
+                'with open(' + repr(str(root / 'dpkg-calls')) + ', "a") as stream:',
+                '    stream.write(json.dumps(sys.argv[1:]) + chr(10))', '']))
+            fake.chmod(0o700)
+            config = root / 'apt.conf'
+            config.write_text(chr(10).join([
+                'Dir "' + str(root) + '";', 'Dir::Etc "etc";', 'Dir::Etc::parts "parts";',
+                'Dir::Etc::main "missing";', 'Dir::State "state";',
+                'Dir::State::status "' + str(root / 'dpkg/status') + '";',
+                'Dir::Cache "cache";', 'Dir::Cache::archives "' + str(root) + '";',
+                'Dir::Log "log";', 'Dir::Bin::dpkg "' + str(fake) + '";',
+                'DPkg::Use-Pty "false";', '']))
+            with patch.dict(worker.ENV, {'APT_CONFIG': str(config)}):
+                self.status(root)
+                yield root, state
+
+    def status(self, root, unrelated='installed'):
+        text = ''
+        for name in ('git', 'git-man', 'review-unrelated'):
+            text += chr(10).join(['Package: ' + name,
+                'Status: install ok ' + (unrelated if name == 'review-unrelated' else 'installed'),
+                'Priority: optional', 'Section: utils',
+                'Architecture: ' + ('all' if name == 'git-man' else 'amd64'),
+                'Version: 1.0', 'Description: fixture',
+                *(['Triggers-Pending: fixture-trigger'] if unrelated == 'triggers-pending'
+                  and name == 'review-unrelated' else []), '', ''])
+        (root / 'dpkg/status').write_text(text)
+
+    def effects(self, root):
+        path = root / 'dpkg-calls'
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [args for args in calls if any(action in args for action in
+                ('--unpack', '--configure', '--remove', '--purge', '--triggers-only', '--set-selections'))]
+
+    def test_actual_hook_refuses_unrelated_pending_before_any_dpkg_effect(self):
+        for pending in ('unpacked', 'half-configured'):
+            with self.subTest(pending=pending), self.fixture() as (root, state):
+                self.status(root, pending)
+                before = (root / 'dpkg/status').read_bytes()
+                with self.assertRaises(ValueError):
+                    worker.install(state, root)
+                self.assertFalse(self.effects(root))
+                self.assertEqual((root / 'dpkg/status').read_bytes(), before)
+
+    def test_change_after_simulation_is_refused_at_actual_apt_boundary(self):
+        with self.fixture() as (root, state):
+            worker.simulate(state, root)
+            # Another operation finishes before apt acquires its normal locks.
+            self.status(root, 'unpacked')
+            with self.assertRaises(ValueError):
+                worker.install(state, root)
+            self.assertFalse(self.effects(root))
+
+    def test_exact_transaction_reaches_only_named_dpkg_calls_without_trigger_sweep(self):
+        with self.fixture() as (root, state):
+            worker.simulate(state, root)
+            # Fake dpkg proves actual invocations, not a completed installation.
+            worker.install(state, root)
+            calls = self.effects(root)
+            self.assertEqual(len(calls), 2, calls)
+            self.assertTrue(any('--unpack' in args for args in calls))
+            configure = next(args for args in calls if '--configure' in args)
+            self.assertEqual(set(configure[configure.index('--configure') + 1:]), {'git:amd64', 'git-man:all'})
+            unpack = next(args for args in calls if '--unpack' in args)
+            self.assertEqual(unpack[-2:], worker.package_args(state, root))
+            for args in calls:
+                self.assertIn('--no-triggers', args)
+                self.assertNotIn('--pending', args)
+                self.assertNotIn('--triggers-only', args)
+                self.assertFalse(any('review-unrelated' in arg for arg in args))
+
+    def test_existing_unrelated_triggers_are_not_run_or_drained(self):
+        with self.fixture() as (root, state):
+            self.status(root, 'triggers-pending')
+            before = (root / 'dpkg/status').read_bytes()
+            worker.install(state, root)
+            for args in self.effects(root):
+                self.assertIn('--no-triggers', args)
+                self.assertNotIn('--pending', args)
+                self.assertNotIn('--triggers-only', args)
+                self.assertFalse(any('review-unrelated' in arg for arg in args))
+            self.assertEqual((root / 'dpkg/status').read_bytes(), before)
+
+    def test_stock_lock_contention_is_not_bypassed(self):
+        import fcntl
+        with self.fixture() as (root, state):
+            lock = root / 'dpkg/lock-frontend'
+            with lock.open('w') as stream:
+                fcntl.lockf(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaises(ValueError):
+                    worker.install(state, root)
+            self.assertFalse(self.effects(root))
+
+    def test_hook_refuses_other_protocols_actions_versions_and_changed_bytes(self):
+        with self.fixture() as (root, state):
+            lines = []
+            for name, archive in zip(('git', 'git-man'), worker.package_args(state, root)):
+                arch = state['packages'][name]['candidate']['architecture']
+                for action in (archive, '**CONFIGURE**'):
+                    lines.append(' '.join([name, '1.0', arch, 'none', '<', '2.0', arch, 'none', action]))
+            valid = chr(10).join(['VERSION 3', '', *lines, ''])
+            program = worker.transaction_guard(state, root)
+            env = {**worker.ENV, 'APT_HOOK_INFO_FD': '0', 'DPKG_FRONTEND_LOCKED': 'true'}
+            def check(payload, wanted, environment=env):
+                result = subprocess.run(['/usr/bin/python3', '-I', '-c', program], input=payload.encode(),
+                                        env=environment, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, wanted, result.stderr)
+            check(valid, True)
+            for bad in (valid.replace('VERSION 3', 'VERSION 2'), valid.replace('2.0', '3.0'),
+                        valid.replace('**CONFIGURE**', '**REMOVE**', 1),
+                        valid.replace('**CONFIGURE**', '**TRIGGERS**', 1),
+                        valid.replace('amd64', 'i386', 1), valid + lines[0] + chr(10),
+                        chr(10).join(valid.splitlines()[:-1]),
+                        valid + 'review-unrelated 1.0 amd64 none = 1.0 amd64 none **CONFIGURE**' + chr(10)):
+                check(bad, False)
+            check(valid, False, {**env, 'DPKG_FRONTEND_LOCKED': 'false'})
+            Path(worker.package_args(state, root)[0]).write_bytes(b'changed')
+            check(valid, False)
 
 if __name__ == '__main__':unittest.main()
