@@ -36,7 +36,8 @@ npm run build --if-present
 ```
 
 `xero` also runs its Python connector tests (`connector/tests/test_*.py`,
-needs the `cryptography` package). `lib/` is build output and is not committed.
+needs the `cryptography` package). `lib/` and Artifact Review’s `dist/` are
+build output and are not committed.
 
 ## Release
 
@@ -47,20 +48,24 @@ Use [Plugin ClawHub Release](../.github/workflows/plugin-clawhub-release.yml)
 on main. Keep **dry_run=true** for validation (the default).
 
 1. The test job installs, tests and builds without release secrets.
-2. The pack job stages the payload with the leak-guard key in its existing
-   stage step only. It packs once and saves the tarball and approval receipt.
-3. The pinned official reusable workflow always validates with dry_run=true.
-4. Only Fergus has a real publish path. Its native job uses the official
-   pinned CLI and the shared environment clawhub-release.
+2. The test job transfers `lib/`, or only `dist/` and the generated root
+   manifest for Artifact Review, with a source commit marker. Artifact Review’s
+   Python stage checks its build receipt against source and output hashes.
+3. The pack job stages the payload with the leak-guard key in its existing
+   stage step only. It runs no npm build or plugin code with the key.
+   It packs once and saves the tarball and approval receipt.
+4. The pinned official reusable workflow always validates with dry_run=true.
+5. Only Fergus and Artifact Review have a real publish path. Their native job
+   uses the official pinned CLI and the shared environment clawhub-release.
 
 For a real release, set dry_run=false. Before approving the environment job,
 Samuel must approve the exact package name, version, source commit, run ID,
 attempt, artifact name and tarball SHA-256 in the pack summary and
-clawpack-fergus/approval.json. A previous dry-run's bytes are not this run's
+`clawpack-<plugin>/approval.json`. A previous dry-run's bytes are not this run's
 approval. A rerun has a new attempt and needs fresh preparation and approval;
 do not rerun only the publish job. No package is rebuilt after approval.
 The final job checks the same tarball and metadata, waits for publication,
-and saves clawhub-publication-fergus. A failed or uncertain publication needs
+and saves `clawhub-publication-<plugin>`. A failed or uncertain publication needs
 receipt/registry reconciliation before any retry; do not dispatch again blindly.
 
 ### Setup blockers (not performed by a source merge)
