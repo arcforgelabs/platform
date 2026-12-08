@@ -934,7 +934,7 @@ jobs:
         # package; otherwise fetch only the Packages indexes (no translations,
         # icons or command-not-found data), bounded, at most twice.
         pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
-        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client); fi
+        if [ "$MATRIX_PART" = base ]; then pkgs+=(openssh-server openssh-client python3-apt); fi
         if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
            [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
           apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
@@ -1067,7 +1067,8 @@ jobs:
     - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
       if: matrix.part == 'base' || matrix.part == 'openbao-server'
       run: |
-        python3 -m venv "$RUNNER_TEMP/agent-venv"
+        # Fixed Git metadata proof uses Ubuntu’s stock apt_pkg extension.
+        /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/agent-venv"
         "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
     - name: Get the pinned bao, SOPS and age
       if: matrix.part == 'openbao-server' || matrix.part == 'openbao-agent'
