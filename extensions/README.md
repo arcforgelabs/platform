@@ -6,6 +6,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 
 | Folder | Package | Plugin ID | What it does |
 | --- | --- | --- | --- |
+| [`artifact-review`](artifact-review/README.md) | `@arcforgelabs/openclaw-artifact-review` | `arcforgelabs-artifact-review` | Native isolated static HTML/SVG review; revision-bound notes and explicit chat handoff (not installed) |
 | [`bitwarden`](bitwarden/README.md) | `@arcforgelabs/openclaw-bitwarden-autofill` | `arcforgelabs-bitwarden-autofill` | Sign-in fill from Bitwarden (`bitwarden_autofill`); the agent never sees the password |
 | [`connector`](connector/README.md) | `@arcforgelabs/openclaw-connector` | `arcforgelabs-connector` | The box's line to the Arc Forge console: settings line (agent picture, name, update, telemetry) and support ticket tool (`arcforge_support_ticket`, default off) |
 | [`coordinator`](coordinator/README.md) | `@arcforgelabs/openclaw-coordinator` | `arcforgelabs-coordinator` | Default-off wake for one exact coordinator when a tracked worker run settles |
