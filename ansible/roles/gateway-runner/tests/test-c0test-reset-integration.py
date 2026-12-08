@@ -297,7 +297,8 @@ class Integration(unittest.TestCase):
         receipt=dict(source=custody.SHA,bundle_id=ident,old_id=ra.C0TEST_OLD_ID,
             new_id='220000001',old_pin=['pin'],phase='backups-purged',purge=dict(empty=True,token_revoked=True))
         with patch.object(ra,'C0TEST_RECEIPT',str(self.receipt)):ra.c0test_receipt(receipt,first=True)
-        c.put(c.source/'tofu/customers/versions.tf',(base.ROOT/'tofu/customers/versions.tf').read_bytes())
+        # The stopped reset observer requires its exact historical source bytes.
+        c.put(c.source/'tofu/customers/versions.tf',(HERE/'fixtures/c0test-proof/provider-inputs/tofu/customers/versions.tf').read_bytes())
         c.put(c.base/'plan/customers.env',b'TF_VAR_linode_token=synthetic-read-token'+bytes([10])+b'AWS_ACCESS_KEY_ID=synthetic-read-id'+bytes([10])+b'AWS_SECRET_ACCESS_KEY=synthetic-read-secret')
         text=(HERE.parent/'files/platform-tofu').read_text()
         script=text.split("<<'C0TEST_RESET_OBSERVE'",1)[1].split(NL+'C0TEST_RESET_OBSERVE',1)[0]
