@@ -936,6 +936,8 @@ tofu() {
             "source_names", "source_names_command", "source_names_decode",
             "source_names_count", "source_names_empty", "source_names_multiple",
             "source_names_stock_inventory", "source_names_mismatch", "source_hash", "source_missing",
+            "complete_inventory", "complete_member", "complete_hash", "complete_preprocess",
+            "complete_structure", "complete_equivalence", "complete_binding",
             "closure_limit",
             "closure_custody",
             "closure_directory",

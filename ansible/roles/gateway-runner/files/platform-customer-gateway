@@ -877,6 +877,13 @@ def valid_bwrap_profile_receipt(value):
                                      "loaded_policy_source_names_multiple",
                                      "loaded_policy_source_names_stock_inventory",
                                      "loaded_policy_source_names_mismatch",
+                                     "loaded_policy_complete_inventory",
+                                     "loaded_policy_complete_member",
+                                     "loaded_policy_complete_hash",
+                                     "loaded_policy_complete_preprocess",
+                                     "loaded_policy_complete_structure",
+                                     "loaded_policy_complete_equivalence",
+                                     "loaded_policy_complete_binding",
                                      "loaded_policy_source_hash",
                                      "loaded_policy_source_missing", "probe_evidence", "recheck", "create_source",
                                      "load_child", "load_parent", "verify_policy", "verify_probe", "complete")

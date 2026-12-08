@@ -412,9 +412,139 @@ def compile_stock_man(data, args, names):
     return compiled, complete
 
 
+def proof_line(line):
+    # Comments start only outside quotes; no continuations or escapes.
+    require(all(c == "\t" or 32 <= ord(c) <= 126 for c in line))
+    quoted = False
+    for i, char in enumerate(line):
+        require(char != "\\")
+        if char == '"':
+            quoted = not quoted
+        elif char == "#" and not quoted:
+            return line[:i].strip()
+    require(not quoted)
+    return line.strip()
+
+
+def proof_tokens(line):
+    tokens = re.findall(r'"[^"\n]*"|[^\s"]+', line)
+    require("".join(tokens) == re.sub(r"\s+", "", line))
+    return tokens
+
+
+def proof_pattern(token):
+    # Balanced path/AARE/variable tokens, never structural blocks.
+    if token.startswith('"'):
+        require(token.endswith('"'))
+        token = token[1:-1]
+    require(bool(token) and re.fullmatch(r"[A-Za-z0-9_./+*,?\[\]!^{}@:-]+", token))
+    depth, i = 0, 0
+    while i < len(token):
+        if token.startswith("@{", i):
+            end = token.find("}", i + 2)
+            require(end != -1 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token[i + 2:end]))
+            i = end + 1
+            continue
+        if token[i] == "{":
+            depth += 1
+            require(depth <= 32)
+        elif token[i] == "}":
+            depth -= 1
+            require(depth >= 0)
+        i += 1
+    require(depth == 0)
+
+
+def complete_source_map(expanded):
+    # Restricted grammar, not a semantic parser. Compile the complete source
+    # afterwards to check real AppArmor semantics, without loading any policy.
+    inventory, inside, started = {}, False, False
+    literal = r'/[A-Za-z0-9_./+-]+'
+    simple = r'[A-Za-z0-9_][A-Za-z0-9_.+-]*'
+    atom = r'(?:"[^"\n]+"|(?!flags=)[^\s"{}]+)'
+    header = re.compile(r'(?:(profile)\s+)?(' + atom + r')'
+                        r'(?:\s+(' + atom + r'))?'
+                        r'(?:\s+flags=\((attach_disconnected)\))?\s+\{')
+    for raw in expanded.decode().splitlines():
+        # Leftover directives must not disappear as ordinary comments.
+        require(not re.match(r'\s*#?\s*include\b', raw))
+        line = proof_line(raw)
+        if not line:
+            continue
+        if not inside:
+            if not started and re.fullmatch(r'abi\s+<abi/[A-Za-z0-9_.+-]+>\s*,', line):
+                continue
+            assignment = re.fullmatch(r'@\{[A-Za-z_][A-Za-z0-9_]*\}\s*\+?=\s*(.+)', line)
+            if not started and assignment:
+                for token in proof_tokens(assignment[1]):
+                    proof_pattern(token)
+                continue
+            match = header.fullmatch(line)
+            require(match is not None)
+            keyword, name, attachment, flags = match.groups()
+            name = name.strip('"')
+            attachment = attachment.strip('"') if attachment else None
+            require(re.fullmatch(simple, name) or re.fullmatch(literal, name))
+            require('//' not in name)
+            if not keyword:
+                require(name.startswith('/') and attachment is None)
+            if name.startswith('/'):
+                require(attachment is None)
+                attachment = name
+            if attachment is not None:
+                require(re.fullmatch(literal, attachment) and '//' not in attachment and
+                        os.path.normpath(attachment) == attachment and
+                        all(part not in ('.', '..') for part in attachment.split('/')))
+            require(name not in inventory)
+            inventory[name] = attachment
+            require(len(inventory) <= 256)
+            inside, started = True, True
+        elif line == '}':
+            inside = False
+        else:
+            # No nested profiles/hats, namespaces, conditions or qualifier blocks.
+            require(not re.match(r'(?:profile|hat|namespace|if|else|alias|abi|include)\b|\^|@\{[^}]+\}\s*\+?=', line))
+            require(line.endswith(','))
+            for token in proof_tokens(line):
+                if '{' in token or '}' in token:
+                    value = token.rstrip(',')
+                    require(value.strip('"').startswith(('/', '@{')))
+                    proof_pattern(value)
+    require(not inside and bool(inventory))
+    return inventory
+
+
+def prove_complete_source(data, args, names, name, digest):
+    try:
+        substage = "loaded_policy_complete_inventory"
+        require(len(names) > 1 and len(names) == len(set(names)))
+        substage = "loaded_policy_complete_member"
+        require(names.count(name) == 1)
+        substage = "loaded_policy_complete_preprocess"
+        expanded = command([*args, "--preprocess"], data)
+        require(bool(expanded))
+        substage = "loaded_policy_complete_structure"
+        inventory = complete_source_map(expanded)
+        substage = "loaded_policy_complete_inventory"
+        expanded_names = command([*args, "--names"], expanded).decode().splitlines()
+        require(len(expanded_names) == len(set(expanded_names)) and
+                set(names) == set(expanded_names) == set(inventory))
+        substage = "loaded_policy_complete_binding"
+        require(name in inventory and not NAMES.intersection(inventory) and
+                all(attachment != "/usr/bin/bwrap" for attachment in inventory.values()))
+        substage = "loaded_policy_complete_equivalence"
+        original_binary = command([*args, "--stdout"], data)
+        expanded_binary = command([*args, "--stdout"], expanded)
+        require(bool(original_binary) and original_binary == expanded_binary)
+        substage = "loaded_policy_complete_hash"
+        require(hashlib.sha256(original_binary).hexdigest() == digest)
+    except Exception:
+        raise PolicyInspectionFailure(substage) from None
+
+
 def prove_unknown_attachment(name, digest):
-    # An opaque attachment needs a directly declared path plus a hash match to
-    # the complete trusted compiled source. Names alone prove nothing.
+    # Prove opaque attachments from trusted compiled source, not membership.
+    # Multi-profile groups need a complete structural map and buffer hash.
     try:
         substage = "loaded_policy_source_scan"
         entries = list(itertools.islice(POLICY.iterdir(), 257))
@@ -424,6 +554,10 @@ def prove_unknown_attachment(name, digest):
             st = source.lstat()
             if (source.name.startswith(".") or not stat.S_ISREG(st.st_mode) or
                     st.st_uid != 0 or st.st_gid != 0 or st.st_mode & 0o022 or st.st_size > 262144):
+                continue
+            # Our fixed source cannot declare an unrelated profile. Its own
+            # hash/sections are checked separately; do not rediscover it here.
+            if source == DEST:
                 continue
             trusted(source)
             data = read_bounded(source, 262144)
@@ -441,19 +575,17 @@ def prove_unknown_attachment(name, digest):
             # helpers with no attachment. A generic header cannot prove helpers.
             stock_man = (name in MAN_NAMES and
                          hashlib.sha256(data).hexdigest() == MAN_SOURCE_SHA256)
-            # Path-named profiles can omit the profile keyword and attachment.
-            if stock_man:
-                attachment = "/usr/bin/man"
-            elif header:
-                attachment = header[1].strip('"')
-            elif name.startswith("/") and re.search(
-                    r'^\s*(?:profile\s+)?' + token + r'(?:\s+flags=\([^)]*\))?\s*\{',
-                    text, re.M):
-                attachment = name
-            else:
+            # Discovery is not attribution. Multi-profile candidates can
+            # introduce the requested helper or attachment through includes.
+            attachment = ("/usr/bin/man" if stock_man else
+                          header[1].strip('"') if header else
+                          name if name.startswith("/") and re.search(
+                              r'^\s*(?:profile\s+)?' + token +
+                              r'(?:\s+flags=\([^)]*\))?\s*\{', text, re.M) else None)
+            if attachment is None and not (re.search(
+                    r'^\s*profile\s+' + token + r'(?:\s|$)', text, re.M) or
+                    re.search(r'^\s*#?\s*include\b', text, re.M)):
                 continue
-            substage = "loaded_policy_attachment"
-            require(disjoint_attachment(attachment))
             substage = "loaded_policy_source_closure"
             trusted_source_tree(source)
             args = [PARSER, "--skip-cache", "--base=" + str(POLICY), "--skip-kernel-load"]
@@ -473,9 +605,24 @@ def prove_unknown_attachment(name, digest):
                 require(digest in (hashlib.sha256(sections[name]).hexdigest(),
                                    hashlib.sha256(complete).hexdigest()))
                 return
+            elif len(names) > 1:
+                # An include is discovery only. A unique inventory without
+                # the requested identity cannot prove this row; keep looking.
+                # A lexical target declaration with conflicting parser output
+                # remains a refusal, not a fallback to another candidate.
+                if (name not in names and len(names) == len(set(names)) and
+                        attachment is None and not re.search(
+                            r'^\s*profile\s+' + token + r'(?:\s|$)', text, re.M)):
+                    continue
+                prove_complete_source(data, args, names, name, digest)
+                return
             else:
-                substage = ("loaded_policy_source_names_empty" if not names else
-                            "loaded_policy_source_names_multiple")
+                # Preserve singleton proof; names alone cannot authorize helpers.
+                if attachment is None:
+                    continue
+                substage = "loaded_policy_attachment"
+                require(disjoint_attachment(attachment))
+                substage = "loaded_policy_source_names_empty"
                 require(len(names) == 1)
                 substage = "loaded_policy_source_names_mismatch"
                 require(names == [name])
