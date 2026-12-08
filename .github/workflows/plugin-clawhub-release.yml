@@ -1,4 +1,4 @@
-# Validate with the official reusable workflow; publish Fergus only after
+# Validate with the official reusable workflow; publish allowed plugins only after
 # a configured reviewer approves this same run's exact version and tarball digest.
 name: Plugin ClawHub Release
 run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.dry_run && 'validation' || 'publish' }}"
@@ -10,7 +10,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [deputy, fergus, field, hubspot, xero]
+        options: [artifact-review, deputy, fergus, field, hubspot, xero]
       dry_run:
         description: Validate the ClawPack and the publish without publishing
         required: false
@@ -44,10 +44,23 @@ jobs:
     - run: npm ci --no-audit --no-fund
     - run: npm test
     - run: npm run build --if-present
-    - name: Keep the build output (lib/) for the pack job
+    - name: Keep the exact build output for the pack job
+      env:
+        PLUGIN: ${{ inputs.plugin }}
       run: |
         mkdir -p "$RUNNER_TEMP/build"
-        if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
+        case "$PLUGIN" in
+          artifact-review)
+            test -f dist/build-receipt.json
+            test -f openclaw.plugin.json
+            cp -R dist "$RUNNER_TEMP/build/dist"
+            cp openclaw.plugin.json "$RUNNER_TEMP/build/openclaw.plugin.json"
+            ;;
+          deputy|fergus|field|hubspot|xero)
+            if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
+            ;;
+          *) echo "::error::unknown plugin"; exit 1 ;;
+        esac
         git rev-parse HEAD > "$RUNNER_TEMP/build/source-commit"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -59,8 +72,9 @@ jobs:
   pack:
     # The deny-list key lives in the leak-guard environment (main only,
     # tofu/github). This job runs no npm install, test or build: it takes the
-    # test job's lib/ as data, and the stage step reads it with the repo's own
-    # Python only. lib/ is ignored by git, so the stage clean-tree check holds.
+    # test job's lib/ (or Artifact Review dist/ and generated manifest) as data.
+    # The repo's Python stage checks source/output hashes and the source commit;
+    # no plugin code runs with the key.
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -79,9 +93,23 @@ jobs:
         name: build-${{ inputs.plugin }}
         path: ${{ runner.temp }}/build
     - name: Take the test job's build output (same commit only)
+      env:
+        PLUGIN: ${{ inputs.plugin }}
       run: |
         [ "$(cat "$RUNNER_TEMP/build/source-commit")" = "$(git rev-parse HEAD)" ] || { echo "::error::build output is from another commit"; exit 1; }
-        if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
+        case "$PLUGIN" in
+          artifact-review)
+            test -f "$RUNNER_TEMP/build/dist/build-receipt.json"
+            test -f "$RUNNER_TEMP/build/openclaw.plugin.json"
+            test ! -e dist
+            cp -R "$RUNNER_TEMP/build/dist" dist
+            cp "$RUNNER_TEMP/build/openclaw.plugin.json" openclaw.plugin.json
+            ;;
+          deputy|fergus|field|hubspot|xero)
+            if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
+            ;;
+          *) echo "::error::unknown plugin"; exit 1 ;;
+        esac
     - name: Stage the self-contained payload (leak and symlink checks)
       # The leak check reads the keyed-hash deny list
       # (scripts/public-guard/denylist.py). The key reaches this one step
@@ -122,7 +150,7 @@ jobs:
 
   release-preflight:
     needs: [pack, validate]
-    if: ${{ !inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -157,7 +185,7 @@ jobs:
 
   publish:
     needs: release-preflight
-    if: ${{ !inputs.dry_run && inputs.plugin == 'fergus' && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
@@ -171,7 +199,7 @@ jobs:
         persist-credentials: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: clawpack-fergus
+        name: clawpack-${{ inputs.plugin }}
         path: ${{ runner.temp }}/clawpack
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.3.1
       with:
@@ -209,15 +237,23 @@ jobs:
         GH_TOKEN: ${{ steps.preflight-token.outputs.token }}
       run: python3 -I scripts/plugin-release/release.py preflight
     - name: Verify approved bytes and package metadata (no repack)
-      run: python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin fergus
+      env:
+        PLUGIN: ${{ inputs.plugin }}
+      run: python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
     - name: Upload approved ClawPack and wait for definitive publication
       # The only step that receives the ClawHub token. No package install,
       # pack, inspector, lifecycle scripts or plugin imports in this step.
       env:
         CLAWHUB_RELEASE_TOKEN: ${{ secrets.CLAWHUB_RELEASE_TOKEN }}
+        PLUGIN: ${{ inputs.plugin }}
       shell: bash
       run: | # zizmor: ignore[use-trusted-publishing] ClawHub trusted publishing rejects private source; this token uses a protected environment.
         set -euo pipefail
+        case "$PLUGIN" in
+          fergus) source_path=extensions/fergus ;;
+          artifact-review) source_path=extensions/artifact-review ;;
+          *) echo "::error::plugin not allowed for publication"; exit 1 ;;
+        esac
         [ -n "$CLAWHUB_RELEASE_TOKEN" ] || { echo "::error::missing protected environment token"; exit 1; }
         config="$RUNNER_TEMP/clawhub-release-config.json"
         trap 'rm -f -- "$config"' EXIT
@@ -232,21 +268,23 @@ jobs:
         PY
         unset CLAWHUB_RELEASE_TOKEN
         export CLAWHUB_CONFIG_PATH="$config"
-        python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin fergus
+        python3 -I scripts/plugin-release/release.py verify --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
         mapfile -d '' packs < <(find "$RUNNER_TEMP/clawpack" -maxdepth 1 -type f -name '*.tgz' -print0)
         [ "${#packs[@]}" -eq 1 ]
         bun "$GITHUB_WORKSPACE/clawhub-source/packages/clawhub/src/cli.ts" package publish "${packs[0]}" \
           --site https://clawhub.ai --registry https://clawhub.ai \
           --source-repo "$GITHUB_REPOSITORY" --source-commit "$GITHUB_SHA" \
-          --source-ref "$GITHUB_REF" --source-path extensions/fergus \
-          --manual-override-reason "A configured release reviewer approved this run's exact Fergus version and tarball SHA-256" \
+          --source-ref "$GITHUB_REF" --source-path "$source_path" \
+          --manual-override-reason "A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256" \
           --wait --wait-timeout 1800 --json > "$RUNNER_TEMP/package-publish.json"
     - name: Record definitive non-secret publication receipt
-      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin fergus --publication "$RUNNER_TEMP/package-publish.json"
+      env:
+        PLUGIN: ${{ inputs.plugin }}
+      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-publish.json"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: always()
       with:
-        name: clawhub-publication-fergus
+        name: clawhub-publication-${{ inputs.plugin }}
         path: |
           ${{ runner.temp }}/clawpack/approval.json
           ${{ runner.temp }}/clawpack/publication-receipt.json

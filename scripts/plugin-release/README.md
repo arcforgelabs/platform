@@ -1,4 +1,4 @@
-# Protected Fergus release metadata preflight
+# Protected plugin release metadata preflight
 
 `plugin-clawhub-release.yml` validates with the official reusable workflow,
 checks existing environment protection before requesting approval, then re-reads
@@ -49,8 +49,8 @@ The optional [gateway placement tool](../../docs/operations/fergus-release-token
 uses the same fixed destination after a reviewed installation. It is not a
 prerequisite for manual placement. Never run both writers. Retain all existing
 placement intents and receipts; do not reset them for this change.
-The shared names do not enable other plugins. Only Fergus has an enabled
-upload path. Each future plugin needs its own package proof.
+The shared names do not enable other plugins. Fergus and Artifact Review have enabled upload paths.
+Each package keeps its own build proof and exact-run approval.
 
 ## Pinned action source contract
 
