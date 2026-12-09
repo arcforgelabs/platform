@@ -312,6 +312,14 @@ pr_read_current_workflow_request() {
   done
   [ "$found" -ne 0 ] || return 0
   [ "$found" -eq 1 ] && [[ "${2-}" =~ ^[1-9][0-9]*$ ]] || return 2
+  if [ "${1-}" = merge-complete ]; then
+    [ "$#" -eq 7 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]] &&
+      [ "$4" = --confirmed-operator-completion ] && [ "$5" = --current-workflow ] &&
+      [ "$6" = --comment-id ] && [[ "$7" =~ ^[1-9][0-9]*$ ]] || return 2
+    PR_WORKFLOW_RECOVERY_OUTCOME="$3"
+    PR_WORKFLOW_RECOVERY_ACTION=complete
+    return 0
+  fi
   if [ "${1-}" = merge-run ]; then
     PR_WORKFLOW_ADMISSION=1
     shift 2
@@ -345,7 +353,7 @@ pr_read_current_workflow_request() {
     fi
 }
 pr_read_current_workflow_request "$@" || {
-  echo "--current-workflow requires confirmed merge-recover with an exact outcome and --replacement-head, --cancel-auto, or admin evidence; or merge-run with --admin-evidence and --confirmed-operator-admin." >&2
+  echo "--current-workflow requires confirmed merge recovery, admin first admission, or merge-complete with the exact commented outcome." >&2
   exit 2
 }
 
@@ -567,7 +575,7 @@ try {
     };
     const requireRecovery = (source, outcome, replacementHead, anchor = "refs/remotes/origin/main", action = "merge") => {
       requireCurrent(source, anchor);
-      if (!["merge", "cancel-auto"].includes(action) || !oid.test(outcome) || (replacementHead !== "" && !oid.test(replacementHead))) throw new Error("Invalid recovery identity");
+      if (!["merge", "cancel-auto", "complete"].includes(action) || !oid.test(outcome) || (replacementHead !== "" && !oid.test(replacementHead))) throw new Error("Invalid recovery identity");
       const outcomeRef = `refs/openclaw/pr-merge-outcomes/${revision}`;
       const symbolic = spawnSync(binary, ["-C", repository, "symbolic-ref", "--quiet", outcomeRef], { stdio: "ignore" });
       if (symbolic.error || symbolic.signal || symbolic.status !== 1 ||
@@ -575,6 +583,15 @@ try {
         throw new Error("Current workflow recovery outcome changed");
       }
       const record = JSON.parse(run(["show", `${outcome}:outcome.json`]));
+      if (action === "complete") {
+        if (replacementHead !== "" || record.version !== 1 || record.pr !== Number(revision) ||
+            record.repo?.url !== "https://github.com/arcforgelabs/platform" || record.base !== "main" ||
+            record.phase !== "commented" || record.accepted !== true || !oid.test(record.landed ?? "")) {
+          throw new Error("Current workflow completion requires an exact commented Platform merge receipt");
+        }
+        requireSource(record.landed, anchor);
+        return;
+      }
       // Empty-head auto selection only reaches retirement: the CLI and merge
       // owner reject replacement/admission flags paired with --cancel-auto.
       const retiringAuto = action === "cancel-auto" && replacementHead === "" && record.route === "auto";
@@ -1836,7 +1853,7 @@ Usage:
     Repeated cancellation reconciles only. Use its current outcome OID for later reviewed/prepared recovery.
     --merged-head <SHA> records the receipt of an accepted auto request that GitHub merged on a pushed descendant
     head after inspecting the PR timeline. It requires the exact authoritative merged head and never dispatches.
-  scripts/pr merge-complete <PR> <OUTCOME_OID> --confirmed-operator-completion
+  scripts/pr merge-complete <PR> <OUTCOME_OID> --confirmed-operator-completion [--current-workflow --comment-id <ID>]
     Finish a verified merge receipt after cleanup; never dispatches a merge or deletes resources.
     Posts a first completion comment only from merged; uncertain comment attempts are lookup-only.
 
@@ -1977,7 +1994,8 @@ main() {
       [ "$#" -ge 2 ] || { usage; exit 2; }
       ;;
     merge-complete)
-      [ "$#" -eq 3 ] && is_canonical_pr_number "$1" &&
+      { [ "$#" -eq 3 ] || { [ "$#" -eq 6 ] && [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ]; }; } &&
+        is_canonical_pr_number "$1" &&
         [[ "$2" =~ ^[0-9a-f]{40}$ ]] && [ "$3" = --confirmed-operator-completion ] || { usage; exit 2; }
       ;;
     merge-run | merge-recover)
@@ -2290,7 +2308,7 @@ main() {
       merge_run "$merge_pr" "$auto_merge" "$recovery_oid" "$replacement_head" "$body_path" "$legacy_directory" "$cancel_auto" "$refusal_directory" "$admin_evidence" "$confirmed_admin" "$merged_head" "$observed_head" "$retain_resources"
       ;;
     merge-complete)
-      merge_complete "$1" "$2"
+      merge_complete "$1" "$2" "${6-}"
       ;;
     *)
       usage

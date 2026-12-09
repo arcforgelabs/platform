@@ -234,6 +234,54 @@ console.log(JSON.stringify({ number: 42, title: 'Platform review' }));
   assert.equal(result.stdout.trim(), 'Platform review');
 });
 
+test('cleanup head uses the protected REST route and rejects a changed head', (t) => {
+  const f = fixture(t);
+  const sha = 'b'.repeat(40);
+  const repo = { id: 'REPO', nameWithOwner: 'arcforgelabs/platform', url: 'https://github.com/arcforgelabs/platform' };
+  const branch = 'fix/cleanup';
+  const body = { number: 42, html_url: repo.url + '/pull/42', merged: true, head: {
+    ref: branch, sha, repo: { full_name: repo.nameWithOwner, name: 'platform', owner: { login: 'arcforgelabs' } },
+  } };
+  writeBackend(f.bin, 'gh', 'throw Error("cleanup must use the protected transport");\n');
+  writeBackend(f.bin, 'octopool', `
+const args = process.argv.slice(2);
+if (process.env.OCTOPOOL_NO_FALLBACK !== '1' || args[0] !== 'gh' || args[1] !== 'api' ||
+    !args.includes('--include') || !args.includes('repos/arcforgelabs/platform/pulls/42') ||
+    args.includes('--method')) throw Error('wrong protected read');
+console.log('HTTP/2 200 OK\\r\\n\\r\\n' + ${JSON.stringify(JSON.stringify(body))});
+`);
+  const run = (head) => spawnSync(process.execPath,
+    [resolve('scripts/pr-lib/merge-rest.mjs'), 'cleanup-head', JSON.stringify(repo), '42', head],
+    { env: { ...f.env, OCTOPOOL_NO_FALLBACK: '' }, encoding: 'utf8', timeout: 10000 });
+  const valid = run(sha);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout), { branch, repository: repo.nameWithOwner });
+  const changed = run('c'.repeat(40));
+  assert.notEqual(changed.status, 0);
+  assert.match(changed.stderr, /invalid merged PR head identity for cleanup/);
+});
+
+test('current workflow completion refuses a replacement comment with the same marker', () => {
+  const result = spawnSync('bash', ['-c', `
+source "$1"
+PR_WORKFLOW_RECOVERY_ACTION=complete
+merge_outcome_init() {
+  MERGE_OUTCOME_OID=fixture
+  MERGE_OUTCOME_RECORD='{"version":1,"phase":"commented"}'
+  MERGE_REPO_URL=https://github.com/arcforgelabs/platform
+}
+merge_outcome_reconcile() { return 0; }
+merge_outcome_require_cleanup_absent() { return 0; }
+merge_outcome_find_comment() { MERGE_COMPLETION_COMMENT_URL="$MERGE_REPO_URL/pull/42#issuecomment-456"; }
+merge_outcome_write() { echo 'unexpected receipt write'; return 99; }
+merge_outcome_post_comment() { echo 'unexpected comment POST'; return 99; }
+merge_complete 42 fixture 123
+`, 'fixture', resolve('scripts/pr-lib/merge-outcome.sh')], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /requires the original completion comment ID/);
+  assert.doesNotMatch(result.stdout + result.stderr, /unexpected (receipt write|comment POST)/);
+});
+
 for (const mode of ['checks', 'async-policy']) {
   test('merge ' + mode + ' keeps actor authority strict and fact reads private-capable', (t) => {
     const f = fixture(t);

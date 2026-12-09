@@ -72,6 +72,8 @@
 @@ -45 +51 @@
 -- A dependency refresh on main does not require replacing an older workflow binding. Run the current trusted wrapper again: it installs the anchor's frozen dependency set outside shared checkouts and reuses the completed entry. Do not delete bindings or alter another operation's tooling root. Missing already-pinned package directories are a separate retained-projection recovery case; follow [the dependency recovery owner](../../../../docs/reference/scripts/pr-tooling.md#recover-a-retained-dependency-projection).
 +- A dependency refresh on main does not require replacing an older workflow binding. Run the current trusted wrapper again: it installs the anchor's frozen dependency set outside shared checkouts and reuses the completed entry. Do not delete bindings or alter another operation's tooling root. Missing already-pinned package directories are a separate retained-projection recovery case; follow [the dependency recovery owner](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/scripts/pr-tooling.md#recover-a-retained-dependency-projection).
+@@ -118,0 +125 @@
++- If a retained workflow cannot perform the protected cleanup read, append `--current-workflow --comment-id <ID>` to `scripts/pr merge-complete <PR> <OUTCOME_OID> --confirmed-operator-completion`. Supply the original completion comment ID from the landing output. Current trusted code verifies the exact commented receipt, the landed commit on official `main`, cleanup, and the original comment before finalizing the receipt.
 --- upstream/.agents/skills/platform-pr-maintainer/references/landing.md
 +++ platform/.agents/skills/platform-pr-maintainer/references/landing.md
 @@ -4,0 +5,7 @@
@@ -410,33 +412,65 @@
 +    fi
 +  fi
 +fi
-@@ -1253 +1317,2 @@
+@@ -250,0 +315,8 @@
++  if [ "${1-}" = merge-complete ]; then
++    [ "$#" -eq 7 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]] &&
++      [ "$4" = --confirmed-operator-completion ] && [ "$5" = --current-workflow ] &&
++      [ "$6" = --comment-id ] && [[ "$7" =~ ^[1-9][0-9]*$ ]] || return 2
++    PR_WORKFLOW_RECOVERY_OUTCOME="$3"
++    PR_WORKFLOW_RECOVERY_ACTION=complete
++    return 0
++  fi
+@@ -284 +356 @@
+-  echo "--current-workflow requires confirmed merge-recover with an exact outcome and --replacement-head, --cancel-auto, or admin evidence; or merge-run with --admin-evidence and --confirmed-operator-admin." >&2
++  echo "--current-workflow requires confirmed merge recovery, admin first admission, or merge-complete with the exact commented outcome." >&2
+@@ -506 +578 @@
+-      if (!["merge", "cancel-auto"].includes(action) || !oid.test(outcome) || (replacementHead !== "" && !oid.test(replacementHead))) throw new Error("Invalid recovery identity");
++      if (!["merge", "cancel-auto", "complete"].includes(action) || !oid.test(outcome) || (replacementHead !== "" && !oid.test(replacementHead))) throw new Error("Invalid recovery identity");
+@@ -513,0 +586,9 @@
++      if (action === "complete") {
++        if (replacementHead !== "" || record.version !== 1 || record.pr !== Number(revision) ||
++            record.repo?.url !== "https://github.com/arcforgelabs/platform" || record.base !== "main" ||
++            record.phase !== "commented" || record.accepted !== true || !oid.test(record.landed ?? "")) {
++          throw new Error("Current workflow completion requires an exact commented Platform merge receipt");
++        }
++        requireSource(record.landed, anchor);
++        return;
++      }
+@@ -1253 +1334,2 @@
 -  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision]).split("\0").filter(Boolean);
 +  const installInputs = ["package.json", "pnpm-lock.yaml"];
 +  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision, "--", ...installInputs]).split("\0").filter(Boolean);
-@@ -1266 +1331 @@
+@@ -1266 +1348 @@
 -        gitBinary, canonical, revision, stage], { stdio: "inherit" });
 +        gitBinary, canonical, revision, stage, ...installInputs], { stdio: "inherit" });
-@@ -1298 +1363 @@
+@@ -1298 +1380 @@
 -      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline"], {
 +      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"], {
-@@ -1367 +1432 @@
+@@ -1367 +1449 @@
 -  canonical_repo_root="$(dirname "$common_git_dir")"
 +  canonical_repo_root=$(cd "$(dirname "$common_git_dir")" && pwd -P) || exit 1
-@@ -1781 +1846,3 @@
+@@ -1774 +1856 @@
+-  scripts/pr merge-complete <PR> <OUTCOME_OID> --confirmed-operator-completion
++  scripts/pr merge-complete <PR> <OUTCOME_OID> --confirmed-operator-completion [--current-workflow --comment-id <ID>]
+@@ -1781 +1863,3 @@
 -Required commands: git, gh, jq, rg (ripgrep), pnpm, node.
 +Required commands: git, jq, rg (ripgrep), pnpm, node.
 +GitHub reads require native gh on PATH or pinned in OCTOPOOL_GH_PATH.
 +Protected GitHub operations and writer identity checks also require Octopool.
-@@ -1791 +1858 @@
+@@ -1791 +1875 @@
 -  for cmd in gh jq rg pnpm node; do
 +  for cmd in jq rg pnpm node; do
-@@ -1796,4 +1862,0 @@
+@@ -1796,4 +1879,0 @@
 -  if ! resolve_plain_gh_bin >/dev/null; then
 -    missing+=("gh")
 -  fi
 -
-@@ -2080 +2143,7 @@
+@@ -1917 +1997,2 @@
+-      [ "$#" -eq 3 ] && is_canonical_pr_number "$1" &&
++      { [ "$#" -eq 3 ] || { [ "$#" -eq 6 ] && [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ]; }; } &&
++        is_canonical_pr_number "$1" &&
+@@ -2080 +2161,7 @@
 -    [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth
 +    case "$cmd" in
 +      review-init | review-checkout-main | review-checkout-pr | review-guard | review-artifacts-init | review-validate-artifacts | review-tests)
@@ -445,6 +479,9 @@
 +        ;;
 +      *) [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth || return 1 ;;
 +    esac
+@@ -2224 +2311 @@
+-      merge_complete "$1" "$2"
++      merge_complete "$1" "$2" "${6-}"
 --- upstream/scripts/pr-lib/common.sh
 +++ platform/scripts/pr-lib/common.sh
 @@ -599,0 +600,7 @@
@@ -596,6 +633,32 @@
 -      "required check suite is not freshly successful",
 +        suite.status === "completed",
 +      "required check suite is not freshly complete",
+@@ -1001,0 +1003,25 @@
++  if (mode === "cleanup-head") {
++    const repo = parseMergeRepository(repository);
++    const pr = Number(prValue);
++    requireEvidence(
++      /^[1-9][0-9]*$/.test(prValue ?? "") && Number.isSafeInteger(pr) && OID.test(head ?? "") &&
++        bodySnapshot === undefined && expectedObservation === undefined && extra.length === 0,
++      "invalid cleanup head arguments",
++    );
++    // --include opts into Octopool's protected caller route for this private read.
++    const { status, body } = parseGithubResponse(
++      execPrGh(apiArgs(repo, `/pulls/${pr}`, ["--include"]), { encoding: "utf8" }, "plain"),
++    );
++    const branch = body?.head?.ref;
++    const headRepo = body?.head?.repo;
++    const name = headRepo?.full_name;
++    requireEvidence(
++      status === "200" && body?.number === pr && body.html_url === `${repo.url}/pull/${pr}` &&
++        body.merged === true && body.head?.sha === head && nonemptyString(branch) &&
++        /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name ?? "") &&
++        name === `${headRepo.owner?.login}/${headRepo.name}`,
++      "invalid merged PR head identity for cleanup",
++    );
++    process.stdout.write(`${JSON.stringify({ branch, repository: name })}\n`);
++    return;
++  }
 --- upstream/scripts/pr-lib/push.sh
 +++ platform/scripts/pr-lib/push.sh
 @@ -74,0 +75,7 @@
@@ -810,3 +873,30 @@
 @@ -246 +248 @@
 -// installing its context or granting ordinary continuation a signature waiver.
 +// installing its context. Ordinary Platform continuation needs no commit signatures.
+--- upstream/scripts/pr-lib/merge-outcome.sh
++++ platform/scripts/pr-lib/merge-outcome.sh
+@@ -1575,5 +1575,5 @@
+-  local pr="$1" head_json
+-  head_json=$(pr_gh_plain pr view "$pr" --repo "$MERGE_REPO_URL" --json headRefOid,headRefName,headRepository,headRepositoryOwner) || return 1
+-  MERGE_HEAD_REF=$(printf '%s\n' "$head_json" | jq -er --arg head "$(merge_outcome_receipt_head)" \
+-    'select(.headRefOid == $head) | .headRefName | select(type == "string" and length > 0)') || return 1
+-  MERGE_HEAD_REPO=$(printf '%s\n' "$head_json" | jq -er '.headRepositoryOwner.login + "/" + .headRepository.name | select(test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))') || return 1
++  local pr="$1" head head_json
++  head=$(merge_outcome_receipt_head) || return 1
++  head_json=$(merge_rest cleanup-head "$pr" "$head") || return 1
++  MERGE_HEAD_REF=$(jq -er .branch <<< "$head_json") || return 1
++  MERGE_HEAD_REPO=$(jq -er .repository <<< "$head_json") || return 1
+@@ -1669 +1669 @@
+-  local pr="$1" expected_oid="$2" phase body="" audit
++  local pr="$1" expected_oid="$2" expected_comment_id="${3:-}" phase body="" audit
+@@ -1688,0 +1689,4 @@
++  fi
++  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] && [ "$phase" != commented ]; then
++    merge_outcome_stop "current workflow completion requires a confirmed comment; no post attempted"
++    return 1
+@@ -1708,0 +1713,5 @@
++  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] &&
++    { [ -z "$expected_comment_id" ] || [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; }; then
++    merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
++    return 1
++  fi

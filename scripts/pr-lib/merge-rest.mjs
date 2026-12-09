@@ -1000,6 +1000,31 @@ async function main([
     );
     return;
   }
+  if (mode === "cleanup-head") {
+    const repo = parseMergeRepository(repository);
+    const pr = Number(prValue);
+    requireEvidence(
+      /^[1-9][0-9]*$/.test(prValue ?? "") && Number.isSafeInteger(pr) && OID.test(head ?? "") &&
+        bodySnapshot === undefined && expectedObservation === undefined && extra.length === 0,
+      "invalid cleanup head arguments",
+    );
+    // --include opts into Octopool's protected caller route for this private read.
+    const { status, body } = parseGithubResponse(
+      execPrGh(apiArgs(repo, `/pulls/${pr}`, ["--include"]), { encoding: "utf8" }, "plain"),
+    );
+    const branch = body?.head?.ref;
+    const headRepo = body?.head?.repo;
+    const name = headRepo?.full_name;
+    requireEvidence(
+      status === "200" && body?.number === pr && body.html_url === `${repo.url}/pull/${pr}` &&
+        body.merged === true && body.head?.sha === head && nonemptyString(branch) &&
+        /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name ?? "") &&
+        name === `${headRepo.owner?.login}/${headRepo.name}`,
+      "invalid merged PR head identity for cleanup",
+    );
+    process.stdout.write(`${JSON.stringify({ branch, repository: name })}\n`);
+    return;
+  }
   const observing = ["observe", "observe-admission", "observe-prior-ci"].includes(mode);
   const priorCiObservation = mode === "observe-prior-ci";
   requireEvidence(
