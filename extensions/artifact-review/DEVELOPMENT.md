@@ -55,12 +55,11 @@ Saved notes survive reload, tab closure and plugin remount through SQLite.
 The unsaved editor uses account-bound, tab-local host recovery storage only.
 Unavailable recovery storage blocks editing. There is no global browser-store fallback.
 
-Load review draft does not send. It records a pending handoff before placing text
-in the host composer. This also covers the built-in Send button and keyboard paths.
-The SDK has no receipt callback for those other paths; they remain pending/unknown.
-Only Confirm review send records the boolean returned by the host composer.
-True means **admitted**, not delivered. False means rejected. An exception or
-missing result is unknown. No outcome removes notes.
+Load review draft previews the staged text outside the ordinary composer.
+Confirm submits the exact stored notes under the Gateway's authenticated
+request authority. It saves a pending attempt before calling the host's
+session-bound chat send with an idempotency key derived from the review and attempt IDs.
+Admission, refusal and uncertainty are recorded from the host result.
 
 Cancel, transport failure, account change and reload never trigger a resend.
 Pending, admitted and unknown notes cannot be sent again through this plugin.
@@ -102,7 +101,7 @@ file copy, or use SQLite-aware backup so the WAL is included consistently.
 
 ## SDK and existing options checked
 
-Pinned and exercised against openclaw 2026.11.10-beta.1.
+SDK pinned to OpenClaw 2026.12.6-beta.3.
 This is the official openclaw package, not an “Open Core SDK” dependency.
 
 Public imports:

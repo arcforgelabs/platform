@@ -18,12 +18,11 @@ The signed-in viewer opens the review panel in that same session.
 - Prepare chat handoff selects new Unsent notes, without sending them.
 
 To send, select Review handoff under Plugins → Advanced → Customize UI → Composer.
-Load review draft stages the note text. Confirm review send asks the host chat to accept it.
-Keep an existing chat draft first; this plugin will not overwrite it.
-
-A pending marker is saved before staging. Admission is not proof of delivery.
-Cancel, failure and unknown outcomes keep notes. Unknown outcomes block automatic resend.
-Check chat before any new attempt. Other composer send paths have no plugin receipt and remain pending/unknown.
+Load review draft previews the notes without changing the chat composer.
+Confirm review send submits that preview through the Gateway. Artifact Review
+records admission for the exact session and handoff. Admission is not proof of
+delivery. Losing the receipt keeps the notes locked against another send.
+Existing pending or unknown handoffs still need a transcript check.
 
 Notes are shared with current session writers, not private to one reviewer.
 Read-only guests are not supported. Each source revision and conversation reset stays separate.
@@ -62,7 +61,7 @@ Unsaved editor recovery is account-bound and tab-local; saved notes use SQLite.
 ## Installation and tool policy
 
 Install through OpenClaw's native plugin manager after reviewing the package and its capabilities.
-This initial release supports OpenClaw 2026.11.10-beta.1, the exact SDK/host version used for its build.
+Built against OpenClaw 2026.12.6-beta.3 for authenticated, session-bound chat admission.
 It adds native inline, panel and optional composer surfaces. Native plugin code runs with the signed-in viewer's authority.
 
 Runtime ID: arcforgelabs-artifact-review.

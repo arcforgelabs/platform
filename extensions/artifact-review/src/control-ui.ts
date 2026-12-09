@@ -1,5 +1,5 @@
-import {defineControlUiPlugin, type ControlUiHost, type ControlUiViewContext, type ControlUiSurfaceProps} from 'openclaw/plugin-sdk/control-ui';
-import {PLUGIN_ID, validCapture, promptFor, type Binding, type Review, type Capture, type Note, type Outcome} from './model.ts';
+import {defineControlUiPlugin, type ControlUiHost, type ControlUiViewContext} from 'openclaw/plugin-sdk/control-ui';
+import {PLUGIN_ID, validCapture, promptFor, type Binding, type Review, type Capture, type Note} from './model.ts';
 import {renderDocument} from './renderer.ts';
 import './control-ui.css';
 const updates=new EventTarget();
@@ -106,35 +106,80 @@ export default defineControlUiPlugin({id:PLUGIN_ID,activate(host){
   }});
   host.ui.registerPanel({id:'review',label:'Artifact Review',icon:'scan',mount(container,ctx){const id=active.get(key(ctx.props as Binding));if(!id){const p=el('p','Open a saved Artifact Review from its chat result. Earlier revisions and notes remain separate.');container.append(p);return {dispose:()=>p.remove()};}return mountReview(container,ctx,id,stage);}});
   host.ui.registerReplacement({id:'review-handoff',label:'Review handoff',surface:'composer',mount(container,initial){
-    let ctx=initial,disposed=false,busy=false,loaded:{s:Staged;requestId:string;r:Review}|undefined;
-    const root=el('section');root.className='ar-review';const info=el('p','Prepare notes in Artifact Review first.');info.setAttribute('role','status');const normal=el('div');const disposeDefault=ctx.mountDefault(normal);
+    let ctx=initial,disposed=false,busy=false,loaded:Staged|undefined;
+    const root=el('section');root.className='ar-review';
+    const info=el('p','Prepare notes in Artifact Review first.');info.setAttribute('role','status');
+    const preview=el('pre');preview.className='ar-draft';preview.hidden=true;preview.setAttribute('aria-label','Review draft');
+    const normal=el('div');const disposeDefault=ctx.mountDefault(normal);
     const binding=()=>({sessionKey:ctx.props.sessionKey!,agentId:ctx.props.agentId});
-    const current=()=>{ctx.signal.throwIfAborted();if(disposed||!ctx.presented||!ctx.host.connection.connected||!ctx.host.connection.canWrite)throw new Error('Composer is unavailable. Notes remain.');};
-    const update=()=>{const s=staged.get(key(binding()));load.disabled=!s||busy||!!loaded;send.disabled=!loaded||busy||ctx.props.sending||!ctx.props.canSend||ctx.props.draft!==loaded.s.text;if(s&&!loaded&&!busy)info.textContent='Notes prepared. Load draft records a pending handoff before staging. It does not send.';};
+    const available=()=>!disposed&&ctx.presented&&ctx.host.connection.connected&&ctx.host.connection.canWrite;
+    const current=()=>{ctx.signal.throwIfAborted();if(!available())throw new Error('Composer is unavailable. Notes remain.');};
+    const update=()=>{
+      const s=staged.get(key(binding()));
+      load.disabled=!available()||!s||busy||!!loaded;
+      send.disabled=!available()||!loaded||busy||key(binding())!==key(loaded.review.binding);
+      cancel.disabled=busy||(!loaded&&!s);
+      const showPreview=!!loaded&&available();
+      preview.textContent=showPreview?loaded!.text:'';preview.hidden=!showPreview;
+    };
+    const showPrepared=()=>{
+      if(!loaded&&!busy)info.textContent=staged.has(key(binding()))
+        ?'Notes prepared. Load the review draft to preview it before sending.'
+        :'Prepare notes in Artifact Review first.';
+    };
+    const onStage=()=>{showPrepared();update();};
     const load=btn('Load review draft',()=>{void(async()=>{
-      if(busy||loaded)return;current();const s=staged.get(key(binding()));if(!s)throw new Error('No prepared notes.');if(ctx.props.draft.trim())throw new Error('Keep your current draft first. This will not overwrite it.');
-      const b=Object.freeze({...binding()}),requestId=crypto.randomUUID();busy=true;update();
+      const b=binding(),currentKey=key(b),s=staged.get(currentKey);
+      if(busy||loaded||!s||!available())return;
+      const sameChat=()=>!disposed&&!ctx.signal.aborted&&key(binding())===currentKey;
+      busy=true;update();
       try{
-        // Fence BEFORE setDraft: the default composer or a later replacement may also send.
-        // Those paths have no SDK receipt callback and therefore remain pending/unknown.
-        const r=await request(ctx.host,b,s.review.id,'begin',{version:s.review.version,requestId,noteIds:s.notes.map(n=>n.id)});current();
-        if(key(binding())!==key(b)||ctx.props.draft.trim())throw new Error('Composer changed. Notes remain pending; do not resend.');
-        loaded={s,requestId,r};staged.delete(key(b));ctx.props.setDraft(s.text);
-        info.textContent='Draft staged, not sent. Confirm review send records chat admission only. Other send paths remain unknown.';
-      }catch(e){staged.delete(key(b));throw e;}finally{busy=false;update();}
-    })().catch(e=>{info.textContent=(e as Error).message+' Notes remain.';});});
-    const cancel=btn('Cancel handoff',()=>{if(busy)return;if(loaded&&ctx.props.draft===loaded.s.text)ctx.props.setDraft('');const wasLoaded=!!loaded;loaded=undefined;staged.delete(key(binding()));info.textContent=wasLoaded?'Cancelled. Saved notes remain. The staged handoff stays pending because other send paths cannot be ruled out. Check chat; do not resend.':'Cancelled. Saved notes remain Unsent.';update();});
+        const latest=await request(ctx.host,b,s.review.id,'get');
+        if(!sameChat())return;
+        current();
+        if(latest.version!==s.review.version||staged.get(currentKey)!==s){
+          if(staged.get(currentKey)===s)staged.delete(currentKey);
+          throw new Error('The prepared notes changed. Prepare the handoff again.');
+        }
+        loaded=s;info.textContent='Review draft ready. Confirm review send submits these notes to this chat.';
+      }catch(e){
+        if(sameChat())info.textContent=(e as Error).message;
+      }finally{
+        busy=false;if(!disposed){if(!sameChat())showPrepared();update();}
+      }
+    })();});
+    const cancel=btn('Cancel handoff',()=>{
+      if(busy)return;
+      const currentKey=key(binding());
+      if(!loaded||staged.get(currentKey)===loaded)staged.delete(currentKey);
+      loaded=undefined;info.textContent='Cancelled. Saved notes remain.';update();
+    });
     const send=btn('Confirm review send',()=>{void(async()=>{
-      if(busy||!loaded)return;current();if(!ctx.props.canSend||ctx.props.sending||ctx.props.draft!==loaded.s.text)throw new Error('The draft changed or chat cannot send. Notes remain.');
-      const {s,requestId,r}=loaded,b=Object.freeze({...binding()});if(key(b)!==key(s.review.binding))throw new Error('Session changed. Notes remain.');busy=true;update();
-      let outcome:Outcome='unknown';try{const result=await ctx.props.send();outcome=result===true?'admitted':result===false?'rejected':'unknown';}catch{outcome='unknown';}
-      loaded=undefined;
-      try{await request(ctx.host,b,r.id,'outcome',{version:r.version,requestId,outcome});
-        if(!disposed)info.textContent=outcome==='admitted'?'Chat admitted the handoff. Delivery is not verified. Notes remain.':outcome==='rejected'?'Chat rejected the handoff. Notes remain. Reload notes before a new attempt.':'Outcome unknown. Check chat. Do not resend. Notes remain.';
-      }catch(e){if(!disposed)info.textContent='Outcome could not be saved. Check chat. Do not resend. Notes remain pending.';}
-      finally{busy=false;if(!disposed)update();}
+      if(busy||!loaded)return;
+      current();
+      const s=loaded,b=Object.freeze({...binding()}),currentKey=key(b);
+      if(currentKey!==key(s.review.binding))throw new Error('Session changed. Notes remain.');
+      const canShowReceipt=()=>!disposed&&!ctx.signal.aborted&&key(binding())===currentKey;
+      if(staged.get(currentKey)===s)staged.delete(currentKey);
+      const requestId=crypto.randomUUID();busy=true;update();
+      try{
+        const r=await request(ctx.host,b,s.review.id,'send',{
+          version:s.review.version,requestId,noteIds:s.notes.map(n=>n.id)
+        });
+        const outcome=r.attempts.find(a=>a.id===requestId)?.outcome;
+        if(canShowReceipt())info.textContent=outcome==='admitted'?'Chat admitted the handoff. Notes remain.':outcome==='rejected'?'Chat rejected the handoff. Reload notes before a new attempt.':'Outcome unknown. Check chat. Do not resend. Notes remain.';
+      }catch(e){
+        if(canShowReceipt())info.textContent=String((e as Error).message)+' Check chat and reload saved notes to verify the handoff status.';
+      }finally{
+        loaded=undefined;busy=false;if(!disposed){if(!canShowReceipt())showPrepared();update();}
+      }
     })().catch(e=>{info.textContent=(e as Error).message;});});
-    root.append(info,load,send,cancel,normal);container.append(root);changed.addEventListener('change',update);update();
-    return {update(next){ctx=next;update();},dispose(){disposed=true;changed.removeEventListener('change',update);disposeDefault();root.remove();}};
+    root.append(info,load,send,cancel,preview,normal);container.append(root);changed.addEventListener('change',onStage);
+    const unsubscribe=ctx.host.subscribe(update);onStage();
+    return {update(next){
+      const previous=key(binding());ctx=next;
+      if(previous!==key(binding())){loaded=undefined;info.textContent='Prepare notes in Artifact Review first.';showPrepared();}
+      update();
+    },dispose(){disposed=true;unsubscribe();changed.removeEventListener('change',onStage);disposeDefault();root.remove();}};
   }});
 }});

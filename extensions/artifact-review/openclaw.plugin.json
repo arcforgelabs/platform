@@ -1,7 +1,7 @@
 {
   "id": "arcforgelabs-artifact-review",
   "name": "Artifact Review",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Review static HTML/SVG in a sandbox. Save session-shared notes without sending them.",
   "configSchema": {
     "type": "object",
@@ -20,6 +20,9 @@
     "tools": [
       "artifact_review_publish",
       "artifact_review_read"
+    ],
+    "gatewayMethodDispatch": [
+      "authenticated-request"
     ]
   },
   "toolMetadata": {
@@ -48,9 +51,9 @@
     }
   ],
   "controlUi": {
-    "entry": "dist/control-ui/261cc3801de37ec2653471a861edd2ef15c5016845433cf3388811026a8695f2/index.js",
+    "entry": "dist/control-ui/f464cc8926d59dc8c09d53f11bb2333921000fc332fc7f9773589f64a31fc8eb/index.js",
     "styles": [
-      "dist/control-ui/261cc3801de37ec2653471a861edd2ef15c5016845433cf3388811026a8695f2/index.css"
+      "dist/control-ui/f464cc8926d59dc8c09d53f11bb2333921000fc332fc7f9773589f64a31fc8eb/index.css"
     ]
   }
 }

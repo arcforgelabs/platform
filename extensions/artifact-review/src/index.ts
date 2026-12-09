@@ -1,12 +1,14 @@
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {runtimeFile,runtimePath} from './runtime.generated.ts';
 import {Type} from 'typebox';
 import {definePluginEntry, emptyPluginConfigSchema, type OpenClawPluginApi} from 'openclaw/plugin-sdk/plugin-entry';
+import {sendToResolvedSession} from 'openclaw/plugin-sdk/gateway-method-runtime';
 import {ReviewStore} from './store.ts';
-import {PLUGIN_ID, MAX_HTML, type Binding, type Note, type Outcome} from './model.ts';
+import {PLUGIN_ID, MAX_HTML, promptFor, type Binding, type Note, type Outcome} from './model.ts';
 
-export function register(api:OpenClawPluginApi){
+export function register(api:OpenClawPluginApi,sendReview=sendToResolvedSession){
   // Public code-only asset: no document, state, cookies or Gateway APIs on this route.
   const runtime=readFileSync(new URL(runtimeFile,import.meta.url));
   api.registerHttpRoute({path:runtimePath,auth:'plugin',match:'exact',handler(req,res){
@@ -41,8 +43,8 @@ export function register(api:OpenClawPluginApi){
       ctx.assertInvocationCurrent();return {content,details:data};
     }};
   }},{name:'artifact_review_read',workspaceAccess:false});
-  for(const op of ['get','save','begin','outcome'] as const){
-    api.registerGatewayMethod('artifact-review.'+op,(opts)=>{
+  for(const op of ['get','save','send'] as const){
+    api.registerGatewayMethod('artifact-review.'+op,async(opts)=>{
       const p=opts.params;
       if(typeof p.sessionKey!=='string'||typeof p.agentId!=='string'||typeof p.id!=='string')throw new Error('An exact session and review identity is required.');
       const binding:Binding={sessionKey:p.sessionKey,agentId:p.agentId};
@@ -69,16 +71,30 @@ export function register(api:OpenClawPluginApi){
       if(!Number.isSafeInteger(p.version)||Number(p.version)<0)throw new Error('Invalid review version.');
       if(op==='save')return db().save(binding,p.id,p.version as number,p.notes as Note[],current);
       if(typeof p.requestId!=='string')throw new Error('A handoff request ID is required.');
-      if(op==='begin'){
-        // sessionAccess registrations receive their admitted target on the access grant.
-        // An absent target is different from a confirmed conversation reset.
-        const target=access?.target??mutation?.admittedTarget;
-        if(!target?.sessionId)throw new Error('Host conversation identity is unavailable for handoff.');
-        if(db().get(binding,p.id).incarnation!==target.sessionId)throw new Error('Review belongs to an earlier conversation incarnation. Publish a parallel revision in the current conversation.');
-        if(!Array.isArray(p.noteIds)||!p.noteIds.every(n=>typeof n==='string'))throw new Error('Invalid note IDs.');
-        return db().begin(binding,p.id,p.version as number,p.requestId,p.noteIds as string[],current);
+      // Bind confirmation to the current host-owned conversation, including across a reset.
+      const target=access?.target??mutation?.admittedTarget;
+      if(!target?.sessionId)throw new Error('Host conversation identity is unavailable for handoff.');
+      if(db().get(binding,p.id).incarnation!==target.sessionId)throw new Error('Review belongs to an earlier conversation incarnation. Publish a parallel revision in the current conversation.');
+      if(!Array.isArray(p.noteIds)||!p.noteIds.every(n=>typeof n==='string'))throw new Error('Invalid note IDs.');
+
+      // Reserve the notes before dispatch. A lost response must not make them sendable again.
+      const pending=db().begin(binding,p.id,p.version as number,p.requestId,p.noteIds,current);
+      const notes=p.noteIds.map(id=>pending.notes.find(note=>note.id===id)!);
+      const idempotencyKey=createHash('sha256').update(PLUGIN_ID+':'+pending.id+':'+p.requestId).digest('hex');
+      let outcome:Outcome='unknown';
+      current();
+      try{
+        const result=await sendReview({
+          target:{sessionKey:target.sessionKey,sessionId:target.sessionId},
+          message:promptFor(pending,notes),idempotencyKey
+        });
+        outcome=result==='accepted'?'admitted':result==='forbidden'?'rejected':'unknown';
+      }catch{
+        // Dispatch may have accepted the chat input before the response was lost.
       }
-      return db().outcome(binding,p.id,p.version as number,p.requestId,p.outcome as Outcome,current);
+      current();
+      const latest=db().get(binding,p.id);
+      return db().outcome(binding,p.id,latest.version,p.requestId,outcome,current);
     },{scope:'operator.write',profileAccess:'required',sessionAccess:{mode:'write'}});
   }
 }
