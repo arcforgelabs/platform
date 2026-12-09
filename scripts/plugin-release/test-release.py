@@ -368,11 +368,15 @@ class Workflow(unittest.TestCase):
         upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Record', 1)[0]
         for required in ['umask 077', 'path.chmod(0o600)', "trap 'rm -f", "path.open('x')",
                          '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', '--wait --wait-timeout 1800',
-                         'release.py verify', 'package publish "${packs[0]}"']:
+                         'release.py verify',
+                         'node "$GITHUB_WORKSPACE/clawhub-source/packages/clawhub/bin/clawdhub.js"'
+                         ' package publish "${packs[0]}"']:
             self.assertIn(required, upload)
         for forbidden in ['npm ', 'npx ', 'bun install', 'package pack', 'package validate', '--version ']:
             self.assertNotIn(forbidden, upload)
         self.assertLess(publish.index('bun install'), publish.index('secrets.CLAWHUB'))
+        self.assertLess(publish.index('bun run --cwd packages/clawhub build'),
+                        publish.index('secrets.CLAWHUB'))
         self.assertNotIn('id-token:', publish)
         self.assertIn('Stage the self-contained payload (leak and symlink checks)', text)
         self.assertEqual(text.count('secrets.PLATFORM_DENY_KEY'), 1)
