@@ -232,19 +232,15 @@
   }
 }
 
-/* Home Usage card hover: a pulse that runs across the days. */
+/* The pulse begins at full intensity so it follows the rise smoothly. */
 @keyframes beat {
-  0% {
-    opacity: 0.15;
-  }
-  12% {
+  0%,
+  100% {
     opacity: 1;
   }
-  55% {
-    opacity: 0.8;
-  }
-  100% {
-    opacity: 0.15;
+
+  65% {
+    opacity: 0.25;
   }
 }
 

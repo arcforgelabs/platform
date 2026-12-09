@@ -1,3 +1,4 @@
+import { type CSSProperties } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
@@ -358,15 +359,28 @@ function DailyBars({ usage }: { usage?: Usage }) {
         return (
           <span
             key={i}
-            style={{ animationDelay: `${col * 45 + level * 15}ms` }}
             className={cn(
-              'aspect-square rounded-[1px] transition-colors',
+              'relative aspect-square rounded-[1px] motion-safe:transition-colors',
               still && 'bg-muted-foreground/25',
-              alive &&
-                'group-hover:bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-out_infinite]',
               still && !alive && 'group-hover:bg-muted-foreground/15'
             )}
-          />
+          >
+            {alive && (
+              <span
+                className='absolute inset-0 origin-bottom scale-y-0 group-hover:scale-y-100 motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out motion-safe:group-hover:[transition-delay:var(--usage-rise-delay)]'
+                style={
+                  {
+                    '--usage-rise-delay': `${col * 6 + (level - 1) * 22}ms`,
+                  } as CSSProperties
+                }
+              >
+                <span
+                  className='block size-full rounded-[1px] bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-in-out_infinite]'
+                  style={{ animationDelay: `${560 + col * 45 + level * 15}ms` }}
+                />
+              </span>
+            )}
+          </span>
         )
       })}
     </span>
