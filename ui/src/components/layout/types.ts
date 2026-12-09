@@ -39,6 +39,7 @@ type NavGroup = {
 type NavSection = {
   title: string
   paths: string[]
+  staffOnly?: boolean
   items: (BaseNavItem & { url: LinkProps['to'] | (string & {}) })[]
 }
 

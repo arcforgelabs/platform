@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Outlet } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
 import {
   type Adopted,
@@ -24,33 +25,44 @@ import { Page, QueryView } from '@/components/page'
 import { AccountSearch, ActionError } from './accounts'
 import { BoxBuildRequests } from './box-build-requests'
 import { SupportPeople } from './support'
-import { StaffTickets } from './tickets'
 
-// Staff only: build a box for a customer who paid outside the console, and
-// link it to that Stripe subscription. The Worker checks the staff role
-// again; this page only hides itself from others.
-export function Staff() {
+export function StaffLayout() {
   const me = useMe()
-  const adoptions = useAdoptions()
-  if (me.data && !me.data.staff)
-    return (
-      <Page title='Staff'>
-        <p className='text-muted-foreground'>
-          This page is for Arc Forge staff.
-        </p>
-      </Page>
-    )
+  if (me.data?.staff) return <Outlet />
+
   return (
-    <Page
-      title='Staff'
-      description='Find customer accounts and manage requests for boxes.'
-    >
+    <Page title='Staff'>
+      <QueryView query={me} what='Your staff session'>
+        {() => (
+          <p className='text-muted-foreground'>
+            This page is for Arc Forge staff.
+          </p>
+        )}
+      </QueryView>
+    </Page>
+  )
+}
+
+export function StaffAccounts() {
+  const admin = useMe().data?.staffRole === 'admin'
+  return (
+    <Page title='Accounts' fluid>
       <div className='space-y-8'>
-        <StaffTickets />
         <AccountSearch />
-        {me.data?.staffRole === 'admin' && <BoxBuildRequests />}
-        {me.data?.staffRole === 'admin' && <AdoptForm />}
-        {me.data?.staffRole === 'admin' && <SupportPeople />}
+        {admin && <SupportPeople />}
+      </div>
+    </Page>
+  )
+}
+
+export function StaffProvisioning() {
+  const admin = useMe().data?.staffRole === 'admin'
+  const adoptions = useAdoptions()
+  return (
+    <Page title='Provisioning'>
+      <div className='space-y-8'>
+        {admin && <BoxBuildRequests />}
+        {admin && <AdoptForm />}
         <QueryView query={adoptions} what='The list of linked purchases'>
           {(rows) => <AdoptionTable rows={rows} />}
         </QueryView>

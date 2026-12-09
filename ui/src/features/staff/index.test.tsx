@@ -40,7 +40,23 @@ describe('Staff page', () => {
       row = { status: 'awaiting_review', ...payload }
       return Response.json(row, { status: 201 })
     })
-    const s = await renderRoute('/staff', { me: staff, adoptions: [] })
+    const s = await renderRoute('/staff', {
+      me: staff,
+      adoptions: [],
+      'staff-support': [],
+    })
+    const nav = s.getByRole('main').getByRole('navigation', { name: 'Staff' })
+    await expect
+      .element(nav.getByRole('link', { name: 'Accounts', exact: true }))
+      .toHaveAttribute('aria-current', 'page')
+    await nav.getByRole('link', { name: 'Tickets', exact: true }).click()
+    await expect
+      .element(s.getByText('Coming soon', { exact: true }))
+      .toBeVisible()
+    await nav.getByRole('link', { name: 'Provisioning', exact: true }).click()
+    await expect
+      .element(nav.getByRole('link', { name: 'Provisioning', exact: true }))
+      .toHaveAttribute('aria-current', 'page')
     for (const [label, value] of [
       ['Account ID', account],
       ['Account owner ID', recipient],
@@ -84,7 +100,10 @@ describe('Staff page', () => {
         { status: 201 }
       )
     })
-    const s = await renderRoute('/staff', { me: staff, adoptions: rows })
+    const s = await renderRoute('/staff/provisioning', {
+      me: staff,
+      adoptions: rows,
+    })
     await expect
       .element(s.getByText('Waiting for the customer to join'))
       .toBeVisible()
@@ -140,7 +159,10 @@ describe('Staff page', () => {
           ? answer(url)
           : Response.json({ adoptions: [] })
       )
-      const s = await renderRoute('/staff', { me: staff, adoptions: [] })
+      const s = await renderRoute('/staff/provisioning', {
+        me: staff,
+        adoptions: [],
+      })
       await userEvent.fill(
         s.getByRole('textbox', { name: 'Stripe subscription ID' }),
         'sub_2Abcdefghij'
@@ -169,7 +191,7 @@ describe('Staff page', () => {
   )
 
   it('shows Support the list but not the build form', async () => {
-    const s = await renderRoute('/staff', {
+    const s = await renderRoute('/staff/provisioning', {
       me: { ...staff, staffRole: 'support' },
       adoptions: rows,
     })
@@ -185,7 +207,7 @@ describe('Staff page', () => {
   })
 
   it('shows nothing to a person who is not staff', async () => {
-    const s = await renderRoute('/staff', {
+    const s = await renderRoute('/staff/accounts', {
       me: { ...staff, staff: false },
       adoptions: [],
     })
@@ -194,6 +216,9 @@ describe('Staff page', () => {
       .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Staff' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(s.getByRole('navigation', { name: 'Staff' }))
       .not.toBeInTheDocument()
   })
 
@@ -225,6 +250,13 @@ describe('Staff page', () => {
             status: 'ready',
             version: null,
           },
+          {
+            id: 'b4x9ty',
+            label: 'Studio',
+            hostname: 'b4x9ty.arcforge.space',
+            status: null,
+            version: null,
+          },
         ],
         orders: [],
         activity: [],
@@ -241,9 +273,17 @@ describe('Staff page', () => {
     await userEvent.click(s.getByRole('button', { name: 'Find' }))
     await userEvent.click(s.getByRole('button', { name: /Acme/ }))
     const card = s.getByRole('article', { name: 'Account c7k2mq' })
+    await card.getByRole('tab', { name: 'Boxes' }).click()
+    const box = card.getByRole('region', { name: 'Selected box' })
+    await expect.element(box.getByText('Sales')).toBeVisible()
+    await card.getByRole('button', { name: /Studio/ }).click()
+    await expect.element(box.getByText('b4x9ty.arcforge.space')).toBeVisible()
+    await card.getByRole('button', { name: 'View account people' }).click()
+    await expect
+      .element(card.getByRole('tab', { name: 'People' }))
+      .toHaveFocus()
     await expect.element(card.getByText('owner@acme.example')).toBeVisible()
     await expect.element(card.getByText('new@acme.example')).toBeVisible()
-    await expect.element(card.getByText('Sales')).toBeVisible()
     expect(paths).toEqual([
       '/api/staff/accounts?q=owner%40acme.example',
       '/api/staff/accounts/c7k2mq',
@@ -286,7 +326,7 @@ describe('Staff page', () => {
         activity: [],
       })
     })
-    const s = await renderRoute('/staff', {
+    const s = await renderRoute('/staff/accounts', {
       me: staff,
       adoptions: [],
       'staff-support': [],
@@ -307,10 +347,16 @@ describe('Staff page', () => {
       .element(s.getByRole('button', { name: 'Rename', exact: true }))
       .toBeVisible()
     expect(sessionChecks).toBe(0)
+    await s.getByRole('tab', { name: 'People' }).click()
     await userEvent.fill(
       s.getByRole('textbox', { name: 'Invite a person' }),
       'new@acme.example'
     )
+    await s.getByRole('tab', { name: 'Boxes' }).click()
+    await s.getByRole('tab', { name: 'People' }).click()
+    await expect
+      .element(s.getByRole('textbox', { name: 'Invite a person' }))
+      .toHaveValue('new@acme.example')
     await userEvent.click(s.getByRole('button', { name: 'Invite' }))
     await userEvent.selectOptions(
       s.getByRole('combobox', { name: 'Role of pat@acme.example' }),
@@ -335,7 +381,7 @@ describe('Staff page', () => {
       sent.push(`${init?.method ?? 'GET'} ${url}`)
       return Response.json({ ok: true })
     })
-    const s = await renderRoute('/staff', {
+    const s = await renderRoute('/staff/accounts', {
       me: staff,
       adoptions: [],
       'staff-support': [

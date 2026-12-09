@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-DfS_0ML6.js";var t=e;export{t as component};

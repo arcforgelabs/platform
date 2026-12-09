@@ -1,13 +1,20 @@
 import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { PanelLeft, SearchIcon } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { useMe } from '@/lib/api'
 import { useSearch } from '@/context/search-provider'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sectionOf } from './data/sidebar-data'
 
 const KEY = 'section-panel'
+
+function useSection() {
+  const pathname = useLocation({ select: (l) => l.pathname })
+  const staff = useMe().data?.staff
+  const section = sectionOf(pathname)
+  return section?.staffOnly && !staff ? undefined : section
+}
 
 function readOpen() {
   try {
@@ -50,8 +57,7 @@ function HeadButton({
 // outside the raised main panel. Desktop only; on a phone the section's
 // pages show as tabs at the top of the page (SectionTabs).
 export function SectionSidebar() {
-  const pathname = useLocation({ select: (l) => l.pathname })
-  const section = sectionOf(pathname)
+  const section = useSection()
   const [open, setOpenState] = useState(readOpen)
   const { setOpen: openSearch } = useSearch()
   const setOpen = (v: boolean) => {
@@ -95,29 +101,23 @@ export function SectionSidebar() {
           <PanelLeft />
         </HeadButton>
       </div>
-      {section.items.map((item) => {
-        const active = pathname === item.url
-        return (
-          <Link
-            key={item.url as string}
-            to={item.url}
-            className={cn(
-              'flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring [&>svg]:size-4 [&>svg]:shrink-0',
-              active && 'bg-sidebar-accent font-medium text-strong'
-            )}
-          >
-            {item.icon && <item.icon />}
-            {item.title}
-          </Link>
-        )
-      })}
+      {section.items.map((item) => (
+        <Link
+          key={item.url as string}
+          to={item.url}
+          activeOptions={{ exact: true, includeSearch: false }}
+          className='flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-strong [&>svg]:size-4 [&>svg]:shrink-0'
+        >
+          {item.icon && <item.icon />}
+          {item.title}
+        </Link>
+      ))}
     </nav>
   )
 }
 
 export function SectionTabs() {
-  const pathname = useLocation({ select: (l) => l.pathname })
-  const section = sectionOf(pathname)
+  const section = useSection()
   if (!section) return null
   return (
     <nav
@@ -128,12 +128,8 @@ export function SectionTabs() {
         <Link
           key={item.url as string}
           to={item.url}
-          className={cn(
-            'rounded-full border px-3 py-1 text-sm whitespace-nowrap',
-            pathname === item.url
-              ? 'border-strong/30 text-strong'
-              : 'text-muted-foreground'
-          )}
+          activeOptions={{ exact: true, includeSearch: false }}
+          className='rounded-full border px-3 py-1 text-sm whitespace-nowrap text-muted-foreground aria-[current=page]:border-strong/30 aria-[current=page]:text-strong'
         >
           {item.title}
         </Link>

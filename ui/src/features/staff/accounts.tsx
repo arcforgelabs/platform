@@ -4,6 +4,7 @@ import {
   useMutationState,
   useQueryClient,
 } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
 import { sendJson, useMe } from '@/lib/api'
 import {
   STEP_UP_NEEDED,
@@ -29,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { QueryView } from '@/components/page'
+import { AccountWorkspace } from './account-workspace'
 
 // Citadel: find a customer account and read its card. Read only; the
 // Worker checks the staff role on every call.
@@ -39,7 +41,7 @@ export function AccountSearch() {
   return (
     <section className='space-y-4'>
       <form
-        className='flex max-w-xl items-end gap-2'
+        className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-3'
         onSubmit={(e) => {
           e.preventDefault()
           const f = new FormData(e.currentTarget)
@@ -47,12 +49,19 @@ export function AccountSearch() {
           setQ(String(f.get('q') ?? '').trim())
         }}
       >
-        <div className='flex-1 space-y-1'>
-          <Label htmlFor='staff-q'>Find an account</Label>
+        <Label className='col-span-2 sm:col-span-1' htmlFor='staff-q'>
+          Find an account
+        </Label>
+        <div className='relative min-w-0'>
+          <Search
+            aria-hidden='true'
+            className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground'
+          />
           <Input
             id='staff-q'
             name='q'
             placeholder='Account ID, box ID, email or name'
+            className='ps-9'
           />
         </div>
         <Button type='submit'>Find</Button>
@@ -74,7 +83,8 @@ export function AccountSearch() {
                 {r.accounts.map((a) => (
                   <Button
                     key={a.id}
-                    variant={open === a.id ? 'default' : 'outline'}
+                    variant={open === a.id ? 'secondary' : 'outline'}
+                    aria-pressed={open === a.id}
                     onClick={() => setOpen(a.id)}
                   >
                     {a.name} <span className='font-mono text-xs'>{a.id}</span>
@@ -85,17 +95,23 @@ export function AccountSearch() {
           )}
         </QueryView>
       )}
-      {open && <AccountCard id={open} />}
+      {open && <AccountCard key={open} id={open} workspace />}
     </section>
   )
 }
 
-export function AccountCard({ id }: { id: string }) {
+export function AccountCard({
+  id,
+  workspace = false,
+}: {
+  id: string
+  workspace?: boolean
+}) {
   const account = useStaffAccount(id)
   const admin = useMe().data?.staffRole === 'admin'
   return (
     <QueryView query={account} what='The account'>
-      {(a) => <Card a={a} admin={admin} />}
+      {(a) => <Card a={a} admin={admin} workspace={workspace} />}
     </QueryView>
   )
 }
@@ -135,7 +151,15 @@ export function ActionError({ error }: { error: string }) {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
-function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
+function Card({
+  a,
+  admin,
+  workspace,
+}: {
+  a: StaffAccount
+  admin: boolean
+  workspace: boolean
+}) {
   const people = useStaffPeople(a.account.id)
   const client = useQueryClient()
   // Keep protected writes in the mutation cache, not the shared alert. Ordinary
@@ -190,7 +214,151 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
     },
   })
   const [error, setError] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
   const fail = { onError: (e: Error) => setError(e.message) }
+  const rename = admin && (
+    <RenameAccount account={a.account} onError={setError} />
+  )
+  const actionError = (
+    <ActionError error={roleUnknown ? HIGH_OUTCOME_UNKNOWN : error} />
+  )
+  const peoplePanel = (
+    <Part title='People'>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Name</TableHead>
+            <TableHead>Email</TableHead>
+            <TableHead>Role</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {a.members.map((m) => (
+            <TableRow key={m.uid}>
+              <TableCell>{m.name}</TableCell>
+              <TableCell>{m.email}</TableCell>
+              <TableCell>
+                {admin ? (
+                  <select
+                    aria-label={`Role of ${m.email}`}
+                    className='rounded border bg-background px-2 py-1'
+                    value={m.role}
+                    disabled={rolePending || roleUnknown}
+                    onChange={(e) => {
+                      if (rolePending || roleUnknown) return
+                      setError('')
+                      setRole.mutate({ uid: m.uid, role: e.target.value }, fail)
+                    }}
+                  >
+                    {ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Badge variant='outline'>{m.role}</Badge>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+          {a.invitations.map((i) => (
+            <TableRow key={i.id}>
+              <TableCell className='text-muted-foreground'>Invited</TableCell>
+              <TableCell>{i.email}</TableCell>
+              <TableCell className='space-x-2'>
+                <Badge variant='outline'>invite open</Badge>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={people.resend.isPending}
+                  onClick={() => {
+                    setError('')
+                    people.resend.mutate(i.id, fail)
+                  }}
+                >
+                  Resend
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <form
+        className='flex max-w-md items-end gap-2'
+        onSubmit={(e) => {
+          e.preventDefault()
+          const email = inviteEmail.trim()
+          setError('')
+          people.invite.mutate(email, {
+            ...fail,
+            onSuccess: () =>
+              setInviteEmail((draft) => (draft.trim() === email ? '' : draft)),
+          })
+        }}
+      >
+        <div className='flex-1 space-y-1'>
+          <Label htmlFor='staff-invite'>Invite a person</Label>
+          <Input
+            id='staff-invite'
+            name='email'
+            type='email'
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+          />
+        </div>
+        <Button type='submit' disabled={people.invite.isPending}>
+          Invite
+        </Button>
+      </form>
+    </Part>
+  )
+  const ordersPanel = (
+    <Part title='Orders'>
+      {a.orders.length === 0 ? (
+        <Empty>No orders.</Empty>
+      ) : (
+        <ul className='space-y-1'>
+          {a.orders.map((o) => (
+            <li key={o.id}>
+              {o.sku} {o.agent_name ?? ''}{' '}
+              <span className='text-muted-foreground'>
+                {day(o.created_at)}, {o.paid_at ? 'paid' : 'not paid'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Part>
+  )
+  const activityPanel = (
+    <Part title='Activity'>
+      {a.activity.length === 0 ? (
+        <Empty>No activity.</Empty>
+      ) : (
+        <ul className='space-y-1'>
+          {a.activity.map((e, n) => (
+            <li key={n}>
+              {day(e.at)} <code>{e.action}</code> {e.target}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Part>
+  )
+  if (workspace) {
+    return (
+      <AccountWorkspace
+        account={a}
+        actions={rename}
+        notice={actionError}
+        people={peoplePanel}
+        orders={ordersPanel}
+        activity={activityPanel}
+      />
+    )
+  }
+
   return (
     <article
       aria-label={`Account ${a.account.id}`}
@@ -203,95 +371,10 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
             {a.account.id}
           </span>
         </h2>
-        {admin && <RenameAccount account={a.account} onError={setError} />}
+        {rename}
       </div>
-      <Part title='People'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {a.members.map((m) => (
-              <TableRow key={m.uid}>
-                <TableCell>{m.name}</TableCell>
-                <TableCell>{m.email}</TableCell>
-                <TableCell>
-                  {admin ? (
-                    <select
-                      aria-label={`Role of ${m.email}`}
-                      className='rounded border bg-background px-2 py-1'
-                      value={m.role}
-                      disabled={rolePending || roleUnknown}
-                      onChange={(e) => {
-                        if (rolePending || roleUnknown) return
-                        setError('')
-                        setRole.mutate(
-                          { uid: m.uid, role: e.target.value },
-                          fail
-                        )
-                      }}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Badge variant='outline'>{m.role}</Badge>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-            {a.invitations.map((i) => (
-              <TableRow key={i.id}>
-                <TableCell className='text-muted-foreground'>Invited</TableCell>
-                <TableCell>{i.email}</TableCell>
-                <TableCell className='space-x-2'>
-                  <Badge variant='outline'>invite open</Badge>
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    disabled={people.resend.isPending}
-                    onClick={() => {
-                      setError('')
-                      people.resend.mutate(i.id, fail)
-                    }}
-                  >
-                    Resend
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <form
-          className='flex max-w-md items-end gap-2'
-          onSubmit={(e) => {
-            e.preventDefault()
-            const form = e.currentTarget
-            const email = String(new FormData(form).get('email') ?? '').trim()
-            setError('')
-            people.invite.mutate(email, {
-              ...fail,
-              onSuccess: () => form.reset(),
-            })
-          }}
-        >
-          <div className='flex-1 space-y-1'>
-            <Label htmlFor='staff-invite'>Invite a person</Label>
-            <Input id='staff-invite' name='email' type='email' />
-          </div>
-          <Button type='submit' disabled={people.invite.isPending}>
-            Invite
-          </Button>
-        </form>
-        <ActionError error={roleUnknown ? HIGH_OUTCOME_UNKNOWN : error} />
-      </Part>
+      {peoplePanel}
+      {actionError}
       <Part title='Boxes'>
         {a.boxes.length === 0 ? (
           <Empty>No boxes.</Empty>
@@ -309,35 +392,8 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
           </ul>
         )}
       </Part>
-      <Part title='Orders'>
-        {a.orders.length === 0 ? (
-          <Empty>No orders.</Empty>
-        ) : (
-          <ul className='space-y-1'>
-            {a.orders.map((o) => (
-              <li key={o.id}>
-                {o.sku} {o.agent_name ?? ''}{' '}
-                <span className='text-muted-foreground'>
-                  {day(o.created_at)}, {o.paid_at ? 'paid' : 'not paid'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Part>
-      <Part title='Activity'>
-        {a.activity.length === 0 ? (
-          <Empty>No activity.</Empty>
-        ) : (
-          <ul className='space-y-1'>
-            {a.activity.map((e, n) => (
-              <li key={n}>
-                {day(e.at)} <code>{e.action}</code> {e.target}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Part>
+      {ordersPanel}
+      {activityPanel}
     </article>
   )
 }

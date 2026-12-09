@@ -11,12 +11,19 @@ import { SoonContext, soonProps } from '@/components/soon-context'
 
 type PageProps = {
   title: string
+  fluid?: boolean
   description?: React.ReactNode
   actions?: React.ReactNode
   children: React.ReactNode
 }
 
-export function Page({ title, description, actions, children }: PageProps) {
+export function Page({
+  title,
+  fluid,
+  description,
+  actions,
+  children,
+}: PageProps) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const [soon, setSoon] = useState(false)
   return (
@@ -26,12 +33,12 @@ export function Page({ title, description, actions, children }: PageProps) {
       {/* A page that is not connected yet uses the whole panel: the title
           at its left edge, the art in its middle (Samuel, 25 Nov 2026: the
           rule for every Coming soon page). */}
-      <Main fluid={soon}>
+      <Main fluid={soon || fluid}>
         {/* A content page: title and content in one centred column, as the
             Blacksmith console's Usage & Billing. A page that is not
             connected yet: the title stays at the top left and the art sits
             in the middle (Samuel, 24 Nov 2026). */}
-        <div className={cn(!soon && 'mx-auto w-full max-w-5xl')}>
+        <div className={cn(!soon && !fluid && 'mx-auto w-full max-w-5xl')}>
           <div className='mb-4 flex flex-wrap items-end justify-between gap-4'>
             <div className='min-w-0'>
               <div className='flex items-center gap-2'>
