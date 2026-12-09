@@ -217,7 +217,11 @@ jobs:
 
   publish:
     needs: release-preflight
-    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
+    # Optional attestation skips propagate through GitHub's implicit success() check.
+    if: >-
+      ${{ !cancelled() && needs.release-preflight.result == 'success'
+          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin)
+          && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
