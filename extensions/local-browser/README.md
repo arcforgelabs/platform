@@ -17,6 +17,10 @@ tool provides Gateway browsing.
 
 Install and enable the ClawHub plugin on the Gateway. Open its Control UI in a
 Linux desktop build that supports the Ask Agent bridge. The installed plugin
-loads the toolbar, marker notes, style adjustments and annotation preview when
-a local tab is visible. Reconnect the desktop after an upgrade to load the
+loads the toolbar, inline marker notes, and style adjustments when a local tab
+is visible. Confirm a note to attach the marked screenshot to your chat draft.
+A compatible WebKit bridge reports failed loads so the toolbar can offer Annotate. Reconnect the desktop after an upgrade to load the
 current plugin interface. Browser-only clients continue to use Gateway tabs.
+
+Version 0.3.0 is published as `@arcforgelabs/openclaw-local-browser`. The plugin
+keeps its existing runtime ID and `local_browser` tool for desktop and policy compatibility.

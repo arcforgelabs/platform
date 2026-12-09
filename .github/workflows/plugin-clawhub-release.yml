@@ -10,7 +10,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [artifact-review, deputy, fergus, field, hubspot, robo-local-browser, xero]
+        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, xero]
       dry_run:
         description: Validate the ClawPack and the publish without publishing
         required: false
@@ -56,7 +56,7 @@ jobs:
             cp -R dist "$RUNNER_TEMP/build/dist"
             cp openclaw.plugin.json "$RUNNER_TEMP/build/openclaw.plugin.json"
             ;;
-          deputy|fergus|field|hubspot|robo-local-browser|xero)
+          deputy|fergus|field|hubspot|local-browser|xero)
             if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -105,7 +105,7 @@ jobs:
             cp -R "$RUNNER_TEMP/build/dist" dist
             cp "$RUNNER_TEMP/build/openclaw.plugin.json" openclaw.plugin.json
             ;;
-          deputy|fergus|field|hubspot|robo-local-browser|xero)
+          deputy|fergus|field|hubspot|local-browser|xero)
             if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -150,7 +150,7 @@ jobs:
 
   release-preflight:
     needs: [pack, validate]
-    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","robo-local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -185,7 +185,7 @@ jobs:
 
   publish:
     needs: release-preflight
-    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","robo-local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
@@ -252,7 +252,7 @@ jobs:
         case "$PLUGIN" in
           fergus) source_path=extensions/fergus ;;
           artifact-review) source_path=extensions/artifact-review ;;
-          robo-local-browser) source_path=extensions/robo-local-browser ;;
+          local-browser) source_path=extensions/local-browser ;;
           *) echo "::error::plugin not allowed for publication"; exit 1 ;;
         esac
         [ -n "$CLAWHUB_RELEASE_TOKEN" ] || { echo "::error::missing protected environment token"; exit 1; }

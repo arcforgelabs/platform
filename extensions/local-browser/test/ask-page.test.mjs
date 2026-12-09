@@ -121,8 +121,15 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     tab.loading = true;
     sync();
     assert.equal(installed.disabled, true);
-    tab.url = "https://example.test/";
     tab.loading = false;
+    tab.failed = true;
+    sync();
+    assert.equal(installed.children[1].textContent, "Annotate");
+    assert.equal(installed.disabled, false);
+    tab.failed = false;
+    sync();
+    assert.equal(installed.children[1].textContent, "Ask for changes");
+    tab.url = "https://example.test/";
     sync();
     assert.equal(installed.children[1].textContent, "Ask Agent");
     const first = installed;
