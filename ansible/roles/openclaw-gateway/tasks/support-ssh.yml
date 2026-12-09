@@ -126,10 +126,13 @@
           - principals-file-mismatch
           - principals-file-unreadable
           - signing-ca-file-mismatch
+          - ca-differs-from-observed-support-certificate
           - sshd-on-disk-config-mismatch
           - sshd-loopback-config-varies
+          - sshd-on-disk-rejects-support-certificate-algorithm
           - historical-sshd-principal-refusal
           - historical-sshd-certificate-time-refusal
           - historical-sshd-certificate-options-refusal
           - historical-sshd-certificate-refusal
+          - historical-sshd-certificate-failed-without-reason
           - no-matching-sshd-refusal-in-sample
