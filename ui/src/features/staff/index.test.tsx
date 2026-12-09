@@ -26,6 +26,53 @@ const rows = [
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Staff page', () => {
+  it('opens one of your accounts directly and keeps Staff access collapsed', async () => {
+    const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/api/staff/')) paths.push(url)
+      if (url.startsWith('/api/staff/accounts?'))
+        return Response.json({ accounts: [], complete: true })
+      if (url === '/api/staff/accounts/c7k2mq')
+        return Response.json({
+          account,
+          members: [],
+          invitations: [],
+          boxes: [],
+          orders: [],
+          activity: [],
+        })
+      return Response.json({ claws: [] })
+    })
+    const s = await renderRoute('/staff/accounts', {
+      me: { ...staff, accounts: [account] },
+    })
+    await expect
+      .element(s.getByRole('button', { name: /Staff access/ }))
+      .toHaveAttribute('aria-expanded', 'false')
+    await s
+      .getByRole('region', { name: 'Your accounts' })
+      .getByRole('button', { name: /Acme/ })
+      .click()
+    await expect
+      .element(s.getByRole('article', { name: 'Account c7k2mq' }))
+      .toBeVisible()
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Find an account' }),
+      'Example'
+    )
+    await s.getByRole('button', { name: 'Find', exact: true }).click()
+    await expect.element(s.getByText('No account found.')).toBeVisible()
+    await s.getByRole('button', { name: 'Clear account search' }).click()
+    await expect
+      .element(s.getByRole('region', { name: 'Your accounts' }))
+      .toBeVisible()
+    expect(paths).toEqual([
+      '/api/staff/accounts/c7k2mq',
+      '/api/staff/accounts?q=Example',
+    ])
+  })
+
   it('submits a Stripe-free request without reporting that a box was queued', async () => {
     const account = 'c7k2mq'
     const recipient = '11111111-1111-4111-8111-111111111111'
@@ -416,7 +463,8 @@ describe('Staff page', () => {
         },
       ],
     })
-    await userEvent.click(s.getByRole('button', { name: 'Make Support' }))
+    await s.getByRole('button', { name: /Staff access/ }).click()
+    await userEvent.click(s.getByRole('button', { name: 'Grant Support role' }))
     await expect.poll(() => sent).toContain('PUT /api/staff/high/support/u2')
   })
 })

@@ -4,13 +4,15 @@ import {
   useMutationState,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
-import { sendJson, useMe } from '@/lib/api'
+import { Building2, ChevronRight, Search, X } from 'lucide-react'
+import { useAccounts } from '@/lib/accounts-api'
+import { type Me, sendJson, useMe } from '@/lib/api'
 import {
   STEP_UP_NEEDED,
   HIGH_SIGN_IN_NEEDED,
   HIGH_OUTCOME_UNKNOWN,
   type StaffAccount,
+  type StaffAccountRef,
   sendHigh,
   stepUpHref,
   useAccountSearch,
@@ -35,13 +37,18 @@ import { AccountWorkspace } from './account-workspace'
 // Citadel: find a customer account and read its card. Read only; the
 // Worker checks the staff role on every call.
 export function AccountSearch() {
+  const { data: myAccounts = [] } = useAccounts()
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const search = useAccountSearch(q)
   return (
     <section className='space-y-4'>
       <form
-        className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-3'
+        className='space-y-3 rounded-xl border bg-card p-4'
+        onReset={() => {
+          setQ('')
+          setOpen(null)
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           const f = new FormData(e.currentTarget)
@@ -49,23 +56,58 @@ export function AccountSearch() {
           setQ(String(f.get('q') ?? '').trim())
         }}
       >
-        <Label className='col-span-2 sm:col-span-1' htmlFor='staff-q'>
-          Find an account
-        </Label>
-        <div className='relative min-w-0'>
-          <Search
-            aria-hidden='true'
-            className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground'
-          />
-          <Input
-            id='staff-q'
-            name='q'
-            placeholder='Account ID, box ID, email or name'
-            className='ps-9'
-          />
+        <div className='space-y-1'>
+          <Label className='text-base text-strong' htmlFor='staff-q'>
+            Find an account
+          </Label>
+          <p id='staff-search-hint' className='text-sm text-muted-foreground'>
+            Search by business name, email, account ID, or box ID.
+          </p>
         </div>
-        <Button type='submit'>Find</Button>
+        <div className='flex gap-2'>
+          <div className='relative min-w-0 flex-1'>
+            <Search
+              aria-hidden='true'
+              className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground'
+            />
+            <Input
+              id='staff-q'
+              name='q'
+              aria-describedby='staff-search-hint'
+              placeholder='Search customer accounts'
+              className='ps-9 pe-10'
+              minLength={2}
+            />
+            {q && (
+              <Button
+                type='reset'
+                size='icon'
+                variant='ghost'
+                className='absolute end-0 top-0 text-muted-foreground'
+                aria-label='Clear account search'
+              >
+                <X />
+              </Button>
+            )}
+          </div>
+          <Button type='submit'>Find</Button>
+        </div>
       </form>
+      {q.length < 2 && myAccounts.length > 0 && (
+        <section aria-labelledby='staff-my-accounts' className='space-y-2'>
+          <h2
+            id='staff-my-accounts'
+            className='text-sm font-medium text-strong'
+          >
+            Your accounts
+          </h2>
+          <AccountChoices
+            accounts={myAccounts}
+            selected={open}
+            onSelect={setOpen}
+          />
+        </section>
+      )}
       {q.length >= 2 && (
         <QueryView query={search} what='The search'>
           {(r) => (
@@ -79,24 +121,50 @@ export function AccountSearch() {
                   Use the account ID or the box ID.
                 </p>
               )}
-              <div className='flex flex-wrap gap-2'>
-                {r.accounts.map((a) => (
-                  <Button
-                    key={a.id}
-                    variant={open === a.id ? 'secondary' : 'outline'}
-                    aria-pressed={open === a.id}
-                    onClick={() => setOpen(a.id)}
-                  >
-                    {a.name} <span className='font-mono text-xs'>{a.id}</span>
-                  </Button>
-                ))}
-              </div>
+              <AccountChoices
+                accounts={r.accounts}
+                selected={open}
+                onSelect={setOpen}
+              />
             </div>
           )}
         </QueryView>
       )}
       {open && <AccountCard key={open} id={open} workspace />}
     </section>
+  )
+}
+
+function AccountChoices({
+  accounts,
+  selected,
+  onSelect,
+}: {
+  accounts: StaffAccountRef[]
+  selected: string | null
+  onSelect: (id: string) => void
+}) {
+  return (
+    <ul className='grid gap-2 @xl/content:grid-cols-2 @5xl/content:grid-cols-3'>
+      {accounts.map(({ id, name }) => (
+        <li key={id} className='min-w-0'>
+          <Button
+            variant={selected === id ? 'secondary' : 'outline'}
+            aria-pressed={selected === id}
+            className='h-auto min-h-12 w-full justify-start px-3 py-2 text-start whitespace-normal'
+            onClick={() => onSelect(id)}
+          >
+            <Building2 aria-hidden='true' className='text-muted-foreground' />
+            <span className='me-auto min-w-0 break-words'>{name}</span>
+            <code className='text-xs text-muted-foreground'>{id}</code>
+            <ChevronRight
+              aria-hidden='true'
+              className='text-muted-foreground'
+            />
+          </Button>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -432,9 +500,19 @@ function RenameAccount({
   const rename = useMutation({
     mutationFn: (name: string) =>
       sendJson('PUT', `/api/staff/accounts/${account.id}/name`, { name }),
-    onSuccess: () => {
+    onSuccess: (_, name) => {
       setDraft(null)
       onError('')
+      client.setQueryData<Me>(['me'], (me) =>
+        me?.accounts?.some(({ id }) => id === account.id)
+          ? {
+              ...me,
+              accounts: me.accounts.map((a) =>
+                a.id === account.id ? { ...a, name } : a
+              ),
+            }
+          : me
+      )
       return Promise.all([
         client.invalidateQueries({ queryKey: ['staff-account', account.id] }),
         client.invalidateQueries({ queryKey: ['staff-search'] }),

@@ -180,9 +180,10 @@ export type StaffPerson = {
   support: boolean
 }
 
-export function useSupportList() {
+export function useSupportList(enabled: boolean) {
   return useQuery({
     queryKey: ['staff-support'],
+    enabled,
     queryFn: async () =>
       (await getJson<{ staff: StaffPerson[] }>('/api/staff/support')).staff,
   })
