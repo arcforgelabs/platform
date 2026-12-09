@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_PATH = 'extensions/robo-local-browser'
+SOURCE_PATH = 'extensions/local-browser'
 UI_ENTRY = 'dist/control-ui/ask-page.js'
 UI_STYLE = 'dist/control-ui/ask-page.css'
 PAYLOAD = ('package.json', 'index.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE', 'assets/icon.png', UI_ENTRY, UI_STYLE)
@@ -31,7 +31,7 @@ def stage(output):
 
     package = json.loads(payload['package.json'])
     manifest = json.loads(payload['openclaw.plugin.json'])
-    if (package['name'] != '@arcforgelabs/openclaw-robo-local-browser'
+    if (package['name'] != '@arcforgelabs/openclaw-local-browser'
             or manifest['id'] != 'arcforgelabs-robo-local-browser'
             or package['version'] != manifest['version']
             or package['openclaw']['extensions'] != ['./index.mjs']

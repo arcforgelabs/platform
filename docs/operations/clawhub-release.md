@@ -14,7 +14,7 @@ Each release requires package proof and approval for its exact artifact.
 ## Plugin icons
 
 Use the black Arc Forge mark on a white tile for Platform's ClawHub plugins.
-Copy the tile from `extensions/robo-local-browser/assets/icon.png` to
+Copy the tile from `extensions/local-browser/assets/icon.png` to
 `assets/icon.png` in the plugin. Include that file in the staging payload and
 the npm package allowlist. Verify it appears in the ClawPack before approval.
 ClawHub reads the icon from a published release.

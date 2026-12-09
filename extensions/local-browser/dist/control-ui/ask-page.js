@@ -19,7 +19,8 @@ function markerLabel(marker) {
   return marker.name || (marker.target ? "Selected element" : "Page area");
 }
 
-export function annotationAction(url) {
+export function annotationAction(url, failed = false) {
+  if (failed) return "Annotate";
   let page;
   try {
     page = new URL(url);
@@ -180,7 +181,7 @@ function activate({ request, observe }) {
     const selected = tabFor(panel);
     return active === draft && panel.isConnected && panel.browserPanelIsOpen() &&
       panel.sessionKey === sessionKey && location.pathname === path &&
-      selected?.id === tab.id && selected.url === tab.url && !selected.loading;
+      selected?.id === tab.id && selected.url === tab.url && selected.failed === tab.failed && !selected.loading;
   }
 
   function close(draft, restore = false) {
@@ -752,7 +753,7 @@ function activate({ request, observe }) {
     if (active && !current(active)) close(active);
     for (const [panel, { control, name, description }] of panels) {
       const tab = tabFor(panel);
-      const action = annotationAction(tab?.url);
+      const action = annotationAction(tab?.url, tab?.failed);
       if (name.textContent !== action) {
         name.textContent = action;
         description.textContent = toolbarInstruction(action);
