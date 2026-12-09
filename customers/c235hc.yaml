@@ -4,8 +4,7 @@ login: arcforge
 support_email: "support@arcforge.au"
 boxes:
   b2ka0z:
-    # Keep the Haven move outside the Staff Console release.
-    console_listed: false
+    console_listed: true
     agent_name: "Arc restore rehearsal"
     build: "team-cloud"
     plan: "vx1-g-2c-8g-120s"
