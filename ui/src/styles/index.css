@@ -216,6 +216,15 @@
   border: 1px solid currentColor;
   animation: status-ring 2.4s ease-out infinite;
 }
+
+@keyframes sidebar-status-reveal {
+  from {
+    clip-path: inset(0 72% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .status-pulse,
   .status-pulse::after {
