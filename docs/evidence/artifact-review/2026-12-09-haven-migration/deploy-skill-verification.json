@@ -1,0 +1,30 @@
+{
+  "sourceRepository": "https://github.com/arcforgelabs/agent-skills",
+  "sourceBranch": "docs/deploy-skill",
+  "sourceCommit": "49ae0219175f8532ce72b4a9808c27721737b5ed",
+  "mergedPr": "https://github.com/arcforgelabs/agent-skills/pull/11",
+  "mergeCommit": "d82ab5994ced5c3d34a661e7ca11a8a3d46ad182",
+  "installedFilesMatched": [
+    {
+      "path": "SKILL.md",
+      "sha256": "159df63548198ee172dedf727a11604564493e4e95bf2a74967f0f9534a093bd"
+    },
+    {
+      "path": "references/plugins.md",
+      "sha256": "e1c6d07dad91677fa8da8e40c63e37e1a772e1f3bcff421d890a92cd907a63f0"
+    },
+    {
+      "path": "references/sources.md",
+      "sha256": "ae96c753a6d6bc0d3c0f921fd741de5f2ca625f3230970f82cccc4e5ef160609"
+    },
+    {
+      "path": "references/routes.md",
+      "sha256": "53699c8d3c5698f8567a8589437ee0d4094e941cc20766c103b3ab7bb341710b"
+    },
+    {
+      "path": "references/platform.md",
+      "sha256": "84dd6a9a49527e6a0cbdf4075c8d0b62a5b236798ee9f443a0cbb0817e2808a9"
+    }
+  ],
+  "excludedLocalMetadata": ".openclaw/source-origin.json"
+}

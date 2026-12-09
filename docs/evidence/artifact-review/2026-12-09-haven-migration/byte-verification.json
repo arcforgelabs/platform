@@ -1,0 +1,12 @@
+{
+  "checkedAt": "2026-12-09",
+  "approvedTarballSha256": "8faf179ef2509cdda4cbe834c3d604a0912ceb984cca0904e7ed509a659482f4",
+  "publicZipSha256": "1a4809558957c5328c96c1b90bc7f209c59a1df45484569c27df14467b88ba5b",
+  "filesMatched": 11,
+  "comparisons": [
+    "public ZIP to registry manifest",
+    "approved tarball to public ZIP",
+    "installed package to approved tarball"
+  ],
+  "scope": "Package files only; installed dependency bytes not attested"
+}

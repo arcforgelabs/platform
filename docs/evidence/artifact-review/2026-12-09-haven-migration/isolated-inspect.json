@@ -1,0 +1,220 @@
+{
+  "workspaceDir": "/home/deploy/.openclaw-artifact-review-release-48181545744/workspace",
+  "plugin": {
+    "id": "arcforgelabs-artifact-review",
+    "name": "Artifact Review",
+    "description": "Isolated artifact review with revision-bound notes.",
+    "packageVersion": "0.1.0",
+    "version": "0.1.0",
+    "builtWithOpenClawVersion": "2026.11.10-beta.1",
+    "packageName": "@arcforgelabs/openclaw-artifact-review",
+    "format": "openclaw",
+    "source": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review/dist/index.js",
+    "rootDir": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review",
+    "origin": "global",
+    "workspaceDir": "/home/deploy/.openclaw-artifact-review-release-48181545744/workspace",
+    "trust": {
+      "reason": "provenance-invalid",
+      "registryPath": "/home/deploy/.openclaw-artifact-review-release-48181545744/state/openclaw.sqlite",
+      "origin": "global",
+      "installSource": "clawhub",
+      "installSpec": "clawhub:@arcforgelabs/openclaw-artifact-review@0.1.0"
+    },
+    "enabled": true,
+    "compat": [],
+    "explicitlyEnabled": true,
+    "activated": true,
+    "activationSource": "explicit",
+    "activationReason": "enabled in config",
+    "syntheticAuthRefs": [],
+    "status": "loaded",
+    "toolNames": [
+      "artifact_review_publish",
+      "artifact_review_read"
+    ],
+    "hookNames": [],
+    "channelIds": [],
+    "cliBackendIds": [],
+    "providerIds": [],
+    "embeddingProviderIds": [],
+    "speechProviderIds": [],
+    "realtimeTranscriptionProviderIds": [],
+    "realtimeVoiceProviderIds": [],
+    "mediaUnderstandingProviderIds": [],
+    "transcriptSourceProviderIds": [],
+    "imageGenerationProviderIds": [],
+    "videoGenerationProviderIds": [],
+    "musicGenerationProviderIds": [],
+    "webFetchProviderIds": [],
+    "webSearchProviderIds": [],
+    "migrationProviderIds": [],
+    "contextEngineIds": [],
+    "agentHarnessIds": [],
+    "cliCommands": [],
+    "services": [
+      "artifact-review-store"
+    ],
+    "gatewayDiscoveryServiceIds": [],
+    "commands": [],
+    "httpRoutes": 1,
+    "hookCount": 0,
+    "configSchema": true,
+    "configJsonSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "contracts": {
+      "tools": [
+        "artifact_review_publish",
+        "artifact_review_read"
+      ]
+    },
+    "controlUi": {
+      "entry": "dist/control-ui/261cc3801de37ec2653471a861edd2ef15c5016845433cf3388811026a8695f2/index.js",
+      "styles": [
+        "dist/control-ui/261cc3801de37ec2653471a861edd2ef15c5016845433cf3388811026a8695f2/index.css"
+      ]
+    },
+    "uiCapabilities": [
+      "panel",
+      "inline",
+      "replacement"
+    ],
+    "imported": true,
+    "dependencyStatus": {
+      "hasDependencies": true,
+      "installed": true,
+      "requiredInstalled": true,
+      "optionalInstalled": true,
+      "missing": [],
+      "missingOptional": [],
+      "dependencies": [
+        {
+          "name": "dompurify",
+          "spec": "3.5.1",
+          "installed": true,
+          "optional": false,
+          "resolvedPath": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review/node_modules/dompurify"
+        },
+        {
+          "name": "html-to-image",
+          "spec": "1.11.13",
+          "installed": true,
+          "optional": false,
+          "resolvedPath": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review/node_modules/html-to-image"
+        },
+        {
+          "name": "typebox",
+          "spec": "1.4.6",
+          "installed": true,
+          "optional": false,
+          "resolvedPath": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review/node_modules/typebox"
+        }
+      ],
+      "optionalDependencies": []
+    }
+  },
+  "shape": "non-capability",
+  "capabilityMode": "none",
+  "capabilityCount": 0,
+  "capabilities": [],
+  "typedHooks": [],
+  "customHooks": [],
+  "tools": [
+    {
+      "names": [
+        "artifact_review_publish"
+      ],
+      "optional": false
+    },
+    {
+      "names": [
+        "artifact_review_read"
+      ],
+      "optional": false
+    }
+  ],
+  "commands": [],
+  "cliCommands": [],
+  "services": [
+    "artifact-review-store"
+  ],
+  "decisions": [],
+  "gatewayDiscoveryServices": [],
+  "gatewayMethods": [
+    "artifact-review.get",
+    "artifact-review.save",
+    "artifact-review.begin",
+    "artifact-review.outcome"
+  ],
+  "mcpServers": [],
+  "lspServers": [],
+  "httpRouteCount": 1,
+  "bundleCapabilities": [],
+  "diagnostics": [
+    {
+      "level": "warn",
+      "pluginId": "arcforgelabs-artifact-review",
+      "source": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review/dist/index.js",
+      "message": "OpenClaw can't verify where this plugin came from. Review it with 'openclaw plugins inspect arcforgelabs-artifact-review'. Adding it to plugins.allow lets it load, but does not make it trusted. If it's an official plugin, reinstall it from its official npm package or its official ClawHub listing to enable trusted features. reason=provenance-invalid; registryPath=\"/home/deploy/.openclaw-artifact-review-release-48181545744/state/openclaw.sqlite\"; origin=\"global\"; installSource=\"clawhub\"; installSpec=\"clawhub:@arcforgelabs/openclaw-artifact-review@0.1.0\"."
+    }
+  ],
+  "policy": {
+    "allowedModels": [],
+    "hasAllowedModelsConfig": false
+  },
+  "compatibility": [],
+  "install": {
+    "source": "clawhub",
+    "spec": "clawhub:@arcforgelabs/openclaw-artifact-review@0.1.0",
+    "installPath": "/home/deploy/.openclaw-artifact-review-release-48181545744/extensions/arcforgelabs-artifact-review",
+    "version": "0.1.0",
+    "integrity": "sha256-j68XnvJQnN2ky+g0w9YEoJEs65hMygkE5+1QmmWUgvQ=",
+    "resolvedAt": "2026-12-09T01:47:00.361Z",
+    "installedAt": "2026-12-09T01:47:00.370Z",
+    "clawhubUrl": "https://clawhub.ai",
+    "clawhubPackage": "@arcforgelabs/openclaw-artifact-review",
+    "clawhubFamily": "code-plugin",
+    "clawhubChannel": "community",
+    "clawhubTrustDisposition": "clean",
+    "clawhubTrustScanStatus": "clean",
+    "clawhubTrustCheckedAt": "2026-12-09T01:46:50.793Z",
+    "artifactKind": "npm-pack",
+    "artifactFormat": "tgz",
+    "npmIntegrity": "sha512-dPC/abs/GKEVOjuYhAgBZzHRujIeSi7sRKrHUxJK5GiBdZ0aqu9eTeVhi7dNI2VAicji54ZaPeM5sLtoVIMp2g==",
+    "npmShasum": "5d8e387c40fc7e81e4d453fad6e78efc411bd72b",
+    "npmTarballName": "arcforgelabs-openclaw-artifact-review-0.1.0.tgz",
+    "clawpackSha256": "8faf179ef2509cdda4cbe834c3d604a0912ceb984cca0904e7ed509a659482f4",
+    "clawpackSize": 41246,
+    "acceptedSurface": {
+      "channels": [],
+      "providers": [],
+      "tools": [
+        "artifact_review_publish",
+        "artifact_review_read"
+      ],
+      "contracts": [
+        "tools: artifact_review_publish",
+        "tools: artifact_review_read"
+      ],
+      "hooks": [],
+      "mcpServers": [],
+      "cliCommands": [],
+      "cliBackends": [],
+      "skills": [],
+      "dangerousConfigFlags": []
+    },
+    "acceptedSurfaceHash": "4bea0a520bcdd14e3c098a304b3c44a1b379085e8229883750e85ad91f80c96c",
+    "acceptedSurfaceAt": "2026-12-09T01:47:00.362Z",
+    "acceptedSurfaceIntegrity": "sha256-j68XnvJQnN2ky+g0w9YEoJEs65hMygkE5+1QmmWUgvQ=",
+    "sourceSnapshotDigests": {
+      "arcforgelabs-artifact-review": {
+        "contentDigest": "f0115852070d2391b62c9ab697390e654128e90127265aaa07fbfa8b935346be",
+        "dependencyClosureDigest": "7f565ab842ffaed74ff86cd5d8e23dab036350402aff0d78593cf4a58a3d6875"
+      }
+    }
+  },
+  "inspectionScope": "cli",
+  "gatewayRuntime": null
+}

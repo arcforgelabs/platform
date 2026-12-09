@@ -1,0 +1,28 @@
+{
+  "repository": "arcforgelabs/platform",
+  "source": "3c77d9f3aa29d8113b8e0dcd87d9884f2f053dbd",
+  "ref": "refs/heads/main",
+  "run": "48181545744",
+  "attempt": "1",
+  "name": "@arcforgelabs/openclaw-artifact-review",
+  "version": "0.1.0",
+  "source_path": "extensions/artifact-review",
+  "artifact": "clawpack-artifact-review",
+  "tarball": "arcforgelabs-openclaw-artifact-review-0.1.0.tgz",
+  "tarball_sha256": "8faf179ef2509cdda4cbe834c3d604a0912ceb984cca0904e7ed509a659482f4",
+  "publication": {
+    "source": "github:arcforgelabs/platform@refs/heads/main:extensions/artifact-review",
+    "name": "@arcforgelabs/openclaw-artifact-review",
+    "displayName": "Artifact Review",
+    "family": "code-plugin",
+    "version": "0.1.0",
+    "commit": "3c77d9f3aa29d8113b8e0dcd87d9884f2f053dbd",
+    "files": 11,
+    "totalBytes": 41246,
+    "status": "published",
+    "releaseId": "rd7cd4zh4q31tg5vcytp1z61v98kszjh",
+    "artifactSha256": "8faf179ef2509cdda4cbe834c3d604a0912ceb984cca0904e7ed509a659482f4",
+    "publicationStatus": "published",
+    "attemptId": "zx7b422kpqm923empnngmp21v98ks4vs"
+  }
+}

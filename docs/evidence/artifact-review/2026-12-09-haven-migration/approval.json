@@ -1,0 +1,13 @@
+{
+  "repository": "arcforgelabs/platform",
+  "source": "3c77d9f3aa29d8113b8e0dcd87d9884f2f053dbd",
+  "ref": "refs/heads/main",
+  "run": "48181545744",
+  "attempt": "1",
+  "name": "@arcforgelabs/openclaw-artifact-review",
+  "version": "0.1.0",
+  "source_path": "extensions/artifact-review",
+  "artifact": "clawpack-artifact-review",
+  "tarball": "arcforgelabs-openclaw-artifact-review-0.1.0.tgz",
+  "tarball_sha256": "8faf179ef2509cdda4cbe834c3d604a0912ceb984cca0904e7ed509a659482f4"
+}
