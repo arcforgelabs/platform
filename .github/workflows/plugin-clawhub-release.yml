@@ -148,9 +148,41 @@ jobs:
       inspector_artifact_name: plugin-inspector-${{ inputs.plugin }}
       publish_json_artifact_name: clawhub-publish-${{ inputs.plugin }}
 
-  release-preflight:
+  attest-artifact-review:
     needs: [pack, validate]
-    if: ${{ !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","local-browser"]'), inputs.plugin) && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.dry_run && inputs.plugin == 'artifact-review' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: clawpack-artifact-review
+        path: ${{ runner.temp }}/clawpack
+    - name: Select the exact release tarball
+      id: subject
+      shell: bash
+      run: |
+        shopt -s nullglob
+        packs=("$RUNNER_TEMP"/clawpack/*.tgz)
+        [ "${#packs[@]}" -eq 1 ]
+        printf 'path=%s\n' "${packs[0]}" >> "$GITHUB_OUTPUT"
+    - name: Sign Artifact Review build provenance
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: ${{ steps.subject.outputs.path }}
+
+  release-preflight:
+    needs: [pack, validate, attest-artifact-review]
+    if: >-
+      ${{ !cancelled() && needs.pack.result == 'success' && needs.validate.result == 'success'
+          && !inputs.dry_run && github.ref == 'refs/heads/main'
+          && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
+              || (contains(fromJSON('["fergus","local-browser"]'), inputs.plugin)
+                  && needs.attest-artifact-review.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

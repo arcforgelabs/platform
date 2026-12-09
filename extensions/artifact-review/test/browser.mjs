@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {readFile,mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join,resolve,sep} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -43,11 +43,11 @@ try{
       res.setHeader('Content-Security-Policy',csp);
       if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/'+manifest.controlUi.styles[0]+'"></head><body style="margin:0;--surface:#ffffff;--text:#172033;--accent:#487bff"><div id="inline"></div><div id="panel"></div><div id="composer"></div><script type="module" src="/harness.js"></script></body></html>');return;}
       if(url.pathname==='/harness.js'){res.setHeader('Content-Type','application/javascript');res.end(harness);return;}
-      const path=resolve('.'+url.pathname);if(!path.startsWith(resolve('dist')+'/'))throw Error('not found');res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(await readFile(path));
+      const path=resolve('.'+url.pathname);if(!path.startsWith(resolve('dist')+sep))throw Error('not found');res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(await readFile(path));
     }catch(e){res.statusCode=400;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({error:e.message}));}
   });await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/home/deploy/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--single-process']});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/home/deploy/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   await mkdir('.proof',{recursive:true});const results=[];
   const page=await browser.newPage({reducedMotion:'reduce',hasTouch:true});
   for(const viewport of [{width:1280,height:1000},{width:390,height:844}]){
