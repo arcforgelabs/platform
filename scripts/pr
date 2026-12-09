@@ -43,11 +43,17 @@ pr_run_bounded() (
   exit "$result"
 )
 
-GIT_EXEC=$(command -v "${OPENCLAW_PR_GIT:-${GIT_EXEC:-git}}" 2>/dev/null || true)
+git_selection="${OPENCLAW_PR_GIT:-${GIT_EXEC:-git}}"
 windows_shell=0
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) windows_shell=1 ;;
 esac
+if [ "$windows_shell" = 1 ]; then
+  # A shell function or alias is not an executable selected through PATH.
+  GIT_EXEC=$(type -P -- "$git_selection" 2>/dev/null || true)
+else
+  GIT_EXEC=$(command -v "$git_selection" 2>/dev/null || true)
+fi
 if [ -n "$GIT_EXEC" ]; then
   if [ "$windows_shell" = 1 ]; then
     # Git Bash finds git.exe via an extensionless POSIX name. Keep a native

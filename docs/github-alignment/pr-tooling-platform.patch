@@ -343,12 +343,20 @@
 +if [ -z "${OPENCLAW_PR_GATES_REMOTE:-}" ] && [ -z "${OPENCLAW_TESTBOX:-}" ]; then
 +  export OPENCLAW_TESTBOX=1
 +fi
-@@ -41,0 +47,4 @@
+@@ -41 +46,11 @@
+-GIT_EXEC=$(command -v "${OPENCLAW_PR_GIT:-${GIT_EXEC:-git}}" 2>/dev/null || true)
++git_selection="${OPENCLAW_PR_GIT:-${GIT_EXEC:-git}}"
 +windows_shell=0
 +case "$(uname -s)" in
 +  MINGW* | MSYS* | CYGWIN*) windows_shell=1 ;;
 +esac
-@@ -43 +52,23 @@
++if [ "$windows_shell" = 1 ]; then
++  # A shell function or alias is not an executable selected through PATH.
++  GIT_EXEC=$(type -P -- "$git_selection" 2>/dev/null || true)
++else
++  GIT_EXEC=$(command -v "$git_selection" 2>/dev/null || true)
++fi
+@@ -43 +58,23 @@
 -  case "$GIT_EXEC" in /*) ;; *) GIT_EXEC="$PWD/$GIT_EXEC" ;; esac
 +  if [ "$windows_shell" = 1 ]; then
 +    # Git Bash finds git.exe via an extensionless POSIX name. Keep a native
@@ -373,11 +381,11 @@
 +  else
 +    case "$GIT_EXEC" in /*) ;; *) GIT_EXEC="$PWD/$GIT_EXEC" ;; esac
 +  fi
-@@ -59,0 +91,3 @@
+@@ -59,0 +97,3 @@
 +  # Native Node cannot spawn a POSIX shell shim. GitHub subprocesses also
 +  # verify that their PATH resolves to this same native Git executable.
 +  [ "$windows_shell" != 1 ] || return 0
-@@ -127,0 +162,24 @@
+@@ -127,0 +168,24 @@
 +
 +if [ "$windows_shell" = 1 ] && { [ "$requested_subcommand" = gc ] || is_locked_pr_command "$requested_subcommand"; }; then
 +  echo "scripts/pr operation locking requires a POSIX process group (use WSL on Windows)." >&2
@@ -402,33 +410,33 @@
 +    fi
 +  fi
 +fi
-@@ -1253 +1311,2 @@
+@@ -1253 +1317,2 @@
 -  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision]).split("\0").filter(Boolean);
 +  const installInputs = ["package.json", "pnpm-lock.yaml"];
 +  const sourceRows = git(canonical, ["ls-tree", "-r", "-z", revision, "--", ...installInputs]).split("\0").filter(Boolean);
-@@ -1266 +1325 @@
+@@ -1266 +1331 @@
 -        gitBinary, canonical, revision, stage], { stdio: "inherit" });
 +        gitBinary, canonical, revision, stage, ...installInputs], { stdio: "inherit" });
-@@ -1298 +1357 @@
+@@ -1298 +1363 @@
 -      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline"], {
 +      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"], {
-@@ -1367 +1426 @@
+@@ -1367 +1432 @@
 -  canonical_repo_root="$(dirname "$common_git_dir")"
 +  canonical_repo_root=$(cd "$(dirname "$common_git_dir")" && pwd -P) || exit 1
-@@ -1781 +1840,3 @@
+@@ -1781 +1846,3 @@
 -Required commands: git, gh, jq, rg (ripgrep), pnpm, node.
 +Required commands: git, jq, rg (ripgrep), pnpm, node.
 +GitHub reads require native gh on PATH or pinned in OCTOPOOL_GH_PATH.
 +Protected GitHub operations and writer identity checks also require Octopool.
-@@ -1791 +1852 @@
+@@ -1791 +1858 @@
 -  for cmd in gh jq rg pnpm node; do
 +  for cmd in jq rg pnpm node; do
-@@ -1796,4 +1856,0 @@
+@@ -1796,4 +1862,0 @@
 -  if ! resolve_plain_gh_bin >/dev/null; then
 -    missing+=("gh")
 -  fi
 -
-@@ -2080 +2137,7 @@
+@@ -2080 +2143,7 @@
 -    [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth
 +    case "$cmd" in
 +      review-init | review-checkout-main | review-checkout-pr | review-guard | review-artifacts-init | review-validate-artifacts | review-tests)

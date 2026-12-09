@@ -34,7 +34,9 @@ try {
 
     Push-Location -LiteralPath $linked
     try {
-        $workspaceOutput = & $GitBash scripts/pr workspace 2125
+        # An invalid checkout-local file detects accidental lookup outside PATH.
+        [IO.File]::WriteAllText((Join-Path $linked 'git.exe'), 'Not a Windows executable')
+        $workspaceOutput = & $GitBash -c 'git() { return 77; }; export -f git; scripts/pr workspace 2125'
         if ($LASTEXITCODE -ne 0) { throw 'Trusted wrapper handoff failed' }
         $workspace = $workspaceOutput | ConvertFrom-Json
         if ([IO.Path]::GetFullPath($workspace.canonicalRoot) -ne $canonical -or
