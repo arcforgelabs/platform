@@ -27,6 +27,7 @@ The remint work owns the remint paths and revoke checklist.
 - A vendor with no expiry: `expires = "none"`, a `rotate_by` date and a `no_expiry_reason`.
 - An expiry that nobody has read yet: `expires = "unknown"` and a `check_by` date.
 - No value, key id, fingerprint or address. The check fails on IPv4 and IPv6 addresses, Tailscale client ids, fingerprints and long hex strings. The required `secret-scan` check also runs on every pull request.
+- For a retirement review explicitly deferred without a deadline, keep `state = "retire"` and record the decision in `retirement_deferred`. Keep the linked cleanup issue open. Dated rows still publish their next date.
 - When a key is rotated, the same pull request changes `made` and the dates. When a key is removed, the row goes.
 
 ## Alerts
@@ -35,7 +36,7 @@ Grafana sends the reminders (Samuel's choice, 12 Nov 2026). The daily GitHub job
 
 1. Each gateway-runner role run copies this file and `scripts/secrets/expiry-watch` to prod-forge-gateway, at the role run's commit. A merge alone changes nothing on the gateway: a changed row reaches Grafana only after the next role run.
 2. Once a day, the timer `platform-secret-register.timer` runs `expiry-watch --textfile`. It writes `/var/lib/arcforge/metrics/secret_register.prom`, the Alloy text file folder. The service runs as a dynamic user in the group `alloy`, with no capability and no network. It cannot see `/etc/arcforge/secrets` or the tofu state keys.
-3. Alloy sends one series per live or retire row: `arcforge_secret_next_date_timestamp_seconds`, the Unix time of the row's next date (`expires`, `rotate_by`, `check_by` or `retire_by`) at 00:00 UTC. The labels are `id`, `vendor`, `owner`, `kind`, `state`, `why` (the date field) and `date`. No title, note, scope or `lives` text leaves the gateway. Alloy also sends `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds`.
+3. Alloy sends one series per dated live or retire row: `arcforge_secret_next_date_timestamp_seconds`, the Unix time of the row's next date (`expires`, `rotate_by`, `check_by` or `retire_by`) at 00:00 UTC. The labels are `id`, `vendor`, `owner`, `kind`, `state`, `why` (the date field) and `date`. No title, note, scope or `lives` text leaves the gateway. Alloy also sends `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds`.
 4. Grafana (`tofu/grafana/secrets.tf`, folder `arcforge-security`) sends:
 
 | Rule | Severity | Fires when |

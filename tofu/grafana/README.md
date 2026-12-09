@@ -174,8 +174,8 @@ the severity change does not close them. This continues
 until a pull request changes the row and a role run copies it, which can
 take days.
 
-The `old-gateway-keys` reminder tracks its retirement check. The
-`linode-stack-tokens` reminder tracks the verified expiry of the old tokens.
+The `old-gateway-keys` retirement review remains open in #231 with no reminder
+date. The `linode-stack-tokens` reminder tracks the verified expiry of the old tokens.
 
 ## IRM gate
 
