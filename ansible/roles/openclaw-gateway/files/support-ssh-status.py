@@ -26,9 +26,10 @@ def historical_refusal(identity):
     if result.returncode == 1 and not result.stderr and result.stdout.strip() in ("", "-- No entries --"):
         return "no-matching-sshd-refusal-in-sample"
     result.check_returncode()
-    # This historical format names the sign-in and signer, without the listener.
+    # OpenSSH adds an error prefix when sending the refusal to syslog.
+    # This format names the sign-in and signer, without the listener.
     refusal = re.compile(
-        rf'Refusing certificate ID "{re.escape(identity)}" serial=[0-9]+ '
+        rf'(?:error: )?Refusing certificate ID "{re.escape(identity)}" serial=[0-9]+ '
         rf'signed by \S+ CA {re.escape(fingerprint)}: (?P<reason>.+)'
     )
     for line in result.stdout.splitlines():
