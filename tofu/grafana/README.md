@@ -89,10 +89,9 @@ role runs with Samuel.
 
 ## Key expiry family
 
-Samuel chose this route for key reminders on 12 Nov 2026 (decision card:
-Grafana emails 30 days before a key's next date and pages on the date). The
-page needs IRM (Order, step 10). Until then, critical sends email only. The
-source is
+Key dates are maintenance reminders, not proof of an outage or compromise.
+Both upcoming and overdue dates send warning email once a day, never a
+phone call or page. The source is
 [`docs/secrets/register.toml`](../../docs/secrets/register.toml). A daily
 timer on prod-forge-gateway (gateway-runner role) writes
 `/var/lib/arcforge/metrics/secret_register.prom`, and Alloy sends it. See
@@ -100,8 +99,8 @@ timer on prod-forge-gateway (gateway-runner role) writes
 
 | Rule (folder `arcforge-security`) | Severity | Fires when |
 |---|---|---|
-| Key due within 30 days | high: email every 12 hours | A row's next date is 30 days away or less, and has not come |
-| Key past its date | critical: email every hour until fixed, and a page once IRM is on | The date has come (00:00 UTC on that date) |
+| Key due within 30 days | warning: email once a day, no page | A row's next date is 30 days away or less, and has not come |
+| Key past its date | warning: email once a day, no page | The date has come (00:00 UTC on that date) |
 | Key register not read | high | The last complete read is more than 2 days old, or the gateway's Alloy reports and no register series exists |
 
 The alert text holds labels only: key id, vendor, owner, why (the date
@@ -116,8 +115,9 @@ also fire before Alloy runs on the gateway (Deploy #728). So a silent
 gateway pages once, and this rule waits for Alloy.
 
 A row changes in Grafana only after a gateway-runner role run copies the new
-register. A key past its date sends a critical email every hour (the
-critical route repeats each hour), and to IRM once IRM is on. This continues
+register. A key past its date sends a warning email once a day, with no IRM
+notification. Existing IRM groups need acknowledgement and manual closure;
+the severity change does not close them. This continues
 until a pull request changes the row and a role run copies it, which can
 take days.
 
@@ -127,7 +127,7 @@ Expected at the first read:
   `check_by` of 10 Nov 2026. "Key past its date" fires for them, unless
   their rows change first (Order, step 12).
 - The live row `website-replit-github-token` expires on 2 Dec 2026. "Key due
-  within 30 days" sends one high email for it. Gate test 16 can use it.
+  within 30 days" sends warning email for it. Gate test 16 can use it.
 
 ## IRM gate
 
@@ -290,7 +290,7 @@ place of the count.
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
 | 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a journal. |
 | 11 | Samuel and agent | Gate tests 1 to 14 below, on the same journal. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
-| 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. Otherwise "Key past its date" fires at once. Steps 12 to 15 can run before step 10. Until step 10, "Key past its date" sends email only. |
+| 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. Otherwise "Key past its date" fires at once. Key-date rules always send warning email only, regardless of IRM. |
 | 13 | Agent | Needs Alloy on the gateway (Deploy #728, step 2). Without it, the register series never reach Grafana and no key rule fires. |
 | 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a journal. It installs the reader, the register copy and the timer, and the first read follows in 5 to 35 minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
 | 15 | Agent | Plan `tofu/grafana` by hand, then apply, with a journal. The plan adds the three key rules. If no `tofu/grafana` apply ran since #1101, it also has the two IRM gate changes. Any other change is drift. Then gate tests 15 to 17. |
@@ -349,8 +349,8 @@ Record each line on one journal.
 | 13 | The OpenBao family, after Order step 4: one safe OpenBao critical alert. Samuel approves the method first. Never seal or stop the live OpenBao | Push and email |
 | 14 | Phone call to Samuel's Australian number (test 7) | The call arrives. If not, IRM does not cover his number: record it and ask Samuel |
 | 15 | Key family: the first register read after the role run (Order step 14). In Grafana Explore, query `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds` for host `prod-forge-gateway` | The rows equal the count from `expiry-watch --check` at that commit. The last run is less than 1 hour old. `arcforge_secret_next_date_timestamp_seconds` has only the labels id, vendor, owner, kind, state, why and date (and the Alloy labels) |
-| 16 | A real row with a next date 30 days away or less. If none exists at test time, do test 17 with a date 10 days ahead first | One `[high] Key due within 30 days` email that names the key id, owner, why and date |
-| 17 | A forced near date: a pull request adds `check_by` with the day before the test to one live row that Samuel chooses (an early check of that key), then a role run. Then revert it by pull request and run the role again | "Key past its date" about 10 minutes after the first read: email, and a page once IRM is on. Samuel acknowledges the page in the app: IRM gets no resolve message. Expect a critical email each hour until the second role run. Then the alert resolves in Grafana. To keep it to email, do this test before step 10 |
+| 16 | A real row with a next date 30 days away or less. If none exists at test time, do test 17 with a date 10 days ahead first | One `[warning] Key due within 30 days` email that names the key id, owner, why and date |
+| 17 | A forced near date: a pull request adds `check_by` with the day before the test to one live row that Samuel chooses (an early check of that key), then a role run. Then revert it by pull request and run the role again | "Key past its date" about 10 minutes after the first read: warning email only, even with IRM on. Confirm severity warning and no new IRM group. Expect warning email once a day until the second role run. Then the alert resolves in Grafana |
 
 ## Sentry gate
 

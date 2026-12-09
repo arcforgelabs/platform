@@ -16,7 +16,7 @@ variables {
   sentry_enabled = false
 }
 
-run "key_rules_email_at_30_days_and_page_on_the_date" {
+run "key_dates_are_warning_email_only" {
   command = plan
 
   assert {
@@ -24,11 +24,20 @@ run "key_rules_email_at_30_days_and_page_on_the_date" {
       for r in grafana_rule_group.group["security"].rule : r.name => r.labels.severity
       if startswith(r.name, "Key ")
       } == {
-      "Key due within 30 days" = "high"
-      "Key past its date"      = "critical"
+      "Key due within 30 days" = "warning"
+      "Key past its date"      = "warning"
       "Key register not read"  = "high"
     }
-    error_message = "Due within 30 days is high (email), past its date is critical (page), not read is high."
+    error_message = "Both key-date reminders are warning (daily email, no page); not read stays high."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in grafana_notification_policy.root.policy :
+      p.contact_point == grafana_contact_point.samuel_high.name && p.repeat_interval == "1d"
+      if one(p.matcher[*].value) == "warning"
+    ]) && length(grafana_contact_point.samuel_high.oncall) == 0 && length(grafana_contact_point.samuel_high.email) == 1
+    error_message = "Warning key dates use daily email with no phone integration, even with IRM enabled."
   }
 
   assert {
