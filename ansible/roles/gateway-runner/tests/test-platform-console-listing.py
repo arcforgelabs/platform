@@ -21,6 +21,22 @@ OLD = [{"name": "c0test", "label": "private fixture", "groups": ["claw:c0test"]}
 ENTRY = {"name": "b2ka0z", "label": "Arc restore rehearsal", "hostname": "b2ka0z.arcforge.space",
          "groups": ["claw:b2ka0z"], "account": "c235hc"}
 IDENTITY = {"account_id": m.WARP_ACCOUNT, "namespace_id": "namespace", "key_name": "claws", "id": "resource-id"}
+REQUIRED_CHECKS = (
+    {"kind": "resource", "mode": "managed", "type": "cloudflare_workers_kv",
+     "name": "claws", "to_display": m.CONSOLE_LISTING_KV},
+    {"kind": "var", "name": "console_listing_preserve", "to_display": "var.console_listing_preserve"},
+)
+PRUNED_CHECKS = (
+    {"kind": "check", "name": "file_names", "to_display": "check.file_names"},
+    {"kind": "resource", "mode": "managed", "type": "cloudflare_workers_script",
+     "name": "console", "to_display": "cloudflare_workers_script.console"},
+    {"kind": "var", "name": "checkout_open", "to_display": "var.checkout_open"},
+)
+
+
+def passed_check(address):
+    return {"address": dict(address), "status": "pass",
+            "instances": [{"address": {"to_display": address["to_display"]}, "status": "pass"}]}
 
 
 def plan(before, after, *, full=False):
@@ -30,16 +46,44 @@ def plan(before, after, *, full=False):
                      "before": before, "after": after, "after_unknown": {}}}
     worker = {"address": 'cloudflare_workers_script.console["console"]', "mode": "managed",
               "change": {"actions": ["update"], "before": {"content": "old"}, "after": {"content": "new"}}}
-    return {"resource_changes": [kv, worker] if full else [kv], "checks": [{"status": "pass"}]}
+    checks = [passed_check(address) for address in REQUIRED_CHECKS]
+    checks.extend(passed_check(address) if full else {"address": dict(address), "status": "unknown"}
+                  for address in PRUNED_CHECKS)
+    return {"resource_changes": [kv, worker] if full else [kv], "checks": checks}
 
 
 class Guard(unittest.TestCase):
     def test_source_label_and_existing_exact_noop(self):
         self.assertEqual(m.console_listing_expected(OLD, [ENTRY]), OLD + [ENTRY])
         self.assertEqual(m.console_listing_expected(OLD + [ENTRY], [ENTRY]), OLD + [ENTRY])
-        full, _ = m.console_listing_plan(plan(OLD, [ENTRY], full=True))
+        full, residual = m.console_listing_plan(plan(OLD, [ENTRY], full=True))
         self.assertEqual(full[:2], (OLD, [ENTRY]))
-        m.console_listing_plan(plan(OLD + [ENTRY], OLD + [ENTRY]), selected=True)
+        m.console_listing_plan(plan(OLD + [ENTRY], OLD + [ENTRY]), selected=True, full_checks=residual["checks"])
+
+    def test_only_pruned_checks_with_a_full_pass_are_accepted(self):
+        full = plan(OLD, [ENTRY], full=True)
+        selected = plan(OLD, OLD + [ENTRY])
+        m.console_listing_plan(selected, selected=True, full_checks=full["checks"])
+        with self.assertRaises(m.Refused):
+            m.console_listing_plan(selected, selected=True, full_checks=full["checks"][:-1])
+        for index, status in ((0, "unknown"), (1, "unknown"), (2, "fail"), (2, "error")):
+            bad = copy.deepcopy(selected)
+            bad["checks"][index] = {"address": bad["checks"][index]["address"], "status": status}
+            with self.subTest(index=index, status=status), self.assertRaises(m.Refused):
+                m.console_listing_plan(bad, selected=True, full_checks=full["checks"])
+        bad = copy.deepcopy(selected)
+        bad["checks"][-1]["instances"] = [{"status": "unknown"}]
+        with self.assertRaises(m.Refused):
+            m.console_listing_plan(bad, selected=True, full_checks=full["checks"])
+        bad = copy.deepcopy(selected)
+        dependency = copy.deepcopy(full["resource_changes"][1])
+        dependency["change"].update(actions=["no-op"], after=dependency["change"]["before"])
+        bad["resource_changes"].append(dependency)
+        with self.assertRaises(m.Refused):
+            m.console_listing_plan(bad, selected=True, full_checks=full["checks"])
+        full["checks"][-1]["status"] = "unknown"
+        with self.assertRaises(m.Refused):
+            m.console_listing_plan(full)
 
     def test_invalid_inventory(self):
         for raw in ('[]', '{}', '[{"name":"c0test","name":"b2ka0z"}]',
@@ -87,7 +131,7 @@ class Guard(unittest.TestCase):
             bad = plan(OLD, OLD + [ENTRY])
             mutate(bad)
             with self.subTest(mutate=mutate), self.assertRaises(m.Refused):
-                m.console_listing_plan(bad, selected=True)
+                m.console_listing_plan(bad, selected=True, full_checks=plan(OLD, [ENTRY], full=True)["checks"])
 
 
 class SavedFlow(unittest.TestCase):

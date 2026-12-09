@@ -594,13 +594,12 @@ def console_listing_inventory(raw):
     return inventory
 
 
-def console_listing_plan(plan, *, selected=False):
+def console_listing_plan(plan, *, selected=False, full_checks=()):
     """Read refreshed KV from a saved plan. Return unrelated effects privately."""
     if (not isinstance(plan, dict) or plan.get("errored") or plan.get("complete") is False
             or plan.get("deferred_changes") or plan.get("action_invocations")):
         raise Refused("listing plan is incomplete")
-    if any(check.get("status") != "pass" for check in plan.get("checks") or []):
-        raise Refused("listing plan check did not pass")
+    checks = plan.get("checks") or []
     if selected and (outputs_change(plan) or any(
             body.get("before") != body.get("after") or profile_unknown(body.get("after_unknown", False))
             for body in (plan.get("output_changes") or {}).values())):
@@ -639,6 +638,30 @@ def console_listing_plan(plan, *, selected=False):
         kv = (observed, desired, before, after, body["actions"])
     if kv is None:
         raise Refused("listing plan has no existing KV row")
+    # OpenTofu reports checks pruned by -target as unknown without instances.
+    # The surrounding full plans cover those checks. The changed input and
+    # checks on selected resources must still pass in the targeted plan.
+    full_pass = {check["address"]["to_display"]: check["address"]
+                 for check in full_checks if check.get("status") == "pass"}
+    selected_required = {CONSOLE_LISTING_KV, "var.console_listing_preserve"}
+    passed = set()
+    for check in checks:
+        address = check.get("address") or {}
+        name = address.get("to_display")
+        status = check.get("status")
+        if status == "pass":
+            passed.add(name)
+            continue
+        selected_resource = address.get("kind") == "resource" and any(
+            resource == name or (isinstance(name, str) and resource.startswith(name + "["))
+            for resource in seen)
+        if (not selected or status != "unknown" or "instances" in check
+                or address.get("kind") not in ("check", "resource", "var")
+                or not isinstance(name, str) or full_pass.get(name) != address
+                or name in selected_required or selected_resource):
+            raise Refused("listing plan check did not pass")
+    if selected and not selected_required <= passed:
+        raise Refused("selected listing plan lacks its required checks")
     # Compare every unrelated full-plan effect after the partial apply. Values
     # remain in memory; no inventory, addresses or provider payloads are printed.
     residual = {key: value for key, value in plan.items() if key in (
@@ -687,13 +710,13 @@ def run_console_listing(dest: str) -> int:
     """Apply only the inspected fixed KV binary; preserve the full code floor."""
     stack = "tofu/console"
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL, quiet=True)
-    def read_plan(selected):
+    def read_plan(selected, full_checks=()):
         args = ["plan", "-input=false", "-no-color", f"-out={PLAN}"]
         if selected:
             args += ["-var-file=" + CONSOLE_LISTING_INPUT, "-target=" + CONSOLE_LISTING_KV]
         tofu(dest, stack, *args, out=subprocess.DEVNULL, quiet=True)
         shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True)
-        return console_listing_plan(console_listing_json(shown.stdout), selected=selected)
+        return console_listing_plan(console_listing_json(shown.stdout), selected=selected, full_checks=full_checks)
     full, deferred = read_plan(False)
     before, desired, identity, _, _ = full
     expected = console_listing_expected(before, desired)
@@ -703,7 +726,8 @@ def run_console_listing(dest: str) -> int:
     with os.fdopen(fd, "w") as stream:
         json.dump({"console_listing_preserve": before}, stream, allow_nan=False)
     _JOB.accept_console_listing_input()
-    selected, _ = read_plan(True)
+    checks = deferred.get("checks") or []
+    selected, _ = read_plan(True, checks)
     wanted = {**identity, "value": selected[3]["value"]}
     if (selected[0] != before or selected[1] != expected or selected[2] != identity
             or selected[3] != wanted or selected[4] != (["no-op"] if expected == before else ["update"])):
@@ -712,7 +736,7 @@ def run_console_listing(dest: str) -> int:
     try:
         if changed:
             tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
-        selected_after, _ = read_plan(True)
+        selected_after, _ = read_plan(True, checks)
         full_after, residual = read_plan(False)
         if (selected_after[0] != expected or selected_after[1] != expected
                 or selected_after[4] != ["no-op"] or selected_after[2] != wanted or selected_after[3] != wanted
