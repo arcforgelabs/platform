@@ -16,12 +16,19 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("role_self", os.path.join(HERE, "..", "files", "platform-role-self"))
 rs = importlib.util.module_from_spec(importlib.util.spec_from_loader("role_self", loader))
 loader.exec_module(rs)
+
+disk_spec = importlib.util.spec_from_file_location(
+    "role_disk_inventory", Path(HERE).parent / "files" / "platform-role-disk-inventory.py"
+)
+disk_inventory = importlib.util.module_from_spec(disk_spec)
+disk_spec.loader.exec_module(disk_inventory)
 
 SHA = "a" * 40
 TOP = "arcforgelabs-platform-aaaaaaa"
@@ -46,6 +53,49 @@ def tarball(members):
                 tar.addfile(info, io.BytesIO(data))
     buf.seek(0)
     return buf
+
+
+class RoleDiskInventoryTests(unittest.TestCase):
+    def test_low_disk_reports_allocated_space_and_protected_sources(self):
+        role_copy = "a" * 40
+        running_check = "check-" + "b" * 40
+        unreferenced_check = "check-" + "c" * 40
+        hidden_name = "unexpected\tname\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (role_copy, running_check, unreferenced_check, hidden_name):
+                (root / name).mkdir()
+                (root / name / "payload").write_bytes(b"data" * 1024)
+            filesystem = SimpleNamespace(f_bavail=5, f_blocks=100, f_frsize=4096)
+            root_stat = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)
+            with mock.patch.object(disk_inventory, "ROLE_ROOT", root), \
+                 mock.patch.object(disk_inventory.os, "statvfs", return_value=filesystem), \
+                 mock.patch.object(Path, "lstat", return_value=root_stat), \
+                 mock.patch.object(disk_inventory, "read_pin", side_effect=[role_copy, OSError, role_copy]), \
+                 mock.patch.object(disk_inventory, "process_references", return_value={running_check}):
+                report = disk_inventory.inventory(running_check)
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["root_available_bytes"], 20480)
+            self.assertEqual(report["unreadable_pins"], ["last-successful-full-role"])
+            self.assertGreater(report["unclassified_allocated_bytes"], 0)
+            self.assertEqual(report["source_copies"]["check"]["count"], 2)
+            role = report["source_copies"]["role"]["largest"][0]
+            self.assertEqual(role["protected_by"], ["installed-floor", "box-user-sync"])
+            checks = {row["name"]: row for row in report["source_copies"]["check"]["largest"]}
+            self.assertEqual(checks[running_check]["protected_by"], ["current-role-check", "process-reference"])
+            self.assertEqual(checks[unreferenced_check]["protected_by"], [])
+            self.assertNotIn(hidden_name, json.dumps(report))
+            self.assertTrue(all((root / name / "payload").is_file()
+                                for name in (role_copy, running_check, unreferenced_check, hidden_name)))
+
+    def test_healthy_root_skips_the_inventory(self):
+        filesystem = SimpleNamespace(f_bavail=10, f_blocks=100, f_frsize=4096)
+        with mock.patch.object(disk_inventory.os, "statvfs", return_value=filesystem), \
+             mock.patch.object(disk_inventory, "sizes") as sizes:
+            self.assertEqual(disk_inventory.inventory(""), {
+                "status": "skipped", "root_available_bytes": 40960,
+            })
+        sizes.assert_not_called()
 
 
 class RoleSelfTests(unittest.TestCase):

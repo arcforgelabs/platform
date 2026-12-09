@@ -18,3 +18,28 @@
       - platform_operators | map(attribute='name') | list == ['samuel']
     fail_msg: Initial root retention is only for the fresh replacement with Samuel's operator trust.
   when: platform_bootstrap_keep_root | default(false) | bool
+
+# The admitted role-check supplies both --check and --diff. Tools-only
+# preflight supplies --check alone and must not scan the role source store.
+- name: Inventory role source storage on the production gateway
+  when:
+    - ansible_check_mode
+    - ansible_diff_mode
+    - inventory_hostname == 'prod-forge-gateway'
+    - ansible_facts.hostname == 'prod-forge-gateway'
+  block:
+    - name: Measure allocated space in the role source store
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', role_path ~ '/files/platform-role-disk-inventory.py') }}"
+          - "{{ platform_repo_root | basename }}"
+        expand_argument_vars: false
+      check_mode: false
+      changed_when: false
+      register: platform_role_disk_inventory
+
+    - name: Report role source storage and live references
+      ansible.builtin.debug:
+        msg: "{{ platform_role_disk_inventory.stdout | default('', true) or '{\"status\":\"unavailable\"}' }}"
