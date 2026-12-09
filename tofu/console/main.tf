@@ -126,7 +126,19 @@ resource "cloudflare_workers_kv" "claws" {
   namespace_id = cloudflare_workers_kv_namespace.claws.id
   key_name     = "claws"
   # Customer boxes, then Arc Forge's own boxes (internal.tf).
-  value = jsonencode(concat(local.claws, local.internal_claws))
+  value = length(var.console_listing_preserve) == 0 ? jsonencode(concat(local.claws, local.internal_claws)) : jsonencode(concat(
+    var.console_listing_preserve,
+    [for claw in local.claws : claw if claw.name == "b2ka0z" && !contains([for old in var.console_listing_preserve : old.name], claw.name)]
+  ))
+
+  lifecycle {
+    precondition {
+      condition = length(var.console_listing_preserve) == 0 || length([
+        for claw in local.claws : claw if claw.name == "b2ka0z" && try(claw.account, "") == "c235hc"
+      ]) == 1
+      error_message = "The fixed listing needs exactly one source box in its expected account."
+    }
+  }
 }
 
 # The console Worker, from a reviewed build of ui/. The build runs on a

@@ -97,6 +97,10 @@ control = "GET requests only; prints status fields, no secret"
 lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
 
+[job."reviewed-apply.console-list-b2ka0z"]
+lane = "yubikey"
+why = "adds only the fixed Console inventory entry to the observed list; no full Console apply"
+
 [job."reviewed-apply.grafana-key-dates"]
 lane = "yubikey"
 why = "first fixed key-date severity repair; exact source and hardware wire at the installed owner"

@@ -373,6 +373,9 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0
   [[ "$*" =~ ^plan\ -input=false\ -no-color\ -out=${plan}$ ]] && return 0
+  if [ "${PLATFORM_TOFU_PROFILE:-}" = console-list-b2ka0z ] && [ "$stack" = tofu/console ] && [ -z "${workspace:-}" ]; then
+    [[ "$*" = 'plan -input=false -no-color -out=reviewed.tfplan -var-file=console-listing.tfvars.json -target=cloudflare_workers_kv.claws' ]] && return 0
+  fi
   if [ "${PLATFORM_TOFU_PROFILE:-}" = warp-include ] && [ "$stack" = tofu/customers ] && [ -z "${workspace:-}" ]; then
     [[ "$*" = 'plan -input=false -no-color -out=reviewed.tfplan -target=cloudflare_zero_trust_device_default_profile.warp[0]' ]] && return 0
   fi

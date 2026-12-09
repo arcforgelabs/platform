@@ -367,7 +367,8 @@ class Job:
         key = (state, path)
         if command[0] == "plan":
             self._plans.pop(key, None)
-            return dict(op="plan", key=key, path=path)
+            return dict(op="plan", key=key, path=path,
+                        selected="-var-file=console-listing.tfvars.json" in command)
         current = self._fingerprint(path)
         proof = self._plans.get(key)
         if proof is None or proof["hash"] != current:
@@ -375,6 +376,8 @@ class Job:
         if command[0] == "apply":
             if proof.get("shown") != current or proof.get("consumed"):
                 raise ValueError("apply requires the unchanged shown plan; unknown/used plans cannot replay")
+            if self.owner_args == ["console-list-b2ka0z", self.sha] and not proof.get("selected"):
+                raise ValueError("listing owner may not apply the full Console plan")
             # Consume before the child can have an effect, not on successful exit.
             proof["consumed"] = True
         return dict(op=command[0], key=key, path=path, hash=current)
@@ -384,11 +387,25 @@ class Job:
             return
         current = self._fingerprint(pending["path"])
         if pending["op"] == "plan":
-            self._plans[pending["key"]] = dict(hash=current)
+            self._plans[pending["key"]] = dict(hash=current, selected=pending["selected"])
         elif pending["op"] == "show":
             if current != pending["hash"]:
                 raise ValueError("saved plan changed while the owner read its JSON")
             self._plans[pending["key"]]["shown"] = current
+
+    def accept_console_listing_input(self):
+        """Bind only the fixed owner’s private file after the full plan was shown."""
+        rel = "tofu/console/console-listing.tfvars.json"
+        if (os.path.basename(self.owner) != "platform-reviewed-apply"
+                or self.owner_args != ["console-list-b2ka0z", self.sha]
+                or self.authority.get("kind") != "installed" or rel in self._baseline):
+            raise ValueError("not an unbound fixed listing input")
+        proof = self._plans.get(("tofu/console", os.path.join(self.source, "tofu/console/reviewed.tfplan")))
+        if not proof or not proof.get("shown") or proof.get("selected") or proof.get("consumed"):
+            raise ValueError("full Console plan must be shown before the listing input")
+        fingerprint = self._fingerprint(os.path.join(self.source, rel))
+        self._baseline[rel] = ["file", False, fingerprint]
+        self._verify_source()
 
     def _reviewed_stack(self):
         args = self.owner_args
@@ -398,6 +415,8 @@ class Job:
             return args[1]
         if args and (args[0].startswith("c0test-") or args[0] == "warp-profile"):
             return "tofu/customers"
+        if args == ["console-list-b2ka0z", self.sha]:
+            return "tofu/console"
         if args and args[0] == "roboforge-repair-output":
             return "tofu/customers@box-c235hc"
         if args and args[0].startswith("leak-guard-environment-"):
@@ -486,6 +505,17 @@ class Job:
                                 ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
                     if env.get("PLATFORM_TOFU_PROFILE") != "warp-include" or args[2:] not in commands:
                         raise ValueError("profile child differs from its fixed selected-plan flow")
+                elif self.owner_args == ["console-list-b2ka0z", self.sha]:
+                    commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan",
+                                 "-var-file=console-listing.tfvars.json", "-target=cloudflare_workers_kv.claws"],
+                                ["show", "-json", "reviewed.tfplan"],
+                                ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+                    if env.get("PLATFORM_TOFU_PROFILE") != "console-list-b2ka0z" or args[2:] not in commands:
+                        raise ValueError("listing child differs from its fixed selected-plan flow")
+                    if args[2:] == commands[2] and "tofu/console/console-listing.tfvars.json" not in self._baseline:
+                        raise ValueError("listing child needs a bound preservation input")
                 elif env.get("PLATFORM_TOFU_PROFILE"):
                     if (self._reset_mode() not in ("c0test-reset-plan", "c0test-reset")
                             or env["PLATFORM_TOFU_PROFILE"] != "c0test-exact-proof"):
