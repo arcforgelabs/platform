@@ -37,12 +37,18 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
   const address = { before(control) { installed = control; }, closest: () => toolbar };
   const panel = Object.assign(element("openclaw-browser-panel"), {
     sessionKey: "agent:main:main",
+    activeHostedTabId: "local-tab",
+    browserPanelIsOpen: () => true,
     querySelector: selector => selector === ".bp-toolbar-location" ? address : null,
   });
   panel.setAttribute("data-native-browser-scope", "local-test");
   let stopped = false;
+  let sync;
+  const tab = { id: panel.activeHostedTabId, url: "http://127.0.0.1/", loading: false };
   const window = {
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(type, listener) { if (type === "openclaw:native-browser-state") sync = listener; },
+    removeEventListener() {},
+    __OPENCLAW_NATIVE_BROWSER__: { tabs: [tab] },
     __OPENCLAW_ASK_PAGE__: {
       version: 1,
       observe(callback) {
@@ -61,6 +67,10 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     const dispose = ui.activate();
     assert.equal(installed.children[1].textContent, "Ask Agent");
     assert.ok(toolbar.attributes.has("data-oc-ask-toolbar"));
+    assert.equal(installed.disabled, false);
+    tab.loading = true;
+    sync();
+    assert.equal(installed.disabled, true);
     dispose();
     assert.ok(stopped);
     assert.equal(installed.isConnected, false);

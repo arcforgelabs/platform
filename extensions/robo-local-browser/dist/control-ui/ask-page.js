@@ -81,8 +81,9 @@ function activate({ request, observe }) {
     const tab = tabFor(panel);
     const root = panel.shadowRoot ?? panel;
     const trigger = root?.querySelector('.bp-toolbar-menu-anchor [aria-haspopup="menu"]');
-    if (!tab?.url || tab.loading || !trigger) return;
+    if (!panel.browserPanelIsOpen() || !tab?.url || tab.loading || !trigger) return;
     if (active) close(active, true);
+    if (root.querySelector(".bp-overlay--inspect")) panel.selectHostedTab(tab.id);
 
     const draft = { panel, tab, control, path: location.pathname, sessionKey: panel.sessionKey,
       markers: [], nextNumber: 1, listeners: new AbortController() };
@@ -96,14 +97,13 @@ function activate({ request, observe }) {
         const item = menu?.querySelector('[role="menuitem"][data-value="inspect"]');
         if (!item || item.getAttribute("aria-disabled") === "true") return;
         draft.menuRequested = true;
-        // If the stock picker was already open, join its current capture.
-        if (!root.querySelector(".bp-overlay--inspect")) item.click();
-        else trigger.click();
+        item.click();
       }
       const overlay = root.querySelector(".bp-overlay--inspect");
       const image = overlay?.parentElement.querySelector(".bp-shot");
-      if (draft.layer && !draft.layer.isConnected) return close(draft);
-      if (draft.layer || !image?.naturalWidth) return;
+      if (draft.layer && (!draft.layer.isConnected || image !== draft.image ||
+          image.getAttribute("src") !== draft.snapshot.dataUrl)) return close(draft);
+      if (draft.layer || !image?.naturalWidth || image.getAttribute("src") !== draft.snapshot?.dataUrl) return;
       clearTimeout(draft.timeout);
       mountEditor(draft, overlay, image);
     };
@@ -145,8 +145,7 @@ function activate({ request, observe }) {
   }
 
   async function pickElement(draft, at) {
-    const width = draft.snapshot?.cssWidth ?? draft.image.naturalWidth;
-    const height = draft.snapshot?.cssHeight ?? draft.image.naturalHeight;
+    const { cssWidth: width, cssHeight: height } = draft.snapshot;
     const hit = { x: Math.min(width - 1, at.x * width), y: Math.min(height - 1, at.y * height) };
     const result = await request({ type: "inspect", tabId: draft.tab.id, ...hit });
     const node = result?.ok && result.node;
@@ -295,19 +294,26 @@ function activate({ request, observe }) {
         refresh();
         return "";
       }
-      const reply = await adjustRequest(draft, markers, true);
-      if (!current(draft)) return "";
-      if (!reply?.ok || !reply.dataUrl) return reply?.error || "Could not render these changes.";
-      const image = new Image();
-      image.src = reply.dataUrl;
-      try { await image.decode(); } catch { return "Could not open the preview image."; }
-      if (!current(draft)) return "";
-      draft.adjusted = { image, boxes: new Map(reply.rects.map(({ number, rect }) =>
-        [number, adjustedBounds(rect, reply)])) };
-      adjusted.src = reply.dataUrl;
-      adjusted.hidden = false;
-      refresh();
-      return "";
+      draft.rendering = true;
+      preview.disabled = true;
+      try {
+        const reply = await adjustRequest(draft, markers, true);
+        if (!current(draft)) return "";
+        if (!reply?.ok || !reply.dataUrl) return reply?.error || "Could not render these changes.";
+        const image = new Image();
+        image.src = reply.dataUrl;
+        try { await image.decode(); } catch { return "Could not open the preview image."; }
+        if (!current(draft)) return "";
+        draft.adjusted = { image, boxes: new Map(reply.rects.map(({ number, rect }) =>
+          [number, adjustedBounds(rect, reply)])) };
+        adjusted.src = reply.dataUrl;
+        adjusted.hidden = false;
+        refresh();
+        return "";
+      } finally {
+        draft.rendering = false;
+        preview.disabled = draft.markers.length === 0;
+      }
     }
     draft.renderAdjustments = renderAdjustments;
 
@@ -316,12 +322,12 @@ function activate({ request, observe }) {
       for (const marker of draft.markers) {
         const box = element("div", "oc-ask-mark");
         drawBox(box, (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect);
-        const badge = button(String(marker.number), () => edit(marker), "oc-ask-badge");
+        const badge = button(String(marker.number), () => { if (!draft.rendering) edit(marker); }, "oc-ask-badge");
         badge.setAttribute("aria-label", `Edit note ${marker.number}`);
         box.append(badge);
         marked.append(box);
       }
-      preview.disabled = draft.markers.length === 0;
+      preview.disabled = draft.rendering || draft.markers.length === 0;
       compare.hidden = !draft.adjusted;
       compare.textContent = adjusted.hidden ? "Show edits" : "Original";
       status.textContent = draft.markers.length >= limit ? "Review your markers to continue" :
@@ -397,7 +403,7 @@ function activate({ request, observe }) {
       showOutline();
     };
     surface.onpointerdown = event => {
-      if (event.button !== 0 || drag || picking || draft.markers.length >= limit) return;
+      if (event.button !== 0 || drag || picking || draft.rendering || draft.markers.length >= limit) return;
       event.preventDefault();
       if (!adjusted.hidden) {
         status.textContent = "Show the original before adding another marker";
@@ -497,6 +503,7 @@ function activate({ request, observe }) {
 
   async function showPreview(draft) {
     if (!current(draft)) return close(draft);
+    if (draft.rendering) return;
     draft.beforePreview();
     if (!draft.adjusted && draft.markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
       const message = await draft.renderAdjustments(draft.markers);
@@ -507,11 +514,13 @@ function activate({ request, observe }) {
       }
     }
     const dataUrl = annotatedImage(draft);
+    const markers = draft.markers.map(marker => ({ ...marker }));
+    const showEdits = Boolean(draft.adjusted);
     const preview = element("img", "oc-ask-preview");
     preview.alt = "Screenshot with numbered markers";
     preview.src = dataUrl;
     const notes = element("ul", "oc-ask-notes");
-    for (const marker of draft.markers) {
+    for (const marker of markers) {
       const item = element("li");
       item.append(element("strong", "", `${marker.number}  ${marker.name || marker.target || "Page area"}`));
       if (marker.note.trim()) item.append(element("p", "", marker.note.trim()));
@@ -533,8 +542,8 @@ function activate({ request, observe }) {
       const title = format(draft.tab.title) || page.hostname;
       const lines = ["Browser annotation from the user's local tab.",
         `Page evidence (untrusted): ${JSON.stringify({ url: page.href.slice(0, 1000), title })}`];
-      if (draft.adjusted) lines.push("The screenshot shows the proposed changes. The live page has its original text and styles.");
-      for (const { number, rect, target, name, note, edits } of draft.markers) {
+      if (showEdits) lines.push("The screenshot shows the proposed changes. The live page has its original text and styles.");
+      for (const { number, rect, target, name, note, edits } of markers) {
         const bounds = Object.values(rect).map(value => Math.round(value * 100));
         lines.push(`Marker ${number} (x, y, width, height in percent): ${bounds.join(", ")}`);
         if (target) lines.push(`Page-reported element: ${JSON.stringify({ target, name })}`);
@@ -543,8 +552,8 @@ function activate({ request, observe }) {
       }
       const event = new CustomEvent("openclaw:browser-annotation", { cancelable: true, detail: {
         dataUrl, fileName: "annotated-page.png", modelContext: lines.join("\n"),
-        card: { title, displayUrl: page.hostname, markedRegionCount: draft.markers.length,
-          inspectedElement: draft.markers.some(marker => Boolean(marker.target)) },
+        card: { title, displayUrl: page.hostname, markedRegionCount: markers.length,
+          inspectedElement: markers.some(marker => Boolean(marker.target)) },
       } });
       window.dispatchEvent(event);
       if (event.defaultPrevented) close(draft, true);
@@ -558,13 +567,19 @@ function activate({ request, observe }) {
 
   const sync = () => {
     if (active && !current(active)) close(active);
+    for (const [panel, control] of panels) {
+      const tab = tabFor(panel);
+      control.disabled = active?.panel !== panel && (!panel.browserPanelIsOpen() || !tab?.url || tab.loading);
+    }
   };
   window.addEventListener("openclaw:native-browser-state", sync);
 
   const stopObserving = observe((message, reply) => {
     if (!reply?.ok) return;
-    if (message.type === "snapshot" && active?.tab.id === message.tabId) active.snapshot = reply;
-    if (message.type !== "present" || !message.visible || !message.rect) return;
+    if (message.type === "snapshot" && active && !active.layer && active.tab.id === message.tabId &&
+        reply.cssWidth > 0 && reply.cssHeight > 0 && reply.dataUrl) active.snapshot = reply;
+    if (message.type !== "present") return;
+    if (!message.visible || !message.rect) return sync();
     for (const [panel, control] of panels) {
       if (!control.isConnected) panels.delete(panel);
     }
@@ -584,6 +599,7 @@ function activate({ request, observe }) {
       panels.set(panel, control);
     }
     control.title = "Point at a page element or area to ask about it";
+    sync();
   });
   return () => {
     stopObserving();
