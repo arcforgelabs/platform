@@ -145,6 +145,13 @@ describe("fergus plugin", () => {
     expect(pkg.openclaw.compat.minGatewayVersion).toBe("2026.9.3");
     expect(pkg.peerDependencies.openclaw).not.toMatch("<=");
     expect(pkg.openclaw.compat.pluginApi).not.toMatch("<=");
-    expect(pkg.files).toEqual(["lib", "openclaw.plugin.json", "README.md", "skills", "LICENSE"]);
+    expect(pkg.files).toEqual([
+      "lib",
+      "openclaw.plugin.json",
+      "README.md",
+      "skills",
+      "assets/icon.png",
+      "LICENSE",
+    ]);
   });
 });
