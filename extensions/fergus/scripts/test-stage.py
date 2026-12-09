@@ -36,8 +36,10 @@ def fixture(root):
     (root / 'package-lock.json').write_text(json.dumps({'packages': {
         '': {'devDependencies': {'openclaw': VERSION}},
         'node_modules/openclaw': {'version': VERSION}}}))
-    for directory in ('src', 'skills', 'scripts', 'node_modules/openclaw/dist/plugin-sdk'):
+    for directory in ('src', 'skills', 'scripts', 'assets', 'node_modules/openclaw/dist/plugin-sdk'):
         (root / directory).mkdir(parents=True)
+    icon = Path(__file__).resolve().parents[1] / 'assets/icon.png'
+    (root / 'assets/icon.png').write_bytes(icon.read_bytes())
     (root / 'src/index.ts').write_text('export {};')
     (root / 'scripts/stage-release.py').write_text('# synthetic build owner')
     (root / 'tsconfig.json').write_text('{}')
@@ -247,6 +249,9 @@ class StageTests(unittest.TestCase):
                         stage.stage(output)
                         self.assertTrue((output / 'PROVENANCE.json').is_file())
                         provenance = json.loads((output / 'PROVENANCE.json').read_text())
+                        self.assertIn('assets/icon.png', provenance['files'])
+                        package = json.loads((output / 'package.json').read_text())
+                        self.assertIn('assets/icon.png', package['files'])
                         self.assertEqual(provenance['buildReceipt'],
                                          json.loads((root / stage.RECEIPT).read_text()))
                         for name, digest in provenance['files'].items():
@@ -287,7 +292,7 @@ class StageTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
     def test_stage_requires_receipt_bound_to_exact_source_sdk_and_output(self):
-        for tamper in ('missing', 'commit', 'sdk', 'sdk-hash', 'source', 'lock',
+        for tamper in ('missing', 'commit', 'sdk', 'sdk-hash', 'source', 'icon', 'lock',
                        'output', 'extra-output', 'receipt-symlink'):
             with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / 'source'
@@ -312,7 +317,7 @@ class StageTests(unittest.TestCase):
                     path.write_text(json.dumps(receipt))
                 else:
                     changed = {'source': 'src/index.ts', 'lock': 'package-lock.json',
-                               'output': 'lib/cli.js', 'extra-output': 'lib/stale.js'}[tamper]
+                               'icon': 'assets/icon.png', 'output': 'lib/cli.js', 'extra-output': 'lib/stale.js'}[tamper]
                     with (root / changed).open('a') as stream:
                         stream.write(' ')
                 output = Path(tmp) / 'output'
