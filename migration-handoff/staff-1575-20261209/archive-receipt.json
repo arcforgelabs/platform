@@ -1,0 +1,9 @@
+{
+  "files": 148,
+  "source_bytes": 2844640,
+  "encrypted_bytes": 730303,
+  "encrypted_sha256": "fbf7632e3091745ac061e2e7237eeaf5061aa842006c30d50f7e36a8a0129c4e",
+  "manifest_sha256": "71735c0c11b4bfb967c78db4e3aa71e4578446b18a3b23418aae46ebb0fa08d5",
+  "local_plaintext_archive_created": false,
+  "decryption_test": "not performed; existing gateway key remains outside Haven"
+}

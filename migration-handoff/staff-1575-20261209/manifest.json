@@ -1,0 +1,895 @@
+{
+  "purpose": "Staff #1575 migration recovery. Historical commands are records, not permission to rerun them.",
+  "encryption_recipient": "age12l8p9grk94wxnkuxnmprq9ntx0aw3at97dpkkncvu6hysuqj0scsnvl4uv",
+  "key_custody": "Existing prod-forge-gateway SOPS key. Not the destroyed old gateway key. No new key or secret was created.",
+  "files": [
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates-hosted-checks.json",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates-hosted-checks.json",
+      "bytes": 711,
+      "sha256": "c8e5fcb5060e080e0a7351f8b990c490e98e550e23757ef7790af9029e14e51a"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates-hosted-checks.log",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates-hosted-checks.log",
+      "bytes": 673,
+      "sha256": "ded7333bfea7954a7e746e94a15d8c575667160be4bf12dc9bfccee2bd0ad4aa"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/gates.env",
+      "bytes": 388,
+      "sha256": "c1c906deb4f548071c4d0966a7397c2e24745f22b05ae6906236fae4340f82e4"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/merge-body.WGk0uU",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/merge-body.WGk0uU",
+      "bytes": 81,
+      "sha256": "5fb90a28cfb3dd4bd5000e059e0022b7ab3809bf07784efaf8e4d44a3d992b41"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/merge-output.7f012bb0-6e9b-4786-86b9-706e105c30e3.log",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/merge-output.7f012bb0-6e9b-4786-86b9-706e105c30e3.log",
+      "bytes": 114,
+      "sha256": "37214ed776624a8b6a05a74de6a2ede8bfca97fae1518f537eab22133343991a"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/pr-meta.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/pr-meta.env",
+      "bytes": 348,
+      "sha256": "c0266f472b0882c8a7f6f36695a2b34e053a83089985ef63664190f207b32b14"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/pr-meta.json",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/pr-meta.json",
+      "bytes": 4084,
+      "sha256": "ee10042319bb44bd33792111df6196309f4e1f9f4f4d0a23a02f737ab21284c9"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep-context.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep-context.env",
+      "bytes": 259,
+      "sha256": "470b9fafc99039e8b1d16943fafe39b845707ca466ab3be789e55318c0ae6b05"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep.env",
+      "bytes": 504,
+      "sha256": "8070d082d934b66574073ceb124b1c257e28f044a1617f7a4155a8e34eec6e1c"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep.md",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prep.md",
+      "bytes": 292,
+      "sha256": "08e05695d73f5dd1523ae9d73f1e399ab4ecd03843bb87d782c2ab74a3ff2ef6"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prepare-push-result.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/prepare-push-result.env",
+      "bytes": 283,
+      "sha256": "e14063f76a034d26007d270b040991cdd24240ea03bf3dac7e234c8bca5ba92a"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review-context.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review-context.env",
+      "bytes": 106,
+      "sha256": "14838c5b393341174123996c21e900a41bd442805e97f96035ee7425b7ae074d"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review-mode.env",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review-mode.env",
+      "bytes": 55,
+      "sha256": "a5455c13544d28d7f949bbfcd133287f4d48f2a4408f5d1a50b907b9fde1adb3"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review.json",
+      "archive_path": "home/deploy/.openclaw/projects/d9ce24bccc71a763/platform/.worktrees/pr-2094/.local/review.json",
+      "bytes": 1666,
+      "sha256": "6454c6c94722e00f538057782783f49d71125ae0a4d9067a2eca388d85137495"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/manifest.json",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/manifest.json",
+      "bytes": 1172,
+      "sha256": "c1affb3afe43781c8111e2e78f1addc92cb5bb80971afbbd88c9fc72d5b640a2"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-approved-source",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-approved-source",
+      "bytes": 13641,
+      "sha256": "cb5dea367f6c32056f47e95816ca3f92bb319b503285d86e763b4f6d07597f30"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-console-release-source",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-console-release-source",
+      "bytes": 7570,
+      "sha256": "fd3cd85ffd7a616a77a217acf664b7ad613abc92b2b8d261376218fcedb0d741"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-job-context",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-job-context",
+      "bytes": 55056,
+      "sha256": "d991ce01917af8152eebc82feb07d325a784d916ec648a5ca6b715421f48aa79"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-job-context.diff",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-job-context.diff",
+      "bytes": 2954,
+      "sha256": "a36d542864da2d155de7397291857a3fdca579eedda231638c58b5e693e9a7a7"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-apply",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-apply",
+      "bytes": 141116,
+      "sha256": "d13f035f5fe41f9efff65feda456fb29827268084eccdd8aded747a4b6061fef"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-apply.diff",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-apply.diff",
+      "bytes": 7433,
+      "sha256": "f3139f146e086a7d18b25a2af8ce4893e27e39724e67ee1013c20cc08101bb53"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-plan",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-plan",
+      "bytes": 16057,
+      "sha256": "ac8fbfadbe730bf5a681da35bc0cd64e20f7e54640423b2f5e0e40ac517f56b5"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-plan.diff",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-reviewed-plan.diff",
+      "bytes": 954,
+      "sha256": "00a6fba996eda68bd76713e2b588ef62c793bb2368b42eb39cf15c0da567d6d0"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu",
+      "bytes": 114146,
+      "sha256": "c4917dec6e987f6c69f7f7ad1180fc6a3b8ad7fe56f1418812cae269eab36a55"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu-source",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu-source",
+      "bytes": 6323,
+      "sha256": "0f50bdc5cff58c50165b9e2cf69e82c99231b4f787a512d0bc67e2122380ed6e"
+    },
+    {
+      "original_path": "/home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu-source.diff",
+      "archive_path": "home/deploy/.openclaw/worktrees/17438c27909dbfaf/grand-prawn/.local/console-release-cut/platform-tofu-source.diff",
+      "bytes": 1752,
+      "sha256": "c64aee7116979cc7e62ea547ac4c0fd61fe917a2c8e602bca5389f742d7cf51f"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/job.json",
+      "archive_path": "tmp/arc-staff-auth-20261204/job.json",
+      "bytes": 36,
+      "sha256": "81eb8a506cd1d4f3821c6b9e94f5985de3001e0e2ef2820ec33cc2af2df1b8ba"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/live-check.json",
+      "archive_path": "tmp/arc-staff-auth-20261204/live-check.json",
+      "bytes": 1653,
+      "sha256": "1493e1c424e2c50a8b2c7a95d1b02c21209e4807bc15f3b2ed47ab9176508eee"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/order.json",
+      "archive_path": "tmp/arc-staff-auth-20261204/order.json",
+      "bytes": 459,
+      "sha256": "a8e0a005d770d0af65842193eaac2e3ece9b9eacc15185d452c10337937f09af"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/plan.log",
+      "archive_path": "tmp/arc-staff-auth-20261204/plan.log",
+      "bytes": 95,
+      "sha256": "d58b0e93e84fd5f0127b09b3893d2f00a8dda16dd00839054c75a471de874d03"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/record.toml",
+      "archive_path": "tmp/arc-staff-auth-20261204/record.toml",
+      "bytes": 286,
+      "sha256": "8c4f4046782aa850a31da35fd4de5203ded08329db71f22f32fc242b894e2fdc"
+    },
+    {
+      "original_path": "/tmp/arc-staff-auth-20261204/result.json",
+      "archive_path": "tmp/arc-staff-auth-20261204/result.json",
+      "bytes": 453,
+      "sha256": "4fb069df6f106a0c1be789a7d2ab08cfd046b8ec1f0de0d433a926f41526b86d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/1575-current.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/1575-current.json",
+      "bytes": 10957,
+      "sha256": "efba6d17991d7c78836826af6dbddeeb0e00ebce2121b275e9672060875c7ba2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/1701-current.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/1701-current.json",
+      "bytes": 25894,
+      "sha256": "628be21450748f2ea7831cccee0266c5635e07cac19bd073f94b668c6a1d3a36"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/console-plan-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/console-plan-result.json",
+      "bytes": 5195,
+      "sha256": "9b2197b317563c92351232b95a626fb35b15285c4428db93bcebef4ea772524f"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/console-plan.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/console-plan.json",
+      "bytes": 27,
+      "sha256": "9773fd1f8a9ced301c08770614d6ee172a1deda0fe848e2de27c98e28edcc334"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/console-plan.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/console-plan.log",
+      "bytes": 7694,
+      "sha256": "c8b374e8bde24f075b1cc26dd3a95d1939cfd10fb165dc7934be825c92f65879"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/delivery-evidence.md",
+      "archive_path": "tmp/arc-staff-deploy-20261203/delivery-evidence.md",
+      "bytes": 1335,
+      "sha256": "15dc342d039ace2d1a730ecdc60a2ebb40b370c96417c6b237bf2c592256899e"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/installed-role-proof.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/installed-role-proof.log",
+      "bytes": 63223,
+      "sha256": "0586f8aae3d4c15ba287584201732e72e1edc91dc21c353417b5027e3d1081a2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/order-schema.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/order-schema.json",
+      "bytes": 638,
+      "sha256": "c944997fdac006b9d43f475e3dc9a6d98f5244243a4cfafc2e28036295130d33"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/order.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/order.json",
+      "bytes": 548,
+      "sha256": "422e4902ebefc5dc8167698e4ec5b40389a216e67bad4873b85e49ec4030dc63"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/pg-schema-job.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/pg-schema-job.json",
+      "bytes": 36,
+      "sha256": "46659ec4e405bc4f77ccca23c00d82915e33bc77bb25d910ced5ac538e8e75a5"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/pg-schema-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/pg-schema-result.json",
+      "bytes": 543,
+      "sha256": "f5d513658c73bddff9175506e41eb35fa9d638c1c4ef4e2eae83938470f6ba9c"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/pg-schema.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/pg-schema.log",
+      "bytes": 246,
+      "sha256": "d815b78c81f2a5d4718b622a6da2b80be731e591fc0fbd47a559356e2f58eab9"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/record.toml",
+      "archive_path": "tmp/arc-staff-deploy-20261203/record.toml",
+      "bytes": 939,
+      "sha256": "fa5648d9635335f25101f7300063df0342c94f9d376d9aec02404bf981af4b2e"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/release-job.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/release-job.json",
+      "bytes": 36,
+      "sha256": "0713c022c9e78c026d7892fac12ee67154efe19bbc913cd71db8c0134f08de1a"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/release-order.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/release-order.json",
+      "bytes": 553,
+      "sha256": "61547a3123bba353f01afff213f18515032bde48d5b9aa3f3a0bdbacbab85ace"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/release-record.toml",
+      "archive_path": "tmp/arc-staff-deploy-20261203/release-record.toml",
+      "bytes": 613,
+      "sha256": "6289e5f7927e96dbb133b9be065e2fed6678ac8785fec17482f7bd9246e6efe8"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/release-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/release-result.json",
+      "bytes": 700,
+      "sha256": "0d9c4464e339b624cb882f354d7aa586765de00bed56e4b7cad33ee270bab3bb"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/release.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/release.log",
+      "bytes": 8505,
+      "sha256": "0affcbe308168f6daaf1bc17848a5a0c2fffc869d094eae8a6e471f0357b4ac4"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/role-check-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/role-check-result.json",
+      "bytes": 26621,
+      "sha256": "282d17583d873160cf6525b13d4c3cdf059d6e61b1f39a6da856c6aca07e5622"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/role-check.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/role-check.json",
+      "bytes": 27,
+      "sha256": "28132e320a526380ee7c86095485cbb7001e9c6122899a7a9d6fd7fd6f1adee6"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/role-check.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/role-check.log",
+      "bytes": 890015,
+      "sha256": "a3c7c3845d661ee31012d6e9c141508840212449785e0f756153b463b734cc44"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/schema-migrate-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/schema-migrate-result.json",
+      "bytes": 450,
+      "sha256": "c88949347b4436ed1971724ba45825791afd9cb026c4bdf82deb7ba79d82b770"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/schema-migrate.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/schema-migrate.json",
+      "bytes": 27,
+      "sha256": "f06214d410c62b7ffb0da4f37e47197c322a127b097fbdf50caef77988acb973"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/schema-migrate.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/schema-migrate.log",
+      "bytes": 344,
+      "sha256": "758d7e1bb4683da97bc664de722e1390ddf5daeaf02832c1021df74c0b50231b"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/schema-sitting-job.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/schema-sitting-job.json",
+      "bytes": 36,
+      "sha256": "1783e5c2db8754e2f5a5fdd9e93f7c0636fd746f87949a152dafa93128059d72"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/schema-sitting-meta.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/schema-sitting-meta.json",
+      "bytes": 187,
+      "sha256": "fc9e1ce5c5eae0a1e35524e5554d0efa8f69cbb96088a9a971e85e08a0270811"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/scope-order.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/scope-order.json",
+      "bytes": 468,
+      "sha256": "02df578f43ab4c2aec218dfd929d9f8bbc4661d7720f44e707fbeabd448f3a8b"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/scope-plan-job.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/scope-plan-job.json",
+      "bytes": 36,
+      "sha256": "4ba2032be5659377a07d49e642af392cb55ab0304f85c124638bfcc1ab63cded"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/scope-plan-result.json",
+      "archive_path": "tmp/arc-staff-deploy-20261203/scope-plan-result.json",
+      "bytes": 2602,
+      "sha256": "acfd3bc6b8547e14cb9afadb0e1de855b7e024c1ed9ff5956ae2b9357ee8d801"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/scope-plan.log",
+      "archive_path": "tmp/arc-staff-deploy-20261203/scope-plan.log",
+      "bytes": 5340,
+      "sha256": "31a1e9865116e6003d5c6137075289644365299ac597d9c2848016c65afcd1c7"
+    },
+    {
+      "original_path": "/tmp/arc-staff-deploy-20261203/scope-record.toml",
+      "archive_path": "tmp/arc-staff-deploy-20261203/scope-record.toml",
+      "bytes": 311,
+      "sha256": "c519dcffc1334eab1990616bbb5cd15ad2e735c7c7cab9a52d9c67cd05455a83"
+    },
+    {
+      "original_path": "/tmp/arc-staff-intake-merged-receipt.md",
+      "archive_path": "tmp/arc-staff-intake-merged-receipt.md",
+      "bytes": 1082,
+      "sha256": "2e9324cf66883af568d9d335a8facd69850ae297c71e51d85becb261b3ee687d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-intake-pr-body.md",
+      "archive_path": "tmp/arc-staff-intake-pr-body.md",
+      "bytes": 2597,
+      "sha256": "cb9a665b05d374c705048488674a15410c5ed4c6c21bb3e0120177e6e83cc0bb"
+    },
+    {
+      "original_path": "/tmp/arc-staff-intake-proof.AEIrs4/negative-control.log",
+      "archive_path": "tmp/arc-staff-intake-proof.AEIrs4/negative-control.log",
+      "bytes": 4265,
+      "sha256": "8361108d9ee674a9032568031fef24b51584f03336412ab292c3022bec17c952"
+    },
+    {
+      "original_path": "/tmp/arc-staff-intake-proof.AEIrs4/route.ts",
+      "archive_path": "tmp/arc-staff-intake-proof.AEIrs4/route.ts",
+      "bytes": 5922,
+      "sha256": "272e8b05a8f4a649c84486157332a744590428f39afeee3585a68270042eda50"
+    },
+    {
+      "original_path": "/tmp/arc-staff-intake-published-body.md",
+      "archive_path": "tmp/arc-staff-intake-published-body.md",
+      "bytes": 3442,
+      "sha256": "51e3e8b707294966453a7d877d18bf7aecc82ddbc2b95031804f30152095b112"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/actual-diff-review.md",
+      "archive_path": "tmp/arc-staff-release-20261207/actual-diff-review.md",
+      "bytes": 960,
+      "sha256": "f5a79db08b5966648e7603f9ab066676d83966e13d25148ca401720eebc0b23e"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/adoption-boundary.md",
+      "archive_path": "tmp/arc-staff-release-20261207/adoption-boundary.md",
+      "bytes": 1750,
+      "sha256": "62e49cf4cdb5c070d455ff902b6254f22662cacaf070cbfe3fdadbaf38ef2176"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/apply-current-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/apply-current-job.json",
+      "bytes": 86,
+      "sha256": "44caa2c4026002a21ae36499ef2035ef273c966e545f84678461d28ffc38bec0"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/apply-current-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/apply-current-result.json",
+      "bytes": 2922,
+      "sha256": "9232400f4860cdb5a82038523ec359a9f8741f6172a08f7d89955562e71364fb"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/apply-current.log",
+      "archive_path": "tmp/arc-staff-release-20261207/apply-current.log",
+      "bytes": 5670,
+      "sha256": "0c094fbd31b2b3af2a7201a37c54abe3756c9724078481b1a08613874b04ee33"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/approved-source-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/approved-source-proof.log",
+      "bytes": 901,
+      "sha256": "3aa5feb5bc04c3f3eeb589c5ebaa0c9e0e396ea004f8784b08a85a66c9cca04d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/bundle-manifest.json",
+      "archive_path": "tmp/arc-staff-release-20261207/bundle-manifest.json",
+      "bytes": 28127,
+      "sha256": "e2eb96cacf133d39c38d02705f28ead41a9fb0565ce95ad584c4b9e322839786"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/check-reconcile.json",
+      "archive_path": "tmp/arc-staff-release-20261207/check-reconcile.json",
+      "bytes": 21879,
+      "sha256": "80fd3a11286ab175ef2ea9f5ac94b54f2440a762bf939cf57c1ccc1d32c943e9"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/compose-operator-cut.py",
+      "archive_path": "tmp/arc-staff-release-20261207/compose-operator-cut.py",
+      "bytes": 2328,
+      "sha256": "7cb7a455fd8d4ae0acab9da55e9821210a6161210e174d5804a02a4a9a1f21b3"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/follow-gateway-check.py",
+      "archive_path": "tmp/arc-staff-release-20261207/follow-gateway-check.py",
+      "bytes": 1828,
+      "sha256": "a1c01d5bb325fc452c66a6ef7059014419b0ccf7f910ddebf9b72cfd5908c2b3"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-check-order.json",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-check-order.json",
+      "bytes": 463,
+      "sha256": "a442261bb358ab8894a135a35f6b6016001b3564e224f4c9b99f247f2d36bdf9"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-check-private-delivery.json",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-check-private-delivery.json",
+      "bytes": 75,
+      "sha256": "dc28bf2dc20050ed9a6ab461ff3473bbf92a5953d58cca1dedd39e39cd6811fb"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-check-sitting.json",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-check-sitting.json",
+      "bytes": 36,
+      "sha256": "2b411b4eb3a4939c03c95b0c59b1517088b2daad9dbc8800775a82f9d23f2fa9"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-check.toml",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-check.toml",
+      "bytes": 319,
+      "sha256": "fc5702e6afa0af6193f31508c1a659b16eb5bf5f6cac5c78877040f22b5c14fa"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-install.toml",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-install.toml",
+      "bytes": 421,
+      "sha256": "1c526d6a1315542b17b6df406fa198ecb62789467fab4a022ccf6b74b6da1ccf"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-live-check-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-live-check-job.json",
+      "bytes": 36,
+      "sha256": "8ffe8a9fb05f98efc455cefc70d39e8c2a49669031fdcb957683de4072527326"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-live-check-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-live-check-result.json",
+      "bytes": 4481,
+      "sha256": "575471b4bbf3731ef60e61dcd0c215739ff1943556d92f37a320b8b01d385025"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-live-check.log",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-live-check.log",
+      "bytes": 1058401,
+      "sha256": "10864ee4fcfc83ce5a2e61471a4cccd4715d15477eb0cce02507209afa709674"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/gateway-role-scope.diff",
+      "archive_path": "tmp/arc-staff-release-20261207/gateway-role-scope.diff",
+      "bytes": 15570,
+      "sha256": "468c969da22bc5f1bc6d98c56c51697126f2625d72f5aed9d90a0e770aa90934"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/intake-apply-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/intake-apply-job.json",
+      "bytes": 36,
+      "sha256": "1ec121aae8e8b265eda939efec6fb5e47773f61a69bd24f8cc09232115d2b35b"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/intake-apply-order.json",
+      "archive_path": "tmp/arc-staff-release-20261207/intake-apply-order.json",
+      "bytes": 470,
+      "sha256": "2c14c448d651e2a389b88066e7733431ab1f7bd41551ebb345ab3ec4e2af1617"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/intake-apply-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/intake-apply-result.json",
+      "bytes": 490,
+      "sha256": "af1b9c3436b8e0831e01535bd04cbe7ecb8929b3618047f92077d0441ecda7ae"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/intake-apply.log",
+      "archive_path": "tmp/arc-staff-release-20261207/intake-apply.log",
+      "bytes": 5452,
+      "sha256": "c50d1555ab29d6630ac21b0f7b23eb77ac332c8b8934d6a2c0b8aae5a1ecbd41"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/intake-apply.toml",
+      "archive_path": "tmp/arc-staff-release-20261207/intake-apply.toml",
+      "bytes": 352,
+      "sha256": "73526b4f0e5c7c6290c94c4d49680985d8a4a7125f4cb0b044e6e8748b113207"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/issue-observed.json",
+      "archive_path": "tmp/arc-staff-release-20261207/issue-observed.json",
+      "bytes": 3045,
+      "sha256": "7d2849bafa79ec052c4048362481fea1f6fc9b03782aa8749b20608687d55971"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/issue-result.md",
+      "archive_path": "tmp/arc-staff-release-20261207/issue-result.md",
+      "bytes": 1300,
+      "sha256": "225a52d4aae47c333f7964e138fa37fc0b4e3baecbef1f9dba558c49f40fc856"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/job-context-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/job-context-proof.log",
+      "bytes": 51,
+      "sha256": "f7a77cb7b99b814b6095d61956e7c020905a8cb44c103be537115b3fe6c2e1da"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/job-focused-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/job-focused-proof.log",
+      "bytes": 102,
+      "sha256": "0f17f4c93e9e19cf672cbfd3f0fd7743f8b00d3558229000a234baf0ec5155e6"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/job-release-test.txt",
+      "archive_path": "tmp/arc-staff-release-20261207/job-release-test.txt",
+      "bytes": 8261,
+      "sha256": "626b8ae5018de6c2b57160404101f470ab283948172c94aa3d4b3f05b8bbd86f"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/live-check-summary.md",
+      "archive_path": "tmp/arc-staff-release-20261207/live-check-summary.md",
+      "bytes": 868,
+      "sha256": "d01f6c6d4ff0d8316afcae27b5c801f755227cf4e95527e0b3352e473046874e"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/metadata-merge-readback.json",
+      "archive_path": "tmp/arc-staff-release-20261207/metadata-merge-readback.json",
+      "bytes": 2700,
+      "sha256": "f460481f5fc6833c6e6663eae54ca681ac7149ccf203323e05e41876f88ca359"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/metadata-merge-readback.md",
+      "archive_path": "tmp/arc-staff-release-20261207/metadata-merge-readback.md",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/metadata-merge-receipt.md",
+      "archive_path": "tmp/arc-staff-release-20261207/metadata-merge-receipt.md",
+      "bytes": 953,
+      "sha256": "fe69264372a7e9e548bf560d828751c29f8d6c3a37759f32fa3cb686b2066e56"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/metadata-pr-body.md",
+      "archive_path": "tmp/arc-staff-release-20261207/metadata-pr-body.md",
+      "bytes": 1671,
+      "sha256": "ca6eb5405683f7568715b91eb556a3cd3863b4e1a32d4d2f84bd20d96f01af69"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/metadata-pr-observed.json",
+      "archive_path": "tmp/arc-staff-release-20261207/metadata-pr-observed.json",
+      "bytes": 2939,
+      "sha256": "d7e335b531c360dac0b1d0de9cc4653d36a030074d679ff5b8b0a2cbd4f1ce08"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-apply-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-apply-job.json",
+      "bytes": 36,
+      "sha256": "76e313743577d905e336a09b77f50e25a9588f48c099c27e6cb45a68ee15ca61"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-apply-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-apply-result.json",
+      "bytes": 433,
+      "sha256": "872a8d588ad81e202367eb094abefaae6dc6d4b7c0a91cfbe770577722dbccf4"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-apply.log",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-apply.log",
+      "bytes": 8545,
+      "sha256": "4aaedd65a756c9255023778b2e2407cecc51cd1477dd8263c783edf7a73d0c38"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-independent-review.md",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-independent-review.md",
+      "bytes": 565,
+      "sha256": "4f80109e91203b9cc963145cf9396f5e032905ecd6b544fc3ea0ff7116b15375"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-journal.json",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-journal.json",
+      "bytes": 43933,
+      "sha256": "66c8cadbdf91d5ae2d480203b31c6f1950df6a7d20eae84c82508456710b40cd"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-plan-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-plan-job.json",
+      "bytes": 36,
+      "sha256": "89da53585c1bf677acfab4e55772e062d1bb838cfc48c9a1b96f41e82dcaf95f"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-plan-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-plan-result.json",
+      "bytes": 3444,
+      "sha256": "84f2ed369849cf8dcf1daadf97bb9d2f9268eaf79a422fa4c2127b4aab398729"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/migration-plan.log",
+      "archive_path": "tmp/arc-staff-release-20261207/migration-plan.log",
+      "bytes": 5729,
+      "sha256": "38196373a0479851ccdb11ca938f8b25886a2b3e10698a8928c50bf33d0662dd"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/native-delivery.py",
+      "archive_path": "tmp/arc-staff-release-20261207/native-delivery.py",
+      "bytes": 1262,
+      "sha256": "0455acfb8e6cdecc88965d6615ea0a376b74d4c4109da852948ef7a2022973ba"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/native-private-message.json",
+      "archive_path": "tmp/arc-staff-release-20261207/native-private-message.json",
+      "bytes": 549,
+      "sha256": "e7ca71bf371a7b7b045313635414f3e8c6fc8c7a2ce09da943f4457351f38aff"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/native-private-receipt.json",
+      "archive_path": "tmp/arc-staff-release-20261207/native-private-receipt.json",
+      "bytes": 49,
+      "sha256": "f14cacd0176d3dbc2515a270e33e21f793971e0e36c006614ec37d715b4f6027"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/normal-update-assessment.md",
+      "archive_path": "tmp/arc-staff-release-20261207/normal-update-assessment.md",
+      "bytes": 3245,
+      "sha256": "a04435333b3a660db82d676df4cab5d90cf6d42633f72dae27fad0e0d0dea2c2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/normal-update-effects.json",
+      "archive_path": "tmp/arc-staff-release-20261207/normal-update-effects.json",
+      "bytes": 8801,
+      "sha256": "7b41811da667884683113ef2fed4cffbac1c74b601b552a9a1c66a4ade5235b3"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/operator-cut-manifest.json",
+      "archive_path": "tmp/arc-staff-release-20261207/operator-cut-manifest.json",
+      "bytes": 1172,
+      "sha256": "c1affb3afe43781c8111e2e78f1addc92cb5bb80971afbbd88c9fc72d5b640a2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/order.json",
+      "archive_path": "tmp/arc-staff-release-20261207/order.json",
+      "bytes": 469,
+      "sha256": "c29edb355ed3eaf431d10f490c2f04fb8fa065b7e7599ea3a7b32885948c1c7b"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after-shared-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after-shared-job.json",
+      "bytes": 36,
+      "sha256": "180030afd9dc15f505b62faffeec6361c24f5db2a43a4008fc8d6babe981ec9e"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after-shared-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after-shared-result.json",
+      "bytes": 2695,
+      "sha256": "31098cec7fc07987b6cab48935aa800e154132f3180cfa898b0e018f254ee8e8"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after-shared.log",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after-shared.log",
+      "bytes": 5729,
+      "sha256": "a0e074d1bea4547b7503dbd418b0d45271ae2530ef46ea242bdb42d3feaa53a9"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after2080-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after2080-job.json",
+      "bytes": 36,
+      "sha256": "8387d4d38db6e8e1681958c61e47f48f285351575363c5cf72dfefca0247bdc1"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after2080-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after2080-result.json",
+      "bytes": 2695,
+      "sha256": "dd6984a70c61b85673860f4f1eff59bdc77e936fa663a7fef16b580dc63a5992"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-after2080.log",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-after2080.log",
+      "bytes": 5729,
+      "sha256": "0d24b16552abe44d9a4da0b73a52edb1bfefb9bbd0a114d166bbb0460be4dc02"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-current-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-current-job.json",
+      "bytes": 36,
+      "sha256": "88fcf6e42bc4043fb6e9f82ac33221a852c6a0e50792fbb21d9b399d46876137"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-current-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-current-result.json",
+      "bytes": 2601,
+      "sha256": "864004a06ffe5e4d75d93ecdb8b76fcf88bf1734f6a6a702868ecfaed5a2307f"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-current.log",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-current.log",
+      "bytes": 5729,
+      "sha256": "b86d19e7dd714aeb27859cfbc2ce93cd6f9328bbd134b526d8ca1f48a41232d2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/plan-job.json",
+      "archive_path": "tmp/arc-staff-release-20261207/plan-job.json",
+      "bytes": 36,
+      "sha256": "9aec9bf8c6c3d19e48cb24559b6a264cc9beb2fd9e23898fa495f636d76b6792"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/pr-body.md",
+      "archive_path": "tmp/arc-staff-release-20261207/pr-body.md",
+      "bytes": 2136,
+      "sha256": "0a5980f72f15161dff0b61612fbd9ab3378b533bf03c004d086d27ae0e3b33ec"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/pr-observed.json",
+      "archive_path": "tmp/arc-staff-release-20261207/pr-observed.json",
+      "bytes": 3456,
+      "sha256": "c59a9d4d54bd9b098d4bf3004fef279b6736e33d7bf50e55ccc8952a89c2e1f2"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/receipt.md",
+      "archive_path": "tmp/arc-staff-release-20261207/receipt.md",
+      "bytes": 1240,
+      "sha256": "8cf664e217294b70e0f95852dacddcf5a3a70da7360a84e3cb8b1f69b139a214"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/record.toml",
+      "archive_path": "tmp/arc-staff-release-20261207/record.toml",
+      "bytes": 312,
+      "sha256": "098b8a5a49edf740dc2c30d6ca07dbc6fb13593126df3b22cc1323673cad5296"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/refusal-apply-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/refusal-apply-proof.log",
+      "bytes": 9400,
+      "sha256": "2d39c016ff09191119b107c6612c65d7914c527c860b9b93c057e64b5ce74e59"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/refusal-merge-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/refusal-merge-result.json",
+      "bytes": 585,
+      "sha256": "b11b38fdb1f17b5d3323eac5f83d16de071af5a597c6647a6495f84a9fe1c7da"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/refusal-pr-body.md",
+      "archive_path": "tmp/arc-staff-release-20261207/refusal-pr-body.md",
+      "bytes": 1264,
+      "sha256": "c922b092dda1b7bf3e523f40651ad89e2c1c4d5901d2cc7a4a88c5a47744e3f1"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/refusal-pr-observed.json",
+      "archive_path": "tmp/arc-staff-release-20261207/refusal-pr-observed.json",
+      "bytes": 2583,
+      "sha256": "b009e8eb673e916f7a7cb33faf4dfd9a03a36884ecc68a75855826d01c5cef46"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/reviewed-apply-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/reviewed-apply-proof.log",
+      "bytes": 9400,
+      "sha256": "cb2b550e792c1fd30c2be73b99c73973feefc9e1f7ec59d212498a66511cfd10"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/source-repair.diff",
+      "archive_path": "tmp/arc-staff-release-20261207/source-repair.diff",
+      "bytes": 14955,
+      "sha256": "1705dbb91cc44c1bffbd285fea4e214338d2dfee28189f3cd68e39cc243726fc"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/tail-drift-baseline.log",
+      "archive_path": "tmp/arc-staff-release-20261207/tail-drift-baseline.log",
+      "bytes": 4464,
+      "sha256": "d1f95425992d0669fa187271f81c8e11b6c52b5647e1bc6e7e16dfadecec715d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/tail-drift-proof.log",
+      "archive_path": "tmp/arc-staff-release-20261207/tail-drift-proof.log",
+      "bytes": 9400,
+      "sha256": "f766bd9a331e4f7e2936b2ddceb0cc1d1452b12012d156f0136be59a8c3fde8a"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/tail-merge-result.json",
+      "archive_path": "tmp/arc-staff-release-20261207/tail-merge-result.json",
+      "bytes": 623,
+      "sha256": "a599e92eb625de416dd34245ecb2ccea00b2e9d7fb432b46c3062294e02d6b85"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/tail-pr-body.md",
+      "archive_path": "tmp/arc-staff-release-20261207/tail-pr-body.md",
+      "bytes": 1728,
+      "sha256": "a3898c9929969362f854eb5e2725c96c3360439c7f7d05196d7de6f695d1e803"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/tail-pr-readback.json",
+      "archive_path": "tmp/arc-staff-release-20261207/tail-pr-readback.json",
+      "bytes": 2981,
+      "sha256": "22448eb502d21a6bfc45a2e63ceb840637b7942a662a1e0a0d92f9d8f290a0c8"
+    },
+    {
+      "original_path": "/tmp/arc-staff-release-20261207/worker-schema.go",
+      "archive_path": "tmp/arc-staff-release-20261207/worker-schema.go",
+      "bytes": 46950,
+      "sha256": "752088028c0ab9c6fd2788b642e1ddee0d99fd1e1f3b9bda70bb198686ab091d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-scope-tools/merge-body.txt",
+      "archive_path": "tmp/arc-staff-scope-tools/merge-body.txt",
+      "bytes": 252,
+      "sha256": "889e5726b80e2a8b92bfc576f6766069c69de82614858c5744b5bef46b81a84d"
+    },
+    {
+      "original_path": "/tmp/arc-staff-scope-tools/proof/main.tf",
+      "archive_path": "tmp/arc-staff-scope-tools/proof/main.tf",
+      "bytes": 1279,
+      "sha256": "562f1d054951c9358de4ba1e800ddd79140d17cd562d62276d76bcd3caa5da39"
+    },
+    {
+      "original_path": "/tmp/arc-staff-scope-tools/proof/visibility.tftest.hcl",
+      "archive_path": "tmp/arc-staff-scope-tools/proof/visibility.tftest.hcl",
+      "bytes": 278,
+      "sha256": "ca551c797e6a7587a9ce90242063975c63b38f9b5378745475f58918b87d3510"
+    },
+    {
+      "original_path": "/tmp/arc-staff-scope-tools/review-2025.json",
+      "archive_path": "tmp/arc-staff-scope-tools/review-2025.json",
+      "bytes": 647,
+      "sha256": "939a32d1b58e9930b1268961246ec06908fcae84a752af734f4dae1a477fe028"
+    }
+  ]
+}
