@@ -1025,6 +1025,27 @@ async function main([
     process.stdout.write(`${JSON.stringify({ branch, repository: name })}\n`);
     return;
   }
+  if (mode === "completion-comment") {
+    const repo = parseMergeRepository(repository);
+    const id = Number(head);
+    requireEvidence(
+      /^[1-9][0-9]*$/.test(prValue ?? "") && /^[1-9][0-9]*$/.test(head ?? "") &&
+        Number.isSafeInteger(id) && UUID.test(bodySnapshot ?? "") &&
+        expectedObservation === undefined && extra.length === 0,
+      "invalid completion comment arguments",
+    );
+    const { status, body } = parseGithubResponse(
+      execPrGh(apiArgs(repo, `/issues/comments/${id}`, ["--include"]), { encoding: "utf8" }, "plain"),
+    );
+    const url = `${repo.url}/pull/${prValue}#issuecomment-${id}`;
+    requireEvidence(
+      status === "200" && body?.id === id && body.html_url === url &&
+        typeof body.body === "string" && body.body.includes(`<!-- openclaw-merge:${bodySnapshot} -->`),
+      "original completion comment ID or attempt marker does not match",
+    );
+    process.stdout.write(`${url}\n`);
+    return;
+  }
   const observing = ["observe", "observe-admission", "observe-prior-ci"].includes(mode);
   const priorCiObservation = mode === "observe-prior-ci";
   requireEvidence(

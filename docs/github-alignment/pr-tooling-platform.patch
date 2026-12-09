@@ -633,7 +633,7 @@
 -      "required check suite is not freshly successful",
 +        suite.status === "completed",
 +      "required check suite is not freshly complete",
-@@ -1001,0 +1003,25 @@
+@@ -1001,0 +1003,46 @@
 +  if (mode === "cleanup-head") {
 +    const repo = parseMergeRepository(repository);
 +    const pr = Number(prValue);
@@ -657,6 +657,27 @@
 +      "invalid merged PR head identity for cleanup",
 +    );
 +    process.stdout.write(`${JSON.stringify({ branch, repository: name })}\n`);
++    return;
++  }
++  if (mode === "completion-comment") {
++    const repo = parseMergeRepository(repository);
++    const id = Number(head);
++    requireEvidence(
++      /^[1-9][0-9]*$/.test(prValue ?? "") && /^[1-9][0-9]*$/.test(head ?? "") &&
++        Number.isSafeInteger(id) && UUID.test(bodySnapshot ?? "") &&
++        expectedObservation === undefined && extra.length === 0,
++      "invalid completion comment arguments",
++    );
++    const { status, body } = parseGithubResponse(
++      execPrGh(apiArgs(repo, `/issues/comments/${id}`, ["--include"]), { encoding: "utf8" }, "plain"),
++    );
++    const url = `${repo.url}/pull/${prValue}#issuecomment-${id}`;
++    requireEvidence(
++      status === "200" && body?.id === id && body.html_url === url &&
++        typeof body.body === "string" && body.body.includes(`<!-- openclaw-merge:${bodySnapshot} -->`),
++      "original completion comment ID or attempt marker does not match",
++    );
++    process.stdout.write(`${url}\n`);
 +    return;
 +  }
 --- upstream/scripts/pr-lib/push.sh
@@ -894,9 +915,16 @@
 +  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] && [ "$phase" != commented ]; then
 +    merge_outcome_stop "current workflow completion requires a confirmed comment; no post attempted"
 +    return 1
-@@ -1708,0 +1713,5 @@
-+  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] &&
-+    { [ -z "$expected_comment_id" ] || [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; }; then
-+    merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
-+    return 1
+@@ -1708 +1712,11 @@
+-  merge_outcome_find_comment "$pr" || return 1
++  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ]; then
++    local attempt
++    attempt=$(jq -er .attempt <<< "$MERGE_OUTCOME_RECORD") || return 1
++    MERGE_COMPLETION_COMMENT_URL=$(merge_rest completion-comment "$pr" "$expected_comment_id" "$attempt") || return 1
++    if [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; then
++      merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
++      return 1
++    fi
++  else
++    merge_outcome_find_comment "$pr" || return 1
 +  fi

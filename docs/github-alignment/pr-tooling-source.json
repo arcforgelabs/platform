@@ -511,7 +511,7 @@
       "path": "scripts/pr-lib/merge-outcome.sh",
       "upstreamPath": "scripts/pr-lib/merge-outcome.sh",
       "upstreamSha256": "34a2d4dd6d46f151f716c2e4d0b4dcf9ab9ef0f491511ce97077c630a93bfdc7",
-      "localSha256": "a8d873666d6e64b4fcceff73287021d37cdf632dd204d0e42c5a9cba0e1816ad",
+      "localSha256": "444dccf849fbb2bb4401dec3351481a7710dfedbe00b0b6462f7f9da0645fa8a",
       "difference": "platform-adaptation"
     },
     {
@@ -546,7 +546,7 @@
       "path": "scripts/pr-lib/merge-rest.mjs",
       "upstreamPath": "scripts/pr-lib/merge-rest.mjs",
       "upstreamSha256": "f53bca3462f39f2ae1588202caa2d8e2328dd28db835c7519ee2e0c42cdff9d8",
-      "localSha256": "89f3f44784bcbd320bcea537fec31ae4264c2001154174a358ccc8b89588150a",
+      "localSha256": "ec5b8cecc8873e6375502c57ca2d7ab035efa450b93c3d60c8a49c2a26fd174b",
       "difference": "platform-adaptation"
     },
     {

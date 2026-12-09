@@ -1709,11 +1709,16 @@ merge_complete() {
   fi
   # Delayed completion only observes cleanup; it never deletes recreated resources.
   merge_outcome_require_cleanup_absent "$pr" || return 1
-  merge_outcome_find_comment "$pr" || return 1
-  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] &&
-    { [ -z "$expected_comment_id" ] || [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; }; then
-    merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
-    return 1
+  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ]; then
+    local attempt
+    attempt=$(jq -er .attempt <<< "$MERGE_OUTCOME_RECORD") || return 1
+    MERGE_COMPLETION_COMMENT_URL=$(merge_rest completion-comment "$pr" "$expected_comment_id" "$attempt") || return 1
+    if [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; then
+      merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
+      return 1
+    fi
+  else
+    merge_outcome_find_comment "$pr" || return 1
   fi
   if [ -n "$MERGE_COMPLETION_COMMENT_URL" ]; then
     merge_outcome_write "$(printf '%s\n' "$MERGE_OUTCOME_RECORD" | jq -c '.phase="commented"')" || return 1

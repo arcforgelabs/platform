@@ -267,12 +267,12 @@ source "$1"
 PR_WORKFLOW_RECOVERY_ACTION=complete
 merge_outcome_init() {
   MERGE_OUTCOME_OID=fixture
-  MERGE_OUTCOME_RECORD='{"version":1,"phase":"commented"}'
+  MERGE_OUTCOME_RECORD='{"version":1,"phase":"commented","attempt":"e6f668b5-ae48-4bfd-bf24-830b40e60a4f"}'
   MERGE_REPO_URL=https://github.com/arcforgelabs/platform
 }
 merge_outcome_reconcile() { return 0; }
 merge_outcome_require_cleanup_absent() { return 0; }
-merge_outcome_find_comment() { MERGE_COMPLETION_COMMENT_URL="$MERGE_REPO_URL/pull/42#issuecomment-456"; }
+merge_rest() { printf '%s\n' "$MERGE_REPO_URL/pull/42#issuecomment-456"; }
 merge_outcome_write() { echo 'unexpected receipt write'; return 99; }
 merge_outcome_post_comment() { echo 'unexpected comment POST'; return 99; }
 merge_complete 42 fixture 123
@@ -280,6 +280,28 @@ merge_complete 42 fixture 123
   assert.equal(result.status, 1);
   assert.match(result.stdout + result.stderr, /requires the original completion comment ID/);
   assert.doesNotMatch(result.stdout + result.stderr, /unexpected (receipt write|comment POST)/);
+});
+
+test('completion comment uses a protected GET for the exact ID and merge attempt', (t) => {
+  const f = fixture(t);
+  const repo = { id: 'REPO', nameWithOwner: 'arcforgelabs/platform', url: 'https://github.com/arcforgelabs/platform' };
+  const attempt = 'e6f668b5-ae48-4bfd-bf24-830b40e60a4f';
+  const url = repo.url + '/pull/42#issuecomment-123';
+  writeBackend(f.bin, 'gh', 'throw Error("completion comment must use the protected transport");\n');
+  writeBackend(f.bin, 'octopool', `
+const args = process.argv.slice(2);
+if (process.env.OCTOPOOL_NO_FALLBACK !== '1' || args[0] !== 'gh' || args[1] !== 'api' ||
+    !args.includes('--include') || !args.includes('repos/arcforgelabs/platform/issues/comments/123') ||
+    args.includes('--method')) throw Error('wrong protected comment read');
+console.log('HTTP/2 200 OK\\r\\n\\r\\n' + JSON.stringify({id: 123, html_url: ${JSON.stringify(url)}, body: '<!-- openclaw-merge:${attempt} -->'}));
+`);
+  const run = (marker) => spawnSync(process.execPath,
+    [resolve('scripts/pr-lib/merge-rest.mjs'), 'completion-comment', JSON.stringify(repo), '42', '123', marker],
+    { env: { ...f.env, OCTOPOOL_NO_FALLBACK: '' }, encoding: 'utf8', timeout: 10000 });
+  assert.equal(run(attempt).stdout.trim(), url);
+  const mismatch = run('a2f668b5-ae48-4bfd-bf24-830b40e60a4f');
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /original completion comment ID or attempt marker does not match/);
 });
 
 for (const mode of ['checks', 'async-policy']) {
