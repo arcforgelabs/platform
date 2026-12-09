@@ -59,9 +59,9 @@ class Artifact(unittest.TestCase):
                 member.linkname = '/tmp/not-a-release-file'
                 out.addfile(member)
 
-    def run_mode(self, mode, ok=True, env=None):
+    def run_mode(self, mode, ok=True, env=None, *, plugin="fergus"):
         result = subprocess.run([sys.executable, '-I', str(SCRIPT), mode, '--root', str(self.root),
-                                 '--plugin', 'fergus', '--publication', str(self.root / 'published.json')],
+                                 '--plugin', plugin, '--publication', str(self.root / 'published.json')],
                                 env=env or self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result
@@ -82,6 +82,21 @@ class Artifact(unittest.TestCase):
         with open(self.root / 'fergus.tgz', 'ab') as out:
             out.write(b'changed')
         self.run_mode('verify', False)
+
+    def test_local_browser_source_uses_its_existing_clawhub_listing(self):
+        plugin = 'local-browser'
+        self.pack(name='@arcforgelabs/openclaw-local-browser', version='0.3.0')
+        rejection = self.run_mode('prepare', False, plugin=plugin)
+        self.assertIn('wrong package name', rejection.stderr)
+
+        name = '@arcforgelabs/openclaw-robo-local-browser'
+        self.pack(name=name, version='0.3.0')
+        self.run_mode('prepare', plugin=plugin)
+        receipt = json.loads((self.root / 'approval.json').read_text())
+        self.assertEqual(receipt['name'], name)
+        self.assertEqual(receipt['source_path'], 'extensions/local-browser')
+        self.assertEqual(receipt['artifact'], 'clawpack-local-browser')
+        self.run_mode('verify', plugin=plugin)
 
     def test_reject_wrong_metadata_ambiguous_and_symlink_artifacts(self):
         for kwargs in [dict(name='other'), dict(version='not-semver'), dict(extra='package/evil')]:

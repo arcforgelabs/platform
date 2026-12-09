@@ -15,6 +15,15 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 ENVIRONMENT = "clawhub-release"
 API = "https://api.github.com/repos/arcforgelabs/platform"
+PACKAGE_NAMES = {
+    "artifact-review": "@arcforgelabs/openclaw-artifact-review",
+    "deputy": "@arcforgelabs/openclaw-deputy",
+    "fergus": "@arcforgelabs/openclaw-fergus",
+    "field": "@arcforgelabs/openclaw-field",
+    "hubspot": "@arcforgelabs/openclaw-hubspot",
+    "local-browser": "@arcforgelabs/openclaw-robo-local-browser",
+    "xero": "@arcforgelabs/openclaw-xero",
+}
 
 
 def require(ok, message):
@@ -45,8 +54,7 @@ def identity():
 
 
 def describe(root, plugin):
-    require(plugin in {'artifact-review', 'deputy', 'fergus', 'field', 'hubspot',
-                       'local-browser', 'xero'}, 'unknown plugin')
+    require(plugin in PACKAGE_NAMES, 'unknown plugin')
     packs = [p for p in Path(root).iterdir() if p.suffix == '.tgz' and
              p.is_file() and not p.is_symlink()]
     require(len(packs) == 1, 'expected exactly one tarball')
@@ -69,7 +77,7 @@ def describe(root, plugin):
                 require(member.isfile() and member.size <= 256 * 1024, 'invalid package metadata')
                 metadata = json.load(archive.extractfile(member), object_pairs_hook=unique)
     require(isinstance(metadata, dict), 'missing package metadata')
-    require(metadata.get('name') == f'@arcforgelabs/openclaw-{plugin}', 'wrong package name')
+    require(metadata.get('name') == PACKAGE_NAMES[plugin], 'wrong package name')
     version = metadata.get('version')
     require(isinstance(version, str) and re.fullmatch(
         r'[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z.-]+)?(?:[+][0-9A-Za-z.-]+)?', version),
