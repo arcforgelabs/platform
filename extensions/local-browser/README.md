@@ -22,5 +22,5 @@ is visible. Confirm a note to attach the marked screenshot to your chat draft.
 A compatible WebKit bridge reports failed loads so the toolbar can offer Annotate. Reconnect the desktop after an upgrade to load the
 current plugin interface. Browser-only clients continue to use Gateway tabs.
 
-Version 0.3.0 is published as `@arcforgelabs/openclaw-local-browser`. The plugin
-keeps its existing runtime ID and `local_browser` tool for desktop and policy compatibility.
+ClawHub releases use the existing `@arcforgelabs/openclaw-robo-local-browser` listing,
+which owns the runtime ID. Upgrades keep the `local_browser` tool and its existing policy.

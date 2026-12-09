@@ -31,7 +31,7 @@ def stage(output):
 
     package = json.loads(payload['package.json'])
     manifest = json.loads(payload['openclaw.plugin.json'])
-    if (package['name'] != '@arcforgelabs/openclaw-local-browser'
+    if (package['name'] != '@arcforgelabs/openclaw-robo-local-browser'
             or manifest['id'] != 'arcforgelabs-robo-local-browser'
             or package['version'] != manifest['version']
             or package['openclaw']['extensions'] != ['./index.mjs']
