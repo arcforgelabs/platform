@@ -58,7 +58,7 @@ describe('Staff page', () => {
       .element(s.getByRole('article', { name: 'Account c7k2mq' }))
       .toBeVisible()
     const overview = s.getByRole('tabpanel', { name: 'Overview' })
-    for (const name of ['Boxes', 'People']) {
+    for (const name of ['Computers', 'People']) {
       await expect
         .element(
           overview.getByRole('region', { name }).getByText('Coming soon')
@@ -81,7 +81,7 @@ describe('Staff page', () => {
     ])
   })
 
-  it('submits a Stripe-free request without reporting that a box was queued', async () => {
+  it('saves a Stripe-free computer request for review', async () => {
     const account = 'c7k2mq'
     const recipient = '11111111-1111-4111-8111-111111111111'
     const input = { account, recipient, agent_name: 'Reef' }
@@ -127,16 +127,22 @@ describe('Staff page', () => {
         value
       )
     }
-    await userEvent.click(s.getByRole('button', { name: 'Submit box request' }))
+    await userEvent.click(
+      s.getByRole('button', { name: 'Submit computer request' })
+    )
     await s.getByRole('tab', { name: /Link a purchase/ }).click()
     finishRequest()
-    const requestTab = s.getByRole('tab', { name: /Request a box/ })
+    const requestTab = s.getByRole('tab', { name: /Request a computer/ })
     await expect.element(requestTab.getByText('Request saved')).toBeVisible()
     await requestTab.click()
     await expect
-      .element(s.getByText(/Request saved for review. No box was queued/))
+      .element(
+        s.getByText(
+          /Request saved for review. Deployment requires separate approval/
+        )
+      )
       .toBeVisible()
-    const requests = s.getByRole('region', { name: 'Recent box requests' })
+    const requests = s.getByRole('region', { name: 'Recent computer requests' })
     await expect.element(requests.getByText('Reef')).toBeVisible()
     await expect.element(requests.getByText('Awaiting review')).toBeVisible()
     expect(writes).toEqual([
@@ -179,11 +185,11 @@ describe('Staff page', () => {
     const purchase = s.getByRole('tab', { name: /Link a purchase/ })
     await purchase.click()
     await expect
-      .element(s.getByRole('button', { name: 'Submit box request' }))
+      .element(s.getByRole('button', { name: 'Submit computer request' }))
       .not.toBeInTheDocument()
     const stripe = s.getByRole('textbox', { name: 'Stripe subscription ID' })
     await userEvent.fill(stripe, 'sub_2Abcdefghij')
-    await s.getByRole('tab', { name: /Request a box/ }).click()
+    await s.getByRole('tab', { name: /Request a computer/ }).click()
     await purchase.click()
     await expect.element(stripe).toHaveValue('sub_2Abcdefghij')
     await userEvent.fill(
@@ -278,7 +284,7 @@ describe('Staff page', () => {
       .element(s.getByRole('button', { name: 'Link and build' }))
       .not.toBeInTheDocument()
     await expect
-      .element(s.getByRole('button', { name: 'Submit box request' }))
+      .element(s.getByRole('button', { name: 'Submit computer request' }))
       .not.toBeInTheDocument()
   })
 
@@ -369,7 +375,10 @@ describe('Staff page', () => {
     const studio = overview.getByRole('button', { name: /Studio/ })
     await expect.element(studio.getByText('Status unavailable')).toBeVisible()
     await studio.click()
-    const box = card.getByRole('region', { name: 'Selected box' })
+    const box = card.getByRole('region', { name: 'Selected computer' })
+    await expect
+      .element(box.getByText('Computer ID', { exact: true }))
+      .toBeVisible()
     await expect.element(box.getByText('b4x9ty.arcforge.space')).toBeVisible()
     await card.getByRole('button', { name: /Sales/ }).click()
     await expect.element(box.getByText('Sales')).toBeVisible()
@@ -447,7 +456,7 @@ describe('Staff page', () => {
       s.getByRole('textbox', { name: 'Invite a person' }),
       'new@acme.example'
     )
-    await s.getByRole('tab', { name: 'Boxes' }).click()
+    await s.getByRole('tab', { name: 'Computers' }).click()
     await s.getByRole('tab', { name: 'People' }).click()
     await expect
       .element(s.getByRole('textbox', { name: 'Invite a person' }))

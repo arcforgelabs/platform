@@ -62,7 +62,7 @@ export function AccountSearch() {
             Find an account
           </Label>
           <p id='staff-search-hint' className='text-sm text-muted-foreground'>
-            Search by business name, email, account ID, or box ID.
+            Search by business name, email, account ID, or computer ID.
           </p>
         </div>
         <div className='flex gap-2'>
@@ -116,7 +116,7 @@ export function AccountSearch() {
                   {!r.complete && (
                     <p className='text-sm text-muted-foreground'>
                       There are too many accounts to look in all of them by
-                      email. Use the account ID or the box ID.
+                      email. Use the account ID or the computer ID.
                     </p>
                   )}
                   <AccountChoices
@@ -467,9 +467,9 @@ function Card({
       </div>
       {peoplePanel}
       {actionError}
-      <Part title='Boxes'>
+      <Part title='Computers'>
         {a.boxes.length === 0 ? (
-          <Empty>No boxes.</Empty>
+          <Empty>No computers.</Empty>
         ) : (
           <ul className='space-y-1'>
             {a.boxes.map((b) => (

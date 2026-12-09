@@ -1,11 +1,11 @@
 import { useRef, useState, type ReactNode } from 'react'
 import {
-  Box,
   ChevronRight,
   ClipboardList,
   Copy,
   History,
   Info,
+  Monitor,
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 const sections = [
   { id: 'overview', label: 'Overview', icon: Info },
   { id: 'people', label: 'People', icon: Users },
-  { id: 'boxes', label: 'Boxes', icon: Box },
+  { id: 'boxes', label: 'Computers', icon: Monitor },
   { id: 'orders', label: 'Orders', icon: ClipboardList },
   { id: 'activity', label: 'Activity', icon: History },
 ] as const
@@ -110,10 +110,10 @@ export function AccountWorkspace({
 
         <TabsContent value='overview' className='min-w-0 space-y-4 p-4'>
           <section
-            aria-label='Boxes'
+            aria-label='Computers'
             className='rounded-lg border bg-background'
           >
-            <h3 className='px-3 py-2.5 font-semibold'>Boxes</h3>
+            <h3 className='px-3 py-2.5 font-semibold'>Computers</h3>
             {account.boxes.length ? (
               <ul className='divide-y border-t'>
                 {account.boxes.map((entry) => (
@@ -188,9 +188,9 @@ export function AccountWorkspace({
         <TabsContent value='boxes' className='min-w-0 p-4'>
           <div className='grid gap-4 @5xl/content:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]'>
             <div className='min-w-0 space-y-3'>
-              <h3 className='font-semibold'>Boxes</h3>
+              <h3 className='font-semibold'>Computers</h3>
               {account.boxes.length === 0 && (
-                <p className='text-sm text-muted-foreground'>No boxes.</p>
+                <p className='text-sm text-muted-foreground'>No computers.</p>
               )}
               <ul className='space-y-2'>
                 {account.boxes.map((entry) => (
@@ -213,7 +213,7 @@ export function AccountWorkspace({
             </div>
             {box && (
               <section
-                aria-label='Selected box'
+                aria-label='Selected computer'
                 className='min-w-0 space-y-4 rounded-lg border bg-background p-4'
               >
                 <div className='space-y-1'>
@@ -223,7 +223,7 @@ export function AccountWorkspace({
                   <BoxStatus status={box.status} />
                 </div>
                 <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t pt-4 text-sm'>
-                  <dt className='text-muted-foreground'>Box ID</dt>
+                  <dt className='text-muted-foreground'>Computer ID</dt>
                   <dd className='font-mono break-all'>{box.id}</dd>
                   <dt className='text-muted-foreground'>Hostname</dt>
                   <dd className='break-all'>{box.hostname}</dd>

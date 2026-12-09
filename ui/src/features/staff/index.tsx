@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Outlet } from '@tanstack/react-router'
-import { Box, CreditCard } from 'lucide-react'
+import { CreditCard, Monitor } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
   type Adopted,
@@ -115,7 +115,7 @@ export function StaffProvisioning() {
                 id='box-request-history'
                 className='font-semibold text-strong'
               >
-                Recent box requests
+                Recent computer requests
               </h2>
               <BoxRequestList />
             </section>
@@ -140,9 +140,9 @@ export function StaffProvisioning() {
 const provisioningOptions = [
   {
     id: 'request',
-    label: 'Request a box',
+    label: 'Request a computer',
     detail: 'Without Stripe',
-    icon: Box,
+    icon: Monitor,
   },
   {
     id: 'purchase',
@@ -226,8 +226,8 @@ export function AdoptForm({
           <Field id='email' label='Customer email' type='email' />
           <Field id='account_name' label='Organisation name (the business)' />
           <p className='text-sm text-muted-foreground'>
-            The customer gets a sign-in invite now. The box builds after they
-            join.
+            The customer gets a sign-in invite now. The computer is built after
+            they join.
           </p>
         </>
       ) : (

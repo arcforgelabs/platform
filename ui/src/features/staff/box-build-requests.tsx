@@ -69,10 +69,10 @@ export function BoxRequestForm({
       }}
     >
       <div className='space-y-1'>
-        <h2 className='font-semibold text-strong'>Box details</h2>
+        <h2 className='font-semibold text-strong'>Computer details</h2>
         <p className='text-sm text-muted-foreground'>
-          Submit a standard box for review. Deployment and spend approval follow
-          separately.
+          Request a standard computer for an existing account. Deployment and
+          spend approval follow separately.
         </p>
       </div>
       <fieldset
@@ -96,7 +96,7 @@ export function BoxRequestForm({
         ))}
         <div className='border-t pt-4 @4xl/content:col-span-2'>
           <Button type='submit' disabled={pending}>
-            Submit box request
+            Submit computer request
           </Button>
         </div>
       </fieldset>
@@ -107,7 +107,7 @@ export function BoxRequestForm({
       )}
       {saved && (
         <p role='status' className='text-sm'>
-          Request saved for review. No box was queued.
+          Request saved for review. Deployment requires separate approval.
         </p>
       )}
     </form>
@@ -130,12 +130,14 @@ export function BoxRequestList() {
       {requests.isError && (
         <p role='alert' className='text-sm text-destructive'>
           {rows
-            ? 'Could not refresh box requests. Showing the last check.'
-            : 'Could not load box requests.'}
+            ? 'Could not refresh computer requests. Showing the last check.'
+            : 'Could not load computer requests.'}
         </p>
       )}
       {rows?.length === 0 && (
-        <p className='text-sm text-muted-foreground'>No box requests yet.</p>
+        <p className='text-sm text-muted-foreground'>
+          No computer requests yet.
+        </p>
       )}
       {!!rows?.length && (
         <ul className='divide-y text-sm'>
@@ -150,7 +152,7 @@ export function BoxRequestList() {
                 {row.box_id && (
                   <>
                     {' '}
-                    · Box <code>{row.box_id}</code>
+                    · Computer ID <code>{row.box_id}</code>
                   </>
                 )}
               </p>

@@ -58,9 +58,9 @@ export function SupportPeople() {
       <CollapsibleContent className='space-y-3 border-t p-4'>
         <p className='max-w-prose text-sm text-muted-foreground'>
           The Support role lets Arc Forge staff look up customer accounts,
-          invite people, and request access to help with a box. Opening a
-          customer box requires a separate grant. Use your security key to grant
-          or remove the Support role.
+          invite people, and request access to help with a computer. Opening a
+          customer computer requires a separate grant. Use your security key to
+          grant or remove the Support role.
         </p>
         <QueryView query={list} what='The staff list'>
           {(staff) =>
