@@ -260,6 +260,33 @@
                     'user.platform-native-floor', json.dumps(floor).encode())
   when: platform_ordinary_has_native and (platform_ordinary_native_policy is changed or platform_ordinary_native_floor.rc | default(0) == 3) and not ansible_check_mode
 
+- name: Prepare the private attended role journal
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ '0700' if item.endswith('/samuel-direct') else '0755' }}"
+  loop:
+    - /var/lib/platform-operator-journal
+    - /var/lib/platform-operator-journal/samuel-direct
+  when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
+
+- name: Enable the attended role owner on the fixed gateway
+  ansible.builtin.copy:
+    content: "prod-forge-gateway\n"
+    dest: /etc/arcforge/platform/direct-role-enabled
+    owner: root
+    group: root
+    mode: "0600"
+  when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
+
+- name: Disable attended direct role admission
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/direct-role-enabled
+    state: absent
+  when: inventory_hostname != 'prod-forge-gateway' or not platform_direct_role_enabled | bool
+
 - name: Allow the operators these commands, and nothing else, as root
   ansible.builtin.template:
     src: sudoers-operators.j2

@@ -50,6 +50,25 @@ class NativePolicy(unittest.TestCase):
     def effective(self, account):
         return subprocess.run(['/usr/sbin/sshd', '-T', '-f', str(self.config), '-C', 'user=' + account + ',host=localhost,addr=127.0.0.1'], check=True, text=True, capture_output=True).stdout
 
+    def test_direct_gateway_role_sudo_is_named_hardware_only_and_default_off(self):
+        template = self.env.get_template("sudoers-operators.j2")
+        hardware = dict(self.operators[0], name="samuel")
+        route = "samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct"
+        for host, enabled, operator, offered in [
+            ("prod-forge-gateway", True, hardware, True),
+            ("prod-forge-gateway", False, hardware, False),
+            ("prod-forge-gateway-next", True, hardware, False),
+            ("prod-forge-gateway", True, self.operators[0], False),
+            ("prod-forge-gateway", True, dict(self.operators[1], name="samuel"), False),
+        ]:
+            with self.subTest(host=host, enabled=enabled, operator=operator["name"]):
+                sudo = template.render(ansible_managed="fixture", platform_operators=[operator],
+                                       platform_mint_scripts=[], inventory_hostname=host,
+                                       platform_direct_role_enabled=enabled)
+                self.assertEqual(route in sudo, offered)
+                self.assertEqual("!use_pty, !log_input, !log_output" in "\n".join(
+                    line for line in sudo.splitlines() if "platform-role-direct" in line), offered)
+
     def test_real_sshd_effective_trust_and_same_sudo_uid_eligibility(self):
         sudo = self.env.get_template('sudoers-operators.j2').render(ansible_managed='fixture', platform_operators=self.operators, platform_mint_scripts=[])
         self.env.globals['lookup'] = lambda *args: self.dropin

@@ -143,6 +143,18 @@ jq -n '{role_type: "jwt", bound_audiences: ["openbao-git-repair"], user_claim: "
   token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
 }' | bao write auth/jwt-git-repair/role/c235hc-git-repair - >/dev/null
 
+# The direct gateway role client has no aliases into staff or mint policies.
+if ! bao auth list -format=json | jq -e 'has("jwt-gateway-role/")' >/dev/null; then
+  bao auth enable -path=jwt-gateway-role jwt >/dev/null
+fi
+printf '%s' "$config" | bao write auth/jwt-gateway-role/config - >/dev/null
+jq -n '{role_type: "jwt", bound_audiences: ["openbao-gateway-role"], user_claim: "sub",
+  bound_claims: {azp: "openbao-gateway-role", gateway_role_action: "prod-forge-gateway/role-run"},
+  claim_mappings: {sub: "private_subject", gateway_role_holder: "configured_holder", gateway_role_action: "action"},
+  token_policies: ["gateway-role-auth"], token_no_default_policy: true,
+  token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
+}' | bao write auth/jwt-gateway-role/role/gateway-role - >/dev/null
+
 # Machine sign-in (Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
 # leaves OpenBao. Each machine gets a pki role that issues only its own name,

@@ -223,7 +223,10 @@ platform_openclaw_operator_ca: ""
 # platform_tools_dir and platform_sbin_dir are for tests: tools_root in each
 # script, the sudo rules and the unit files name the default paths.
 platform_sbin_dir: /usr/local/sbin
+# Staff direct role approval is a separate, reviewed enablement.
+platform_direct_role_enabled: false
 platform_shelf_tools:
+  - {src: ansible/roles/gateway-runner/files/platform-role-direct, dir: sbin, dest: platform-role-direct, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-grafana-key-dates, dir: libexec, dest: platform-grafana-key-dates, mode: "0644"}
   # Fixed attended hardware-only org policy stdin route; not a mint menu.
   - {src: ansible/roles/gateway-runner/files/platform-org-actions-pin, dir: sbin, dest: platform-org-actions-pin, mode: "0755"}

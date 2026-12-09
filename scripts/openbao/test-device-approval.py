@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic protocol/lifecycle proof; no Keycloak, OpenBao or provider connection."""
+import base64
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -26,6 +28,46 @@ linode = load("device_linode", ROOT / "scripts/linode/mint-token")
 
 
 class DeviceTests(unittest.TestCase):
+    def test_gateway_role_uses_signed_named_subject_and_fresh_login(self):
+        holder = "f192bbde-aef1-4eb3-83c5-53d871a9fb2a"
+        staff_receipt = {
+            "request_id": "f22a4424-ced0-4d05-9e2a-984fb994792b",
+            "auth": {
+                "client_token": "synthetic-self-revoke",
+                "metadata": {"private_subject": holder, "configured_holder": holder,
+                             "action": "prod-forge-gateway/role-run"},
+                "policies": ["gateway-role-auth"],
+                "token_policies": ["gateway-role-auth"],
+            },
+        }
+        for auth_time, ready in [(290, False), (310, True), (999, False), ("310", False)]:
+            with self.subTest(auth_time=auth_time):
+                payload = base64.urlsafe_b64encode(json.dumps({"sub": holder, "auth_time": auth_time}).encode()).decode()
+                signed = f"synthetic.{payload.rstrip('=')}.signature"
+                issuer = json.loads((ROOT / "scripts/openbao/staff-jwt.json").read_text())["bound_issuer"]
+                replies = [(200, {"verification_uri_complete": issuer + "/device?user_code=SYNTHETIC",
+                                  "device_code": "in-memory-code", "expires_in": 60, "interval": 1}),
+                           (200, {"access_token": signed})]
+                with patch.object(staff, "post", side_effect=replies) as post, \
+                        patch.object(staff.time, "time", side_effect=[300, 311]), \
+                        patch.object(staff.time, "sleep"), \
+                        patch.object(staff, "bao", return_value=json.dumps(staff_receipt).encode()) as bao:
+                    def login():
+                        return staff.login(lambda _: None, gateway_role=True,
+                                           environment={"BAO_ADDR": "https://synthetic.example"})
+                    if ready:
+                        receipt = login()
+                        self.assertGreater(receipt.pop("deadline"), staff.time.monotonic())
+                        self.assertEqual(receipt, {"staff_subject": holder, "approval_id": staff_receipt["request_id"],
+                                                   "proof_sha256": hashlib.sha256(signed.encode()).hexdigest()})
+                    else:
+                        with self.assertRaises(ValueError):
+                            login()
+                self.assertTrue(all(c.args[3]["client_id"] == "openbao-gateway-role" for c in post.call_args_list))
+                self.assertEqual(bao.call_args_list[0].args[0][2], "auth/jwt-gateway-role/login")
+                self.assertEqual(json.loads(bao.call_args_list[0].args[1]), {"role": "gateway-role", "jwt": signed})
+                self.assertEqual(bao.call_args_list[-1].args[0], ["token", "revoke", "-self"])
+
     def test_linode_cli_forwards_explicit_job_mode_through_real_parent_loader(self):
         execute = importlib.machinery.SourceFileLoader.exec_module
         for enabled in (False, True):

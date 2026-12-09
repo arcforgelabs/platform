@@ -17,6 +17,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 # Detached jobs (#1170): tmpfs, one root-made 0700 folder per account (role task).
@@ -632,7 +633,7 @@ def journal_file(account):
     return JOURNAL / account / "journal.jsonl"
 
 
-def journal_entries(account):
+def journal_entries(account, *, strict=False):
     try:
         fd = os.open(journal_file(account), os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -643,21 +644,54 @@ def journal_entries(account):
             try:
                 entry = json.loads(line)
             except ValueError:
+                if strict:
+                    raise ValueError("the direct journal has an incomplete record") from None
                 continue  # A cut last line from a crash hides nothing before it.
+            if strict and (not isinstance(entry, dict) or not line.endswith(b"\n")):
+                raise ValueError("the direct journal has an incomplete record")
             if isinstance(entry, dict):
                 entries.append(entry)
     return entries
 
 
-def journal_append(account, entry):
+def durable_journal_append(path, record):
+    # The attended role serializes writers with its host lock. Publish the
+    # new ledger atomically so a crash cannot leave a partial record behind.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".pending-", delete=False) as pending:
+        try:
+            try:
+                source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            except FileNotFoundError:
+                pass
+            else:
+                with os.fdopen(source, "rb") as prior:
+                    shutil.copyfileobj(prior, pending)
+            pending.write(record)
+            pending.flush()
+            os.fsync(pending.fileno())
+            os.replace(pending.name, path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+
+
+def journal_append(account, entry, *, durable=False):
     path = journal_file(account)
     # Past the limit only an end line goes in, so a started job always gets its receipt.
     if entry.get("event") != "end" and path.exists() and path.stat().st_size >= JOURNAL_LIMIT:
         raise ValueError("the journal is full; archive it")
     entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}
+    record = (json.dumps(entry, sort_keys=True) + "\n").encode()
+    if durable:
+        durable_journal_append(path, record)
+        return
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "ab", buffering=0) as stream:
-        stream.write((json.dumps(entry, sort_keys=True) + "\n").encode())
+        stream.write(record)
 
 
 def journal_running(account, name):

@@ -4,6 +4,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import stat
 import re
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -320,6 +322,9 @@ class RoleSelfTests(unittest.TestCase):
                     if (name == "platform-ordinary-provider" and code.strip() ==
                             'owner = str(root_file("/usr/local/sbin/platform-role-self"))'):
                         continue  # custody check on the plain sudo entrypoint, not execution
+                    if (name == "platform-role-direct" and code.strip() ==
+                            'journals = self.load("direct_journal", "/usr/local/libexec/platform-runner/platform-operator-command")'):
+                        continue  # read/write the fixed journal protocol under the role lock
                     if name == "mint-token" and code.startswith("WINDOW_TOOL_ROOTS = "):
                         self.assertEqual(code.strip(), 'WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", "/usr/local/sbin/", "/usr/local/libexec/platform-runner/")')
                         continue  # caller trust labels, not a tool invocation
@@ -457,6 +462,162 @@ class RoleSelfTests(unittest.TestCase):
             self.assertEqual(rs.main(["check", SHA]), 0)
             record.assert_not_called()
             self.assertEqual(check.call_args[0][:2], ("gw", os.path.join(self.dest, "check-" + SHA, "ansible")))
+
+    def test_attended_role_checks_exact_target_source_and_approval_before_execution(self):
+        for target, approved in (("prod-forge-gateway", True),
+                                 ("prod-forge-gateway", False), ("other-gateway", True)):
+            with self.subTest(target=target, approved=approved), tempfile.TemporaryDirectory() as work:
+                target_file = os.path.join(work, "target")
+                config_file = os.path.join(work, "runner.json")
+                with open(target_file, "w") as stream:
+                    stream.write(target + "\n")
+                with open(config_file, "w") as stream:
+                    stream.write('{"repo": "arcforgelabs/platform"}')
+                approvals = mock.Mock()
+                if not approved:
+                    approvals.authorize.side_effect = ValueError("denied")
+                with mock.patch.object(rs.os, "geteuid", return_value=0), \
+                        mock.patch.object(rs, "TARGET", target_file), mock.patch.object(rs, "CONFIG", config_file), \
+                        mock.patch.object(rs, "WORK", work), mock.patch.object(rs, "host_lock") as lock, \
+                        mock.patch.object(rs, "require_owner_go") as arc, mock.patch.object(rs, "validate_role_source"), \
+                        mock.patch.object(rs, "record") as record, mock.patch.object(rs, "full_role", return_value=0) as role, \
+                        mock.patch.object(rs, "not_older"), mock.patch.object(rs, "resolve", return_value=SHA) as resolve, \
+                        mock.patch.object(rs, "ci_gate_passed") as ci, mock.patch.object(rs, "unpack"), \
+                        mock.patch.object(rs, "load") as load, mock.patch("sys.stdout", new=io.StringIO()):
+                    result = rs.main([SHA], direct=approvals)
+                lock.assert_called_once_with(rs.ROLE_LOCK)
+                arc.assert_not_called()
+                if target != "prod-forge-gateway":
+                    resolve.assert_not_called()
+                    approvals.qualify.assert_not_called()
+                    approvals.authorize.assert_not_called()
+                else:
+                    self.assertFalse(resolve.call_args.kwargs["trains"])
+                    ci.assert_called_once_with("arcforgelabs/platform", SHA)
+                    self.assertEqual(approvals.mock_calls, [
+                        mock.call.qualify(load.return_value.github, "arcforgelabs/platform", load.return_value.installation_token.return_value),
+                        mock.call.authorize(target, SHA),
+                    ])
+                if target == "prod-forge-gateway" and approved:
+                    self.assertEqual(result, 0)
+                    record.assert_called_once_with(SHA)
+                    self.assertEqual(role.call_args.kwargs["lock_fd"], lock.return_value)
+                else:
+                    self.assertEqual(result, 1)
+                    record.assert_not_called()
+                    role.assert_not_called()
+
+    def test_attended_request_journals_one_consumption_and_refuses_replay(self):
+        direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        records = []
+        native = mock.Mock()
+        native.native_admission.return_value = {"local": ("100.64.0.1", 2222), "remote": ("100.64.0.2", 3000)}
+        def probe(argv):
+            if argv[0] == "/usr/bin/tailscale":
+                return mock.Mock(stdout='{"Node":{"Addresses":["100.64.0.2/32"],"Tags":["tag:workstation"],"StableID":"fixture"}}')
+            return mock.Mock(stdout='[{"dev": "tailscale0"}]')
+
+        native.native_probe.side_effect = probe
+        native.root_file.side_effect = Path
+        journals = mock.Mock()
+        journals.journal_entries.side_effect = lambda _, strict: list(records)
+        journals.journal_append.side_effect = lambda account, entry, durable: records.append(entry) if durable else self.fail()
+        staff = mock.Mock()
+        staff.login.return_value = {"approval_id": "synthetic-id", "staff_subject": "synthetic-subject",
+                                   "proof_sha256": "a" * 64, "deadline": float("inf")}
+        address = mock.Mock()
+        address.openbao_addr.return_value = "https://synthetic.example"
+        role = mock.Mock()
+        role.load.side_effect = lambda name, _: {"direct_native": native, "direct_journal": journals,
+                                                "direct_staff": staff, "direct_address": address}[name]
+        trusted = mock.Mock()
+        trusted.return_value.read_text.return_value = "prod-forge-gateway\n"
+        trusted.side_effect = lambda path: trusted.return_value if path == direct.SWITCH else Path(path)
+        argv = [SHA, "test-workstation"]
+        github = mock.Mock(return_value={"status": "ahead"})
+
+        def prepared(args):
+            approval = direct.Approval(role, trusted, Path("/shelf"), args)
+            approval.prepare()
+            approval.qualify(github, "arcforgelabs/platform", "synthetic")
+            return approval
+
+        with mock.patch.object(direct, "private_journal"), mock.patch.object(Path, "resolve", return_value=Path("/usr/bin/ip")), \
+                mock.patch("builtins.open", mock.mock_open()):
+            approval = prepared(argv)
+            approval.authorize("prod-forge-gateway", SHA)
+            self.assertEqual([record["event"] for record in records], ["start"])
+            self.assertEqual(records[0]["command"], "role-run " + SHA)
+            approval.finish(1)
+            with self.assertRaisesRegex(ValueError, "reconciliation"):
+                prepared([SHA, "test-other"])
+            recovery_sha = "b" * 40
+            recovery_argv = ["recover", recovery_sha, "test-workstation", "test-recovery"]
+            github.return_value = {"status": "identical"}
+            with self.assertRaisesRegex(ValueError, "strictly newer"):
+                prepared(recovery_argv)
+            github.return_value = {"status": "ahead"}
+            with self.assertRaisesRegex(ValueError, "latest unresolved"):
+                prepared(["recover", recovery_sha, "test-other", "test-recovery"])
+            recovery = prepared(recovery_argv)
+            self.assertEqual(github.call_args.args[1], f"/repos/arcforgelabs/platform/compare/{SHA}...{recovery_sha}?per_page=1")
+            staff.login.return_value.update(approval_id="synthetic-recovery", proof_sha256="b" * 64, deadline=0)
+            with self.assertRaisesRegex(ValueError, "expired"):
+                recovery.authorize("prod-forge-gateway", recovery_sha)
+            self.assertEqual(len(records), 1)
+            staff.login.return_value["deadline"] = float("inf")
+            recovery.authorize("prod-forge-gateway", recovery_sha)
+            recovery.finish(0)
+            self.assertEqual([record["event"] for record in records], ["start", "start", "end"])
+            self.assertEqual(records[-1]["recovery_of"], "test-workstation")
+            role.installed_status.return_value = {"activation": "verified", "installed_floor": recovery_sha}
+            with mock.patch("sys.stdout", new=io.StringIO()) as output:
+                status = direct.Approval(role, trusted, Path("/shelf"), ["status", "test-recovery"])
+                self.assertEqual(status.status(), 0)
+            reported = json.loads(output.getvalue())
+            role.installed_status.assert_called_once_with(recovery_sha)
+            self.assertEqual(reported["installation"], role.installed_status.return_value)
+            self.assertNotIn("staff_subject", reported["entries"][0])
+            with self.assertRaisesRegex(ValueError, "already used"):
+                prepared(argv)
+            staff.login.return_value["approval_id"] = "synthetic-new-bao-id"
+            with self.assertRaisesRegex(ValueError, "receipt already consumed"):
+                prepared([recovery_sha, "test-another"]).authorize("prod-forge-gateway", recovery_sha)
+        self.assertEqual(staff.login.call_count, 4)
+        self.assertTrue(staff.login.call_args.kwargs["gateway_role"])
+
+    def test_attended_tailnet_path_rejects_other_source_or_interface(self):
+        direct = rs.load("direct_net_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        native = mock.Mock()
+        native.native_probe.return_value.stdout = '[{"dev": "eth0"}]'
+        with mock.patch.object(Path, "resolve", return_value=Path("/usr/bin/ip")):
+            with self.assertRaisesRegex(ValueError, "outside the tailnet"):
+                direct.require_tailnet(native, {"local": ("100.64.0.1", 2222), "remote": ("192.0.2.5", 3000)})
+            native.native_probe.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "enrolled network path"):
+                direct.require_tailnet(native, {"local": ("100.64.0.1", 2222), "remote": ("100.64.0.2", 3000)})
+            native.native_probe.side_effect = [
+                mock.Mock(stdout='[{"dev": "tailscale0"}]'),
+                mock.Mock(stdout='{"Node":{"Addresses":["100.64.0.2/32"],"Tags":["tag:maintenance"],"StableID":"fixture"}}'),
+            ]
+            with self.assertRaisesRegex(ValueError, "enrolled workstations"):
+                direct.require_tailnet(native, {"local": ("100.64.0.1", 2222), "remote": ("100.64.0.2", 3000)})
+
+    def test_attended_journal_preserves_previous_receipts_if_publication_fails(self):
+        journals = rs.load("attended_journal_fixture", os.path.join(HERE, "..", "files", "platform-operator-command"))
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(journals, "JOURNAL", Path(work)):
+            account = "samuel-direct"
+            path = journals.journal_file(account)
+            path.parent.mkdir(mode=0o700)
+            journals.journal_append(account, {"event": "start"}, durable=True)
+            with mock.patch.object(os, "replace", side_effect=OSError("interrupted before publication")):
+                with self.assertRaises(OSError):
+                    journals.journal_append(account, {"event": "end"}, durable=True)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual([row["event"] for row in journals.journal_entries(account, strict=True)], ["start"])
+            journals.journal_append(account, {"event": "end"}, durable=True)
+            self.assertEqual([row["event"] for row in journals.journal_entries(account, strict=True)], ["start", "end"])
 
     def test_a_release_tag_resolves_to_its_annotated_commit_on_main_or_its_train(self):
         TAGSHA, C = "c" * 40, "d" * 40
@@ -754,9 +915,10 @@ class RoleSelfTests(unittest.TestCase):
                     previous.write("b" * 40 + "\n")
                 def run(*a, **k):
                     self.assertFalse(os.path.exists(path), "old success survived into execution")
+                    self.assertEqual(k["pass_fds"], (13,))
                     return subprocess.CompletedProcess(a[0], code)
                 with mock.patch.object(rs.subprocess, "run", side_effect=run):
-                    self.assertEqual(rs.full_role("gw", cwd, {}, SHA), code)
+                    self.assertEqual(rs.full_role("gw", cwd, {}, SHA, lock_fd=13), code)
                 if code == 0:
                     with open(path) as receipt:
                         self.assertEqual(receipt.read(), SHA + "\n")

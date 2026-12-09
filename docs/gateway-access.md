@@ -4,6 +4,48 @@ The fixed `2117 grafana-key-dates SHA` route changes only two key-date labels.
 Its `-reconcile` mode never writes. See [the owning guide](../tofu/grafana/README.md#key-date-only-deployment)
 for installation, exact hardware approval, locking and uncertain-write recovery.
 
+## Direct human full role approval
+
+The workstation route is disabled until its separate reviewed activation. It
+uses Samuel's native hardware-only SSH session from a tailnet device with
+`tag:workstation`, verified by the gateway before and after staff sign-in.
+It requests a fresh staff Keycloak YubiKey sign-in from the pinned gateway
+terminal, which shows the target, exact main SHA, and journal. The role owner
+checks GitHub Actions CI for that SHA and the installed source floor under
+the role lock. Staff authentication approves only this invocation. This
+path uses no Arc certificate, vendor-parent read, or shared hardware window.
+
+Stage the dedicated staff Keycloak client (`gateway_role_approval_enabled`)
+and its auth-only OpenBao role through their owning deployment paths.
+Install the gateway code using the existing admitted process. Enable
+`platform_direct_role_enabled` for `prod-forge-gateway` through reviewed
+inventory for an attended acceptance window. Keep Haven online while
+checking the route with the dedicated client. Verify that two approved runs
+from the same browser each require a fresh YubiKey PIN and touch. Check
+the executed SHA and completed journal before scheduling the offline test.
+
+From the pinned, attended SSH terminal, the admitted hardware account uses
+`sudo -n /usr/local/sbin/platform-role-direct <full-reviewed-main-SHA> <journal>`.
+Choose a fresh journal name for the reviewed Deploy. Verify the details in
+that terminal before opening the issuer's approval page. The gateway
+records approval and consumption in the private `samuel-direct` operator
+journal before candidate execution. Use
+`sudo -n /usr/local/sbin/platform-role-direct status <journal>` for a
+sanitized history and installed-source verification for that journal. A lost
+or failed run leaves an unresolved start and blocks ordinary direct runs.
+Use this status to determine what ran and what remains uncertain. Review a recovery Deploy for
+a strictly newer main commit that can address the observed state. Then use
+`sudo -n /usr/local/sbin/platform-role-direct recover <recovery-full-SHA> <unresolved-journal> <new-journal>`
+from the same approved workstation path. The terminal shows both commits.
+Use a fresh YubiKey sign-in for recovery. A successful recovery reopens the
+normal route, preserving both journals. If recovery is interrupted, reconcile
+the latest recovery journal before proceeding.
+
+Keep the existing certificate path until the workstation route passes an
+authorized real-hardware cut on the gateway with Haven unavailable. To
+disable the workstation route, turn off its inventory flag and dedicated
+Keycloak client. Keep its receipts for reconciliation.
+
 Read this before you plan any step on prod-forge-gateway, and before you ask
 Samuel for anything there.
 
