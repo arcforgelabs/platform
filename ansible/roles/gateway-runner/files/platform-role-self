@@ -746,8 +746,8 @@ def full_role(target, cwd, env, sha, *, lock_fd=None):
         os.unlink(SUCCESS)
     # If the attended SSH process dies, Ansible may still be running. Its
     # copy of the exclusive lock prevents concurrent recovery until it exits.
-    pass_fds = () if lock_fd is None else (lock_fd,)
-    code = subprocess.run(command(target), cwd=cwd, env=env, pass_fds=pass_fds).returncode
+    lock_options = {} if lock_fd is None else {"pass_fds": (lock_fd,)}
+    code = subprocess.run(command(target), cwd=cwd, env=env, **lock_options).returncode
     if code == 0:
         try:
             finish_install(cwd, sha, full=True, expected=expected)
@@ -910,8 +910,8 @@ def main(argv: list[str], *, direct=None) -> int:
                 print(f"platform-role-self: installation verification failed ({type(error).__name__}); no source activation", file=sys.stderr)
                 return 1
         return execution_result(code, sha)
-    lock_fd = role_lock_fd if direct is not None else None
-    code = full_role(target, os.path.join(dest, "ansible"), env, sha, lock_fd=lock_fd)
+    lock_options = {} if direct is None else {"lock_fd": role_lock_fd}
+    code = full_role(target, os.path.join(dest, "ansible"), env, sha, **lock_options)
     if code == 0 and setup is not None:
         from types import SimpleNamespace
         owner = SimpleNamespace(INSTALLED=INSTALLED, SUCCESS=SUCCESS,
