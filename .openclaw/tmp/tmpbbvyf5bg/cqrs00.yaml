@@ -1,7 +1,0 @@
-id: cqrs00
-login: arcforge
-boxes:
-  cqrs00:
-    agent_name: Quarry
-  b4x9tz:
-    agent_name: Sales
