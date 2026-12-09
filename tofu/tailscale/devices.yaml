@@ -24,14 +24,13 @@ devices:
     tags:
       - tag:workstation
       - tag:remote-desktop
-  # X Forge booted into bare-metal Windows. Removed from the tailnet on
-  # 4 Nov 2026 for the X Forge rebuild (#754), so no tags are set on it.
+  # The bare-metal Windows boot is enrolled for direct gateway approval.
+  # Windows workstation jobs require their own deployment.
   xforge-windows:
     os: windows
-    joined: false
-    jobs: [remote-desktop]
+    joined: true
+    jobs: []
     tags:
       - tag:workstation
-      - tag:remote-desktop
   # win11-gpu (the Windows VM on X Forge) is not on the tailnet, so it is not
   # supported: future work in docs/remote-desktop.md (Samuel, 27 Oct 2026).
