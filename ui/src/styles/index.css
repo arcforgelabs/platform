@@ -223,8 +223,6 @@
   }
 }
 
-/* Home's square strips (features/home): a lit square fades in, in steps.
-   Each square's own delay makes the fill sweep from the left. */
 /* Home Usage card hover: a pulse that runs across the days. */
 @keyframes beat {
   0% {
@@ -241,11 +239,9 @@
   }
 }
 
-@keyframes pixel-in {
-  from {
-    opacity: 0.15;
-  }
+/* Home Activity: the repeated rows replace each other one line at a time. */
+@keyframes activity-log {
   to {
-    opacity: 1;
+    transform: translateY(-50%);
   }
 }

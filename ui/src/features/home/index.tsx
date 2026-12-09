@@ -277,44 +277,43 @@ function WideRow({
   )
 }
 
-// A strip of squares, as Blacksmith's Sandboxes picture: lit up to a share
-// (0 to 1), column by column. On hover the lit columns fill again from the
-// left, one step at a time.
-function Squares({
-  share,
-  cols = 22,
-  soon = false,
-}: {
-  share: number
-  cols?: number
-  soon?: boolean
-}) {
-  const lit = Math.round(Math.min(1, Math.max(0, share)) * cols)
+const activityLines = ['w-4/5', 'w-2/3', 'w-1/2', 'w-3/4']
+
+function ActivityMonitor() {
   return (
     <span
       aria-hidden
-      className='grid w-[240px] gap-[4px]'
-      style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
+      className='block w-[clamp(7.5rem,33cqw,15rem)] rounded-md border bg-background/60 px-2.5 py-1.5'
     >
-      {Array.from({ length: cols * 4 }, (_, i) => {
-        const col = i % cols
-        const on = col < lit
-        return (
-          <span
-            key={i}
-            style={{ transitionDelay: `${col * 25}ms` }}
-            className={cn(
-              'aspect-square rounded-[1.5px] motion-safe:transition-opacity motion-safe:ease-[steps(2)]',
-              on
-                ? cn(
-                    soon ? 'bg-muted-foreground/60' : 'bg-primary',
-                    'motion-safe:group-hover:animate-[pixel-in_400ms_steps(3)_both]'
-                  )
-                : 'bg-muted-foreground/25'
-            )}
-          />
-        )
-      })}
+      <span className='mb-1 flex items-center gap-1 border-b pb-1.5'>
+        <span className='size-1.5 rounded-full bg-muted-foreground/45 group-hover:bg-primary' />
+        <span className='size-1.5 rounded-full bg-muted-foreground/25' />
+        <span className='ms-auto h-0.5 w-5 rounded-full bg-muted-foreground/25' />
+      </span>
+      <span className='block h-12 overflow-hidden'>
+        <span className='block motion-safe:group-hover:animate-[activity-log_3.2s_steps(4,end)_infinite]'>
+          {[...activityLines, ...activityLines].map((width, i) => (
+            <span
+              key={i}
+              className='grid h-4 grid-cols-[0.375rem_minmax(0,1fr)_1rem] items-center gap-2'
+            >
+              <span
+                className={cn(
+                  'size-1.5 rounded-[1px] bg-muted-foreground/40',
+                  i % activityLines.length === 2 && 'group-hover:bg-primary'
+                )}
+              />
+              <span
+                className={cn(
+                  'h-0.5 rounded-full bg-muted-foreground/35',
+                  width
+                )}
+              />
+              <span className='h-0.5 rounded-full bg-muted-foreground/20' />
+            </span>
+          ))}
+        </span>
+      </span>
     </span>
   )
 }
@@ -405,7 +404,7 @@ function ActivityRow() {
         </span>
       }
       text='What each agent did, and who changed what.'
-      picture={<Squares share={0.4} soon />}
+      picture={<ActivityMonitor />}
     />
   )
 }

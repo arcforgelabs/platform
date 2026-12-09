@@ -76,11 +76,12 @@ function BillingView({ billing }: { billing: BillingData }) {
       setBusy(false)
     }
   }
-  const update = (
+  const update = (label: string) => (
     <Button
       variant='outline'
       size='sm'
       className='h-7 rounded-full px-2.5 text-xs'
+      aria-label={`Update ${label}`}
       disabled={busy}
       onClick={() => manage()}
     >
@@ -89,8 +90,8 @@ function BillingView({ billing }: { billing: BillingData }) {
   )
   return (
     <div className='space-y-4'>
-      <div className='grid gap-4 md:grid-cols-2'>
-        <Card className='gap-0 p-6'>
+      <div className='grid gap-4 @3xl/content:grid-cols-2'>
+        <Card className='min-w-0 gap-0 p-4 sm:p-6'>
           <div className='font-number text-4xl font-semibold text-strong tabular-nums'>
             {usage ? money(usage.included.used, usage.currency) : '–'}
           </div>
@@ -115,26 +116,26 @@ function BillingView({ billing }: { billing: BillingData }) {
             />
           </dl>
         </Card>
-        <Card className='gap-5 p-6'>
+        <Card className='@container/billing-details min-w-0 gap-5 p-4 sm:p-6'>
           <Detail icon={Building2} label='Organisation' value={org ?? '–'} />
           <Detail
             icon={Mail}
             label='Billing email'
             value={billing.email ?? 'In the billing portal'}
           >
-            {update}
+            {update('billing email')}
           </Detail>
           <Detail
             icon={CreditCard}
             label='Payment method'
             value={billing.card ?? 'In the billing portal'}
           >
-            {update}
+            {update('payment method')}
           </Detail>
         </Card>
       </div>
-      <Card className='gap-4 p-6'>
-        <div className='flex items-center justify-between gap-3'>
+      <Card className='min-w-0 gap-4 p-4 sm:p-6'>
+        <div className='flex flex-wrap items-center justify-between gap-3'>
           <h2 className='text-sm font-semibold text-strong'>Invoice history</h2>
           <Button
             variant='outline'
@@ -217,13 +218,17 @@ function Detail({
   children?: React.ReactNode
 }) {
   return (
-    <div className='flex items-start gap-3'>
+    <div className='grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 @2xs/billing-details:grid-cols-[auto_minmax(0,1fr)_auto]'>
       <Icon className='mt-0.5 size-4 shrink-0 text-muted-foreground' />
-      <div className='min-w-0 flex-1'>
+      <div className='min-w-0'>
         <p className='text-sm text-muted-foreground'>{label}</p>
-        <p className='truncate text-sm text-strong'>{value}</p>
+        <p className='text-sm wrap-anywhere text-strong'>{value}</p>
       </div>
-      {children}
+      {children && (
+        <div className='col-start-2 @2xs/billing-details:col-start-3 @2xs/billing-details:row-start-1'>
+          {children}
+        </div>
+      )}
     </div>
   )
 }

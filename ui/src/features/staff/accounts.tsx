@@ -19,6 +19,7 @@ import {
   useStaffAccount,
   useStaffPeople,
 } from '@/lib/staff-api'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -73,6 +74,7 @@ export function AccountSearch() {
             <Input
               id='staff-q'
               name='q'
+              autoComplete='off'
               aria-describedby='staff-search-hint'
               placeholder='Search customer accounts'
               className='ps-9 pe-10'
@@ -92,6 +94,42 @@ export function AccountSearch() {
           </div>
           <Button type='submit'>Find</Button>
         </div>
+        {q.length >= 2 && (
+          <section
+            aria-labelledby='staff-search-results'
+            className='space-y-2 border-t pt-3'
+          >
+            <h2
+              id='staff-search-results'
+              className='text-sm font-medium text-strong'
+            >
+              Search results
+            </h2>
+            <QueryView query={search} what='The search'>
+              {(r) => (
+                <div className='space-y-2'>
+                  {r.accounts.length === 0 && (
+                    <p className='text-sm text-muted-foreground'>
+                      No account found.
+                    </p>
+                  )}
+                  {!r.complete && (
+                    <p className='text-sm text-muted-foreground'>
+                      There are too many accounts to look in all of them by
+                      email. Use the account ID or the box ID.
+                    </p>
+                  )}
+                  <AccountChoices
+                    accounts={r.accounts}
+                    selected={open}
+                    onSelect={setOpen}
+                    fullWidth
+                  />
+                </div>
+              )}
+            </QueryView>
+          </section>
+        )}
       </form>
       {q.length < 2 && myAccounts.length > 0 && (
         <section aria-labelledby='staff-my-accounts' className='space-y-2'>
@@ -108,28 +146,6 @@ export function AccountSearch() {
           />
         </section>
       )}
-      {q.length >= 2 && (
-        <QueryView query={search} what='The search'>
-          {(r) => (
-            <div className='space-y-2'>
-              {r.accounts.length === 0 && (
-                <p className='text-muted-foreground'>No account found.</p>
-              )}
-              {!r.complete && (
-                <p className='text-muted-foreground'>
-                  There are too many accounts to look in all of them by email.
-                  Use the account ID or the box ID.
-                </p>
-              )}
-              <AccountChoices
-                accounts={r.accounts}
-                selected={open}
-                onSelect={setOpen}
-              />
-            </div>
-          )}
-        </QueryView>
-      )}
       {open && <AccountCard key={open} id={open} workspace />}
     </section>
   )
@@ -139,16 +155,24 @@ function AccountChoices({
   accounts,
   selected,
   onSelect,
+  fullWidth = false,
 }: {
   accounts: StaffAccountRef[]
   selected: string | null
   onSelect: (id: string) => void
+  fullWidth?: boolean
 }) {
   return (
-    <ul className='grid gap-2 @xl/content:grid-cols-2 @5xl/content:grid-cols-3'>
+    <ul
+      className={cn(
+        'grid gap-2',
+        !fullWidth && '@xl/content:grid-cols-2 @5xl/content:grid-cols-3'
+      )}
+    >
       {accounts.map(({ id, name }) => (
         <li key={id} className='min-w-0'>
           <Button
+            type='button'
             variant={selected === id ? 'secondary' : 'outline'}
             aria-pressed={selected === id}
             className='h-auto min-h-12 w-full justify-start px-3 py-2 text-start whitespace-normal'

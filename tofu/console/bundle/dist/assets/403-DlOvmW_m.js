@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-D0uR-gbi.js";var t=e;export{t as component};
