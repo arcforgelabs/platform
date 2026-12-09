@@ -142,6 +142,7 @@ variable "worktrees_gb" {
   type        = number
   description = "The NVMe block volume for the Btrfs worktree mount, in GB (US$0.10 a GB a month). It can grow in place."
   default     = 40
+  nullable    = false
 
   validation {
     condition     = var.worktrees_gb >= 40 && var.worktrees_gb <= 1000
