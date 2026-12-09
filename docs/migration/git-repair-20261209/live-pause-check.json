@@ -1,0 +1,20 @@
+{
+  "journal": "2026-12-08-git-repair-client",
+  "journal_state": "open",
+  "jobs_without_end": [],
+  "source_status": {
+    "activation": "missing",
+    "dependencies": {
+      "github-reader": "present",
+      "role-target": "present",
+      "runner-config": "present",
+      "source-owner": "present",
+      "source-reader": "present"
+    },
+    "execution": "not-started",
+    "full_role_success": "c45aa50263affc28c6a5c556b35a3e090c7e5c7b",
+    "installed_floor": "fc83ea9e3b68fac56946726ef24ec949d8145c98",
+    "mode": "status",
+    "source": "44ac05f9e00a255d9faaccc26f6f085f676051fb"
+  }
+}
