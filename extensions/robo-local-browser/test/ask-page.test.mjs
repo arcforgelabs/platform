@@ -33,8 +33,10 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
   }
 
   const toolbar = element("toolbar");
+  const controls = [];
+  toolbar.querySelector = () => controls.find(control => control.isConnected);
   let installed;
-  const address = { before(control) { installed = control; }, closest: () => toolbar };
+  const address = { before(control) { installed = control; controls.push(control); }, closest: () => toolbar };
   const panel = Object.assign(element("openclaw-browser-panel"), {
     sessionKey: "agent:main:main",
     activeHostedTabId: "local-tab",
@@ -71,8 +73,14 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     tab.loading = true;
     sync();
     assert.equal(installed.disabled, true);
+    const first = installed;
+    const disposeNext = ui.activate();
     dispose();
     assert.ok(stopped);
+    assert.equal(first.isConnected, false);
+    assert.equal(installed.isConnected, true);
+    assert.equal(toolbar.attributes.has("data-oc-ask-toolbar"), true);
+    disposeNext();
     assert.equal(installed.isConnected, false);
     assert.equal(toolbar.attributes.has("data-oc-ask-toolbar"), false);
   } finally {

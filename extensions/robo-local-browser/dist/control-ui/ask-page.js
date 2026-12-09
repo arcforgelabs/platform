@@ -606,8 +606,9 @@ function activate({ request, observe }) {
     window.removeEventListener("openclaw:native-browser-state", sync);
     if (active) close(active, true);
     for (const control of panels.values()) {
-      control.closest(".bp-toolbar")?.removeAttribute("data-oc-ask-toolbar");
+      const toolbar = control.closest(".bp-toolbar");
       control.remove();
+      if (!toolbar?.querySelector(".oc-ask-button")) toolbar?.removeAttribute("data-oc-ask-toolbar");
     }
     panels.clear();
   };
