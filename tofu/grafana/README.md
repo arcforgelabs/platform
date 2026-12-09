@@ -174,11 +174,8 @@ the severity change does not close them. This continues
 until a pull request changes the row and a role run copies it, which can
 take days.
 
-Expected at the first read:
-
-- The two `retire` rows `linode-stack-tokens` and `old-gateway-keys` have a
-  `check_by` of 10 Nov 2026. "Key past its date" fires for them, unless
-  their rows change first (Order, step 12).
+The `old-gateway-keys` reminder tracks its retirement check. The
+`linode-stack-tokens` reminder tracks the verified expiry of the old tokens.
 
 ## IRM gate
 
