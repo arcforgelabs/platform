@@ -63,7 +63,7 @@ test("the packaged entry leaves browser-only clients alone", () => {
   }
 });
 
-test("the installed entry mounts and removes the desktop toolbar contribution", () => {
+test("the desktop toolbar waits for the browser menu before selecting Inspect element", () => {
   function element(tag) {
     return {
       tag, isConnected: true, attributes: new Map(), children: [],
@@ -79,6 +79,18 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
 
   const toolbar = element("toolbar");
   const controls = [];
+  const trigger = element("button");
+  trigger.setAttribute("aria-controls", "actions:content");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.click = () => {};
+  const menu = element("div");
+  menu.inert = true;
+  const inspect = element("button");
+  let inspectClicks = 0;
+  inspect.click = () => { inspectClicks++; };
+  menu.querySelector = () => inspect;
+  let afterMutation;
+  let observedAttributes;
   toolbar.querySelector = () => controls.find(control => control.isConnected);
   let installed;
   const address = { before(control) { installed = control; controls.push(control); }, closest: () => toolbar };
@@ -86,7 +98,13 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     sessionKey: "agent:main:main",
     activeHostedTabId: "local-tab",
     browserPanelIsOpen: () => true,
-    querySelector: selector => selector === ".bp-toolbar-location" ? address : null,
+    selectHostedTab() {},
+    addEventListener() {},
+    querySelector: selector => ({
+      ".bp-toolbar-location": address,
+      '.bp-toolbar-menu-anchor [aria-haspopup="menu"]': trigger,
+      "#actions:content": menu,
+    })[selector] ?? null,
   });
   panel.setAttribute("data-native-browser-scope", "local-test");
   let stopped = false;
@@ -106,10 +124,22 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     },
   };
   window.top = window;
-  const previous = { window: globalThis.window, document: globalThis.document };
-  Object.assign(globalThis, { window, document: {
-    createElement: element, createElementNS: (_, tag) => element(tag), elementFromPoint: () => panel,
-  } });
+  const overrides = {
+    window,
+    document: {
+      createElement: element, createElementNS: (_, tag) => element(tag), elementFromPoint: () => panel,
+    },
+    location: { pathname: "/chat" },
+    CSS: { escape: value => value },
+    MutationObserver: class {
+      constructor(callback) { afterMutation = callback; }
+      observe(_root, options) { observedAttributes = options.attributeFilter; }
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 1,
+  };
+  const previous = Object.fromEntries(Object.keys(overrides).map(name => [name, globalThis[name]]));
+  Object.assign(globalThis, overrides);
   try {
     const dispose = ui.activate();
     assert.equal(installed.children[1].textContent, "Ask for changes");
@@ -118,6 +148,27 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
     assert.equal(installed.getAttribute("aria-keyshortcuts"), "Control+Shift+.");
     assert.ok(toolbar.attributes.has("data-oc-ask-toolbar"));
     assert.equal(installed.disabled, false);
+    try {
+      installed.onclick();
+      assert.equal(inspectClicks, 0, "a retained menu item must wait until the menu opens");
+      const notify = attribute => {
+        assert.ok(observedAttributes.includes(attribute), `picker observes ${attribute}`);
+        afterMutation();
+      };
+      trigger.setAttribute("aria-expanded", "true");
+      notify("aria-expanded");
+      assert.equal(inspectClicks, 0, "an inert menu is still unavailable");
+      inspect.setAttribute("aria-disabled", "true");
+      menu.inert = false;
+      notify("inert");
+      assert.equal(inspectClicks, 0, "a disabled Inspect element item is still unavailable");
+      inspect.removeAttribute("aria-disabled");
+      notify("aria-disabled");
+      afterMutation();
+      assert.equal(inspectClicks, 1, "inspect runs once when the menu becomes interactive");
+    } finally {
+      installed.onclick();
+    }
     tab.loading = true;
     sync();
     assert.equal(installed.disabled, true);
