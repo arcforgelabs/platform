@@ -641,12 +641,14 @@ sitting and invocation (see release channels in releasing.md).
 On `prod-forge-gateway`, a role check with less than 10% of the root filesystem
 available reports allocated bytes below `/var/lib/platform-role`, the largest
 role and check source copies, and the sources referenced by role markers,
-box-user sync, the retained #1607 release, or visible running processes.
+box-user sync, the retained #1607 release, or visible process working directories,
+executables and open file descriptors.
 The report is a point-in-time inventory. An unreadable pin or absent process
 reference does not establish that a copy can be removed. The inventory adds
-no deletion step. For a read-only inventory, use a new reviewed commit and
-reconcile an uncertain run from its job receipt. The role-check wrapper stages
-its source before approval and replaces any earlier staging of the same commit.
+no deletion step. For a read-only inventory, invoke the wrapper at most once
+for a new reviewed commit. Reconcile refusals or uncertain runs from their
+job receipts. The wrapper stages source before approval and replaces earlier
+staging of the same commit, even when candidate execution never starts.
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
