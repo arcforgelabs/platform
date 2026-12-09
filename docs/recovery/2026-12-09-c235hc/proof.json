@@ -21,7 +21,7 @@
   },
   "diffCheck": "pass",
   "historyBundle": {
-    "heads": 15,
+    "heads": 17,
     "verification": "pass with required prerequisite commits available in the Platform repository"
   },
   "credentialPatternCheck": "pass on six initial preserved text artifacts; not a universal secret certification",
@@ -31,5 +31,11 @@
     "customer retry",
     "real ClawSweeper acceptance",
     "same-profile isolation acceptance"
-  ]
+  ],
+  "historicalPrototype": {
+    "base": "43fa137b5352dd3ceaf949a31fecbd6ee1cbf1a5",
+    "files": 6,
+    "status": "unreviewed historical source only; not applied or executed",
+    "patchSha256": "483d0060ba9202e85bc84e5e80f1895f692f918c474650fbd17ab9bce9baf51c"
+  }
 }

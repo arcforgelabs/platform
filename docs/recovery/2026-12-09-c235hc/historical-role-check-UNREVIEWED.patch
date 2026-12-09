@@ -1,0 +1,140 @@
+diff --git a/ansible/roles/gateway-runner/README.md b/ansible/roles/gateway-runner/README.md
+index ad04a72a..2ba08eaa 100644
+--- a/ansible/roles/gateway-runner/README.md
++++ b/ansible/roles/gateway-runner/README.md
+@@ -442,6 +442,11 @@ changed task names and recap counts. It stops on failed or ignored tasks.
+ It does not advance the installed floor. It does not run the stack-key
+ agent. Ansible check mode does not prove that apply will succeed.
+ 
++Do not select either release until an installed control, independent of the
++candidate playbook, enforces check-only execution. The current prototype
++depends on the candidate to honor Ansible check mode. It is not an admitted
++write-free rehearsal.
++
+ Stop if the check reports unrelated changes. Verify the proposed sudo file
+ separately. The audit still requires its own exact-command approval after
+ installation. To remove the check, use a new reviewed commit that removes
+diff --git a/ansible/roles/gateway-runner/files/platform-gateway-role-check b/ansible/roles/gateway-runner/files/platform-gateway-role-check
+index d2c1f09b..6f923c5f 100644
+--- a/ansible/roles/gateway-runner/files/platform-gateway-role-check
++++ b/ansible/roles/gateway-runner/files/platform-gateway-role-check
+@@ -13,22 +13,25 @@ import tempfile
+ ROLE_SELF = Path(__file__).with_name("platform-role-self")
+ TARGET = "prod-forge-gateway"
+ RETAINED = "aba85749b4943efe44e22c89d4331be5f578fefd"
+-TASK = re.compile(r"^TASK \[([A-Za-z0-9 .,:/_#()'-]{1,160})\] \*+$")
++TASK = re.compile(r"^(?:TASK|RUNNING HANDLER) \[([A-Za-z0-9 .,:/_#()'-]{1,160})\] \*+$")
+ CHANGED = re.compile(r"^changed: \[prod-forge-gateway\](?: => |$)")
+ RECAP = re.compile(r"^prod-forge-gateway\s+: (ok=\d+\s+changed=(\d+)\s+unreachable=(\d+)\s+failed=(\d+)\s+skipped=\d+\s+rescued=(\d+)\s+ignored=(\d+))\s*$")
+ 
+ 
+ def report(lines):
+     task = None
+-    changed = set()
++    changed = []
++    counted = False
+     recaps = []
+     for line in lines:
+         line = line.rstrip("\n")
+-        if line.startswith("TASK ["):
++        if line.startswith(("TASK [", "RUNNING HANDLER [")):
++            counted = False
+             match = TASK.fullmatch(line)
+             task = match[1] if match else None
+-        if CHANGED.match(line):
+-            changed.add(task or "(unavailable)")
++        if CHANGED.match(line) and not counted:
++            changed.append(task or "(unavailable)")
++            counted = True
+         match = RECAP.fullmatch(line)
+         if match:
+             recaps.append(match)
+@@ -39,8 +42,7 @@ def report(lines):
+     print(recaps[0][1])
+     return (all(value == "0" for value in recaps[0].groups()[2:])
+             and "(unavailable)" not in changed
+-            and int(recaps[0][2]) >= len(changed)
+-            and bool(int(recaps[0][2])) == bool(changed))
++            and int(recaps[0][2]) == len(changed))
+ 
+ 
+ def check(sha, rs):
+diff --git a/ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2 b/ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2
+index cb23d957..479d6819 100644
+--- a/ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2
++++ b/ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2
+@@ -14,7 +14,6 @@ roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platf
+ # Piece E batch run: dry run, run at a full SHA under a record number, status, timer switch.
+ {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [1-9][0-9]{0,6}|plan [0-9a-f]{40}|run [1-9][0-9]{0,6} [0-9a-f]{40})$
+ {% if platform_cert_operator.account == 'arc-operator' %}
+-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-role-check ^[0-9a-f]{40}$
+ # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
+ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
+ # Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
+diff --git a/ansible/roles/gateway-runner/tests/test-role-self.py b/ansible/roles/gateway-runner/tests/test-role-self.py
+index 4fc8c533..83f5bf56 100644
+--- a/ansible/roles/gateway-runner/tests/test-role-self.py
++++ b/ansible/roles/gateway-runner/tests/test-role-self.py
+@@ -47,6 +47,22 @@ class RoleCheckTests(unittest.TestCase):
+             with contextlib.redirect_stdout(io.StringIO()):
+                 self.assertFalse(rc.report(lines))
+ 
++    def test_changed_handler_is_reported_separately_from_task(self):
++        output = [
++            "TASK [Copy tool] ********",
++            "changed: [prod-forge-gateway] => (item=one)",
++            "changed: [prod-forge-gateway] => (item=two)",
++            "RUNNING HANDLER [Reload units] ********",
++            "changed: [prod-forge-gateway]",
++            "prod-forge-gateway : ok=5 changed=2 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0",
++        ]
++        with contextlib.redirect_stdout(io.StringIO()) as receipt:
++            self.assertTrue(rc.report(output))
++        self.assertEqual(receipt.getvalue().count("would change:"), 2)
++        self.assertIn("would change: Reload units", receipt.getvalue())
++        with contextlib.redirect_stdout(io.StringIO()):
++            self.assertFalse(rc.report(output[:3] + output[-1:]))
++
+ 
+ SHA = "a" * 40
+ TOP = "arcforgelabs-platform-aaaaaaa"
+diff --git a/ansible/roles/gateway-runner/tests/test-tool-shelf.py b/ansible/roles/gateway-runner/tests/test-tool-shelf.py
+index b33463a8..740d53c4 100644
+--- a/ansible/roles/gateway-runner/tests/test-tool-shelf.py
++++ b/ansible/roles/gateway-runner/tests/test-tool-shelf.py
+@@ -78,7 +78,8 @@ class Host:
+             dest.write_text(f"{item['dest']} {mark}\n")
+         return repo
+ 
+-    def run(self, repo: Path, more: dict | None = None, playbook: Path | None = None) -> str:
++    def run(self, repo: Path, more: dict | None = None, playbook: Path | None = None,
++            *, inventory="localhost,", flags=("--tags", "shelf")) -> str:
+         ansible = shutil.which("ansible-playbook")
+         if ansible is None:
+             skip("ansible-playbook is required")
+@@ -86,8 +87,9 @@ class Host:
+                  "platform_sbin_dir": str(self.sbin), "platform_libexec_dir": str(self.libexec),
+                  "platform_config_dir": str(self.config), **(more or {})}
+         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
++                   ANSIBLE_LOOKUP_PLUGINS=str(ROLE / "lookup_plugins"),
+                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
+-        out = subprocess.run([ansible, str(playbook or self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra)],
++        out = subprocess.run([ansible, str(playbook or self.root / "play.yml"), "-i", inventory, "-c", "local", *flags, "-e", json.dumps(extra)],
+                              capture_output=True, text=True, env=env, cwd=self.root)
+         if out.returncode:
+             raise AssertionError(out.stdout + out.stderr)
+diff --git a/scripts/gateway/test-operator-client.py b/scripts/gateway/test-operator-client.py
+index 22b16fe9..eba03f00 100644
+--- a/scripts/gateway/test-operator-client.py
++++ b/scripts/gateway/test-operator-client.py
+@@ -799,7 +799,9 @@ class IntegrationTests(unittest.TestCase):
+             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
+                 allowed = both or account == "arc-operator"
+                 with self.subTest(wire=wire, account=account):
+-                    self.assertEqual(sudo_admits(account, row), allowed)
++                    # The default role must not grant the optional check. Selected
++                    # release admission is exercised in the shelf transition fixture.
++                    self.assertEqual(sudo_admits(account, row), allowed and not wire.startswith("role-check "))
+                     for request in (wire, "job-start " + wire, "admit " + wire):
+                         with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                             with self.assertRaises(RuntimeError if allowed else client.Refused):

@@ -1,13 +1,18 @@
 [
   {
     "name": "README.md",
-    "bytes": 3268,
-    "sha256": "245f5171c1f444c4b082c575207cf705b15bb7a7ba1a7dd39c1d3068441b6155"
+    "bytes": 3503,
+    "sha256": "c432994fd29490481b81b3db4045135a0208a7c422142aa9ec796423d0ba308d"
   },
   {
     "name": "header-assessment.md",
     "bytes": 10937,
     "sha256": "03be9ab5344efc287a4c79a1ca31b5554361a39fb2e77b39c88096571f776b93"
+  },
+  {
+    "name": "historical-role-check-UNREVIEWED.patch",
+    "bytes": 8707,
+    "sha256": "483d0060ba9202e85bc84e5e80f1895f692f918c474650fbd17ab9bce9baf51c"
   },
   {
     "name": "independent-review.md",
@@ -21,8 +26,8 @@
   },
   {
     "name": "proof.json",
-    "bytes": 1324,
-    "sha256": "8e677a566626eb07b3f1629ef04e007ecdf17d3485c6399ec99158f7343539b6"
+    "bytes": 1590,
+    "sha256": "2298084798836c6e940d901be5ff6e8aa61d21bd4f79c172482c8e52831f82a7"
   },
   {
     "name": "repair-result.json",
@@ -31,13 +36,13 @@
   },
   {
     "name": "source-heads.txt",
-    "bytes": 1098,
-    "sha256": "10409de0faa538aa868802488dd70923ddf35065182923b3d92cbd8871dd1d68"
+    "bytes": 1357,
+    "sha256": "162e06273092a42e65e551759a47c22a99e8febc39e0e25fc007a13a5714376c"
   },
   {
     "name": "source-history.bundle",
-    "bytes": 16616,
-    "sha256": "653372e043ebec9aa0713a0af87677667c4bcdb19a1b01356aa921451015370e"
+    "bytes": 64012,
+    "sha256": "620708f6ce459c023a3f208f589c109aefffbd1daf38a7cc5fa058d1877b3a90"
   },
   {
     "name": "window-result.json",

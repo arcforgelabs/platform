@@ -27,7 +27,9 @@ They do not identify the target cause or prove recovery.
 Earlier source repairs and reviews are in Platform PRs #2107, #2108, #2109 and #2110.
 The latest accepted diagnostic source is included in the source named above.
 source-heads.txt preserves original task branch identities for evidence matching.
-source-history.bundle contains the 15 task heads not retained by the current remote branch list.
+source-history.bundle preserves 17 original task heads, including the earlier role-check and first-client source.
+The six dirty files in the old role-check worktree are saved as historical-role-check-UNREVIEWED.patch.
+That prototype does not establish read-only access. It was not applied, reviewed or executed for this checkpoint.
 Its prerequisite commits belong to Platform main; restore them by fetching main first.
 Then fetch the bundle refs into a separate recovery namespace.
 The new diagnostic source is tracked directly on this remote checkpoint branch.
