@@ -139,6 +139,75 @@ def warp_summary(plan):
     return "; ".join(rows[:48]) + ("; more-categories" if len(rows) > 48 else "")
 
 
+# These labels describe refresh differences, not permission to accept them.
+DRIFT_FIELDS = WARP_FIELDS + (
+    'name', 'content', 'ttl', 'proxied', 'created_on', 'modified_on',
+    'include_shadow_metadata', 'metadata', 'settings', 'comment', 'tags',
+    'comment_modified_on', 'tags_modified_on', 'policies', 'target_criteria',
+    'app_count', 'require', 'duration', 'expires_at', 'leak_report_url',
+    'reported_at', 'reporter', 'ingress', 'config', 'config_src', 'secret',
+    'tunnel_secret', 'status', 'connections', 'devices', 'linodes', 'nodebalancers',
+    'redact_pii', 'settings_by_rule_type')
+DRIFT_TYPES = {
+    'cloudflare_dns_record': 'dns',
+    'cloudflare_zero_trust_access_application': 'access-application',
+    'cloudflare_zero_trust_access_group': 'access-group',
+    'cloudflare_zero_trust_access_policy': 'access-policy',
+    'cloudflare_zero_trust_access_service_token': 'service-token',
+    'cloudflare_zero_trust_access_short_lived_certificate': 'ssh-certificate',
+    'cloudflare_zero_trust_tunnel_cloudflared': 'tunnel',
+    'cloudflare_zero_trust_tunnel_cloudflared_config': 'tunnel-config',
+    'cloudflare_zero_trust_device_default_profile': 'warp-profile',
+    'cloudflare_zero_trust_gateway_logging': 'gateway-logging',
+    'cloudflare_r2_bucket': 'bucket',
+    'linode_instance': 'host', 'linode_firewall': 'firewall'}
+
+
+def drift_summary(plan):
+    """Emit bounded literal labels, never refresh values or arbitrary keys."""
+    drift = plan.get('resource_drift', [])
+    if not isinstance(drift, list):
+        return 'invalid-section'
+    count = 'zero' if not drift else 'one' if len(drift) == 1 else 'multiple'
+    rows = set()
+    for row in drift:
+        address, change = row['address'], row['change']
+        host_match = (not row.get('previous_address') and change['actions'] == ['delete']
+                      and isinstance(change.get('before'), dict)
+                      and str(change['before'].get('id')) == '110786270'
+                      and change.get('after') is None)
+        category = (('allowed-host-match' if host_match else 'allowed-host-mismatch')
+                    if address == HOST else
+                    'retirement-delete' if address in DELETE else
+                    'retained-bucket' if address in (BUCKET, OLD_BUCKET) else
+                    'other-resource')
+        kind = DRIFT_TYPES.get(row.get('type'), 'other-type')
+        action = next((label for actions, label in (
+            (['no-op'], 'no-op'), (['update'], 'update'), (['delete'], 'delete'),
+            (['create'], 'create'), (['read'], 'read'),
+            (['delete', 'create'], 'replace'), (['create', 'delete'], 'replace'))
+            if change['actions'] == actions), 'invalid-action')
+        before, after = change.get('before'), change.get('after')
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            rows.add((category, kind, action, 'whole-object'))
+            continue
+        changed = {key for key in set(before) | set(after)
+                   if key not in before or key not in after or before[key] != after[key]}
+        fields = {field for field in DRIFT_FIELDS if field in changed}
+        if changed.difference(DRIFT_FIELDS):
+            fields.add('other-field')
+        if not fields:
+            fields.add('no-field-difference')
+        for field in fields:
+            shape = ('unclassified' if field not in DRIFT_FIELDS else
+                     'added' if field not in before else
+                     'removed' if field not in after else 'changed')
+            rows.add((category, kind, action, field, shape))
+    ordered = sorted(rows)
+    return 'rows/' + count + '; ' + '; '.join('/'.join(row) for row in ordered[:16]) + (
+        '; more-categories' if len(ordered) > 16 else '')
+
+
 def check(plan, complete):
     need(plan["format_version"].split(".")[0] == "1" and not plan.get("errored")
          and plan.get("complete", True) is True and not plan.get("deferred_changes")
@@ -222,6 +291,12 @@ if __name__ == "__main__":
         plan = json.load(sys.stdin)
         print(json.dumps(check(plan, bool(sys.argv[1:])), sort_keys=True))
     except PlanRefusal as error:
+        if str(error) in ("unexpected refresh drift", "unexpected refresh effect"):
+            try:
+                summary = drift_summary(plan)
+            except (TypeError, KeyError, IndexError, AttributeError, ValueError, RecursionError):
+                summary = "diagnostic-unavailable"
+            print("c0test retirement refresh: " + summary, file=sys.stderr)
         if str(error) == "unknown planned resource value":
             try:
                 summary = unknown_summary(plan) + "; " + warp_summary(plan)
