@@ -39,16 +39,15 @@ export function badgePosition(rect, width, height, used) {
   const clamp = (value, size) => Math.max(1, Math.min(value, size - step));
   const anchorX = clamp((rect.x + rect.width) * width - 14, width);
   const anchorY = clamp(rect.y * height - 8, height);
-  for (let offset = 0; offset <= used.length * step; offset += step) {
-    const candidates = [
-      [anchorX + offset, anchorY], [anchorX - offset, anchorY],
-      [anchorX, anchorY + offset], [anchorX, anchorY - offset],
-    ];
-    for (const [x, y] of candidates) {
-      const left = clamp(x, width);
-      const top = clamp(y, height);
-      if (used.every(badge => Math.abs(badge.x - left) >= step || Math.abs(badge.y - top) >= step)) {
-        return { x: left, y: top };
+  for (let radius = 0; radius <= used.length; radius++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const dy = radius - Math.abs(dx);
+      const left = clamp(anchorX + dx * step, width);
+      for (const y of dy ? [anchorY - dy * step, anchorY + dy * step] : [anchorY]) {
+        const top = clamp(y, height);
+        if (used.every(badge => Math.abs(badge.x - left) >= step || Math.abs(badge.y - top) >= step)) {
+          return { x: left, y: top };
+        }
       }
     }
   }
@@ -75,6 +74,8 @@ function activate({ request, observe }) {
   let recentToolbar;
   let hint;
   let hintOwner;
+  const toolbarId = crypto.randomUUID();
+  let toolbarCount = 0;
 
   function element(tag, className, label) {
     const node = document.createElement(tag);
@@ -92,6 +93,9 @@ function activate({ request, observe }) {
 
   function labelToolbar(control) {
     const name = element("span", "oc-ask-button-label");
+    const description = element("span");
+    description.hidden = true;
+    description.id = `oc-ask-hint-${toolbarId}-${++toolbarCount}`;
     const namespace = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(namespace, "svg");
     icon.setAttribute("viewBox", "0 0 20 20");
@@ -101,8 +105,15 @@ function activate({ request, observe }) {
     const pointer = document.createElementNS(namespace, "path");
     pointer.setAttribute("d", "m9 8 8 4-4 1-1 4Z");
     icon.append(outline, pointer);
-    control.replaceChildren(icon, name);
-    return name;
+    control.replaceChildren(icon, name, description);
+    control.setAttribute("aria-describedby", description.id);
+    return { name, description };
+  }
+
+  function toolbarInstruction(action) {
+    return action === "Ask for changes"
+      ? "Point at an item to suggest a change"
+      : "Point at an item to ask about it";
   }
 
   function hideToolbarHint(control) {
@@ -115,13 +126,12 @@ function activate({ request, observe }) {
     if (control.disabled) return;
     if (!hint) {
       hint = element("div", "oc-ask-hint");
-      hint.id = "oc-ask-toolbar-hint";
       hint.setAttribute("role", "tooltip");
+      hint.setAttribute("aria-hidden", "true");
       document.body.append(hint);
     }
     hintOwner = control;
-    const project = control.getAttribute("aria-label") === "Ask for changes";
-    const instruction = project ? "Point at an item to suggest a change" : "Point at an item to ask about it";
+    const instruction = toolbarInstruction(control.getAttribute("aria-label"));
     hint.replaceChildren(element("span", "", instruction), element("kbd", "", "Ctrl+Shift+."));
     hint.hidden = false;
     const rect = control.getBoundingClientRect();
@@ -759,11 +769,12 @@ function activate({ request, observe }) {
 
   const sync = () => {
     if (active && !current(active)) close(active);
-    for (const [panel, { control, name }] of panels) {
+    for (const [panel, { control, name, description }] of panels) {
       const tab = tabFor(panel);
       const action = annotationAction(tab?.url);
       if (name.textContent !== action) {
         name.textContent = action;
+        description.textContent = toolbarInstruction(action);
         control.setAttribute("aria-label", action);
         if (hintOwner === control) showToolbarHint(control);
       }
@@ -774,6 +785,11 @@ function activate({ request, observe }) {
   window.addEventListener("openclaw:native-browser-state", sync);
 
   const shortcut = event => {
+    if (event.key === "Escape" && hintOwner) {
+      hideToolbarHint(hintOwner);
+      event.preventDefault();
+      return;
+    }
     if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey ||
         event.altKey || event.metaKey || event.code !== "Period" ||
         event.composedPath().some(target => target?.isContentEditable ||
@@ -811,17 +827,16 @@ function activate({ request, observe }) {
     let control = panels.get(panel)?.control;
     if (!control?.isConnected) {
       control = button("", () => start(panel, control), "oc-ask-button");
-      const name = labelToolbar(control);
+      const label = labelToolbar(control);
       control.setAttribute("aria-pressed", "false");
       control.setAttribute("aria-keyshortcuts", "Control+Shift+.");
-      control.setAttribute("aria-describedby", "oc-ask-toolbar-hint");
       control.onpointerenter = () => showToolbarHint(control);
       control.onpointerleave = () => hideToolbarHint(control);
       control.onfocus = () => showToolbarHint(control);
       control.onblur = () => hideToolbarHint(control);
       address.before(control);
       address.closest(".bp-toolbar")?.setAttribute("data-oc-ask-toolbar", "");
-      panels.set(panel, { control, name });
+      panels.set(panel, { control, ...label });
     }
     recentToolbar = control;
     sync();

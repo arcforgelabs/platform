@@ -19,13 +19,15 @@ test("local development pages get change wording and public pages keep Ask Agent
 
 test("marker badges at a viewport edge stay distinct and inside the pane", () => {
   const rect = { x: .95, width: .05, y: 0 };
-  const positions = [];
-  for (let index = 0; index < 6; index++) {
-    const next = badgePosition(rect, 260, 200, positions);
-    assert.ok(next.x >= 1 && next.x + 23 < 260);
-    assert.ok(next.y >= 1 && next.y + 23 < 200);
-    assert.ok(positions.every(old => Math.abs(old.x - next.x) >= 25 || Math.abs(old.y - next.y) >= 25));
-    positions.push(next);
+  for (const [width, height] of [[260, 200], [100, 100]]) {
+    const positions = [];
+    for (let index = 0; index < 6; index++) {
+      const next = badgePosition(rect, width, height, positions);
+      assert.ok(next.x >= 1 && next.x + 23 < width);
+      assert.ok(next.y >= 1 && next.y + 23 < height);
+      assert.ok(positions.every(old => Math.abs(old.x - next.x) >= 25 || Math.abs(old.y - next.y) >= 25));
+      positions.push(next);
+    }
   }
 });
 
@@ -109,6 +111,8 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
   try {
     const dispose = ui.activate();
     assert.equal(installed.children[1].textContent, "Ask for changes");
+    assert.equal(installed.getAttribute("aria-describedby"), installed.children[2].id);
+    assert.equal(installed.children[2].textContent, "Point at an item to suggest a change");
     assert.equal(installed.getAttribute("aria-keyshortcuts"), "Control+Shift+.");
     assert.ok(toolbar.attributes.has("data-oc-ask-toolbar"));
     assert.equal(installed.disabled, false);
