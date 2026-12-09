@@ -1,3 +1,32 @@
+.oc-ask-hint {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--border, #41444b);
+  border-radius: 10px;
+  background: var(--card, #1c1e24);
+  color: var(--text, #f1f2f5);
+  box-shadow: 0 5px 16px #0003;
+  font: 500 12px/1.4 system-ui;
+  pointer-events: none;
+}
+
+.oc-ask-hint[hidden] {
+  display: none;
+}
+
+.oc-ask-hint kbd {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--secondary, #33363e);
+  font: inherit;
+}
+
 .oc-ask-button {
   display: inline-flex;
   align-items: center;

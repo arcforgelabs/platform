@@ -19,6 +19,21 @@ function markerLabel(marker) {
   return marker.name || (marker.target ? "Selected element" : "Page area");
 }
 
+export function annotationAction(url) {
+  let page;
+  try {
+    page = new URL(url);
+  } catch {
+    return "Ask Agent";
+  }
+  if (!["http:", "https:"].includes(page.protocol)) return "Ask Agent";
+  const host = page.hostname.replace(/\.$/, "");
+  const localPreview = host === "localhost" || host.endsWith(".localhost") ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) ||
+    host === "[::1]" || host === "0.0.0.0";
+  return localPreview ? "Ask for changes" : "Ask Agent";
+}
+
 export function badgePosition(rect, width, height, used) {
   const step = 25;
   const clamp = (value, size) => Math.max(1, Math.min(value, size - step));
@@ -57,6 +72,9 @@ function activate({ request, observe }) {
   const panels = new Map();
   const limit = 6;
   let active;
+  let recentToolbar;
+  let hint;
+  let hintOwner;
 
   function element(tag, className, label) {
     const node = document.createElement(tag);
@@ -73,7 +91,7 @@ function activate({ request, observe }) {
   }
 
   function labelToolbar(control) {
-    const name = element("span", "oc-ask-button-label", "Ask Agent");
+    const name = element("span", "oc-ask-button-label");
     const namespace = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(namespace, "svg");
     icon.setAttribute("viewBox", "0 0 20 20");
@@ -84,6 +102,31 @@ function activate({ request, observe }) {
     pointer.setAttribute("d", "m9 8 8 4-4 1-1 4Z");
     icon.append(outline, pointer);
     control.replaceChildren(icon, name);
+    return name;
+  }
+
+  function hideToolbarHint(control) {
+    if (hintOwner !== control) return;
+    hint.hidden = true;
+    hintOwner = undefined;
+  }
+
+  function showToolbarHint(control) {
+    if (control.disabled) return;
+    if (!hint) {
+      hint = element("div", "oc-ask-hint");
+      hint.id = "oc-ask-toolbar-hint";
+      hint.setAttribute("role", "tooltip");
+      document.body.append(hint);
+    }
+    hintOwner = control;
+    const project = control.getAttribute("aria-label") === "Ask for changes";
+    const instruction = project ? "Point at an item to suggest a change" : "Point at an item to ask about it";
+    hint.replaceChildren(element("span", "", instruction), element("kbd", "", "Ctrl+Shift+."));
+    hint.hidden = false;
+    const rect = control.getBoundingClientRect();
+    hint.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - hint.offsetWidth - 8))}px`;
+    hint.style.top = `${rect.bottom + 6}px`;
   }
 
   function selectionPointer() {
@@ -147,6 +190,7 @@ function activate({ request, observe }) {
   // Open the stock Inspect element mode. It captures the viewport and hands presentation
   // back to the panel while we collect marks. The regular browser menu stays available.
   function start(panel, control) {
+    hideToolbarHint(control);
     if (active?.panel === panel) {
       close(active, true);
       return;
@@ -362,6 +406,7 @@ function activate({ request, observe }) {
     draft.layer = layer;
     draft.image = image;
     draft.review = review;
+    let badges = [];
 
     async function renderAdjustments(markers) {
       if (!markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
@@ -393,21 +438,29 @@ function activate({ request, observe }) {
     }
     draft.renderAdjustments = renderAdjustments;
 
+    function positionBadges() {
+      const positions = [];
+      for (const { badge, rect } of badges) {
+        const position = badgePosition(rect, layer.clientWidth, layer.clientHeight, positions);
+        positions.push(position);
+        badge.style.left = `${position.x}px`;
+        badge.style.top = `${position.y}px`;
+      }
+    }
+
     function refresh() {
       marked.replaceChildren();
-      const positions = [];
+      badges = [];
       for (const marker of draft.markers) {
         const box = element("div", "oc-ask-mark");
         const rect = (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect;
         drawBox(box, rect);
         const badge = button(String(marker.number), () => { if (!draft.rendering) edit(marker); }, "oc-ask-badge");
         badge.setAttribute("aria-label", `Edit marker ${marker.number}`);
-        const position = badgePosition(rect, layer.clientWidth, layer.clientHeight, positions);
-        positions.push(position);
-        badge.style.left = `${position.x}px`;
-        badge.style.top = `${position.y}px`;
+        badges.push({ badge, rect });
         marked.append(box, badge);
       }
+      positionBadges();
       preview.disabled = draft.rendering || draft.markers.length === 0;
       compare.hidden = !draft.adjusted;
       compare.textContent = adjusted.hidden ? "Show edits" : "Original";
@@ -590,7 +643,7 @@ function activate({ request, observe }) {
     draft.resize = new ResizeObserver(() => {
       if (!layer.isConnected) return;
       position();
-      refresh();
+      positionBadges();
     });
     draft.resize.observe(image);
     draft.resize.observe(overlay.parentElement);
@@ -706,12 +759,31 @@ function activate({ request, observe }) {
 
   const sync = () => {
     if (active && !current(active)) close(active);
-    for (const [panel, control] of panels) {
+    for (const [panel, { control, name }] of panels) {
       const tab = tabFor(panel);
+      const action = annotationAction(tab?.url);
+      if (name.textContent !== action) {
+        name.textContent = action;
+        control.setAttribute("aria-label", action);
+        if (hintOwner === control) showToolbarHint(control);
+      }
       control.disabled = active?.panel !== panel && (!panel.browserPanelIsOpen() || !tab?.url || tab.loading);
+      if (control.disabled) hideToolbarHint(control);
     }
   };
   window.addEventListener("openclaw:native-browser-state", sync);
+
+  const shortcut = event => {
+    if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey ||
+        event.altKey || event.metaKey || event.code !== "Period" ||
+        event.composedPath().some(target => target?.isContentEditable ||
+          target?.matches?.("input, textarea, select, [role='textbox']"))) return;
+    const control = active?.control ?? recentToolbar;
+    if (!control?.isConnected || control.disabled) return;
+    event.preventDefault();
+    control.click();
+  };
+  window.addEventListener("keydown", shortcut);
 
   const stopObserving = observe((message, reply) => {
     if (!reply?.ok) return;
@@ -724,8 +796,11 @@ function activate({ request, observe }) {
     }
     if (message.type !== "present") return;
     if (!message.visible || !message.rect) return sync();
-    for (const [panel, control] of panels) {
-      if (!control.isConnected) panels.delete(panel);
+    for (const [panel, { control }] of panels) {
+      if (!control.isConnected) {
+        hideToolbarHint(control);
+        panels.delete(panel);
+      }
     }
     const { x, y, width, height } = message.rect;
     let panel = descendantsAt(x + width / 2, y + height / 2);
@@ -733,23 +808,31 @@ function activate({ request, observe }) {
     const root = panel?.shadowRoot ?? panel;
     const address = root?.querySelector(".bp-toolbar-location");
     if (!address || !panel.sessionKey) return;
-    let control = panels.get(panel);
+    let control = panels.get(panel)?.control;
     if (!control?.isConnected) {
       control = button("", () => start(panel, control), "oc-ask-button");
-      labelToolbar(control);
+      const name = labelToolbar(control);
       control.setAttribute("aria-pressed", "false");
+      control.setAttribute("aria-keyshortcuts", "Control+Shift+.");
+      control.setAttribute("aria-describedby", "oc-ask-toolbar-hint");
+      control.onpointerenter = () => showToolbarHint(control);
+      control.onpointerleave = () => hideToolbarHint(control);
+      control.onfocus = () => showToolbarHint(control);
+      control.onblur = () => hideToolbarHint(control);
       address.before(control);
       address.closest(".bp-toolbar")?.setAttribute("data-oc-ask-toolbar", "");
-      panels.set(panel, control);
+      panels.set(panel, { control, name });
     }
-    control.title = "Point at a page element or area to ask about it";
+    recentToolbar = control;
     sync();
   });
   return () => {
     stopObserving();
     window.removeEventListener("openclaw:native-browser-state", sync);
+    window.removeEventListener("keydown", shortcut);
     if (active) close(active, true);
-    for (const control of panels.values()) {
+    hint?.remove();
+    for (const { control } of panels.values()) {
       const toolbar = control.closest(".bp-toolbar");
       control.remove();
       if (!toolbar?.querySelector(".oc-ask-button")) toolbar?.removeAttribute("data-oc-ask-toolbar");

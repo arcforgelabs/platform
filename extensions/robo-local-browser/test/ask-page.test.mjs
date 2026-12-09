@@ -3,7 +3,19 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
-const { default: ui, annotationMessage, badgePosition } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+const { default: ui, annotationAction, annotationMessage, badgePosition } =
+  await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+
+test("local development pages get change wording and public pages keep Ask Agent", () => {
+  for (const url of ["http://localhost:5173/", "https://design.localhost/",
+    "http://127.0.0.2/", "http://[::1]:8080/", "http://0.0.0.0:3000/"]) {
+    assert.equal(annotationAction(url), "Ask for changes", url);
+  }
+  for (const url of ["https://localhost.example.com/", "https://site.example/localhost",
+    "http://192.168.1.10/", "file:///workspace/index.html", "about:blank", "", undefined]) {
+    assert.equal(annotationAction(url), "Ask Agent", String(url));
+  }
+});
 
 test("marker badges at a viewport edge stay distinct and inside the pane", () => {
   const rect = { x: .95, width: .05, y: 0 };
@@ -96,12 +108,17 @@ test("the installed entry mounts and removes the desktop toolbar contribution", 
   } });
   try {
     const dispose = ui.activate();
-    assert.equal(installed.children[1].textContent, "Ask Agent");
+    assert.equal(installed.children[1].textContent, "Ask for changes");
+    assert.equal(installed.getAttribute("aria-keyshortcuts"), "Control+Shift+.");
     assert.ok(toolbar.attributes.has("data-oc-ask-toolbar"));
     assert.equal(installed.disabled, false);
     tab.loading = true;
     sync();
     assert.equal(installed.disabled, true);
+    tab.url = "https://example.test/";
+    tab.loading = false;
+    sync();
+    assert.equal(installed.children[1].textContent, "Ask Agent");
     const first = installed;
     const disposeNext = ui.activate();
     dispose();
