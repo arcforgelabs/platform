@@ -12,3 +12,11 @@ Open a browser tab in the desktop chat and send a message asking the agent to
 use that tab. The plugin binds the message to the signed-in desktop connection.
 The app checks which tab is visible before each action. The existing `browser`
 tool provides Gateway browsing.
+
+## Ask Agent
+
+Install and enable the ClawHub plugin on the Gateway. Open its Control UI in a
+Linux desktop build that supports the Ask Agent bridge. The installed plugin
+loads the toolbar, marker notes, style adjustments and annotation preview when
+a local tab is visible. Reconnect the desktop after an upgrade to load the
+current plugin interface. Browser-only clients continue to use Gateway tabs.

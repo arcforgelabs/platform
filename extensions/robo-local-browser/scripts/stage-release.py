@@ -8,7 +8,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = 'extensions/robo-local-browser'
-PAYLOAD = ('package.json', 'index.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE')
+UI_ENTRY = 'dist/control-ui/ask-page.js'
+UI_STYLE = 'dist/control-ui/ask-page.css'
+PAYLOAD = ('package.json', 'index.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE', UI_ENTRY, UI_STYLE)
 spec = importlib.util.spec_from_file_location(
     'platform_plugin_stage', ROOT.parent / 'fergus/scripts/stage-release.py')
 shared = importlib.util.module_from_spec(spec)
@@ -32,12 +34,15 @@ def stage(output):
     if (package['name'] != '@arcforgelabs/openclaw-robo-local-browser'
             or manifest['id'] != 'arcforgelabs-robo-local-browser'
             or package['version'] != manifest['version']
-            or package['openclaw']['extensions'] != ['./index.mjs']):
+            or package['openclaw']['extensions'] != ['./index.mjs']
+            or manifest.get('controlUi') != {'entry': UI_ENTRY, 'styles': [UI_STYLE]}):
         raise ValueError('Unexpected package identity or entry point')
 
     output.mkdir(parents=True)
     for relative, data in payload.items():
-        (output / relative).write_bytes(data)
+        destination = output / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
     if shared._hashes(output, PAYLOAD) != hashes:
         raise ValueError('Staged package differs from the tracked source')
     (output / 'PROVENANCE.json').write_text(json.dumps({
