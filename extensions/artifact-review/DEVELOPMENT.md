@@ -87,7 +87,7 @@ This is necessary because srcdoc inherits stock Control UI script-src self.
 An inline nonce cannot relax that inherited policy. No core CSP change is needed.
 The document's own policy permits only the exact runtime URL.
 
-Backend methods declare profileAccess=required and sessionAccess.mode=write.
+Backend methods declare operator.write, profileAccess=required and sessionAccess.mode=write. The inline descriptor also requires operator.write.
 The host owns participation and role checks. The plugin checks the current handler,
 current session grant and exact stored agent/session before each effect or read.
 A resource ID, SHA, display name or document payload does not grant access.

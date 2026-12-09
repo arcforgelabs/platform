@@ -18,7 +18,7 @@ export function register(api:OpenClawPluginApi){
   let store:ReviewStore|undefined;
   const db=()=>store??=new ReviewStore(join(api.runtime.state.resolveStateDir(process.env),'artifact-review'));
   api.registerService({id:'artifact-review-store',start:()=>{},stop:()=>{store?.close();store=undefined;}});
-  api.session.controls.registerControlUiDescriptor({id:'review',surface:'inline',version:1,label:'Artifact Review',requiredScopes:['operator.read']});
+  api.session.controls.registerControlUiDescriptor({id:'review',surface:'inline',version:1,label:'Artifact Review',requiredScopes:['operator.write']});
   api.registerTool({contextVersion:2,create(ctx){
     return {name:'artifact_review_publish',label:'Publish review artifact',description:'Publish a parallel, immutable static HTML/SVG review revision in this session. Supply the complete HTML and its SHA-256. Scripts, external assets and forms are not supported. Does not send notes or replace existing artifacts.',parameters:Type.Object({title:Type.String({minLength:1,maxLength:120}),html:Type.String({minLength:1,maxLength:MAX_HTML}),sha256:Type.String({pattern:'^[a-f0-9]{64}$'})},{additionalProperties:false}),async execute(_id,args){
       ctx.assertInvocationCurrent();
@@ -62,7 +62,7 @@ export function register(api:OpenClawPluginApi){
         return db().begin(binding,p.id,p.version as number,p.requestId,p.noteIds as string[],current);
       }
       return db().outcome(binding,p.id,p.version as number,p.requestId,p.outcome as Outcome,current);
-    },{scope:op==='get'?'operator.read':'operator.write',profileAccess:'required',sessionAccess:{mode:'write'}});
+    },{scope:'operator.write',profileAccess:'required',sessionAccess:{mode:'write'}});
   }
 }
 export default definePluginEntry({id:PLUGIN_ID,name:'Artifact Review',description:'Isolated artifact review with revision-bound notes.',configSchema:emptyPluginConfigSchema(),register});
