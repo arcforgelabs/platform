@@ -257,6 +257,8 @@ module "team_cloud" {
   # A bigger size (platform#814): the order runner writes plan only when it
   # is not the module default. No line is the default (null, nullable).
   plan = try(each.value.plan, null)
+  # The Haven replacement has a larger worktree volume (platform#2005).
+  worktrees_gb = each.key == "b2ka0z" ? 100 : 40
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id
