@@ -179,8 +179,6 @@ Expected at the first read:
 - The two `retire` rows `linode-stack-tokens` and `old-gateway-keys` have a
   `check_by` of 10 Nov 2026. "Key past its date" fires for them, unless
   their rows change first (Order, step 12).
-- The live row `website-replit-github-token` expires on 2 Dec 2026. "Key due
-  within 30 days" sends warning email for it. Gate test 16 can use it.
 
 ## IRM gate
 
