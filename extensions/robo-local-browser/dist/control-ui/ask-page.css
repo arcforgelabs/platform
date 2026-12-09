@@ -159,8 +159,6 @@
 
 .oc-ask-layer .oc-ask-badge {
   position: absolute;
-  inset: clamp(1px, calc(var(--mark-y) - 8px), calc(100% - 24px)) auto auto
-    clamp(1px, calc(var(--mark-x) + var(--mark-width) - 14px), calc(100% - 24px));
   pointer-events: auto;
   display: grid;
   place-items: center;

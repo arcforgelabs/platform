@@ -19,6 +19,27 @@ function markerLabel(marker) {
   return marker.name || (marker.target ? "Selected element" : "Page area");
 }
 
+export function badgePosition(rect, width, height, used) {
+  const step = 25;
+  const clamp = (value, size) => Math.max(1, Math.min(value, size - step));
+  const anchorX = clamp((rect.x + rect.width) * width - 14, width);
+  const anchorY = clamp(rect.y * height - 8, height);
+  for (let offset = 0; offset <= used.length * step; offset += step) {
+    const candidates = [
+      [anchorX + offset, anchorY], [anchorX - offset, anchorY],
+      [anchorX, anchorY + offset], [anchorX, anchorY - offset],
+    ];
+    for (const [x, y] of candidates) {
+      const left = clamp(x, width);
+      const top = clamp(y, height);
+      if (used.every(badge => Math.abs(badge.x - left) >= step || Math.abs(badge.y - top) >= step)) {
+        return { x: left, y: top };
+      }
+    }
+  }
+  return { x: anchorX, y: anchorY };
+}
+
 export function annotationMessage(markers, showsEdits) {
   const lines = [
     markers.length === 1 ? "1 marked area on the attached page." : `${markers.length} marked areas on the attached page.`,
@@ -243,6 +264,7 @@ function activate({ request, observe }) {
         if (type === "number") {
           input.min = min;
           input.max = max;
+          input.setAttribute("aria-label", `${label} in pixels`);
           input.placeholder = values[key]?.match(/^(-?[\d.]+)px$/)?.[1] ?? "Mixed";
           const measure = element("span", "oc-ask-measure");
           const unit = element("span", "oc-ask-unit", "px");
@@ -354,13 +376,17 @@ function activate({ request, observe }) {
 
     function refresh() {
       marked.replaceChildren();
+      const positions = [];
       for (const marker of draft.markers) {
         const box = element("div", "oc-ask-mark");
         const rect = (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect;
         drawBox(box, rect);
         const badge = button(String(marker.number), () => { if (!draft.rendering) edit(marker); }, "oc-ask-badge");
         badge.setAttribute("aria-label", `Edit marker ${marker.number}`);
-        drawBox(badge, rect);
+        const position = badgePosition(rect, layer.clientWidth, layer.clientHeight, positions);
+        positions.push(position);
+        badge.style.left = `${position.x}px`;
+        badge.style.top = `${position.y}px`;
         marked.append(box, badge);
       }
       preview.disabled = draft.rendering || draft.markers.length === 0;
@@ -523,7 +549,11 @@ function activate({ request, observe }) {
       layer.style.height = `${bounds.height}px`;
     };
     position();
-    draft.resize = new ResizeObserver(() => { if (layer.isConnected) position(); });
+    draft.resize = new ResizeObserver(() => {
+      if (!layer.isConnected) return;
+      position();
+      refresh();
+    });
     draft.resize.observe(image);
     draft.resize.observe(overlay.parentElement);
   }

@@ -3,7 +3,19 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
-const { default: ui, annotationMessage } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+const { default: ui, annotationMessage, badgePosition } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+
+test("marker badges at a viewport edge stay distinct and inside the pane", () => {
+  const rect = { x: .95, width: .05, y: 0 };
+  const positions = [];
+  for (let index = 0; index < 6; index++) {
+    const next = badgePosition(rect, 260, 200, positions);
+    assert.ok(next.x >= 1 && next.x + 23 < 260);
+    assert.ok(next.y >= 1 && next.y + 23 < 200);
+    assert.ok(positions.every(old => Math.abs(old.x - next.x) >= 25 || Math.abs(old.y - next.y) >= 25));
+    positions.push(next);
+  }
+});
 
 test("annotation chat text describes the notes and edits without exposing page data", () => {
   const markers = [{
