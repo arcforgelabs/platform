@@ -46,6 +46,8 @@ module "edge" {
   # Arc Forge sign-in: the account's members, by the organization claim.
   # The file holds no staff list (customers/README.md, version 2).
   account_claim        = var.login == "arcforge" ? var.client_id : ""
+  ssh_group_support    = var.ssh_group_support
+  ssh_support_group    = var.ssh_support_group
   support_group_id     = var.support_group_id
   account_id           = var.account_id
   zone_id              = var.zone_id

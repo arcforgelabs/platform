@@ -43,6 +43,8 @@ module "edge" {
   staff_email_domain   = var.staff_email_domain
   staff_emails         = var.staff_emails
   account_claim        = var.login == "arcforge" ? var.client_id : ""
+  ssh_group_support    = var.ssh_group_support
+  ssh_support_group    = var.ssh_support_group
   support_group_id     = var.support_group_id
   account_id           = var.account_id
   zone_id              = var.zone_id

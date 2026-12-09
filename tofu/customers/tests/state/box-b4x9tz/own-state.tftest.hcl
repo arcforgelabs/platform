@@ -60,11 +60,12 @@ mock_provider "vultr" {
 }
 
 variables {
-  state_passphrase       = "test-passphrase-that-is-long-enough-000"
-  linode_token           = "test"
-  tailscale_oauth_client = "tskey-client-kTEST-notreal"
-  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
-  customers_dir          = "tests/fixtures/team-server"
+  support_ssh_roster_file = "tests/fixtures/support-ssh-disabled.json"
+  state_passphrase        = "test-passphrase-that-is-long-enough-000"
+  linode_token            = "test"
+  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key  = "ssh-ed25519 AAAATEST gateway"
+  customers_dir           = "tests/fixtures/team-server"
 }
 
 # The file has two boxes: the team server c7k2mq and the standard box b4x9tz.

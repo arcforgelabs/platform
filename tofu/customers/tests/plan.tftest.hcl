@@ -38,11 +38,12 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 
 variables {
-  state_passphrase       = "test-passphrase-that-is-long-enough-000"
-  linode_token           = "test"
-  tailscale_oauth_client = "tskey-client-kTEST-notreal"
-  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
-  customers_dir          = "tests/fixtures/one"
+  support_ssh_roster_file = "tests/fixtures/support-ssh-disabled.json"
+  state_passphrase        = "test-passphrase-that-is-long-enough-000"
+  linode_token            = "test"
+  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key  = "ssh-ed25519 AAAATEST gateway"
+  customers_dir           = "tests/fixtures/one"
   # These runs plan the shared state (the default workspace), so every
   # fixture box is named as a box of the shared state. tests/state plans the own
   # state of one box.
@@ -435,5 +436,23 @@ run "retired_test_bucket_is_kept_without_a_gateway" {
       cloudflare_r2_bucket.retired_c0test[0].name == "c0test-gw-backups" &&
     !contains(keys(module.gateway), "c0test"))
     error_message = "Keep the retired test bucket without a c0test Gateway."
+  }
+}
+
+run "support_ssh_pilot_owns_only_the_named_lookup" {
+  command = plan
+
+  variables {
+    customers_dir           = "tests/fixtures/support-ssh"
+    support_ssh_roster_file = "tests/fixtures/support-ssh/support-ssh.json"
+  }
+
+  assert {
+    condition = (
+      keys(random_bytes.support_ssh_lookup) == ["b4x9tz"] &&
+      one(cloudflare_zero_trust_access_group.ssh_support[0].include).email.email == "operator@arcforge.au" &&
+      cloudflare_workers_custom_domain.support_ssh[0].hostname == "support-ssh-auth.arcforge.space"
+    )
+    error_message = "The pilot uses individual members and a lookup credential for the selected box only."
   }
 }

@@ -2404,6 +2404,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         run_env = env
         ssh_ca = ""
         expiry = ""
+        group_support = False
         if maintenance or team:
             if mode == "users":
                 secrets, internal_identity = maintenance_inputs(dest, env, team=team, users_only=True)
@@ -2427,6 +2428,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                         raise ValueError("invalid rehearsal SSH sign-in in applied state")
                     secrets["ssh_support_email"] = named_ssh_email
             run_env = ssh_env(outputs, env)
+            if mode != "users" and login == "arcforge" and client != "b2ka0z":
+                lookup = ((outputs.get("support_ssh_lookup") or {}).get("value") or {}).get(client)
+                group_support = built.get("ssh_group_support") is True or lookup is not None
+                if lookup is not None:
+                    if (not isinstance(lookup, dict)
+                            or lookup.get("hostname") != "support-ssh-auth.arcforge.space"
+                            or not isinstance(lookup.get("token"), str)
+                            or not re.fullmatch(r"[a-f0-9]{64}", lookup["token"])):
+                        raise ValueError("invalid applied support SSH lookup")
+                    secrets["support_ssh_lookup"] = lookup
             if mode != "users":
                 ssh_ca = ssh_ca_key(outputs, client)
                 expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
@@ -2464,6 +2475,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 extra["openclaw_gateway_ssh_ca"] = ssh_ca
                 # Empty: no open grant, so sshd accepts no support certificate.
                 extra["openclaw_gateway_support_expiry"] = expiry
+                if group_support:
+                    extra["openclaw_gateway_support_ssh_enrolled"] = True
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "backup-now":

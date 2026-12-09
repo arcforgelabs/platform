@@ -9,6 +9,15 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 # writes it for one run and passes its path here. Read with no_log; no value
 # goes in argv or a log.
 openclaw_gateway_controller_secrets: ""
+# From applied customer state and passed in the runner's protected input file.
+openclaw_gateway_support_ssh_lookup: >-
+  {{
+    (
+      lookup('ansible.builtin.file', openclaw_gateway_controller_secrets) | from_json
+      if openclaw_gateway_controller_secrets else {}
+    ).support_ssh_lookup | default({})
+  }}
+
 
 # Upstream's installer and version (New Customer Gateway, phase 3). Only a
 # box's first install uses it; after that the box's own update owns the

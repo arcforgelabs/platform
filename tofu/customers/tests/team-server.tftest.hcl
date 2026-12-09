@@ -52,11 +52,12 @@ mock_provider "vultr" {
 }
 
 variables {
-  state_passphrase       = "test-passphrase-that-is-long-enough-000"
-  linode_token           = "test"
-  tailscale_oauth_client = "tskey-client-kTEST-notreal"
-  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
-  customers_dir          = "tests/fixtures/team-server"
+  support_ssh_roster_file = "tests/fixtures/support-ssh-disabled.json"
+  state_passphrase        = "test-passphrase-that-is-long-enough-000"
+  linode_token            = "test"
+  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key  = "ssh-ed25519 AAAATEST gateway"
+  customers_dir           = "tests/fixtures/team-server"
   # These runs plan the shared state (the default workspace), so every
   # fixture box is named as a box of the shared state. tests/state plans the own
   # state of one box.

@@ -172,3 +172,20 @@ variable "allow_warp" {
   type    = bool
   default = false
 }
+
+variable "ssh_group_support" {
+  type    = bool
+  default = false
+  validation {
+    condition = !var.ssh_group_support || (
+      var.ssh_hostname != "" && var.account_claim != "" &&
+      !var.ssh_named_support && var.support_until != "always"
+    )
+    error_message = "Group support requires a dedicated customer SSH app with Arc Forge sign-in and no named exception."
+  }
+}
+
+variable "ssh_support_group" {
+  type    = object({ id = string })
+  default = null
+}

@@ -4,23 +4,24 @@
 output "gateways" {
   value = {
     for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => {
-      account         = g.account
-      hostname        = g.hostname
-      widget_hostname = g.widget_hostname
-      voice_hostname  = try(g.voice_hostname, "")
-      hooks_hostname  = try(g.hooks_hostname, "")
-      host            = g.host
-      ssh_hostname    = g.ssh_hostname
-      ssh_ca_key      = g.ssh_ca_public_key
-      support_open    = g.support_open
-      support_expiry  = g.support_ssh_expiry
-      linode_id       = g.linode_id
-      server_id       = try(g.server_id, null)
-      public_ips      = g.public_ips
-      tunnel_id       = g.tunnel_id
-      access_app_id   = g.access_app_id
-      access_aud      = g.access_aud
-      backup_bucket   = g.backup_bucket
+      account           = g.account
+      hostname          = g.hostname
+      widget_hostname   = g.widget_hostname
+      voice_hostname    = try(g.voice_hostname, "")
+      hooks_hostname    = try(g.hooks_hostname, "")
+      host              = g.host
+      ssh_hostname      = g.ssh_hostname
+      ssh_ca_key        = g.ssh_ca_public_key
+      support_open      = g.support_open
+      support_expiry    = g.support_ssh_expiry
+      ssh_group_support = contains(local.support_ssh_boxes, k)
+      linode_id         = g.linode_id
+      server_id         = try(g.server_id, null)
+      public_ips        = g.public_ips
+      tunnel_id         = g.tunnel_id
+      access_app_id     = g.access_app_id
+      access_aud        = g.access_aud
+      backup_bucket     = g.backup_bucket
     }
   }
 }
