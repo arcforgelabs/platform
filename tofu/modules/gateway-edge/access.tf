@@ -38,7 +38,7 @@ resource "cloudflare_zero_trust_access_group" "staff" {
   }
 }
 
-# Reusable policies: each refers to a group, never to a list of addresses.
+# Reusable policies: staff and the default support policy refer to groups.
 resource "cloudflare_zero_trust_access_policy" "staff" {
   account_id       = var.account_id
   name             = "${var.name} staff"
@@ -52,7 +52,10 @@ resource "cloudflare_zero_trust_access_policy" "support" {
   name             = "${var.name} Arc Forge support"
   decision         = "allow"
   session_duration = "8h"
-  include          = [{ group = { id = var.support_group_id } }]
+  include = concat(
+    var.ssh_support_email == null ? [{ group = { id = var.support_group_id } }] : [],
+    [for email in var.ssh_support_email[*] : { email = { email = email } }],
+  )
 }
 
 resource "cloudflare_zero_trust_access_application" "gateway" {
@@ -126,10 +129,11 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
   app_launcher_visible = false
   session_duration     = "1h"
 
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 },
-    { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
-  ]
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
+    # Reveal only whether a sign-in was configured, never its address.
+    !var.ssh_named_support || nonsensitive(var.ssh_support_email != null) ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
 }
 
 # Access signs a short-lived SSH certificate for each support session. sshd

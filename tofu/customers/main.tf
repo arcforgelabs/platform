@@ -44,6 +44,12 @@ locals {
   cloud_boxes    = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-cloud" }
   standard_boxes = { for k, b in local.state_boxes : k => b if !contains(concat(keys(local.team_boxes), keys(local.cloud_boxes)), k) }
 
+  rehearsal_ssh_email = local.own_box == "b2ka0z" && try(
+    local.cloud_boxes["b2ka0z"].account == "c235hc" &&
+    local.cloud_boxes["b2ka0z"].login == "arcforge" &&
+    try(local.cloud_boxes["b2ka0z"].instance, "01") == "01", false
+  ) ? var.samuel_email : null
+
   # Retirement must not remove Samuel from the existing shared group.
   # Normal plans keep the customer-derived policy; this adds no new member.
   support_emails = sort(distinct(concat(
@@ -258,7 +264,9 @@ module "team_cloud" {
   # is not the module default. No line is the default (null, nullable).
   plan = try(each.value.plan, null)
   # The Haven replacement has a larger worktree volume (platform#2005).
-  worktrees_gb = each.key == "b2ka0z" ? 100 : 40
+  worktrees_gb      = each.key == "b2ka0z" ? 100 : 40
+  ssh_named_support = each.key == "b2ka0z"
+  ssh_support_email = each.key == "b2ka0z" ? local.rehearsal_ssh_email : null
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id

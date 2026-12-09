@@ -2419,6 +2419,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             secrets = {} if mode in ("support", "users") else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
                        **customer_backup(client, initialize=mode != "check"), **router_key(client),
                        **twilio_box(client)}
+            if mode != "users" and account == "c235hc" and client == "b2ka0z":
+                host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
+                named_ssh_email = host.get("ssh_support_email")
+                if named_ssh_email is not None:
+                    if not isinstance(named_ssh_email, str) or not EMAIL.fullmatch(named_ssh_email):
+                        raise ValueError("invalid rehearsal SSH sign-in in applied state")
+                    secrets["ssh_support_email"] = named_ssh_email
             run_env = ssh_env(outputs, env)
             if mode != "users":
                 ssh_ca = ssh_ca_key(outputs, client)

@@ -208,6 +208,55 @@ run "support_closed_after_the_grant_ends" {
   }
 }
 
+run "named_support_uses_only_the_dedicated_ssh_app" {
+  command = plan
+  variables {
+    ssh_hostname           = "b2ka0z-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_named_support      = true
+    ssh_support_email      = "operator@example.invalid"
+  }
+  assert {
+    condition = (
+      nonsensitive(one(cloudflare_zero_trust_access_policy.support.include).email.email) == "operator@example.invalid" &&
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2 &&
+      cloudflare_zero_trust_access_policy.build[0].decision == "non_identity" &&
+      output.support_ssh_expiry == ""
+    )
+    error_message = "The SSH policy allows the named support email, keeps the build route, and needs a host grant for shell access."
+  }
+}
+
+run "named_support_without_a_sign_in_keeps_only_build_access" {
+  command = plan
+  variables {
+    ssh_hostname           = "b2ka0z-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_named_support      = true
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1 &&
+      cloudflare_zero_trust_access_application.ssh[0].policies[0].precedence == 1 &&
+      cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
+    )
+    error_message = "Without a configured identity, named support cannot attach human SSH access."
+  }
+}
+
+run "named_support_cannot_open_the_ui" {
+  command = plan
+  variables {
+    ssh_hostname           = "b2ka0z-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_named_support      = true
+    support_until          = "always"
+  }
+  expect_failures = [var.ssh_named_support]
+}
+
 run "internal_host_keeps_support" {
   command = plan
   variables {

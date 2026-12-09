@@ -33,6 +33,17 @@ variable "gateway_ssh_public_key" {
   description = "The public half of the gateway's customers-deploy key, the only SSH key on each customer host. Not secret; the gateway-runner role writes TF_VAR_gateway_ssh_public_key into the stack's env files."
 }
 
+variable "samuel_email" {
+  type        = string
+  sensitive   = true
+  default     = null
+  description = "Protected sign-in for the Arc restore rehearsal. Only its own workspace uses this input."
+  validation {
+    condition     = var.samuel_email == null || can(regex("^[a-z0-9._+-]+@[a-z0-9.-]+$", var.samuel_email))
+    error_message = "The rehearsal support sign-in must be a lowercase email address."
+  }
+}
+
 variable "customers_dir" {
   type        = string
   description = "Folder of customer files, one <client id>.yaml each."
