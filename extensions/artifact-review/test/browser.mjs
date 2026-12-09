@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {readFile,mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join,resolve,sep} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -9,13 +9,13 @@ import plugin from '../dist/index.js';
 const dir=await mkdtemp(join(tmpdir(),'artifact-review-browser-'));
 const methods=new Map(),routes=new Map();const factories=new Map();let service,descriptor;
 const binding={agentId:'arc',sessionKey:'agent:arc:dashboard:review-test'};
-const api={runtime:{state:{resolveStateDir:()=>dir}},registerHttpRoute:r=>routes.set(r.path,r),registerService:s=>service=s,session:{controls:{registerControlUiDescriptor:d=>descriptor=d}},registerTool:(f,o)=>factories.set(o.name,f),registerGatewayMethod:(n,h,opts)=>{assert.equal(opts.sessionAccess.mode,'write');methods.set(n,h);},inlineView:(id,payload,opts)=>({content:[{type:'text',text:opts.summary}],details:{pluginInlineView:{pluginId:'arcforgelabs-artifact-review',viewId:id,version:opts.version,payload,summary:opts.summary}}})};
+const api={runtime:{state:{resolveStateDir:()=>dir}},registerHttpRoute:r=>routes.set(r.path,r),registerService:s=>service=s,session:{controls:{registerControlUiDescriptor:d=>descriptor=d}},registerTool:(f,o)=>factories.set(o.name,f),registerGatewayMethod:(n,h,opts)=>{assert.equal(opts.sessionAccess.mode,'write');assert.equal(opts.scope,'operator.write',n);assert.equal(opts.profileAccess,'required',n);methods.set(n,h);},inlineView:(id,payload,opts)=>({content:[{type:'text',text:opts.summary}],details:{pluginInlineView:{pluginId:'arcforgelabs-artifact-review',viewId:id,version:opts.version,payload,summary:opts.summary}}})};
 plugin.register(api);
 const html='<style>body{margin:24px}section{background:#edf4ff;border:2px solid #4976bd;padding:20px;margin:12px;border-radius:12px}h1{color:#172033}svg{height:150px;width:100%}</style><h1>Review sample — Δ</h1><details><summary>Normal control</summary><p>Normal interaction works.</p></details><section data-review-id="source" aria-label="Source card"><h2>Source</h2><p>Stored bytes stay fixed.</p></section><svg viewBox="0 0 360 150" role="img" aria-label="Flow"><g data-review-id="node" aria-label="Flow node"><rect x="10" y="15" width="110" height="70" fill="#487bff"/><text x="20" y="55" fill="white">A node</text></g><path data-review-id="arrow" data-review-for="node" d="M125 50 L290 50" stroke="#333" stroke-width="8"/><text data-review-id="label" data-review-for="node" x="150" y="35">Attached label</text></svg><section aria-label="Output card"><h2>Output</h2><p>A second target.</p></section><script>parent.document.body.dataset.escaped="yes";fetch("https://example.org/leak")</script><img src="https://example.org/tracker"><a href="https://example.org/nav">Blocked external navigation</a>';
 const sha=createHash('sha256').update(html).digest('hex');
 const tool=factories.get('artifact_review_publish').create({...binding,sessionId:'browser-incarnation',assertInvocationCurrent(){}});
 const published=await tool.execute('test',{title:'Parallel review sample',html,sha256:sha});
-assert.equal(descriptor.surface,'inline');assert.equal(published.details.pluginInlineView.version,1);
+assert.equal(descriptor.surface,'inline');assert.deepEqual(descriptor.requiredScopes,['operator.write']);assert.equal(published.details.pluginInlineView.version,1);
 const payload=published.details.pluginInlineView.payload;
 const pixelHtml='<style>body{margin:0}main{margin-left:50px;margin-top:40px}.square{width:180px;height:180px;background:#f00;position:relative}.stripe{position:absolute;left:40px;top:0;width:20px;height:180px;background:#00f}</style><div class="square"><div class="stripe"></div></div>';
 const pixelResult=await tool.execute('pixel',{title:'Offset pixel alignment',html:pixelHtml,sha256:createHash('sha256').update(pixelHtml).digest('hex')});const pixelPayload=pixelResult.details.pluginInlineView.payload;
@@ -43,11 +43,11 @@ try{
       res.setHeader('Content-Security-Policy',csp);
       if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/'+manifest.controlUi.styles[0]+'"></head><body style="margin:0;--surface:#ffffff;--text:#172033;--accent:#487bff"><div id="inline"></div><div id="panel"></div><div id="composer"></div><script type="module" src="/harness.js"></script></body></html>');return;}
       if(url.pathname==='/harness.js'){res.setHeader('Content-Type','application/javascript');res.end(harness);return;}
-      const path=resolve('.'+url.pathname);if(!path.startsWith(resolve('dist')+'/'))throw Error('not found');res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(await readFile(path));
+      const path=resolve('.'+url.pathname);if(!path.startsWith(resolve('dist')+sep))throw Error('not found');res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(await readFile(path));
     }catch(e){res.statusCode=400;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({error:e.message}));}
   });await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/home/deploy/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--single-process']});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/home/deploy/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   await mkdir('.proof',{recursive:true});const results=[];
   const page=await browser.newPage({reducedMotion:'reduce',hasTouch:true});
   for(const viewport of [{width:1280,height:1000},{width:390,height:844}]){

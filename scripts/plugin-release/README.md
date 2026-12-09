@@ -52,6 +52,14 @@ placement intents and receipts; do not reset them for this change.
 Fergus, Artifact Review, and Linux Desktop Browser have enabled upload paths.
 Each package keeps its own build proof and exact-run approval.
 
+For Artifact Review, a release run must record signed GitHub build provenance
+for the sole ClawPack tarball before requesting publication approval. The signing
+job downloads the same run's package and receives no publishing secret. Verify
+the tarball with `gh attestation verify <tarball> --repo arcforgelabs/platform
+--signer-workflow arcforgelabs/platform/.github/workflows/plugin-clawhub-release.yml
+--source-digest <release-commit>`. Compare the registry download and installed
+files independently against the signed tarball's payload.
+
 ## Pinned action source contract
 
 All links below refer to the exact action revision above:
