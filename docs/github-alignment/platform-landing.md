@@ -82,6 +82,8 @@ The full check distinguishes a missing Octopool executable, a rejected caller to
 
 Run `scripts/pr workspace <pr>` in Git Bash for the local workspace check. Use WSL with Linux Git, Node, GitHub CLI and Octopool for review initialization, preparation and merge. Those commands require the POSIX process group that owns the operation lock and waits for GitHub children to finish.
 
+Run `./scripts/github-alignment/test-pr-windows.ps1` in PowerShell to verify the trusted checkout handoff and the early refusal to land from native Windows.
+
 Verify `scripts/pr workspace <pr>` before initialization.
 Verify `scripts/pr ls` on the operator host.
 Then use the ordinary protected sequence below for authorized PR work.

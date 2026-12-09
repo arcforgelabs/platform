@@ -55,7 +55,19 @@ if [ -n "$GIT_EXEC" ]; then
     GIT_EXEC=$(cygpath -aw -- "$GIT_EXEC") || exit 1
     case "$GIT_EXEC" in
       *.[eE][xX][eE]) ;;
-      *) echo "scripts/pr requires native git.exe on Windows. Use WSL for a POSIX Git launcher." >&2; exit 1 ;;
+      *)
+        # Some POSIX shells report the Windows executable without its suffix.
+        # If an extensionless file really exists, preserve that selection and refuse it.
+        GIT_EXEC=$(node -e '
+          const { existsSync, statSync } = require("node:fs");
+          const selected = process.argv[1];
+          if (existsSync(selected) || !statSync(`${selected}.exe`, { throwIfNoEntry: false })?.isFile()) process.exit(1);
+          process.stdout.write(`${selected}.exe`);
+        ' -- "$GIT_EXEC") || {
+          echo "scripts/pr requires native git.exe on Windows. Use WSL for a POSIX Git launcher." >&2
+          exit 1
+        }
+        ;;
     esac
   else
     case "$GIT_EXEC" in /*) ;; *) GIT_EXEC="$PWD/$GIT_EXEC" ;; esac
