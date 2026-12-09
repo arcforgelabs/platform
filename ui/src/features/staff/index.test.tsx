@@ -32,11 +32,16 @@ describe('Staff page', () => {
     const input = { account, recipient, agent_name: 'Reef' }
     const writes: unknown[] = []
     let row: unknown
+    let finishRequest = () => {}
+    const requestInFlight = new Promise<void>((resolve) => {
+      finishRequest = resolve
+    })
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (init?.method !== 'POST')
         return Response.json({ requests: row ? [row] : [] })
       const payload = JSON.parse(String(init.body))
       writes.push([url, payload])
+      await requestInFlight
       row = { status: 'awaiting_review', ...payload }
       return Response.json(row, { status: 201 })
     })
@@ -68,10 +73,17 @@ describe('Staff page', () => {
       )
     }
     await userEvent.click(s.getByRole('button', { name: 'Submit box request' }))
+    await s.getByRole('tab', { name: /Link a purchase/ }).click()
+    finishRequest()
+    const requestTab = s.getByRole('tab', { name: /Request a box/ })
+    await expect.element(requestTab.getByText('Request saved')).toBeVisible()
+    await requestTab.click()
     await expect
       .element(s.getByText(/Request saved for review. No box was queued/))
       .toBeVisible()
-    await expect.element(s.getByText(/Reef .* — Awaiting review/)).toBeVisible()
+    const requests = s.getByRole('region', { name: 'Recent box requests' })
+    await expect.element(requests.getByText('Reef')).toBeVisible()
+    await expect.element(requests.getByText('Awaiting review')).toBeVisible()
     expect(writes).toEqual([
       ['/api/staff/box-build-requests', { ...input, id: expect.any(String) }],
     ])
@@ -81,6 +93,8 @@ describe('Staff page', () => {
     const sent: unknown[] = []
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/staff/box-build-requests')
+        return Response.json({ requests: [] })
       if (url === '/api/staff/high/session')
         return Response.json({ ready: true })
       if (init?.method === 'POST') paths.push(url)
@@ -107,10 +121,16 @@ describe('Staff page', () => {
     await expect
       .element(s.getByText('Waiting for the customer to join'))
       .toBeVisible()
-    await userEvent.fill(
-      s.getByRole('textbox', { name: 'Stripe subscription ID' }),
-      'sub_2Abcdefghij'
-    )
+    const purchase = s.getByRole('tab', { name: /Link a purchase/ })
+    await purchase.click()
+    await expect
+      .element(s.getByRole('button', { name: 'Submit box request' }))
+      .not.toBeInTheDocument()
+    const stripe = s.getByRole('textbox', { name: 'Stripe subscription ID' })
+    await userEvent.fill(stripe, 'sub_2Abcdefghij')
+    await s.getByRole('tab', { name: /Request a box/ }).click()
+    await purchase.click()
+    await expect.element(stripe).toHaveValue('sub_2Abcdefghij')
     await userEvent.fill(
       s.getByRole('textbox', { name: 'Customer email' }),
       'owner@acme.example'
@@ -157,12 +177,13 @@ describe('Staff page', () => {
       vi.stubGlobal('fetch', async (url: string) =>
         url.startsWith('/api/staff/high/')
           ? answer(url)
-          : Response.json({ adoptions: [] })
+          : Response.json({ adoptions: [], requests: [] })
       )
       const s = await renderRoute('/staff/provisioning', {
         me: staff,
         adoptions: [],
       })
+      await s.getByRole('tab', { name: /Link a purchase/ }).click()
       await userEvent.fill(
         s.getByRole('textbox', { name: 'Stripe subscription ID' }),
         'sub_2Abcdefghij'

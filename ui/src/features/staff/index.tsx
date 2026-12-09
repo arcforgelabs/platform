@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Outlet } from '@tanstack/react-router'
+import { Box, CreditCard } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
   type Adopted,
@@ -12,18 +13,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
 import { AccountSearch, ActionError } from './accounts'
-import { BoxBuildRequests } from './box-build-requests'
+import { BoxRequestForm, BoxRequestList } from './box-build-requests'
 import { SupportPeople } from './support'
 
 export function StaffLayout() {
@@ -58,27 +52,118 @@ export function StaffAccounts() {
 export function StaffProvisioning() {
   const admin = useMe().data?.staffRole === 'admin'
   const adoptions = useAdoptions()
+  const [flow, setFlow] = useState('request')
+  const [outcomes, setOutcomes] = useState<Record<string, string>>({})
+  const showOutcome = (id: string, message: string) =>
+    setOutcomes((current) => ({ ...current, [id]: message }))
   return (
-    <Page title='Provisioning'>
-      <div className='space-y-8'>
-        {admin && <BoxBuildRequests />}
-        {admin && <AdoptForm />}
-        <QueryView query={adoptions} what='The list of linked purchases'>
-          {(rows) => <AdoptionTable rows={rows} />}
-        </QueryView>
+    <Page title='Provisioning' fluid>
+      <div className='grid items-start gap-4 @4xl/content:grid-cols-[minmax(0,1.35fr)_minmax(18rem,1fr)]'>
+        {admin && (
+          <Tabs value={flow} onValueChange={setFlow} className='min-w-0 gap-4'>
+            <TabsList
+              aria-label='Provisioning options'
+              className='grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0'
+            >
+              {provisioningOptions.map(({ id, label, detail, icon: Icon }) => (
+                <TabsTrigger
+                  key={id}
+                  value={id}
+                  className='h-full items-start justify-start gap-2 rounded-xl border-border bg-card p-3 text-start whitespace-normal data-[state=active]:border-primary/60 data-[state=active]:bg-primary/10 sm:p-4 dark:data-[state=active]:border-primary/60 dark:data-[state=active]:bg-primary/10'
+                >
+                  <Icon aria-hidden='true' className='mt-0.5 text-primary' />
+                  <span className='min-w-0'>
+                    <span className='block font-semibold text-strong'>
+                      {label}
+                    </span>
+                    <span className='mt-0.5 block text-xs font-normal text-muted-foreground'>
+                      {detail}
+                    </span>
+                    <span
+                      aria-live='polite'
+                      className='block text-xs font-medium text-primary'
+                    >
+                      {id !== flow && outcomes[id]}
+                    </span>
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value='request' forceMount hidden={flow !== 'request'}>
+              <BoxRequestForm
+                onStatus={(message) => showOutcome('request', message)}
+              />
+            </TabsContent>
+            <TabsContent
+              value='purchase'
+              forceMount
+              hidden={flow !== 'purchase'}
+            >
+              <AdoptForm
+                onStatus={(message) => showOutcome('purchase', message)}
+              />
+            </TabsContent>
+          </Tabs>
+        )}
+        <div className='min-w-0 space-y-4'>
+          {admin && (
+            <section
+              aria-labelledby='box-request-history'
+              className='space-y-3 rounded-xl border bg-card p-4'
+            >
+              <h2
+                id='box-request-history'
+                className='font-semibold text-strong'
+              >
+                Recent box requests
+              </h2>
+              <BoxRequestList />
+            </section>
+          )}
+          <section
+            aria-labelledby='purchase-history'
+            className='space-y-3 rounded-xl border bg-card p-4'
+          >
+            <h2 id='purchase-history' className='font-semibold text-strong'>
+              Linked purchases
+            </h2>
+            <QueryView query={adoptions} what='The list of linked purchases'>
+              {(rows) => <AdoptionList rows={rows} />}
+            </QueryView>
+          </section>
+        </div>
       </div>
     </Page>
   )
 }
 
-export function AdoptForm() {
+const provisioningOptions = [
+  {
+    id: 'request',
+    label: 'Request a box',
+    detail: 'Without Stripe',
+    icon: Box,
+  },
+  {
+    id: 'purchase',
+    label: 'Link a purchase',
+    detail: 'With a Stripe subscription',
+    icon: CreditCard,
+  },
+]
+
+export function AdoptForm({
+  onStatus,
+}: {
+  onStatus?: (message: string) => void
+}) {
   const adopt = useAdopt()
   const [kind, setKind] = useState<'new' | 'existing'>('new')
   const [done, setDone] = useState<Adopted | null>(null)
   const [error, setError] = useState('')
   return (
     <form
-      className='max-w-xl space-y-4 rounded-lg border p-5'
+      className='space-y-4 rounded-xl border bg-card p-4 sm:p-5'
       onSubmit={(e) => {
         e.preventDefault()
         if (error === HIGH_OUTCOME_UNKNOWN) return
@@ -90,25 +175,38 @@ export function AdoptForm() {
           agent_name: v('agent_name'),
         }
         setError('')
+        onStatus?.('')
         adopt.mutate(
           kind === 'new'
             ? { ...base, email: v('email'), account_name: v('account_name') }
             : { ...base, account_id: v('account_id') },
           {
-            onSuccess: setDone,
-            onError: (err) => setError(err.message),
+            onSuccess: (result) => {
+              setDone(result)
+              onStatus?.('Purchase linked')
+            },
+            onError: (err) => {
+              setError(err.message)
+              onStatus?.('Check purchase')
+            },
           }
         )
       }}
     >
-      <h2 className='font-semibold'>Link a purchase</h2>
+      <h2 className='font-semibold text-strong'>Purchase details</h2>
       <Field id='subscription_id' label='Stripe subscription ID' hint='sub_…' />
-      <Field id='sku' label='Product' defaultValue='team' />
-      <Field id='agent_name' label='Agent name' defaultValue='Reef' />
-      <div className='flex gap-2' role='radiogroup' aria-label='Account'>
+      <div className='grid gap-3 @4xl/content:grid-cols-2'>
+        <Field id='sku' label='Product' defaultValue='team' />
+        <Field id='agent_name' label='Agent name' defaultValue='Reef' />
+      </div>
+      <div
+        className='flex flex-wrap gap-2 border-t pt-4'
+        role='group'
+        aria-label='Customer account'
+      >
         <Button
           type='button'
-          variant={kind === 'new' ? 'default' : 'outline'}
+          variant={kind === 'new' ? 'secondary' : 'outline'}
           aria-pressed={kind === 'new'}
           onClick={() => setKind('new')}
         >
@@ -116,7 +214,7 @@ export function AdoptForm() {
         </Button>
         <Button
           type='button'
-          variant={kind === 'existing' ? 'default' : 'outline'}
+          variant={kind === 'existing' ? 'secondary' : 'outline'}
           aria-pressed={kind === 'existing'}
           onClick={() => setKind('existing')}
         >
@@ -136,12 +234,14 @@ export function AdoptForm() {
         <Field id='account_id' label='Account ID' hint='c…' />
       )}
       <ActionError error={error} />
-      <Button
-        type='submit'
-        disabled={adopt.isPending || error === HIGH_OUTCOME_UNKNOWN}
-      >
-        Link and build
-      </Button>
+      <div className='border-t pt-4'>
+        <Button
+          type='submit'
+          disabled={adopt.isPending || error === HIGH_OUTCOME_UNKNOWN}
+        >
+          Link and build
+        </Button>
+      </div>
       {done && <NextSteps done={done} />}
     </form>
   )
@@ -198,34 +298,28 @@ function NextSteps({ done }: { done: Adopted }) {
   )
 }
 
-function AdoptionTable({ rows }: { rows: Adoption[] }) {
+function AdoptionList({ rows }: { rows: Adoption[] }) {
   if (rows.length === 0)
     return <EmptyState item='key' title='No linked purchases yet' />
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Account</TableHead>
-          <TableHead>Product</TableHead>
-          <TableHead>Subscription</TableHead>
-          <TableHead>Status</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((r) => (
-          <TableRow key={r.order_id}>
-            <TableCell>{r.account_id}</TableCell>
-            <TableCell>{r.sku}</TableCell>
-            <TableCell className='font-mono text-xs'>
-              {r.subscription_id}
-            </TableCell>
-            <TableCell>
-              <Badge variant='outline'>{status(r)}</Badge>
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ul className='divide-y text-sm'>
+      {rows.map((r) => (
+        <li key={r.order_id} className='space-y-1 py-3 first:pt-0 last:pb-0'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <p className='font-medium text-strong'>{r.agent_name || r.sku}</p>
+            <Badge variant='outline' className='h-auto whitespace-normal'>
+              {status(r)}
+            </Badge>
+          </div>
+          <p className='text-muted-foreground'>
+            Account <code>{r.account_id}</code> · {r.sku}
+          </p>
+          <p className='break-all text-muted-foreground'>
+            <code>{r.subscription_id}</code>
+          </p>
+        </li>
+      ))}
+    </ul>
   )
 }
 

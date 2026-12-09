@@ -71,9 +71,9 @@ export const sidebarData: SidebarData = {
       paths: ['/staff'],
       staffOnly: true,
       items: [
-        { title: 'Tickets', url: '/staff/tickets', icon: Ticket },
         { title: 'Accounts', url: '/staff/accounts', icon: Users },
         { title: 'Provisioning', url: '/staff/provisioning', icon: Box },
+        { title: 'Tickets', url: '/staff/tickets', icon: Ticket },
       ],
     },
     {
