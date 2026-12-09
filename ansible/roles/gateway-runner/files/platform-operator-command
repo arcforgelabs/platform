@@ -83,6 +83,7 @@ UNGATED = frozenset((
     "stack-setup.state-key", "stack-setup.retire-read-key", "stack-setup.retire-read-key-resend", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
     "reviewed-apply.leak-guard-environment-plan", "reviewed-apply.leak-guard-environment-reconcile", "public-guard.list",
+    "reviewed-apply.grafana-key-dates-reconcile",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
     "workstation.check",
 ))
@@ -111,6 +112,8 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.retire-state" if args[0] == "retire-state" else "reviewed-plan.plan"
     if name == "reviewed-apply":
+        if args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile"):
+            return "reviewed-apply." + args[0]
         if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile",
                        "c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
             return "reviewed-apply." + args[0]
@@ -206,6 +209,9 @@ def sitting_rows(original):
 
 
 def route(original):
+    key_dates = re.fullmatch(r"2117 grafana-key-dates(-reconcile)? ([0-9a-f]{40})", original)
+    if key_dates:
+        return [("/usr/local/sbin/platform-reviewed-apply", "grafana-key-dates" + (key_dates[1] or ""), key_dates[2])]
     custody = re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) ([0-9a-f]{40})", original)
     if custody:
         return [("/usr/local/sbin/platform-public-guard", custody[1], custody[2])]
@@ -454,6 +460,8 @@ def route(original):
 def own_box(rows):
     """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
+        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and row[1].startswith("grafana-key-dates"):
+            return True
         if row[0] == "/usr/local/sbin/platform-customer-gateway" and row[1] == "bubblewrap-profile":
             return True  # Arc only, including nested sittings.
         if row[0] == "/usr/local/sbin/platform-openbao" and row[1] in ("operator-client-haven", "operator-client-haven-check"):
@@ -476,6 +484,8 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("grafana-key-dates"):
+        return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "bubblewrap-profile":
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] in ("git-check", "git-repair"):

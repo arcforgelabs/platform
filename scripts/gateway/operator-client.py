@@ -242,6 +242,7 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1842 warp-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1842 warp-session [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"822 seat-expiry [0-9a-f]{40}", command_checked)
+    apply = apply or re.fullmatch(r"2117 grafana-key-dates(-reconcile)? [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host|grafana) [0-9a-f]{40}", command_checked)
     receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)
@@ -279,6 +280,8 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if "2117 grafana-key-dates" in command_checked and identity != "prod-arc-haven":
+        raise Refused("key-date repair is Arc/Haven only")
     if ("leak-guard-environment-" in command_checked or "public-guard-" in command_checked) and identity != "prod-arc-haven":
         raise Refused("leak-guard environment route is Haven only")
     if re.fullmatch(r"199 retire-read-key(?:-resend)? [0-9a-f]{40}", command_checked) and identity != "prod-arc-haven":

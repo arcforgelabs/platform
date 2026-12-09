@@ -1,5 +1,58 @@
 # Grafana Cloud alerts
 
+## Key-date-only deployment
+
+Use the fixed installed route when unrelated stack changes prevent a full apply:
+
+- `2117 grafana-key-dates SHA` changes only the two existing key-date severity labels to `warning`.
+- `2117 grafana-key-dates-reconcile SHA` reads the retained attempt and live group. It never repeats a write.
+
+Replace `SHA` with the full reviewed main commit. Both routes are Arc/Haven only.
+The write requires its exact hardware wire at the installed owner.
+The source must first pass the normal attended installation and activation route.
+The gateway needs the new selector and sudo rule, not just the tool shelf.
+Use the normal full role route if tools-only detects these non-shelf changes.
+Refresh the Haven client through its existing `openbao-operator-client-haven` owner.
+Keep the Deploy record and independent review. A merge installs nothing.
+
+The owner is `platform-reviewed-apply` with its shelf module `platform-grafana-key-dates`.
+It uses the existing Grafana apply credential through its current custody owner.
+It takes the existing `grafana` stack lock and shared gateway role lock.
+It verifies the installed owner bytes, activated source receipt, and exact audited warning-source hash.
+The fixed hash binds `secrets.tf` from #2117; changed definitions require a reviewed owner update.
+It never changes Tofu state or advances the whole-stack applied floor.
+
+The provider at 4.47.0 writes an entire rule group, not one nested label.
+A targeted group plan would also carry an unrelated annotation change.
+The maintained [provider source](https://github.com/grafana/terraform-provider-grafana/blob/v4.47.0/internal/resources/grafana/resource_alerting_rule_group.go)
+uses Grafana's provisioning API. This route uses that API's per-rule PUT instead.
+It checks the fixed stack, folder, group, unique rule names and live UIDs.
+It checks each target with an individual GET because group GET does not return stored provenance.
+Both targets must have `api` provenance. A different value stops before any write.
+It checks all common fields, then uses the verified individual provenance for PUT and readback.
+It preserves every returned rule field, including unknown fields, except the two labels.
+It sends no provenance override and never writes the group, tokens, policy or IRM.
+The two rules must use the existing policy tree, not rule-level notification settings.
+
+The owner syncs the receipt directory and its parent before the first provider write.
+Before each PUT, the owner saves and syncs a root-only receipt at
+`/var/lib/platform-grafana-key-dates/receipt.json`. It reads the full group before
+and after each write. All other fields must match; only server update timestamps may differ.
+A lost response, error, partial result, concurrent edit or readback mismatch stops the job.
+Every later call is reconcile-only once the receipt exists, even with a new source.
+Do not delete the receipt or retry the remaining rule. Resolve the evidence under
+the same Deploy; any further write needs an explicit reviewed owner repair.
+An unchanged, verified repeat sends no PUT.
+
+Grafana provides no conditional-write contract here. Local locks exclude Platform
+writers, not a concurrent human edit in Grafana. Keep the two rules free from
+outside edits during the cut. A race can be detected after a write, not prevented.
+Live API acceptance, unchanged critical rules, daily email routing, and no new IRM
+page remain operator checks. Offline fixtures do not prove delivery.
+
+Focused proof: `python3 -I ansible/roles/gateway-runner/tests/test-platform-grafana-key-dates.py`.
+The existing reviewed-apply test entrypoint also runs these cases in CI.
+
 
 This stack is the rule engine and the router for Arc Forge's own alerts, on
 Grafana Cloud stack `arcforgelabs`. Some hand-made parts are still outside it

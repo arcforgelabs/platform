@@ -1,5 +1,9 @@
 # Gateway access for agents
 
+The fixed `2117 grafana-key-dates SHA` route changes only two key-date labels.
+Its `-reconcile` mode never writes. See [the owning guide](../tofu/grafana/README.md#key-date-only-deployment)
+for installation, exact hardware approval, locking and uncertain-write recovery.
+
 Read this before you plan any step on prod-forge-gateway, and before you ask
 Samuel for anything there.
 

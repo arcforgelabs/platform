@@ -224,6 +224,7 @@ platform_openclaw_operator_ca: ""
 # script, the sudo rules and the unit files name the default paths.
 platform_sbin_dir: /usr/local/sbin
 platform_shelf_tools:
+  - {src: ansible/roles/gateway-runner/files/platform-grafana-key-dates, dir: libexec, dest: platform-grafana-key-dates, mode: "0644"}
   # Fixed attended hardware-only org policy stdin route; not a mint menu.
   - {src: ansible/roles/gateway-runner/files/platform-org-actions-pin, dir: sbin, dest: platform-org-actions-pin, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/c235hc-bwrap-profile-worker.py, dest: c235hc-bwrap-profile-worker.py, dir: libexec, mode: "0644"}
