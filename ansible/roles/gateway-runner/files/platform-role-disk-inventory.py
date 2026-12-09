@@ -1,0 +1,142 @@
+"""Report allocated bytes for gateway role source copies during a role check."""
+
+import collections
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+ROLE_ROOT = Path("/var/lib/platform-role")
+COPY_NAME = re.compile(r"(?:check-)?[0-9a-f]{40}")
+SHA = re.compile(r"[0-9a-f]{40}")
+RETAINED_RELEASE_SOURCE = "aba85749b4943efe44e22c89d4331be5f578fefd"
+PINS = {
+    "installed-floor": ROLE_ROOT / "installed",
+    "last-successful-full-role": ROLE_ROOT / "successful-full-role",
+    "box-user-sync": Path("/etc/arcforge/platform/box-users-sync.ref"),
+}
+LIMIT = 10
+
+
+def read_pin(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("invalid pin file")
+        raw = source.read(65)
+    value = raw.strip().decode("ascii")
+    if len(raw) > 64 or not SHA.fullmatch(value):
+        raise ValueError("invalid pin content")
+    return value
+
+
+def process_references():
+    """Report visible references without exposing process names or file paths."""
+    names = set()
+    prefix = str(ROLE_ROOT) + "/"
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        links = [process / "cwd", process / "exe"]
+        try:
+            links.extend((process / "fd").iterdir())
+        except OSError:
+            pass
+        for link in links:
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if target.startswith(prefix):
+                name = target[len(prefix):].split("/", 1)[0].removesuffix(" (deleted)")
+                if COPY_NAME.fullmatch(name):
+                    names.add(name)
+    return names
+
+
+def sizes():
+    # GNU du counts allocated blocks and stays on this filesystem. Use NUL
+    # delimiters because arbitrary names below the role root need not be printable.
+    output = subprocess.run(
+        ["/usr/bin/nice", "-n", "19", "/usr/bin/du", "-x", "-B1", "-d1", "--null",
+         "--", str(ROLE_ROOT)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=120,
+    ).stdout
+    rows = {}
+    for line in output.split(b"\0"):
+        if line:
+            allocated, name = line.split(b"\t", 1)
+            rows[Path(os.fsdecode(name))] = int(allocated)
+    return rows
+
+
+def inventory(current_source):
+    filesystem = os.statvfs("/")
+    available = filesystem.f_bavail * filesystem.f_frsize
+    if filesystem.f_bavail * 10 >= filesystem.f_blocks:
+        return {"status": "skipped", "root_available_bytes": available}
+
+    info = ROLE_ROOT.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError("invalid role root")
+
+    protected = collections.defaultdict(list)
+    protected[RETAINED_RELEASE_SOURCE].append("retained-release-source")
+    if COPY_NAME.fullmatch(current_source):
+        protected[current_source].append("current-role-check")
+    for name in process_references():
+        protected[name].append("process-reference")
+    unreadable_pins = []
+    for label, path in PINS.items():
+        try:
+            sha = read_pin(path)
+        except (OSError, ValueError):
+            unreadable_pins.append(label)
+        else:
+            protected[sha].append(label)
+            protected[f"check-{sha}"].append(label)
+
+    directories = sizes()
+    total = directories.pop(ROLE_ROOT)
+    copies = {"role": [], "check": []}
+    for path, allocated in sorted(directories.items(), key=lambda row: (-row[1], row[0])):
+        if COPY_NAME.fullmatch(path.name):
+            kind = "check" if path.name.startswith("check-") else "role"
+            copies[kind].append({
+                "name": path.name,
+                "allocated_bytes": allocated,
+                "protected_by": protected.get(path.name, []),
+            })
+    return {
+        "status": "complete",
+        "root_available_bytes": available,
+        "role_root_allocated_bytes": total,
+        "unclassified_allocated_bytes": total - sum(
+            row["allocated_bytes"] for entries in copies.values() for row in entries
+        ),
+        "unreadable_pins": unreadable_pins,
+        "protected_sources": dict(sorted(protected.items())),
+        "source_copies": {
+            kind: {
+                "count": len(entries),
+                "allocated_bytes": sum(row["allocated_bytes"] for row in entries),
+                "largest": entries[:LIMIT],
+            }
+            for kind, entries in copies.items()
+        },
+    }
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(inventory(sys.argv[1])))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(json.dumps({"status": "unavailable", "reason": type(error).__name__}))
+        sys.exit(1)

@@ -638,6 +638,13 @@ key files under one device approval for the listed steps; see
 mode with its diff; candidate code still executes and needs a hardware turn.
 Resolve release tags/channels first; all three require a full commit in both
 sitting and invocation (see release channels in releasing.md).
+On `prod-forge-gateway`, a role check with less than 10% of the root filesystem
+available reports allocated bytes below `/var/lib/platform-role`, the largest
+role and check source copies, and the sources referenced by role markers,
+box-user sync, the retained #1607 release, or visible running processes.
+The report is a point-in-time inventory. An unreadable pin or absent process
+reference does not establish that a copy can be removed. The inventory adds
+no deletion step. The role check still stages its reviewed source as usual.
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
