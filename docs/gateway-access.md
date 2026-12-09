@@ -644,7 +644,9 @@ role and check source copies, and the sources referenced by role markers,
 box-user sync, the retained #1607 release, or visible running processes.
 The report is a point-in-time inventory. An unreadable pin or absent process
 reference does not establish that a copy can be removed. The inventory adds
-no deletion step. The role check still stages its reviewed source as usual.
+no deletion step. For a read-only inventory, use a new reviewed commit and
+reconcile an uncertain run from its job receipt. The role-check wrapper stages
+its source before approval and replaces any earlier staging of the same commit.
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
