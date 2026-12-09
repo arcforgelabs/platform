@@ -354,7 +354,13 @@ class Workflow(unittest.TestCase):
         self.assertIn('if: github.ref == \'refs/heads/main\'', text)
         self.assertIn("plugin-clawhub-release.yml [${{ inputs.plugin }}]", text)
         publish = text.split('  publish:', 1)[1]
-        self.assertIn("!inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"local-browser\"]'), inputs.plugin) && github.ref == 'refs/heads/main'", publish)
+        condition = publish.split('    if: >-', 1)[1].split('    runs-on:', 1)[0]
+        self.assertEqual(
+            ' '.join(condition.split()),
+            "${{ !cancelled() && needs.release-preflight.result == 'success'"
+            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"local-browser\"]'), inputs.plugin)"
+            " && github.ref == 'refs/heads/main' }}",
+        )
         self.assertIn('needs: release-preflight', publish)
         self.assertIn("A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256", publish)
         self.assertIn('name: clawhub-release', publish)
