@@ -1,0 +1,284 @@
+"""Private key-date label repair, loaded only by installed reviewed-apply.
+Grafana supports per-rule PUT; Tofu owns whole groups. Never PUT a group.
+"""
+import copy
+import hashlib
+import http.client
+import json
+import os
+import re
+import stat
+import tempfile
+
+HOST = "arcforgelabs.grafana.net"
+GROUP = "/api/v1/provisioning/folder/arcforge-security/rule-groups/security"
+NAMES = ("Key due within 30 days", "Key past its date")
+WORK = "/var/lib/platform-grafana-key-dates"
+KEY = "/etc/arcforge/secrets/platform/apply/grafana.env"
+SWITCH = "/etc/arcforge/platform/stack-key-sources.json"
+UID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+LIMIT = 4 * 1024 * 1024
+# Fixed, audited warning definitions from #2117. Refuse changed HCL rather than
+# interpreting comments, expressions or duplicate definitions with a regex.
+SECRETS_SHA256 = "a9d5180c6733d1928c61fc806c48ffac120aa201f1b81d4cbe8d16af4cae7681"
+RULE = "/api/v1/provisioning/alert-rules/"
+
+
+class Refused(ValueError):
+    pass
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise Refused("duplicate JSON key")
+    return result
+
+
+def decode(raw):
+    def invalid(_):
+        raise Refused("invalid JSON constant")
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def parents(path):
+    while path != "/":
+        path = os.path.dirname(path)
+        yield path
+
+
+def trusted(path, private=False):
+    for part in (path, *parents(path)):
+        info = os.lstat(part)
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise Refused("key-date custody refused")
+    info = os.lstat(path)
+    if private and info.st_mode & 0o077:
+        raise Refused("key-date custody is not private")
+    return info
+
+
+def credential(rs):
+    # Honor the existing custody switch; never fall back after a refused read.
+    if os.path.lexists(SWITCH):
+        owner = rs.load("key_dates_stack_keys", f"{rs.LIBEXEC}/platform-stack-keys")
+        with open(f"{rs.TOOLS}/sbin/platform-tofu") as stream:
+            allowed = re.findall(r"^ALLOWED='([^'\n]+)'$", stream.read(), re.M)
+        if len(allowed) != 1:
+            raise Refused("credential owner contract differs")
+        data = owner.keys("apply", "grafana", allowed[0])
+        if data is not None:
+            return token(data.get("GRAFANA_AUTH"))
+    info = trusted(KEY, private=True)
+    if not stat.S_ISREG(info.st_mode):
+        raise Refused("apply credential is not a regular file")
+    fd = os.open(KEY, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as stream:
+        current = os.fstat(stream.fileno())
+        if (current.st_ino, current.st_dev) != (info.st_ino, info.st_dev):
+            raise Refused("credential changed while opening")
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise Refused("credential file exceeds limit")
+    values = [line.split("=", 1)[1] for line in raw.splitlines() if line.startswith("GRAFANA_AUTH=")]
+    if len(values) != 1:
+        raise Refused("missing unique Grafana service credential")
+    return token(values[0])
+
+
+def token(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_=-]{20,512}", value):
+        raise Refused("invalid Grafana service credential")
+    return value
+
+
+class API:
+    def __init__(self, auth):
+        self.auth = auth
+        self.targets = set()
+
+    def __call__(self, path=GROUP, body=None):
+        if not (body is None and path == GROUP or
+                body is not None and path in self.targets):
+            raise Refused("unexpected Grafana endpoint")
+        data = self.request(path, body)
+        if body is None:
+            rows, names = inventory(data)
+            self.targets = {RULE + uid for uid in names.values()}
+            for uid in names.values():
+                # Group GET synthesizes provenance, unlike individual GET/PUT.
+                # Verify all common fields before using the stored provenance.
+                detail = self.request(RULE + uid)
+                common = copy.deepcopy(detail)
+                grouped = copy.deepcopy(rows[uid])
+                common.pop("provenance", None)
+                grouped.pop("provenance", None)
+                if (detail.get("provenance") != "api" or
+                        normalized({"rules": [common]}) != normalized({"rules": [grouped]})):
+                    raise Refused("individual key-date rule differs or provenance is not api")
+                rows[uid]["provenance"] = detail["provenance"]
+        return data
+
+    def request(self, path, body=None):
+        if not (body is None and path == GROUP or path in self.targets):
+            raise Refused("unexpected Grafana endpoint")
+        connection = http.client.HTTPSConnection(HOST, timeout=30)
+        try:
+            connection.request("GET" if body is None else "PUT", path,
+                               body=None if body is None else json.dumps(body).encode(),
+                               headers={"Authorization": "Bearer " + self.auth, "Content-Type": "application/json"})
+            response = connection.getresponse()
+            raw = response.read(LIMIT + 1)
+            if response.status != 200 or len(raw) > LIMIT:
+                raise Refused("Grafana response refused; reconcile any attempted write")
+            data = decode(raw)
+            if not isinstance(data, dict):
+                raise Refused("Grafana response is not an object")
+            return data
+        finally:
+            connection.close()
+
+
+def inventory(group):
+    if (not isinstance(group, dict) or group.get("folderUid") != "arcforge-security"
+            or group.get("title") != "security" or group.get("interval") != 60
+            or not isinstance(group.get("rules"), list)):
+        raise Refused("fixed Grafana group identity differs")
+    rows, names = {}, {}
+    for rule in group["rules"]:
+        if not isinstance(rule, dict):
+            raise Refused("Grafana rule is not an object")
+        uid = rule.get("uid")
+        if (not isinstance(uid, str) or not UID.fullmatch(uid) or uid in rows
+                or rule.get("folderUID") != "arcforge-security" or rule.get("ruleGroup") != "security"):
+            raise Refused("Grafana rule identity differs or repeats")
+        rows[uid] = rule
+        names.setdefault(rule.get("title"), []).append(rule)
+    for name in NAMES:
+        if len(names.get(name, [])) != 1:
+            raise Refused("missing or duplicate key-date rule")
+        rule = names[name][0]
+        if (not isinstance(rule.get("labels"), dict) or rule.get("labels", {}).get("class") != "security" or
+                rule.get("labels", {}).get("severity") not in ("high", "critical", "warning") or
+                rule.get("notification_settings") is not None or rule.get("record") is not None):
+            raise Refused("key-date routing or rule kind differs")
+    return rows, {name: names[name][0]["uid"] for name in NAMES}
+
+
+def normalized(group):
+    result = copy.deepcopy(group)
+    # Only server update timestamps can change. Keep unknown fields too.
+    result["rules"] = sorted(result["rules"], key=lambda row: row["uid"])
+    for rule in result["rules"]:
+        rule.pop("updated", None)
+    return result
+
+
+def expected(group):
+    result = copy.deepcopy(group)
+    rows, names = inventory(result)
+    for uid in names.values():
+        rows[uid]["labels"]["severity"] = "warning"
+    return result
+
+
+def save(path, receipt):
+    fd, stage = tempfile.mkstemp(prefix=".receipt-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(receipt, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stage, path)
+        directory = os.open(os.path.dirname(path), os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.lexists(stage):
+            os.unlink(stage)
+
+
+def repair(call, path, sha, reconcile=False):
+    if os.path.lexists(path):
+        trusted(path, private=True)
+        with open(path) as stream:
+            receipt = decode(stream.read())
+        if receipt["source"] != sha:
+            raise Refused("retained repair source differs; reconcile original source")
+        live = call()
+        inventory(live)
+        if normalized(live) == normalized(receipt["after"]):
+            receipt["phase"] = "verified"
+            save(path, receipt)
+            return 0
+        raise Refused("repair unresolved; reconcile-only, no repeat write")
+    if reconcile:
+        raise Refused("no retained repair to reconcile")
+    before = call()
+    rows, names = inventory(before)
+    after = expected(before)
+    receipt = {"source": sha, "phase": "prepared", "before": before, "after": after}
+    save(path, receipt)
+    current = copy.deepcopy(before)
+    for uid in names.values():
+        if rows[uid]["labels"]["severity"] == "warning":
+            continue
+        if normalized(call()) != normalized(current):
+            raise Refused("Grafana group changed before write; reconcile-only")
+        body = copy.deepcopy(rows[uid])
+        body["labels"]["severity"] = "warning"
+        receipt["phase"] = "write-attempted"
+        save(path, receipt)  # Durable BEFORE sending any PUT.
+        reply = call("/api/v1/provisioning/alert-rules/" + uid, body)
+        if normalized({"rules": [reply]}) != normalized({"rules": [body]}):
+            raise Refused("Grafana write response differs; reconcile-only")
+        next(row for row in current["rules"] if row["uid"] == uid)["labels"]["severity"] = "warning"
+        live = call()
+        inventory(live)
+        if normalized(live) != normalized(current):
+            raise Refused("Grafana readback differs; reconcile-only")
+    if normalized(call()) != normalized(after):
+        raise Refused("final Grafana readback differs; reconcile-only")
+    receipt["phase"] = "verified"
+    save(path, receipt)
+    return 0
+
+
+def check_source(root, owner):
+    files = "/ansible/roles/gateway-runner/files/"
+    for actual, name in ((owner, "platform-reviewed-apply"), (__file__, "platform-grafana-key-dates")):
+        with open(actual, "rb") as running, open(root + files + name, "rb") as reviewed:
+            if running.read() != reviewed.read():
+                raise Refused("installed repair owner differs from selected source")
+    with open(root + "/tofu/grafana/secrets.tf", "rb") as stream:
+        if hashlib.sha256(stream.read()).hexdigest() != SECRETS_SHA256:
+            raise Refused("reviewed key-date severity differs from fixed warning source")
+
+
+def receipt_directory():
+    parent = os.path.dirname(WORK)
+    if not stat.S_ISDIR(trusted(parent).st_mode):
+        raise Refused("repair receipt parent differs")
+    try:
+        os.mkdir(WORK, mode=0o700)
+    except FileExistsError:
+        pass
+    if not stat.S_ISDIR(trusted(WORK, private=True).st_mode):
+        raise Refused("repair receipt directory differs")
+    # Persist the first-use directory entry before the write-attempt latch.
+    # Always sync: a prior process may have stopped just after mkdir.
+    for path in (WORK, parent):
+        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def run(rs, root, owner, argv):
+    check_source(root, owner)
+    receipt_directory()
+    # One fixed latch across sources, not a retry slot per commit.
+    return repair(API(credential(rs)), WORK + "/receipt.json", argv[1], argv[0].endswith("-reconcile"))

@@ -316,7 +316,9 @@ class RoleSettings(unittest.TestCase):
         a file that platform-tofu no longer reads. place-key refuses a
         switched stack itself; place-copied goes through it."""
         named = set()
-        skip = {"place-key", "place-copied"}
+        # Fixed Grafana repair follows platform-stack-keys before its file read.
+        # Its focused custody test proves no file fallback after a switched read.
+        skip = {"place-key", "place-copied", "platform-grafana-key-dates"}
         for top in (ROLE / "files", REPO / "scripts"):
             for path in top.rglob("*"):
                 if (not path.is_file() or path.name in skip or path.name.startswith("test")

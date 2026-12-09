@@ -18,10 +18,16 @@ import re
 import subprocess
 import types
 import unittest
+import runpy
 from unittest.mock import patch
 from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
+# Keep the fixed repair boundary in this existing CI entrypoint.
+_key_dates_tests = runpy.run_path(str(Path(__file__).with_name("test-platform-grafana-key-dates.py")))
+for _name, _value in _key_dates_tests.items():
+    if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+        globals()["KeyDates" + _name] = _value
 SHA = "d" * 40
 STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "chatwoot-host", "tailscale", "website", "edge-rules", "github", "customers")
 

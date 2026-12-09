@@ -2526,8 +2526,50 @@ def org_setting(call, field: str, value: str) -> int:
     return 0
 
 
+def key_dates_dispatch(argv):
+    if (len(argv) != 2 or argv[0] not in ("grafana-key-dates", "grafana-key-dates-reconcile")
+            or not re.fullmatch(r"[0-9a-f]{40}", argv[1]) or os.geteuid() != 0):
+        raise SystemExit("fixed key-date mode requires root and exact source")
+    rs = None
+    locks = []
+    try:
+        loader = importlib.machinery.SourceFileLoader("key_dates_role", ROLE_SELF)
+        rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(rs)
+        # Same stack lock as platform-tofu, then the shared role lock.
+        locks.append(rs.host_lock("grafana", lock_dir=rs.LOCK_DIR))
+        locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR))
+        with open(rs.CONFIG) as stream:
+            if json.load(stream)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        approved = installed_provider_source(rs, argv[1])
+        root = approved.snapshot(argv[1])
+        module = rs.load("key_dates_owner", f"{rs.LIBEXEC}/platform-grafana-key-dates")
+        module.check_source(root, os.path.realpath(__file__))
+        token_tool = rs.load("key_dates_github", f"{rs.LIBEXEC}/platform-github-token")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.resolve(token_tool.github, REPO, token, argv[1], trains=False)
+        if argv[0] == "grafana-key-dates":
+            rs.not_older(token_tool.github, REPO, token, argv[1],
+                         path=os.path.join(APPLIED_DIR, "grafana"),
+                         fallback=os.path.join(APPLIED_DIR, "grafana"), shelves="/nonexistent")
+            rs.require_owner_go("platform-reviewed-apply", argv)
+        result = module.run(rs, root, os.path.realpath(__file__), argv)
+        print("platform-reviewed-apply: key-date labels and unchanged security rules verified", file=sys.stderr)
+        return result
+    except Exception as error:
+        # No API payload, secret, raw approval URL or false 'nothing written'.
+        print(f"platform-reviewed-apply: key-date stopped ({type(error).__name__}); reconcile-only after a retained attempt", file=sys.stderr)
+        return 1
+    finally:
+        for lock in reversed(locks):
+            os.close(lock)
+
+
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB, CONSOLE_RELEASE_MODE
+    if argv and argv[0].startswith("grafana-key-dates"):
+        return key_dates_dispatch(argv)
     # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
     if argv and argv[0].startswith("leak-guard-environment-"):
         planning = len(argv) == 2 and argv[0] == "leak-guard-environment-plan"

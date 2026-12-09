@@ -97,6 +97,18 @@ control = "GET requests only; prints status fields, no secret"
 lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
 
+[job."reviewed-apply.grafana-key-dates"]
+lane = "yubikey"
+why = "first fixed key-date severity repair; exact source and hardware wire at the installed owner"
+owner = "Samuel"
+control = "only two existing security rule severities; full-field preservation, stack lock, durable no-retry receipt and readback"
+
+[job."reviewed-apply.grafana-key-dates-reconcile"]
+lane = "no-stop"
+why = "GET-only verification of a retained key-date attempt; never retries a PUT"
+owner = "Samuel"
+control = "original installed source, same stack lock and durable receipt; no provider write"
+
 [job."reviewed-apply.count"]
 lane = "one-sitting"
 why = "plans tofu/keycloak, tofu/keycloak-host or tofu/grafana with their apply keys and prints only addresses and counts; never applies (#1191; grafana #1867)"

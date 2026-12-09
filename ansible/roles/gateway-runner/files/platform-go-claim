@@ -89,6 +89,8 @@ def _owner_wire(tool, args):
     if tool == "platform-retire-worker" and len(args) == 2 and re.fullmatch(sha, args[1]):
         return "1047 retire-worker-" + " ".join(args)
     if tool == "platform-reviewed-apply":
+        if len(args) == 2 and args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile") and re.fullmatch(sha, args[1]):
+            return "2117 " + " ".join(args)
         # Existing forced/sudo owners, not new menus or target authority.
         if len(args) == 2 and args[0] == "warp-profile" and re.fullmatch(sha, args[1]):
             return "1118 warp-profile-apply " + args[1]
