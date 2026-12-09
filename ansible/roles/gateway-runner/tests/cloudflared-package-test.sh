@@ -11,7 +11,8 @@ if ! awk '$5 == "/repo" && $6 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' 
   exit 2
 fi
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+# Refresh authenticated Ubuntu indexes without reusing a stale mirror response.
+apt-get -o Acquire::http::No-Cache=true -o Acquire::By-Hash=force update -qq
 apt-get install -y -qq --no-install-recommends python3 python3-apt python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib ca-certificates
 python3 /repo/scripts/install-ansible /tmp/package-venv
 # No host environment, credentials, socket, config or Ansible plugin path.
