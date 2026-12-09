@@ -486,7 +486,6 @@ enter_worktree() {
   fi
 
   cd "$root" || return 1
-  ensure_gh_api_auth || { PR_MAIN_SHA=""; return 1; }
   # Existing-only entry is validation. Fetch/transition-capable entry retains
   # the normal sticky ownership contract before any possible mutation.
   if [ "$existing_only" != true ]; then

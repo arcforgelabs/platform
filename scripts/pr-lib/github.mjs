@@ -89,7 +89,7 @@ function quotaSummary(resource, quota) {
   return `${resource} ${number(quota?.remaining)}/${number(quota?.limit)} reset=${reset}`;
 }
 
-// Keep the failing call's route and host: a pooled reader and the mutation CLI
+// Keep the failing call's route and host: a caller read and the mutation CLI
 // may use different credentials. Never print raw API error bodies in quota diagnostics.
 function* execPrGhSteps(args, options = {}) {
   const deadline = options.timeout > 0 ? Date.now() + options.timeout : undefined;
@@ -1035,6 +1035,19 @@ function main([requestedRoute, ...args]) {
     }
     process.stdout.write(`${JSON.stringify(response.body)}\n`);
   } else {
+    if (route === "read") {
+      // The direct CLI route accepts inspection commands. Internal API reads
+      // above construct their REST requests and GraphQL queries in source.
+      const readCommand = [
+        "pr:list", "pr:diff", "pr:checks", "issue:list", "issue:view", "run:list", "run:view",
+      ].includes(`${args[0]}:${args[1]}`);
+      const userId =
+        args.length === 4 && args[0] === "api" && /^users\/[a-z\d_-]+$/i.test(args[1]) &&
+        args[2] === "--jq" && args[3] === ".id";
+      if (!readCommand && !userId) {
+        throw new Error("Unsupported GitHub read command. Use the protected Octopool route for writes.");
+      }
+    }
     if (args[0] === "pr" && !option(args, "--repo") && !option(args, "-R")) {
       const repo = repositoryLocator(undefined, route);
       args.push("--repo", `https://${repo.host}/${repo.name}`);

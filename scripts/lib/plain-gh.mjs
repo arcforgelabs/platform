@@ -66,7 +66,7 @@ function refuseFurtherAsyncGh(cause) {
   }
 }
 
-// Share the process-wide budget across protected-writer and cache-aware reads.
+// Share the process-wide budget across caller reads and protected writer operations.
 async function runGhAsync(file, args, options, requestArgs = args) {
   accountGithubRequest(requestArgs);
   if (asyncGhRefusal) {
@@ -201,10 +201,6 @@ function isExecutable(filePath) {
 }
 
 /**
- * Explicit binary overrides may need credentials from a separate PATH entry
- * point. Forward its token only to that child; the default PATH route owns its
- * credentials and must not have them extracted or reinjected.
- *
  * @param {NodeJS.ProcessEnv} env
  * @returns {NodeJS.ProcessEnv}
  */
@@ -235,12 +231,15 @@ export function plainGhEnv(env = process.env) {
  * @param {string} [cwd]
  * @returns {string}
  */
-export function resolvePlainGhBin(env = process.env, cwd = process.cwd()) {
-  if (env.OPENCLAW_GH_BIN) {
-    if (isExecutable(env.OPENCLAW_GH_BIN)) {
-      return env.OPENCLAW_GH_BIN;
+function resolveGhReadBin(env, cwd = process.cwd()) {
+  // Octopool's installed shim already pins the underlying native CLI here.
+  if (env.OCTOPOOL_GH_PATH) {
+    if (isExecutable(env.OCTOPOOL_GH_PATH)) {
+      return env.OCTOPOOL_GH_PATH;
     }
-    throw new Error(`OPENCLAW_GH_BIN is not executable: ${env.OPENCLAW_GH_BIN}`);
+    throw Object.assign(new Error("OCTOPOOL_GH_PATH does not resolve to an executable GitHub CLI."), {
+      code: "PLATFORM_GH_INVALID_PIN",
+    });
   }
 
   if (process.versions.bun) {
@@ -330,9 +329,10 @@ export function execPlainGh(args, options = {}) {
 export function execGhRead(args, options = {}, params = {}) {
   accountGithubRequest(args);
   const execFileSyncImpl = params.execFileSyncImpl ?? execFileSync;
-  return execFileSyncImpl("octopool", ["gh", ...args], {
+  const env = ghReadEnv(options.env);
+  return execFileSyncImpl(resolveGhReadBin(env, options.cwd), args, {
     ...options,
-    env: ghReadEnv(options.env),
+    env,
     maxBuffer: options.maxBuffer ?? PLAIN_GH_MAX_BUFFER_BYTES,
   });
 }
@@ -340,7 +340,7 @@ export function execGhRead(args, options = {}, params = {}) {
 /** @param {NodeJS.ProcessEnv} [env] */
 function ghReadEnv(env) {
   const next = plainGhEnv(env);
-  // Cache-aware reads stay on PATH even when another caller selects an explicit binary.
+  // Private reads use the caller's native CLI without writer overrides.
   delete next.OPENCLAW_GH_BIN;
   delete next.OCTOPOOL_NO_FALLBACK;
   return next;
@@ -352,11 +352,12 @@ function ghReadEnv(env) {
  * @returns {Promise<string>}
  */
 export async function execGhReadAsync(args, options = {}) {
-  return runGhAsync("octopool", ["gh", ...args], {
+  const env = ghReadEnv(options.env);
+  return runGhAsync(resolveGhReadBin(env, options.cwd), args, {
     ...options,
     encoding: "utf8",
-    env: ghReadEnv(options.env),
-  }, args);
+    env,
+  });
 }
 
 /** Protected-writer counterpart with the same child environment and binary selection. */

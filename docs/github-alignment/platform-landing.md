@@ -27,7 +27,7 @@ Retire each adapter when upstream supplies the same repository-independent contr
 | --- | --- |
 | Repository names | Use the actual repository, organization, SecOps team and three Platform status contexts. |
 | `worktree-provision.mjs`, `worktree.sh` | Use native Git under the upstream operation lock. Platform has no runtime allocation registry. Source review must not open Gateway databases. |
-| `scripts/lib/plain-gh.{mjs,sh}` | Use stock Octopool. Writer calls set `OCTOPOOL_NO_FALLBACK=1`. Private reads can use its admitted caller route. Never extract tokens or select a raw CLI. |
+| `scripts/lib/plain-gh.{mjs,sh}` | Use native GitHub CLI for ordinary private reads. Protected writes and writer-specific reads use stock Octopool with `OCTOPOOL_NO_FALLBACK=1`. The writer keeps its credential and policy checks. |
 | `scripts/pr` | Default to upstream completed hosted evidence because Platform disables auto-merge. Refuse all legacy records before a new PR operation. |
 | `scripts/pr`, `materialize-dependencies.mjs`, package files | Freeze only tool dependencies. Export and verify the manifest and lockfile. Disable install scripts. Preserve upstream cache custody. |
 | `dependency-inputs.json`, `wrapper-components.txt` | Bind the actual Platform closure. Keep conservative cache identity instead of the upstream product audit. |
@@ -55,11 +55,30 @@ Use the native entrypoint from current trusted main for new PR work.
 Do not use an old checkout’s Python entrypoint.
 Do not replace another session’s checkout or active PR records.
 
-The operator host needs Git, Node 24, pnpm, jq, ripgrep, `gh`, Python 3 and stock Octopool.
+The operator host needs Git, Node 24, pnpm, jq, ripgrep, native `gh` and Python 3. Protected GitHub operations and observations tied to their writer also need stock Octopool.
 The native wrapper verifies and materializes its frozen dependency closure.
 Keep package install scripts disabled.
 No provider credentials or infrastructure deployment belong to this activation.
 A separate gateway role run would install unrelated code, not this workflow.
+
+### Windows preflight
+
+From PowerShell at the checkout root, check native GitHub access and the protected writer route.
+
+```powershell
+node scripts/github-alignment/preflight.mjs
+```
+
+For PR listings, diffs, issue inspection and CI investigation, check only private GitHub access.
+
+```powershell
+node scripts/github-alignment/preflight.mjs --read-only
+node scripts/pr-lib/github.mjs read pr list --repo arcforgelabs/platform --json number,title,state
+```
+
+The read commands use native `gh` from PATH or the executable pinned in `OCTOPOOL_GH_PATH` by the Octopool shim. If you run GitHub CLI commands directly from a shell with the shim, use the native executable. In PowerShell, invoke it with `& $env:OCTOPOOL_GH_PATH`. To set up the writer on Windows, verify the [Octopool release archive](https://github.com/openclaw/octopool/releases) against its published checksum, put `octopool.exe` on PATH and run `octopool login --server https://octopool.arcforge.au --pool maintainers`.
+
+The full check distinguishes a missing Octopool executable, a rejected caller token and a rewrite policy failure. It verifies the protected GitHub identity with a read-only request. Each protected operation still checks the policy and GitHub evaluates the actual write permission. A failed writer check leaves the ordinary inspection commands available.
 
 Verify `scripts/pr workspace <pr>` before initialization.
 Verify `scripts/pr ls` on the operator host.

@@ -7,7 +7,7 @@
       "path": ".agents/skills/platform-pr-maintainer/SKILL.md",
       "upstreamPath": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
       "upstreamSha256": "3f0ea94c2144e066657a82b4b7e705f58f0cfdaabb2d7c14af0c568f05816a66",
-      "localSha256": "8c00650a6ad9c1fa94093e5ed652d7c5889e0ce9dd556fd57d2c684dbd990401",
+      "localSha256": "2979d7cfc4619a20ddd16c90ee4e0dfb9bbb6e38bfb7c198b426dae04d8e62c1",
       "difference": "platform-adaptation"
     },
     {
@@ -28,7 +28,7 @@
       "path": ".agents/skills/platform-pr-maintainer/references/landing.md",
       "upstreamPath": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
       "upstreamSha256": "a17fbc2f92c302e555d009bc630e870b8dc0fa58a5e679adbbd664c08895c73b",
-      "localSha256": "89bf2b0062b56dc76eb6e52dced1196c27b90ea64c505322800cdcc99a42be91",
+      "localSha256": "3c6efa831480d46c29eb4087067240fee7ba55e74982f923dc3f69c469d03b0f",
       "difference": "platform-adaptation"
     },
     {
@@ -196,7 +196,7 @@
       "path": "scripts/lib/plain-gh.mjs",
       "upstreamPath": "scripts/lib/plain-gh.mjs",
       "upstreamSha256": "d56fdc15718491af8f794f5e4b5888df57a88aa62927b5ebc5a9405131319412",
-      "localSha256": "af1375e067096c84409fbf67b2d7f303eab1a5a46594d3f0b0825825459d25d7",
+      "localSha256": "b042376743baf816c34b58175dfea80c07c6eeedf32761d143abaaedd22e00d1",
       "difference": "platform-adaptation"
     },
     {
@@ -273,7 +273,7 @@
       "path": "scripts/pr",
       "upstreamPath": "scripts/pr",
       "upstreamSha256": "9b69836897a47cb930903512f9b7fdfe6afd38eab3bb8a421896315bd8e03400",
-      "localSha256": "dbc0ffd69b948072f36a7fa253e82138d367d3e38a57ec5a26f098f56575438d",
+      "localSha256": "dd113f7735729117ddb567e17b167f6bfdf2ba2b2b74c4c76cf54b62090f7e54",
       "difference": "platform-adaptation"
     },
     {
@@ -448,7 +448,7 @@
       "path": "scripts/pr-lib/github.mjs",
       "upstreamPath": "scripts/pr-lib/github.mjs",
       "upstreamSha256": "16e8c848b41e79387b01eefb50a015538df7e46555c7d2d20694971c3ea47d93",
-      "localSha256": "135728bc170aa2011b073db95a1069299a57f90e953fe3da34e17e8d65afcacf",
+      "localSha256": "661ca9bdedbe791d070aa700fae8e13a7737be9151ace09f4137773c9b23618b",
       "difference": "platform-adaptation"
     },
     {
@@ -623,7 +623,7 @@
       "path": "scripts/pr-lib/worktree.sh",
       "upstreamPath": "scripts/pr-lib/worktree.sh",
       "upstreamSha256": "420a9d88ded65f97656a3d1648699fe8fb24bd7f29fb578d46cd40c7e64e732b",
-      "localSha256": "b1614c30b6c5a7cf169974850d5bae14f4cc1345d02bd42a0e097015ac287eaa",
+      "localSha256": "212a70290d45ccbe46fbd51f66080f9b606249c21ee44c730732f71d6cc453e5",
       "difference": "platform-adaptation"
     },
     {

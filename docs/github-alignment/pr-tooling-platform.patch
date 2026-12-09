@@ -16,13 +16,13 @@
 +- **Local fix only:** investigate, repair and validate locally. Arc Forge end-to-end source work includes authorized PR delivery. External upstream contributions need explicit approval.
 @@ -30 +30 @@
 -- Start `git status -sb`; preserve unrelated work. Local `gitcrawl` → PATH `ghx`, narrow live JSON. Stale/missing archive → `ghx`, no broad sync. PR source: `ghx pr view/diff` + checkout, not web search.
-+- Start `git status -sb`; preserve unrelated work. Local `gitcrawl` → `octopool gh`, narrow live JSON. Stale/missing archive → `octopool gh`, no broad sync. PR source: `octopool gh pr view/diff` + checkout, not web search.
++- Start `git status -sb`; preserve unrelated work. Use the local `gitcrawl` archive and narrow live JSON. Use native `gh` for private Platform issue, PR, diff and CI inspection. Use `octopool gh` for pooled public repository reads.
 @@ -34 +34 @@
 -ghx pr view <pr> --repo arcforgelabs/platform \
-+octopool gh pr view <pr> --repo arcforgelabs/platform \
++"${OCTOPOOL_GH_PATH:-gh}" pr view <pr> --repo arcforgelabs/platform \
 @@ -36 +36 @@
 -ghx issue view <issue> --repo arcforgelabs/platform \
-+octopool gh issue view <issue> --repo arcforgelabs/platform \
++"${OCTOPOOL_GH_PATH:-gh}" issue view <issue> --repo arcforgelabs/platform \
 @@ -45 +45 @@
 -- **Already fixed:** prove current-main repair; canonical commit/PR + matching source/runnable proof. For released/candidate status, use [fix-inclusion tracing](../release-openclaw-maintainer/references/fix-inclusion.md). Closure authority → comment evidence + close; otherwise report.
 +- **Already fixed:** prove current-main repair; canonical commit/PR + matching source/runnable proof. For released/candidate status, use [fix-inclusion tracing](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/.agents/skills/release-openclaw-maintainer/references/fix-inclusion.md). Closure authority → comment evidence + close; otherwise report.
@@ -37,7 +37,7 @@
 +- Before committing or landing nontrivial code, use the [selected local review route](https://github.com/openclaw/openclaw/blob/7433a587a800e8089a93f202eeaa844afbadc373/docs/reference/pull-request-review-flow.md#local-review-before-a-pr). Resolve likely or high-impact findings unless the user opts out; explain declined low-risk findings in one line. Review-only: independent pass only when requested, no extra mandatory CLI pass.
 @@ -65 +65 @@
 -- Public mutation: verify author/committer + writer. Use `ghx` with real `--body-file <path>` payloads, never stdin (`--body-file -`, `--input -`, or `/dev/stdin`); the proxy does not forward stdin. Read changed bodies back with `ghx --no-cache` and verify exact nonempty bytes. Authorized scope only; update existing comment/body, no duplicates.
-+- Public mutation: verify author/committer + writer. Use `octopool gh` with real `--body-file <path>` payloads, never stdin (`--body-file -`, `--input -`, or `/dev/stdin`); the proxy does not forward stdin. Read changed bodies back with a fresh `octopool gh` read and verify exact nonempty bytes. Authorized scope only; update existing comment/body, no duplicates.
++- Public mutation: verify author/committer + writer. Set `OCTOPOOL_NO_FALLBACK=1` for the `octopool gh` call. Pass real `--body-file <path>` payloads because the proxy cannot forward stdin. Read changed bodies back fresh and verify exact nonempty bytes. Authorized scope only. Update existing comments or bodies without creating duplicates.
 @@ -75,0 +76,14 @@
 +
 +## Platform differences
@@ -47,7 +47,7 @@
 +That guide owns the complete difference list and migration rules.
 +
 +- The native engine replaces the Python port. Review, correction, preparation, source selection, locks and recovery follow upstream.
-+- Platform uses protected Octopool for all GitHub calls. Writes cannot use fallback.
++- Platform uses native GitHub CLI for ordinary private reads. Protected writes and writer-specific observations use Octopool with fallback disabled. Run the [workstation preflight](../../../docs/github-alignment/platform-landing.md#windows-preflight) to check both routes.
 +- Platform selects completed hosted evidence by default. Auto-merge stays disabled.
 +- Platform uses native Git worktrees. Source review must not start Gateway schema changes.
 +- Platform CI owns product proof. Upstream local builds, Testboxes, Crabbox gates and release dispatch are unavailable here.
@@ -107,7 +107,7 @@
 +- Prefer bounded local proof or Platform CI. This source workflow cannot allocate Crabbox or Testbox services. Retain any uncovered requirement.
 @@ -39 +46 @@
 -- PR-caused CI failure → `pnpm test:ci-failed <pr>` → fix new failures/investigate unknown → `pnpm test:ci-failed <pr> --run` until selected affected tests pass locally → push once. This repair loop does not apply to already-attributed unrelated failures. Never `gh run rerun` to chase green; never local full suite for CI repair.
-+- For a PR-caused failure, inspect its exact job with `octopool gh run view <run-id> --log-failed`. Fix the cause. Run the affected Platform proof command. Push the complete repair once. Do not rerun failed CI only to seek green.
++- For a PR-caused failure, inspect its exact job with `node scripts/pr-lib/github.mjs read run view <run-id> --repo arcforgelabs/platform --log-failed`. Fix the cause. Run the affected Platform proof command. Push the complete repair once. Do not rerun failed CI only to seek green.
 @@ -50 +57 @@
 -gh api --method PATCH \
 +OCTOPOOL_NO_FALLBACK=1 octopool gh api --method PATCH \
@@ -121,7 +121,7 @@
 +- Unresolved investigated local failure: follow [test-failure investigation](../../platform-testing/SKILL.md#test-failure-policy), retain `tests.result: "fail"` + `tests.investigatedLocalFailures`. Exact `head`; nonempty `failures`: original `failure`, actual `reproductionAttempts`, `evidence`, `remainingUncertainty`. Attempts/evidence = nonempty string arrays; failure/uncertainty = nonempty strings. Keep evidence in PR; passing replay ≠ fix. READY allowed; substantive findings, behavior, CI, security, enforced reviews remain required. Failed CI uses separate admin policy.
 @@ -83 +90 @@
 -- Exact failed run: `pnpm test:ci-failed <pr>` fetches failed logs once; repair PR-caused defects/confirmed flakes, rerun only affected failed tests locally. Attributed unrelated failures use the exception, not this repair loop. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
-+- Inspect the exact failed run through `octopool gh run view <run-id> --log-failed`. Run only affected Platform proof commands after repair. Attributed unrelated failures retain their exception. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
++- Inspect the exact failed run through the native GitHub read command above. Run only affected Platform proof commands after repair. Attributed unrelated failures retain their exception. Infrastructure recovery only after cause identified; never rerun CI for green. Changed head → fresh review/preparation/CI; preserve accepted receipt, recover before head replacement. Never erase outcome or blindly resubmit accepted/uncertain request.
 @@ -128 +135 @@
 -- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, authorized `gh pr merge --match-head-commit <verified-sha>`.
 +- Non-main target: no `prepare-run`/`merge-run` (base = main). Review artifacts + exact base/head CI, revalidate remote head, an authorized protected writer with an exact head, squash method, inspected subject and body file. Never use raw `gh`.
@@ -161,12 +161,19 @@
 +  if ! profile=$(octopool gh api "users/${login}" --cache 1h --jq '{login,name,created_at,type}' 2>/dev/null) ||
 --- upstream/scripts/lib/plain-gh.mjs
 +++ platform/scripts/lib/plain-gh.mjs
-@@ -70,2 +70,2 @@
+@@ -69,3 +69,3 @@
+-// Share the process-wide budget across protected-writer and cache-aware reads.
 -async function runGhAsync(file, args, options) {
 -  accountGithubRequest(args);
++// Share the process-wide budget across caller reads and protected writer operations.
 +async function runGhAsync(file, args, options, requestArgs = args) {
 +  accountGithubRequest(requestArgs);
-@@ -212,35 +212,2 @@
+@@ -204,4 +203,0 @@
+- * Explicit binary overrides may need credentials from a separate PATH entry
+- * point. Forward its token only to that child; the default PATH route owns its
+- * credentials and must not have them extracted or reinjected.
+- *
+@@ -212,35 +208,2 @@
 -  const next = plainGhEnv(env);
 -  if (
 -    !next.OPENCLAW_GH_BIN ||
@@ -204,26 +211,61 @@
 -  return next;
 +  // Octopool owns credentials and admission. Never extract or substitute a token.
 +  return { ...plainGhEnv(env), OCTOPOOL_NO_FALLBACK: "1" };
-@@ -329,2 +296 @@
+@@ -271,4 +234,5 @@
+-export function resolvePlainGhBin(env = process.env, cwd = process.cwd()) {
+-  if (env.OPENCLAW_GH_BIN) {
+-    if (isExecutable(env.OPENCLAW_GH_BIN)) {
+-      return env.OPENCLAW_GH_BIN;
++function resolveGhReadBin(env, cwd = process.cwd()) {
++  // Octopool's installed shim already pins the underlying native CLI here.
++  if (env.OCTOPOOL_GH_PATH) {
++    if (isExecutable(env.OCTOPOOL_GH_PATH)) {
++      return env.OCTOPOOL_GH_PATH;
+@@ -276 +240,3 @@
+-    throw new Error(`OPENCLAW_GH_BIN is not executable: ${env.OPENCLAW_GH_BIN}`);
++    throw Object.assign(new Error("OCTOPOOL_GH_PATH does not resolve to an executable GitHub CLI."), {
++      code: "PLATFORM_GH_INVALID_PIN",
++    });
+@@ -329,2 +295 @@
 -  const ghBin = resolvePlainGhBin(env, options.cwd ?? process.cwd());
 -  return execFileSync(ghBin, args, {
 +  return execFileSync("octopool", ["gh", ...args], {
-@@ -367 +333 @@
+@@ -367 +332,2 @@
 -  return execFileSyncImpl("gh", args, {
-+  return execFileSyncImpl("octopool", ["gh", ...args], {
++  const env = ghReadEnv(options.env);
++  return execFileSyncImpl(resolveGhReadBin(env, options.cwd), args, {
+@@ -369 +335 @@
+-    env: ghReadEnv(options.env),
++    env,
+@@ -377 +343 @@
+-  // Cache-aware reads stay on PATH even when another caller selects an explicit binary.
++  // Private reads use the caller's native CLI without writer overrides.
 @@ -378,0 +345 @@
 +  delete next.OCTOPOOL_NO_FALLBACK;
-@@ -388 +355 @@
+@@ -388,11 +355,2 @@
 -  return runGhAsync("gh", args, {
-+  return runGhAsync("octopool", ["gh", ...args], {
-@@ -392 +359 @@
+-    ...options,
+-    encoding: "utf8",
+-    env: ghReadEnv(options.env),
 -  });
-+  }, args);
-@@ -398 +365 @@
+-}
+-
+-/** Protected-writer counterpart with the same child environment and binary selection. */
+-export async function execPlainGhAsync(args, options = {}) {
+-  const env = plainGhAuthenticatedEnv(options.env ?? process.env);
 -  return runGhAsync(resolvePlainGhBin(env, options.cwd ?? process.cwd()), args, {
++  const env = ghReadEnv(options.env);
++  return runGhAsync(resolveGhReadBin(env, options.cwd), args, {
+@@ -402,0 +361,10 @@
++}
++
++/** Protected-writer counterpart with the same child environment and binary selection. */
++export async function execPlainGhAsync(args, options = {}) {
++  const env = plainGhAuthenticatedEnv(options.env ?? process.env);
 +  return runGhAsync("octopool", ["gh", ...args], {
-@@ -402 +369 @@
--  });
++    ...options,
++    encoding: "utf8",
++    env,
 +  }, args);
 --- upstream/scripts/lib/plain-gh.sh
 +++ platform/scripts/lib/plain-gh.sh
@@ -331,6 +373,28 @@
 @@ -1298 +1323 @@
 -      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline"], {
 +      const installed = spawnSync("pnpm", ["-C", stage, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"], {
+@@ -1781 +1806,3 @@
+-Required commands: git, gh, jq, rg (ripgrep), pnpm, node.
++Required commands: git, jq, rg (ripgrep), pnpm, node.
++GitHub reads require native gh on PATH or pinned in OCTOPOOL_GH_PATH.
++Protected GitHub operations and writer identity checks also require Octopool.
+@@ -1791 +1818 @@
+-  for cmd in gh jq rg pnpm node; do
++  for cmd in jq rg pnpm node; do
+@@ -1796,4 +1822,0 @@
+-  if ! resolve_plain_gh_bin >/dev/null; then
+-    missing+=("gh")
+-  fi
+-
+@@ -2080 +2103,7 @@
+-    [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth
++    case "$cmd" in
++      review-init | review-checkout-main | review-checkout-pr | review-guard | review-artifacts-init | review-validate-artifacts | review-tests)
++        # Source review uses the caller's read access. Review claims and
++        # publication retain their protected writer admission below.
++        ;;
++      *) [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth || return 1 ;;
++    esac
 --- upstream/scripts/pr-lib/common.sh
 +++ platform/scripts/pr-lib/common.sh
 @@ -599,0 +600,7 @@
@@ -353,9 +417,26 @@
 +  fi
 --- upstream/scripts/pr-lib/github.mjs
 +++ platform/scripts/pr-lib/github.mjs
+@@ -92 +92 @@
+-// Keep the failing call's route and host: a pooled reader and the mutation CLI
++// Keep the failing call's route and host: a caller read and the mutation CLI
 @@ -700 +700 @@
 -      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, "plain", true, freshOptions),
 +      api(repo, `repos/${repo.name}/pulls/${pr}/files?per_page=100`, route, true, freshOptions),
+@@ -1037,0 +1038,13 @@
++    if (route === "read") {
++      // The direct CLI route accepts inspection commands. Internal API reads
++      // above construct their REST requests and GraphQL queries in source.
++      const readCommand = [
++        "pr:list", "pr:diff", "pr:checks", "issue:list", "issue:view", "run:list", "run:view",
++      ].includes(`${args[0]}:${args[1]}`);
++      const userId =
++        args.length === 4 && args[0] === "api" && /^users\/[a-z\d_-]+$/i.test(args[1]) &&
++        args[2] === "--jq" && args[3] === ".id";
++      if (!readCommand && !userId) {
++        throw new Error("Unsupported GitHub read command. Use the protected Octopool route for writes.");
++      }
++    }
 --- upstream/scripts/pr-lib/materialize-dependencies.mjs
 +++ platform/scripts/pr-lib/materialize-dependencies.mjs
 @@ -38,49 +38,2 @@
@@ -578,6 +659,8 @@
 -      TSX_TSCONFIG_PATH="$provisioner_dir/../../tsconfig.json" \
 -      node --import "$provisioner_dir/../tsx.mjs" "$provisioner_dir/worktree-provision.mts" \
 +    node "$provisioner_dir/worktree-provision.mjs" \
+@@ -491 +488,0 @@
+-  ensure_gh_api_auth || { PR_MAIN_SHA=""; return 1; }
 --- upstream/scripts/verify-pr-hosted-gates.mts
 +++ platform/scripts/verify-pr-hosted-gates.mts
 @@ -2 +2 @@

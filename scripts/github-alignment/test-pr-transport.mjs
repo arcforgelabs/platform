@@ -1,29 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const transport = pathToFileURL(resolve('scripts/lib/plain-gh.mjs')).href;
+function writeBackend(bin, name, source) {
+  writeFileSync(join(bin, name), '#!' + process.execPath + '\n' + source, { mode: 0o755 });
+}
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'platform-pr-transport-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin');
   mkdirSync(bin);
   const log = join(root, 'calls.jsonl');
-  writeFileSync(join(bin, 'octopool'), '#!' + process.execPath + '\n' +
-    'const fs=require("node:fs"); fs.appendFileSync(process.env.CALLS,JSON.stringify({args:process.argv.slice(2),strict:process.env.OCTOPOOL_NO_FALLBACK,token:process.env.GH_TOKEN})+"\\n"); if(process.env.REFUSE)process.exit(77);console.log("fixture-result");\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho RAW-GH-MUST-NOT-RUN >&2\nexit 99\n', { mode: 0o755 });
+  const backend = 'const fs=require("node:fs"); fs.appendFileSync(process.env.CALLS,JSON.stringify({args:process.argv.slice(2),strict:process.env.OCTOPOOL_NO_FALLBACK,token:process.env.GH_TOKEN})+"\\n"); if(process.env.REFUSE)process.exit(77);console.log("fixture-result");\n';
+  writeBackend(bin, 'octopool', backend);
+  writeBackend(bin, 'gh', backend);
   const env = { PATH: bin + ':' + process.env.PATH, HOME: root, CALLS: log,
-    OPENCLAW_GH_BIN: join(bin, 'gh'), OCTOPOOL_NO_FALLBACK: '1' };
+    OPENCLAW_GH_BIN: join(bin, 'writer-override'), OCTOPOOL_NO_FALLBACK: '1' };
   const run = (body, extra = {}) => spawnSync(process.execPath, ['--input-type=module', '-e',
     'import * as api from ' + JSON.stringify(transport) + ';\n' + body], {
     env: { ...env, ...extra }, encoding: 'utf8', timeout: 10000,
   });
-  const calls = () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
-  return { root, run, calls };
+  const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  return { root, bin, env, run, calls };
 }
 
 test('writer arguments and strict admission reach Octopool without raw CLI selection', (t) => {
@@ -36,18 +40,83 @@ test('writer arguments and strict admission reach Octopool without raw CLI selec
   assert.deepEqual(f.calls(), [{ args: ['gh', ...args], strict: '1' }]);
 });
 
-test('private reads use the admitted caller route, not a writer fallback override', (t) => {
+test('private reads use native gh without Octopool or writer overrides', (t) => {
   const f = fixture(t);
+  rmSync(join(f.bin, 'octopool'));
   const result = f.run('api.execGhRead(["api","repos/arcforgelabs/platform"], {encoding:"utf8"});');
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(f.calls(), [{ args: ['gh', 'api', 'repos/arcforgelabs/platform'] }]);
+  assert.deepEqual(f.calls(), [{ args: ['api', 'repos/arcforgelabs/platform'] }]);
 });
 
 test('async reads and writers preserve their distinct admitted routes', (t) => {
   const f = fixture(t);
   const result = f.run('await api.execGhReadAsync(["api","user"]); await api.execPlainGhAsync(["api","user"]);');
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(f.calls(), [{ args: ['gh', 'api', 'user'] }, { args: ['gh', 'api', 'user'], strict: '1' }]);
+  assert.deepEqual(f.calls(), [{ args: ['api', 'user'] }, { args: ['gh', 'api', 'user'], strict: '1' }]);
+});
+
+test('private async and sync reads honor the shim’s native gh pin', (t) => {
+  const f = fixture(t);
+  const native = join(f.bin, 'native-gh');
+  writeBackend(f.bin, 'native-gh', 'console.log("native");\n');
+  writeBackend(f.bin, 'gh', 'throw Error("shim must not run");\n');
+  const result = f.run(`
+    console.log(api.execGhRead(["api", "user"], {encoding:"utf8"}).trim());
+    console.log((await api.execGhReadAsync(["api", "user"])).trim());
+  `, { OCTOPOOL_GH_PATH: native });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'native\nnative\n');
+});
+
+test('the read CLI refuses mutation arguments before starting a child', (t) => {
+  const f = fixture(t);
+  for (const args of [['pr', 'edit', '42'], ['api', 'graphql', '-f', 'query=mutation{}'],
+    ['api', 'users/fixture', '--method', 'POST']]) {
+    const result = spawnSync(process.execPath, [resolve('scripts/pr-lib/github.mjs'), 'read', ...args],
+      { env: f.env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Unsupported GitHub read command/);
+  }
+  assert.deepEqual(f.calls(), []);
+});
+
+test('the preflight reports caller auth and rewrite policy failures independently of reads', (t) => {
+  const f = fixture(t);
+  writeBackend(f.bin, 'gh', 'console.log("arcforgelabs/platform");\n');
+  writeBackend(f.bin, 'octopool', String.raw`
+const args = process.argv.slice(2);
+if (args[0] === 'whoami') {
+  console.log(JSON.stringify({ server: 'https://octopool.arcforge.au', pool: 'maintainers', login: 'fixture' }));
+} else if (args[0] === 'health') {
+  if (process.env.PREFLIGHT_FAILURE === 'auth') {
+    console.error('401 Unauthorized: invalid_auth secret-fixture-detail');
+    process.exit(1);
+  }
+} else if (JSON.stringify(args) === JSON.stringify(['gh', 'api', '--hostname', 'github.com', '--method', 'GET', 'user', '--include']) && process.env.OCTOPOOL_NO_FALLBACK === '1') {
+  if (process.env.PREFLIGHT_FAILURE === 'policy') {
+    console.error('string rewrite policy unavailable or invalid');
+    process.exit(1);
+  }
+  console.log('HTTP/2 200 OK\r\n\r\n' + JSON.stringify({ login: 'fixture' }));
+} else {
+  throw Error('unexpected preflight call');
+}
+`);
+  const run = (failure, ...args) => spawnSync(process.execPath,
+    [resolve('scripts/github-alignment/preflight.mjs'), ...args], {
+      env: { ...f.env, PATH: f.bin, PREFLIGHT_FAILURE: failure }, encoding: 'utf8', timeout: 10000,
+    });
+  assert.equal(run('').status, 0);
+  for (const [failure, expected] of [['auth', /rejected its caller token/], ['policy', /rewrite policy/]]) {
+    const result = run(failure);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /read access verified/);
+    assert.match(result.stderr, expected);
+    assert.doesNotMatch(result.stderr, /secret-fixture-detail/);
+  }
+  rmSync(join(f.bin, 'octopool'));
+  assert.match(run('').stderr, /Octopool is missing from PATH/);
+  assert.equal(run('', '--read-only').status, 0);
 });
 
 test('writer refusal remains a single refusal with no raw CLI retry', (t) => {
@@ -56,7 +125,7 @@ test('writer refusal remains a single refusal with no raw CLI retry', (t) => {
   assert.notEqual(result.status, 0);
   assert.equal(f.calls().length, 1);
   assert.equal(f.calls()[0].strict, '1');
-  assert.doesNotMatch(result.stderr, /RAW-GH-MUST-NOT-RUN/);
+  assert.equal(f.calls()[0].args[0], 'gh');
 });
 
 test('shell writer uses the same strict Octopool route', (t) => {
@@ -98,7 +167,7 @@ test('a passing required check does not require unrelated suite jobs to pass', (
   const root = mkdtempSync(join(tmpdir(), 'platform-required-suite-'));
   t.after(() => rmSync(root, {recursive:true,force:true}));
   const backend = `
-const args=process.argv.slice(2);if(args.shift()!=="gh")throw Error("route");
+const args=process.argv.slice(2);if(args[0]!=="api")throw Error("route");
 if(process.env.OCTOPOOL_NO_FALLBACK)throw Error("private check facts require admitted reads");
 const endpoint=args.find(a=>a.startsWith("repos/"));const sha="b".repeat(40);
 const check={id:5,name:"required",head_sha:sha,app:{id:99},status:"completed",conclusion:"success",check_suite:{id:7}};
@@ -109,7 +178,7 @@ else if(endpoint.includes("check-suites?"))value=[{total_count:1,check_suites:[{
 else throw Error(endpoint);
 console.log(JSON.stringify(value));
 `;
-  writeFileSync(join(root,'octopool'),'#!'+process.execPath+'\n'+backend,{mode:0o700});
+  writeBackend(root, 'gh', backend);
   const module = pathToFileURL(resolve('scripts/pr-lib/merge-rest.mjs')).href;
   const source = 'import {readRequiredMergeChecksAsync} from '+JSON.stringify(module)+';'+
     'const rows=await readRequiredMergeChecksAsync({host:"github.com",nameWithOwner:"arcforgelabs/platform"},"b".repeat(40),'+
@@ -124,37 +193,57 @@ console.log(JSON.stringify(value));
 for (const route of ['read', 'plain']) {
   test('PR files preserve the selected ' + route + ' metadata route', (t) => {
     const f = fixture(t);
-    writeFileSync(join(f.root, 'bin', 'octopool'), '#!' + process.execPath + '\n' + `
+    writeBackend(f.bin, route === 'plain' ? 'octopool' : 'gh', `
 const fs=require('node:fs');
 const args=process.argv.slice(2);
+if (${JSON.stringify(route)} === 'plain' && args.shift() !== 'gh') throw Error('wrong route');
 fs.appendFileSync(process.env.CALLS,JSON.stringify({args,strict:process.env.OCTOPOOL_NO_FALLBACK})+'\\n');
 const endpoint=args.find(a=>a.startsWith('repos/'));
 if(endpoint?.includes('/files?'))console.log(JSON.stringify([[{filename:'literal file.txt',additions:1,deletions:0,status:'added'}]]));
 else if(endpoint?.endsWith('/pulls/2039'))console.log(JSON.stringify({number:2039,head:{sha:'b'.repeat(40)}}));
-else if(args[1]==='browse')console.log('https://github.com/arcforgelabs/platform');
+else if(args[0]==='browse')console.log('https://github.com/arcforgelabs/platform');
 else throw Error('unexpected request: '+JSON.stringify(args));
-`, {mode:0o755});
+`);
     const result = spawnSync(process.execPath, [resolve('scripts/pr-lib/github.mjs'), route,
       'pr','view','2039','--repo','arcforgelabs/platform','--json','number,files'], {
       env:{PATH:join(f.root,'bin')+':'+process.env.PATH,HOME:f.root,CALLS:join(f.root,'calls.jsonl'),
         OCTOPOOL_NO_FALLBACK:'1'},encoding:'utf8',timeout:10000});
     assert.equal(result.status,0,result.stderr);
     assert.deepEqual(JSON.parse(result.stdout),{number:2039,files:[{path:'literal file.txt',additions:1,deletions:0,changeType:'ADDED'}]});
-    const metadata=f.calls().filter(call=>call.args[1]==='api');
+    const metadata=f.calls().filter(call=>call.args[0]==='api');
     assert.equal(metadata.length,2);
     assert.deepEqual(metadata.map(call=>call.strict),route==='plain'?['1','1']:[undefined,undefined]);
     assert.ok(metadata.every(call=>call.args.includes('Cache-Control: max-age=0')));
   });
 }
 
+test('shell review reads retain the PR locator and jq filter without Octopool', (t) => {
+  const f = fixture(t);
+  writeBackend(f.bin, 'octopool', 'throw Error("review read reached protected transport");\n');
+  writeBackend(f.bin, 'gh', `
+const args = process.argv.slice(2);
+if (!args.includes('repos/arcforgelabs/platform/pulls/42') || !args.includes('github.com')) {
+  throw Error('wrong PR locator');
+}
+console.log(JSON.stringify({ number: 42, title: 'Platform review' }));
+`);
+  const result = spawnSync('bash', ['-c',
+    'source "$1"; pr_gh pr view 42 --repo github.com/arcforgelabs/platform --json number,title --jq ".title"',
+    'fixture', resolve('scripts/pr-lib/github.sh')], { env: f.env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'Platform review');
+});
+
 for (const mode of ['checks', 'async-policy']) {
   test('merge ' + mode + ' keeps actor authority strict and fact reads private-capable', (t) => {
     const f = fixture(t);
-    writeFileSync(join(f.root, 'bin', 'octopool'), '#!' + process.execPath + '\n' + String.raw`
-const fs=require('node:fs');const args=process.argv.slice(2);if(args.shift()!=='gh')throw Error('route');
+    const backend = String.raw`
+const fs=require('node:fs');const args=process.argv.slice(2);
+const isProtected = args[0] === 'gh';
+if (isProtected) args.shift();
 const endpoint=args.find(a=>a.startsWith('repos/'));const raw=args.includes('--include');
 fs.appendFileSync(process.env.CALLS,JSON.stringify({args,strict:process.env.OCTOPOOL_NO_FALLBACK})+'\n');
-if((raw?'1':undefined)!==process.env.OCTOPOOL_NO_FALLBACK)throw Error('wrong read authority');
+if(raw!==isProtected||(raw?'1':undefined)!==process.env.OCTOPOOL_NO_FALLBACK)throw Error('wrong read authority');
 const authority={id:1,node_id:'REPO',full_name:'arcforgelabs/platform',html_url:'https://github.com/arcforgelabs/platform',permissions:{push:true}};
 const sha='b'.repeat(40);let value;
 if(endpoint==='repos/arcforgelabs/platform')value=authority;
@@ -163,7 +252,9 @@ else if(endpoint.includes('/rules/branches/main'))value=[[]];
 else if(endpoint.endsWith('/pulls/2041'))value={number:2041,node_id:'PR',title:'Fixture',html_url:authority.html_url+'/pull/2041',base:{repo:authority,ref:'main',sha:'a'.repeat(40)},head:{sha,ref:'fixture'},state:'open',merged:false,draft:false,mergeable:true,mergeable_state:'clean',auto_merge:null};
 else throw Error(endpoint);
 console.log((raw?'HTTP/2 200 OK\r\n\r\n':'')+JSON.stringify(value));
-`, {mode:0o700});
+`;
+    writeBackend(f.bin, 'gh', backend);
+    writeBackend(f.bin, 'octopool', backend);
     const module=pathToFileURL(resolve('scripts/pr-lib/merge-rest.mjs')).href;
     const repo={id:'REPO',nameWithOwner:'arcforgelabs/platform',url:'https://github.com/arcforgelabs/platform'};
     const source='import {readMergePolicyAsync} from '+JSON.stringify(module)+';await readMergePolicyAsync({host:"github.com",nameWithOwner:"arcforgelabs/platform"});';

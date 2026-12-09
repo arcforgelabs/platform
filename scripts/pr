@@ -1803,7 +1803,9 @@ Usage:
   --dev-wrapper permits a mismatched local wrapper only for subcommands
   classified advisory. OPENCLAW_PR_DEV_WRAPPER=1 is equivalent.
 
-Required commands: git, gh, jq, rg (ripgrep), pnpm, node.
+Required commands: git, jq, rg (ripgrep), pnpm, node.
+GitHub reads require native gh on PATH or pinned in OCTOPOOL_GH_PATH.
+Protected GitHub operations and writer identity checks also require Octopool.
 workspace, dependency-cache-recover, and dependency-hold-release do not require gh, jq, rg, pnpm, or installed Node packages.
 dependency-hold-release needs ps and lsof.
 When macOS blocks ps, PR operation locks require Python 3 with ctypes on PATH.
@@ -1813,15 +1815,11 @@ USAGE
 require_cmds() {
   local missing=()
   local cmd
-  for cmd in gh jq rg pnpm node; do
+  for cmd in jq rg pnpm node; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       missing+=("$cmd")
     fi
   done
-  if ! resolve_plain_gh_bin >/dev/null; then
-    missing+=("gh")
-  fi
-
   if [ "${#missing[@]}" -gt 0 ]; then
     echo "Missing required command(s): ${missing[*]}" >&2
     if [[ " ${missing[*]} " = *" rg "* ]]; then
@@ -2102,7 +2100,13 @@ main() {
       echo "Publisher resume requires an authenticated workflow source; restore its main tracking anchor before resuming. No acquisition attempted." >&2
       return 1
     fi
-    [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth
+    case "$cmd" in
+      review-init | review-checkout-main | review-checkout-pr | review-guard | review-artifacts-init | review-validate-artifacts | review-tests)
+        # Source review uses the caller's read access. Review claims and
+        # publication retain their protected writer admission below.
+        ;;
+      *) [ -z "$PR_WORKFLOW_PR" ] || ensure_gh_api_auth || return 1 ;;
+    esac
     admit_pr_workflow_binding "$locked_pr"
     trap 'exit 129' HUP
     trap 'exit 130' INT
