@@ -1,20 +1,23 @@
-import { useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getJson, sendJson } from '@/lib/api'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getJson } from '@/lib/api'
+import {
+  computerRequestsKey,
+  type ComputerRequest,
+  type StaffAccountRef,
+  useComputerRequestState,
+  useStaffAccount,
+  useSubmitComputerRequest,
+} from '@/lib/staff-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-
-type BuildRequest = {
-  id: string
-  account: string
-  recipient: string
-  agent_name: string
-  box_id: string | null
-  status: keyof typeof statusLabels
-}
+import {
+  ProvisioningAccountPicker,
+  ProvisioningPicker,
+} from './provisioning-picker'
 
 const statusLabels = {
   awaiting_review: 'Awaiting review',
@@ -23,49 +26,51 @@ const statusLabels = {
   ready: 'Ready',
 }
 
-const requestKey = ['box-build-requests']
+// The request route applies the same rule to the trimmed name.
+const agentName = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/
 
-export function BoxRequestForm({
-  onStatus,
-}: {
-  onStatus: (message: string) => void
-}) {
-  const client = useQueryClient()
-  const [saved, setSaved] = useState<BuildRequest | null>(null)
-  const attempt = useRef<{ body: string; id: string } | null>(null)
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
+export function BoxRequestForm() {
+  const state = useComputerRequestState()
+  const pending = state?.status === 'pending'
+  const submit = useSubmitComputerRequest()
+  const [account, setAccount] = useState<StaffAccountRef | null>(null)
+  const [ownerId, setOwnerId] = useState<string>()
+  const [name, setName] = useState('')
+  const details = useStaffAccount(account?.id ?? null)
+  const owners = details.isError
+    ? []
+    : (details.data?.members ?? [])
+        .filter((member) => member.role === 'owner')
+        .map((member) => ({
+          id: member.uid,
+          name: member.name || member.email,
+          detail: member.email,
+        }))
+  const owner =
+    owners.find((member) => member.id === ownerId) ??
+    (owners.length === 1 ? owners[0] : undefined)
+  const validName = agentName.test(name.trim())
+  const ownerPlaceholder = !account
+    ? 'Select an account first'
+    : details.isPending
+      ? 'Loading owners…'
+      : details.isError
+        ? 'Could not load owners'
+        : owners.length
+          ? 'Select an owner'
+          : 'No owners on this account'
+
   return (
     <form
       className='space-y-4 rounded-xl border bg-card p-4 sm:p-5'
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault()
-        const input = Object.fromEntries(new FormData(event.currentTarget))
-        setPending(true)
-        setError('')
-        setSaved(null)
-        onStatus('')
-        const body = JSON.stringify(input)
-        if (attempt.current?.body !== body)
-          attempt.current = { body, id: crypto.randomUUID() }
-        try {
-          const result = await sendJson<BuildRequest>(
-            'POST',
-            '/api/staff/box-build-requests',
-            { ...input, id: attempt.current.id }
-          )
-          setSaved(result)
-          onStatus('Request saved')
-          attempt.current = null
-          void client.invalidateQueries({ queryKey: requestKey })
-        } catch (err) {
-          onStatus('Check request')
-          setError(
-            err instanceof Error ? err.message : 'Could not submit request'
-          )
-        } finally {
-          setPending(false)
-        }
+        if (pending || !account || !owner || !validName) return
+        submit({
+          account: account.id,
+          recipient: owner.id,
+          agent_name: name.trim(),
+        })
       }}
     >
       <div className='space-y-1'>
@@ -79,33 +84,61 @@ export function BoxRequestForm({
         className='grid gap-3 @4xl/content:grid-cols-2'
         disabled={pending}
       >
-        {[
-          ['account', 'Account ID', 6],
-          ['recipient', 'Account owner ID', 36],
-          ['agent_name', 'New agent name', 40],
-        ].map(([key, label, max]) => (
-          <div key={key} className='space-y-1.5'>
-            <Label htmlFor={`grant-${key}`}>{label}</Label>
-            <Input
-              id={`grant-${key}`}
-              name={String(key)}
-              maxLength={Number(max)}
-              required
-            />
-          </div>
-        ))}
+        <ProvisioningAccountPicker
+          selected={account}
+          onSelect={(next) => {
+            if (next.id !== account?.id) setOwnerId(undefined)
+            setAccount(next)
+          }}
+        />
+        <ProvisioningPicker
+          key={account?.id}
+          label='Account owner'
+          placeholder={ownerPlaceholder}
+          searchLabel='Search owners by name or email'
+          options={owners}
+          selected={owner}
+          disabled={owners.length === 0}
+          onSelect={(choice) => setOwnerId(choice.id)}
+        />
+        <div className='space-y-1.5 @4xl/content:col-span-2'>
+          <Label htmlFor='request-agent-name'>New agent name</Label>
+          <Input
+            id='request-agent-name'
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={40}
+            aria-invalid={!!name && !validName}
+            aria-describedby={
+              name && !validName ? 'request-agent-name-hint' : undefined
+            }
+            required
+          />
+          {name && !validName && (
+            <p
+              id='request-agent-name-hint'
+              className='text-sm text-muted-foreground'
+            >
+              Use letters, numbers, spaces or dashes. Start and end with a
+              letter or number.
+            </p>
+          )}
+        </div>
         <div className='border-t pt-4 @4xl/content:col-span-2'>
-          <Button type='submit' disabled={pending}>
-            Submit computer request
+          <Button
+            type='submit'
+            disabled={pending || !account || !owner || !validName}
+          >
+            Submit request
           </Button>
         </div>
       </fieldset>
-      {error && (
+      {state?.error && (
         <p role='alert' className='text-destructive'>
-          {error}
+          {state.error.message}
         </p>
       )}
-      {saved && (
+      {state?.data && (
         <p role='status' className='text-sm'>
           Request saved for review. Deployment requires separate approval.
         </p>
@@ -116,10 +149,10 @@ export function BoxRequestForm({
 
 export function BoxRequestList() {
   const requests = useQuery({
-    queryKey: requestKey,
+    queryKey: computerRequestsKey,
     refetchInterval: 15_000,
     queryFn: () =>
-      getJson<{ requests: BuildRequest[] }>('/api/staff/box-build-requests'),
+      getJson<{ requests: ComputerRequest[] }>('/api/staff/box-build-requests'),
   })
 
   if (requests.isPending) return <Skeleton className='h-14' />

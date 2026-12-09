@@ -52,8 +52,6 @@ function RailLive({
   const [open, setOpen] = useState(false)
   const hoverOpened = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const drawer = useRef<HTMLDivElement>(null)
   useEffect(() => () => clearTimeout(timer.current), [])
   const enter = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return
@@ -83,7 +81,6 @@ function RailLive({
       }}
     >
       <Dialog.Trigger
-        ref={trigger}
         onPointerEnter={enter}
         onPointerLeave={leave}
         onClick={(event) => {
@@ -91,7 +88,6 @@ function RailLive({
           event.preventDefault()
           clearTimeout(timer.current)
           hoverOpened.current = false
-          if (event.detail === 0) drawer.current?.focus()
         }}
         aria-label={`${shown} agents online. ${line}. Show status.`}
         className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
@@ -105,18 +101,11 @@ function RailLive({
         />
       </Dialog.Trigger>
       <Dialog.Content
-        ref={drawer}
         aria-describedby={undefined}
         className='fixed bottom-0 left-0 z-20 w-(--sidebar-width) border-e border-t border-sidebar-border bg-sidebar px-4 py-3 outline-hidden focus-visible:ring-1 focus-visible:ring-sidebar-ring focus-visible:ring-inset motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
         onPointerEnter={enter}
         onPointerLeave={leave}
-        onEscapeKeyDown={() => {
-          if (drawer.current?.contains(document.activeElement))
-            trigger.current?.focus()
-        }}
-        onOpenAutoFocus={(e) => {
-          if (hoverOpened.current) e.preventDefault()
-        }}
+        onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => {
           if (hoverOpened.current) e.preventDefault()
         }}

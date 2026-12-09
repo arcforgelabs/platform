@@ -7,7 +7,9 @@ import {
   type Adoption,
   HIGH_OUTCOME_UNKNOWN,
   useAdopt,
+  useAdoptionState,
   useAdoptions,
+  useComputerRequestState,
 } from '@/lib/staff-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,9 +55,16 @@ export function StaffProvisioning() {
   const admin = useMe().data?.staffRole === 'admin'
   const adoptions = useAdoptions()
   const [flow, setFlow] = useState('request')
-  const [outcomes, setOutcomes] = useState<Record<string, string>>({})
-  const showOutcome = (id: string, message: string) =>
-    setOutcomes((current) => ({ ...current, [id]: message }))
+  const request = useComputerRequestState()
+  const purchase = useAdoptionState()
+  const outcomes = {
+    request: request?.data
+      ? 'Request saved'
+      : request?.error && 'Check request',
+    purchase: purchase?.data
+      ? 'Purchase linked'
+      : purchase?.error && 'Check purchase',
+  }
   return (
     <Page title='Provisioning' fluid>
       <div className='grid items-start gap-4 @4xl/content:grid-cols-[minmax(0,1.35fr)_minmax(18rem,1fr)]'>
@@ -89,37 +98,36 @@ export function StaffProvisioning() {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <TabsContent value='request' forceMount hidden={flow !== 'request'}>
-              <BoxRequestForm
-                onStatus={(message) => showOutcome('request', message)}
-              />
+            <TabsContent
+              value='request'
+              forceMount
+              hidden={flow !== 'request'}
+              className='space-y-4'
+            >
+              <BoxRequestForm />
+              <section
+                aria-labelledby='box-request-history'
+                className='space-y-3 rounded-xl border bg-card p-4'
+              >
+                <h2
+                  id='box-request-history'
+                  className='font-semibold text-strong'
+                >
+                  Recent computer requests
+                </h2>
+                <BoxRequestList />
+              </section>
             </TabsContent>
             <TabsContent
               value='purchase'
               forceMount
               hidden={flow !== 'purchase'}
             >
-              <AdoptForm
-                onStatus={(message) => showOutcome('purchase', message)}
-              />
+              <AdoptForm />
             </TabsContent>
           </Tabs>
         )}
-        <div className='min-w-0 space-y-4'>
-          {admin && (
-            <section
-              aria-labelledby='box-request-history'
-              className='space-y-3 rounded-xl border bg-card p-4'
-            >
-              <h2
-                id='box-request-history'
-                className='font-semibold text-strong'
-              >
-                Recent computer requests
-              </h2>
-              <BoxRequestList />
-            </section>
-          )}
+        <div className='min-w-0'>
           <section
             aria-labelledby='purchase-history'
             className='space-y-3 rounded-xl border bg-card p-4'
@@ -150,17 +158,13 @@ const provisioningOptions = [
     detail: 'With a Stripe subscription',
     icon: CreditCard,
   },
-]
+] as const
 
-export function AdoptForm({
-  onStatus,
-}: {
-  onStatus?: (message: string) => void
-}) {
+export function AdoptForm() {
   const adopt = useAdopt()
+  const state = useAdoptionState()
   const [kind, setKind] = useState<'new' | 'existing'>('new')
-  const [done, setDone] = useState<Adopted | null>(null)
-  const [error, setError] = useState('')
+  const error = state?.error?.message ?? ''
   return (
     <form
       className='space-y-4 rounded-xl border bg-card p-4 sm:p-5'
@@ -174,22 +178,10 @@ export function AdoptForm({
           sku: v('sku'),
           agent_name: v('agent_name'),
         }
-        setError('')
-        onStatus?.('')
-        adopt.mutate(
+        adopt(
           kind === 'new'
             ? { ...base, email: v('email'), account_name: v('account_name') }
-            : { ...base, account_id: v('account_id') },
-          {
-            onSuccess: (result) => {
-              setDone(result)
-              onStatus?.('Purchase linked')
-            },
-            onError: (err) => {
-              setError(err.message)
-              onStatus?.('Check purchase')
-            },
-          }
+            : { ...base, account_id: v('account_id') }
         )
       }}
     >
@@ -237,12 +229,14 @@ export function AdoptForm({
       <div className='border-t pt-4'>
         <Button
           type='submit'
-          disabled={adopt.isPending || error === HIGH_OUTCOME_UNKNOWN}
+          disabled={
+            state?.status === 'pending' || error === HIGH_OUTCOME_UNKNOWN
+          }
         >
           Link and build
         </Button>
       </div>
-      {done && <NextSteps done={done} />}
+      {state?.data && <NextSteps done={state.data} />}
     </form>
   )
 }

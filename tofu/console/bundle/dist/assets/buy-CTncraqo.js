@@ -1,0 +1,1 @@
+import{E as e}from"./index-BIK6chrO.js";var t=e;export{t as component};
