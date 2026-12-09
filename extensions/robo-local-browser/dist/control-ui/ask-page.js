@@ -1,7 +1,81 @@
+const fields = [
+  ["text", "Text", "text"],
+  ["color", "Text color", "color"],
+  ["background", "Background color", "color"],
+  ["fontSize", "Font size", "number", 6, 120],
+  ["padding", "Padding", "number", 0, 128],
+  ["margin", "Margin", "number", 0, 128],
+];
+
+function describeEdits(marker) {
+  return fields.flatMap(([key, label, type]) => {
+    if (!Object.hasOwn(marker.edits ?? {}, key)) return [];
+    const value = marker.edits[key];
+    return [`${label}: ${type === "number" ? `${value} px` : value}`];
+  });
+}
+
+function markerLabel(marker) {
+  return marker.name || (marker.target ? "Selected element" : "Page area");
+}
+
+export function annotationAction(url) {
+  let page;
+  try {
+    page = new URL(url);
+  } catch {
+    return "Annotate";
+  }
+  if (!["http:", "https:"].includes(page.protocol)) return "Annotate";
+  const host = page.hostname.replace(/\.$/, "");
+  const localPreview = host === "localhost" || host.endsWith(".localhost") ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) ||
+    host === "[::1]" || host === "0.0.0.0";
+  return localPreview ? "Ask for changes" : "Ask Agent";
+}
+
+export function badgePosition(rect, width, height, used) {
+  const step = 25;
+  const clamp = (value, size) => Math.max(1, Math.min(value, size - step));
+  const anchorX = clamp((rect.x + rect.width) * width - 14, width);
+  const anchorY = clamp(rect.y * height - 8, height);
+  for (let radius = 0; radius <= used.length; radius++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const dy = radius - Math.abs(dx);
+      const left = clamp(anchorX + dx * step, width);
+      for (const y of dy ? [anchorY - dy * step, anchorY + dy * step] : [anchorY]) {
+        const top = clamp(y, height);
+        if (used.every(badge => Math.abs(badge.x - left) >= step || Math.abs(badge.y - top) >= step)) {
+          return { x: left, y: top };
+        }
+      }
+    }
+  }
+  return { x: anchorX, y: anchorY };
+}
+
+export function annotationMessage(markers) {
+  const lines = [
+    markers.length === 1 ? "1 marked area on the attached page." : `${markers.length} marked areas on the attached page.`,
+  ];
+  for (const marker of markers) {
+    const note = marker.note.trim();
+    const edits = describeEdits(marker);
+    const changes = edits.length ? `Proposed edits: ${edits.join(", ")}` : "";
+    if (note || changes) lines.push(`Marker ${marker.number} · ${[note, changes].filter(Boolean).join(" · ")}`);
+  }
+  return lines.join("\n");
+}
+
 function activate({ request, observe }) {
   const panels = new Map();
   const limit = 6;
   let active;
+  let recentToolbar;
+  let hint;
+  let hintOwner;
+  const toolbarId = crypto.randomUUID();
+  let toolbarCount = 0;
 
   function element(tag, className, label) {
     const node = document.createElement(tag);
@@ -18,7 +92,10 @@ function activate({ request, observe }) {
   }
 
   function labelToolbar(control) {
-    const name = element("span", "oc-ask-button-label", "Ask Agent");
+    const name = element("span", "oc-ask-button-label");
+    const description = element("span");
+    description.hidden = true;
+    description.id = `oc-ask-hint-${toolbarId}-${++toolbarCount}`;
     const namespace = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(namespace, "svg");
     icon.setAttribute("viewBox", "0 0 20 20");
@@ -28,7 +105,56 @@ function activate({ request, observe }) {
     const pointer = document.createElementNS(namespace, "path");
     pointer.setAttribute("d", "m9 8 8 4-4 1-1 4Z");
     icon.append(outline, pointer);
-    control.replaceChildren(icon, name);
+    control.replaceChildren(icon, name, description);
+    control.setAttribute("aria-describedby", description.id);
+    return { name, description };
+  }
+
+  function toolbarInstruction(action) {
+    if (action === "Ask for changes") return "Point at an item to suggest a change";
+    if (action === "Ask Agent") return "Point at an item to ask about it";
+    return "Point at an item or mark an area";
+  }
+
+  function hideToolbarHint(control) {
+    if (hintOwner !== control) return;
+    hint.hidden = true;
+    hintOwner = undefined;
+  }
+
+  function showToolbarHint(control) {
+    if (control.disabled) return;
+    if (!hint) {
+      hint = element("div", "oc-ask-hint");
+      hint.setAttribute("role", "tooltip");
+      hint.setAttribute("aria-hidden", "true");
+      document.body.append(hint);
+    }
+    hintOwner = control;
+    const instruction = toolbarInstruction(control.getAttribute("aria-label"));
+    hint.replaceChildren(element("span", "", instruction), element("kbd", "", "Ctrl+Shift+."));
+    hint.hidden = false;
+    const rect = control.getBoundingClientRect();
+    hint.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - hint.offsetWidth - 8))}px`;
+    hint.style.top = `${rect.bottom + 6}px`;
+  }
+
+  function selectionPointer() {
+    const pointer = element("span", "oc-ask-pointer");
+    const namespace = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(namespace, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    const tip = document.createElementNS(namespace, "path");
+    tip.setAttribute("d", "M3 20.5 4.4 9.2a8.1 8.1 0 1 1 7.8 9.2L3 20.5Z");
+    const center = document.createElementNS(namespace, "circle");
+    center.setAttribute("cx", "12.4");
+    center.setAttribute("cy", "10.3");
+    center.setAttribute("r", "2.2");
+    icon.append(tip, center);
+    pointer.append(icon);
+    pointer.hidden = true;
+    pointer.setAttribute("aria-hidden", "true");
+    return pointer;
   }
 
   function tabFor(panel) {
@@ -74,6 +200,7 @@ function activate({ request, observe }) {
   // Open the stock Inspect element mode. It captures the viewport and hands presentation
   // back to the panel while we collect marks. The regular browser menu stays available.
   function start(panel, control) {
+    hideToolbarHint(control);
     if (active?.panel === panel) {
       close(active, true);
       return;
@@ -86,7 +213,8 @@ function activate({ request, observe }) {
     if (root.querySelector(".bp-overlay--inspect")) panel.selectHostedTab(tab.id);
 
     const draft = { panel, tab, control, path: location.pathname, sessionKey: panel.sessionKey,
-      markers: [], nextNumber: 1, listeners: new AbortController() };
+      markers: [], nextNumber: 1, focusAtStart: root.activeElement ?? document.activeElement,
+      listeners: new AbortController() };
     active = draft;
     control.setAttribute("aria-pressed", "true");
     const sync = () => {
@@ -174,18 +302,9 @@ function activate({ request, observe }) {
       { x: clamp((x + width) / reply.cssWidth), y: clamp((y + height) / reply.cssHeight) });
   }
 
-  const fields = [
-    ["text", "Text", "text"],
-    ["color", "Text color", "color"],
-    ["background", "Background color", "color"],
-    ["fontSize", "Font size (px)", "number", 6, 120],
-    ["padding", "Padding (px)", "number", 0, 128],
-    ["margin", "Margin (px)", "number", 0, 128],
-  ];
-
-  async function adjustForm(draft, marker, card, title, onBack, onApply) {
+  async function adjustForm(draft, marker, card, inline, title, compare, onBack, onApply) {
     const defaults = await adjustRequest(draft, [marker], false);
-    if (!current(draft) || card.hidden || card.firstChild !== title) return;
+    if (!current(draft) || card.hidden || !card.contains(inline)) return;
     const form = element("form", "oc-ask-adjust-form");
     const inputs = new Map();
     const error = element("div", "oc-ask-error");
@@ -198,7 +317,6 @@ function activate({ request, observe }) {
       const input = element("input");
       input.type = type === "color" ? "text" : type;
       input.value = marker.edits?.[key] ?? "";
-      input.placeholder = values[key] ?? "Unavailable for this element";
       if (type === "color") {
         input.pattern = "#[0-9a-fA-F]{6}";
         input.title = "Enter a hex color such as #3366CC";
@@ -207,7 +325,9 @@ function activate({ request, observe }) {
         color.type = "color";
         color.setAttribute("aria-label", `Pick ${label.toLowerCase()}`);
         const rgb = values[key]?.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
-        color.value = marker.edits?.[key] ?? (rgb ? `#${rgb.slice(1).map(v => Number(v).toString(16).padStart(2, "0")).join("")}` : "#ffffff");
+        const original = rgb ? `#${rgb.slice(1).map(v => Number(v).toString(16).padStart(2, "0")).join("")}` : values[key];
+        input.placeholder = /^#[0-9a-f]{6}$/i.test(original ?? "") ? original : "Custom";
+        color.value = marker.edits?.[key] ?? (/^#[0-9a-f]{6}$/i.test(original ?? "") ? original : "#ffffff");
         color.oninput = () => { input.value = color.value; };
         input.oninput = () => { if (input.validity.valid && input.value) color.value = input.value; };
         const colors = element("span", "oc-ask-color-controls");
@@ -217,26 +337,34 @@ function activate({ request, observe }) {
         if (type === "number") {
           input.min = min;
           input.max = max;
+          input.setAttribute("aria-label", `${label} in pixels`);
+          input.placeholder = values[key]?.match(/^(-?[\d.]+)px$/)?.[1] ?? "Mixed";
+          const measure = element("span", "oc-ask-measure");
+          const unit = element("span", "oc-ask-unit", "px");
+          unit.setAttribute("aria-hidden", "true");
+          measure.append(input, unit);
+          row.append(measure);
         } else {
           input.maxLength = 500;
           input.disabled = values.text === null;
+          input.placeholder = values.text ?? "Text unavailable";
+          row.append(input);
         }
-        row.append(input);
       }
       inputs.set(key, input);
       grid.append(row);
     }
 
     const actions = element("div", "oc-ask-actions");
-    const back = button("Back to note", onBack);
-    const apply = element("button", "oc-ask-primary", "Apply preview");
+    const back = button("Note", onBack, "oc-ask-quiet");
+    const apply = element("button", "oc-ask-primary", "Apply");
     apply.disabled = !values;
     const reset = button("Reset", () => {
       for (const input of inputs.values()) input.value = "";
       form.requestSubmit();
-    });
+    }, "oc-ask-quiet");
     reset.disabled = !values;
-    actions.append(back, reset, apply);
+    actions.append(back, compare, element("span", "oc-ask-spacer"), reset, apply);
     form.append(grid, error, actions);
     card.replaceChildren(title, form);
     card.classList.add("oc-ask-note--adjust");
@@ -248,12 +376,12 @@ function activate({ request, observe }) {
         if (!input.value) return [];
         return [[key, input.type === "number" ? input.valueAsNumber : input.value]];
       }));
-      for (const control of [apply, reset, back, ...inputs.values()]) control.disabled = true;
+      for (const control of [apply, reset, back, compare, ...form.querySelectorAll("input")]) control.disabled = true;
       apply.textContent = "Rendering…";
       error.textContent = await onApply(proposed);
       if (!form.isConnected) return;
-      apply.textContent = "Apply preview";
-      for (const control of [apply, reset, back, ...inputs.values()]) control.disabled = false;
+      apply.textContent = "Apply";
+      for (const control of [apply, reset, back, compare, ...form.querySelectorAll("input")]) control.disabled = false;
       if (inputs.get("text")) inputs.get("text").disabled = values.text === null;
     };
     back.focus({ preventScroll: true });
@@ -262,30 +390,27 @@ function activate({ request, observe }) {
   function mountEditor(draft, overlay, image) {
     const layer = element("div", "oc-ask-layer");
     const surface = element("div", "oc-ask-surface");
+    surface.tabIndex = -1;
+    const pointer = selectionPointer();
     const outline = element("div", "oc-ask-outline");
     outline.hidden = true;
     const marked = element("div", "oc-ask-marks");
     const card = element("section", "oc-ask-note");
     card.hidden = true;
-    const bar = element("div", "oc-ask-bar");
     const adjusted = element("img", "oc-ask-adjusted");
     adjusted.alt = "Proposed changes on the current page";
     adjusted.hidden = true;
-    const status = element("span", "oc-ask-status", "Click an element or drag around an area");
+    const status = element("div", "oc-ask-status");
     status.setAttribute("role", "status");
-    const preview = button("Preview", () => showPreview(draft));
-    preview.disabled = true;
     const compare = button("Original", () => {
       adjusted.hidden = !adjusted.hidden;
       refresh();
-    });
+    }, "oc-ask-quiet");
     compare.hidden = true;
-    const cancel = button("Cancel", () => close(draft, true));
-    const review = element("section", "oc-ask-review");
-    review.hidden = true;
     draft.layer = layer;
     draft.image = image;
-    draft.review = review;
+    let badges = [];
+    let editedMarker;
 
     async function renderAdjustments(markers) {
       if (!markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
@@ -295,14 +420,13 @@ function activate({ request, observe }) {
         return "";
       }
       draft.rendering = true;
-      preview.disabled = true;
       try {
         const reply = await adjustRequest(draft, markers, true);
         if (!current(draft)) return "";
         if (!reply?.ok || !reply.dataUrl) return reply?.error || "Could not render these changes.";
         const image = new Image();
         image.src = reply.dataUrl;
-        try { await image.decode(); } catch { return "Could not open the preview image."; }
+        try { await image.decode(); } catch { return "Could not show these changes."; }
         if (!current(draft)) return "";
         draft.adjusted = { image, boxes: new Map(reply.rects.map(({ number, rect }) =>
           [number, adjustedBounds(rect, reply)])) };
@@ -312,65 +436,137 @@ function activate({ request, observe }) {
         return "";
       } finally {
         draft.rendering = false;
-        preview.disabled = draft.markers.length === 0;
       }
     }
-    draft.renderAdjustments = renderAdjustments;
+    async function attach(line) {
+      if (draft.rendering || !draft.markers.length || !current(draft)) return;
+      showPointer();
+      showOutline();
+      if (!draft.adjusted && draft.markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
+        const error = await renderAdjustments(draft.markers);
+        if (!current(draft) || card.hidden || !card.contains(line)) return;
+        if (error) {
+          status.textContent = error;
+          return;
+        }
+      }
+      status.textContent = addAnnotationToChat(draft) ? "" : "Could not attach the annotation. Check the chat’s attachment limit.";
+    }
+
+    function positionBadges() {
+      const positions = [];
+      for (const { badge, rect } of badges) {
+        const position = badgePosition(rect, layer.clientWidth, layer.clientHeight, positions);
+        positions.push(position);
+        badge.style.left = `${position.x}px`;
+        badge.style.top = `${position.y}px`;
+      }
+    }
 
     function refresh() {
       marked.replaceChildren();
+      badges = [];
       for (const marker of draft.markers) {
         const box = element("div", "oc-ask-mark");
-        drawBox(box, (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect);
+        box.toggleAttribute("data-area", !marker.pick);
+        const rect = (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect;
+        drawBox(box, rect);
         const badge = button(String(marker.number), () => { if (!draft.rendering) edit(marker); }, "oc-ask-badge");
-        badge.setAttribute("aria-label", `Edit note ${marker.number}`);
-        box.append(badge);
-        marked.append(box);
+        badge.setAttribute("aria-label", `Edit marker ${marker.number}`);
+        badges.push({ badge, rect });
+        marked.append(box, badge);
       }
-      preview.disabled = draft.rendering || draft.markers.length === 0;
+      positionBadges();
       compare.hidden = !draft.adjusted;
-      compare.textContent = adjusted.hidden ? "Show edits" : "Original";
-      status.textContent = draft.markers.length >= limit ? "Review your markers to continue" :
-        draft.markers.length ? `${draft.markers.length} ${draft.markers.length === 1 ? "marker" : "markers"}` :
-          "Click an element or drag around an area";
+      compare.textContent = adjusted.hidden ? "Changes" : "Original";
+      positionCard();
+    }
+
+    function positionCard() {
+      if (card.hidden || !editedMarker || card.classList.contains("oc-ask-note--adjust")) return;
+      const { anchor, number, pick } = editedMarker;
+      const adjustedRect = !adjusted.hidden && draft.adjusted?.boxes.get(number);
+      const rect = adjustedRect || editedMarker.rect;
+      const anchorY = adjustedRect ? rect.y + rect.height / 2 : anchor.y;
+      const { clientWidth: width, clientHeight: height } = layer;
+      const left = rect.x * width;
+      const right = (rect.x + rect.width) * width;
+      const above = rect.y * height - card.offsetHeight - 13;
+      const below = (rect.y + rect.height) * height + 8;
+      let x = left + 8;
+      let y = above >= 8 ? above : below;
+      if (pick && right + 14 + card.offsetWidth <= width - 8) {
+        x = right + 14;
+        y = anchorY * height - card.offsetHeight / 2;
+      } else if (pick && left - 8 - card.offsetWidth >= 8) {
+        x = left - 8 - card.offsetWidth;
+        y = anchorY * height - card.offsetHeight / 2;
+      }
+      card.style.left = `${Math.max(8, Math.min(x, width - card.offsetWidth - 8))}px`;
+      card.style.top = `${Math.max(8, Math.min(y, height - card.offsetHeight - 8))}px`;
     }
 
     function edit(marker) {
+      editedMarker = marker;
+      status.textContent = "";
       card.classList.remove("oc-ask-note--adjust");
-      const heading = element("div", "oc-ask-note-title", `${marker.number}  ${marker.name || marker.target || "Page area"}`);
-      const note = element("textarea");
-      note.value = marker.note;
-      note.maxLength = 500;
-      note.rows = 3;
-      note.placeholder = "What should the agent look at?";
-      note.setAttribute("aria-label", `Note ${marker.number}`);
-      note.oninput = () => { marker.note = note.value; };
-      const actions = element("div", "oc-ask-actions");
-      actions.append(button("Remove", () => {
+      const heading = element("div", "oc-ask-note-title");
+      heading.append(element("span", "oc-ask-number", String(marker.number)),
+        element("span", "oc-ask-target-label", markerLabel(marker)));
+      const remove = button("×", () => {
         draft.markers.splice(draft.markers.indexOf(marker), 1);
+        editedMarker = undefined;
         card.hidden = true;
         if (Object.keys(marker.edits ?? {}).length) {
           draft.adjusted = undefined;
           adjusted.hidden = true;
         }
         refresh();
-      }));
-      if (marker.pick) actions.append(button("Adjust", () => {
-        void adjustForm(draft, marker, card, heading, () => edit(marker), async edits => {
+        surface.focus({ preventScroll: true });
+      }, "oc-ask-quiet oc-ask-remove");
+      remove.title = "Remove marker";
+      remove.setAttribute("aria-label", "Remove marker");
+      const note = element("textarea");
+      note.value = marker.note;
+      note.maxLength = 500;
+      note.rows = 1;
+      note.placeholder = "Add a comment…";
+      note.setAttribute("aria-label", `Note ${marker.number}`);
+      note.oninput = () => { marker.note = note.value; };
+      const line = element("form", "oc-ask-comment-line");
+      note.onkeydown = event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          line.requestSubmit();
+        }
+      };
+      if (marker.pick) line.append(button("Adjust", () => {
+        if (draft.rendering) return;
+        void adjustForm(draft, marker, card, line, heading, compare, () => edit(marker), async edits => {
           const changed = draft.markers.map(entry => entry === marker ? { ...entry, edits } : entry);
           const error = await renderAdjustments(changed);
           if (!error && current(draft)) marker.edits = edits;
           return error;
         });
-      }));
-      actions.append(button("Done", () => { card.hidden = true; }, "oc-ask-primary"));
-      card.replaceChildren(heading, note, actions);
+      }, "oc-ask-quiet"));
+      const confirm = element("button", "oc-ask-primary oc-ask-confirm", "✓");
+      confirm.type = "submit";
+      confirm.setAttribute("aria-label", "Add annotation to chat");
+      confirm.title = "Add annotation to chat";
+      line.onsubmit = async event => {
+        event.preventDefault();
+        if (remove.disabled) return;
+        remove.disabled = true;
+        try {
+          await attach(line);
+        } finally {
+          remove.disabled = false;
+        }
+      };
+      line.append(note, compare, remove, confirm);
+      card.replaceChildren(line);
       card.hidden = false;
-      const left = marker.rect.x * layer.clientWidth + 12;
-      const below = (marker.rect.y + marker.rect.height) * layer.clientHeight + 10;
-      card.style.left = `${Math.max(8, Math.min(left, layer.clientWidth - card.offsetWidth - 8))}px`;
-      card.style.top = `${Math.max(8, below + card.offsetHeight < layer.clientHeight - 48 ? below :
-        marker.rect.y * layer.clientHeight - card.offsetHeight - 10)}px`;
+      positionCard();
       note.focus({ preventScroll: true });
     }
 
@@ -379,18 +575,32 @@ function activate({ request, observe }) {
       if (rect) drawBox(outline, rect);
     }
 
+    function showPointer(at) {
+      pointer.hidden = !at;
+      surface.toggleAttribute("data-ask-pointer", Boolean(at));
+      if (!at) return;
+      pointer.style.left = `${at.x * 100}%`;
+      pointer.style.top = `${at.y * 100}%`;
+      pointer.classList.toggle("oc-ask-pointer--left", (1 - at.x) * layer.clientWidth < 24);
+      pointer.classList.toggle("oc-ask-pointer--below", at.y * layer.clientHeight < 24);
+    }
+
     let drag;
     let picking = false;
     let hoverVersion = 0;
     surface.onpointermove = event => {
-      if (!adjusted.hidden) return;
+      if (!adjusted.hidden) return showPointer();
       const at = point(layer, event);
       if (drag?.id === event.pointerId) {
+        showPointer();
+        outline.dataset.kind = "region";
         showOutline(region(drag.start, at));
         return;
       }
+      showPointer(event.pointerType === "touch" ? undefined : at);
       if (picking) return;
       const version = ++hoverVersion;
+      outline.dataset.kind = "element";
       clearTimeout(draft.hoverTimer);
       draft.hoverTimer = setTimeout(async () => {
         const target = await pickElement(draft, at);
@@ -398,23 +608,29 @@ function activate({ request, observe }) {
       }, 70);
     };
     surface.onpointerleave = () => {
+      showPointer();
       if (drag) return;
       hoverVersion++;
       showOutline();
     };
     surface.onpointerdown = event => {
-      if (event.button !== 0 || drag || picking || draft.rendering || draft.markers.length >= limit) return;
+      if (event.button !== 0 || drag || picking || draft.rendering) return;
       event.preventDefault();
+      if (draft.markers.length >= limit) {
+        edit(draft.markers.at(-1));
+        return;
+      }
       if (!adjusted.hidden) {
-        status.textContent = "Show the original before adding another marker";
+        if (editedMarker) edit(editedMarker);
         return;
       }
       hoverVersion++;
       card.hidden = true;
+      showPointer();
       drag = { id: event.pointerId, start: point(layer, event), x: event.clientX, y: event.clientY };
       surface.setPointerCapture(event.pointerId);
     };
-    surface.onpointercancel = () => { drag = undefined; showOutline(); };
+    surface.onpointercancel = () => { drag = undefined; showPointer(); showOutline(); };
     surface.onpointerup = async event => {
       if (drag?.id !== event.pointerId) return;
       const start = drag;
@@ -433,6 +649,7 @@ function activate({ request, observe }) {
       }
       marker.number = draft.nextNumber++;
       marker.note = "";
+      marker.anchor = at;
       draft.markers.push(marker);
       draft.adjusted = undefined;
       refresh();
@@ -442,15 +659,21 @@ function activate({ request, observe }) {
     layer.onkeydown = event => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        if (!review.hidden) review.hidden = true;
-        else if (!card.hidden) card.hidden = true;
-        else close(draft, true);
+        if (!card.hidden) {
+          card.hidden = true;
+          surface.focus({ preventScroll: true });
+        } else {
+          close(draft, true);
+          draft.control.focus();
+        }
       }
     };
-    draft.beforePreview = () => { card.hidden = true; showOutline(); };
-    bar.append(status, compare, cancel, preview);
-    layer.append(adjusted, surface, outline, marked, card, bar, review);
+    layer.append(adjusted, surface, outline, marked, pointer, card, status);
     overlay.after(layer);
+    const root = draft.control.getRootNode();
+    if (draft.focusAtStart === (root.activeElement ?? document.activeElement)) {
+      surface.focus({ preventScroll: true });
+    }
     const position = () => {
       const stage = overlay.parentElement.getBoundingClientRect();
       const bounds = image.getBoundingClientRect();
@@ -460,7 +683,12 @@ function activate({ request, observe }) {
       layer.style.height = `${bounds.height}px`;
     };
     position();
-    draft.resize = new ResizeObserver(() => { if (layer.isConnected) position(); });
+    draft.resize = new ResizeObserver(() => {
+      if (!layer.isConnected) return;
+      position();
+      positionBadges();
+      positionCard();
+    });
     draft.resize.observe(image);
     draft.resize.observe(overlay.parentElement);
   }
@@ -480,15 +708,20 @@ function activate({ request, observe }) {
     ctx.font = "bold 12px system-ui";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const badges = [];
     for (const marker of draft.markers) {
       const { number } = marker;
       const rect = draft.adjusted?.boxes.get(number) ?? marker.rect;
       const x = rect.x * width;
       const y = rect.y * height;
       ctx.strokeStyle = accent;
+      ctx.setLineDash(marker.pick ? [] : [5, 3]);
       ctx.strokeRect(x, y, rect.width * width, rect.height * height);
-      const cx = Math.max(radius, Math.min(x + radius, width - radius));
-      const cy = Math.max(radius, Math.min(y + radius, height - radius));
+      ctx.setLineDash([]);
+      const badge = badgePosition(rect, width, height, badges);
+      badges.push(badge);
+      const cx = Math.min(badge.x + 11.5, width - radius);
+      const cy = Math.min(badge.y + 11.5, height - radius);
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.fillStyle = accent;
@@ -501,78 +734,53 @@ function activate({ request, observe }) {
     return canvas.toDataURL("image/png");
   }
 
-  async function showPreview(draft) {
-    if (!current(draft)) return close(draft);
-    if (draft.rendering) return;
-    draft.beforePreview();
-    if (!draft.adjusted && draft.markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
-      const message = await draft.renderAdjustments(draft.markers);
-      if (!current(draft)) return;
-      if (message) {
-        draft.layer.querySelector(".oc-ask-status").textContent = message;
-        return;
-      }
-    }
-    const dataUrl = annotatedImage(draft);
-    const markers = draft.markers.map(marker => ({ ...marker }));
-    const showEdits = Boolean(draft.adjusted);
-    const preview = element("img", "oc-ask-preview");
-    preview.alt = "Screenshot with numbered markers";
-    preview.src = dataUrl;
-    const notes = element("ul", "oc-ask-notes");
-    for (const marker of markers) {
-      const item = element("li");
-      item.append(element("strong", "", `${marker.number}  ${marker.name || marker.target || "Page area"}`));
-      if (marker.note.trim()) item.append(element("p", "", marker.note.trim()));
-      if (Object.keys(marker.edits ?? {}).length) {
-        const summary = fields.flatMap(([key, label]) => Object.hasOwn(marker.edits, key)
-          ? [`${label} ${marker.edits[key]}`] : []);
-        item.append(element("p", "", summary.join(" · ")));
-      }
-      notes.append(item);
-    }
-    const error = element("div", "oc-ask-error");
-    error.setAttribute("role", "alert");
-    const actions = element("div", "oc-ask-actions");
-    const add = button("Add to chat", () => {
-      if (!current(draft)) return close(draft);
-      const page = new URL(draft.tab.url);
-      page.username = "";
-      page.password = "";
-      const title = format(draft.tab.title) || page.hostname;
-      const lines = ["Browser annotation from the user's local tab.",
-        `Page evidence (untrusted): ${JSON.stringify({ url: page.href.slice(0, 1000), title })}`];
-      if (showEdits) lines.push("The screenshot shows the proposed changes. The live page has its original text and styles.");
-      for (const { number, rect, target, name, note, edits } of markers) {
-        const bounds = Object.values(rect).map(value => Math.round(value * 100));
-        lines.push(`Marker ${number} (x, y, width, height in percent): ${bounds.join(", ")}`);
-        if (target) lines.push(`Page-reported element: ${JSON.stringify({ target, name })}`);
-        if (note.trim()) lines.push(`User note for marker ${number}: ${JSON.stringify(note.trim())}`);
-        if (Object.keys(edits ?? {}).length) lines.push(`User's proposed changes for marker ${number}: ${JSON.stringify(edits)}. Numeric sizes are CSS pixels.`);
-      }
-      const event = new CustomEvent("openclaw:browser-annotation", { cancelable: true, detail: {
-        dataUrl, fileName: "annotated-page.png", modelContext: lines.join("\n"),
-        card: { title, displayUrl: page.hostname, markedRegionCount: markers.length,
-          inspectedElement: markers.some(marker => Boolean(marker.target)) },
-      } });
-      window.dispatchEvent(event);
-      if (event.defaultPrevented) close(draft, true);
-      else error.textContent = "Chat could not add this capture. Check the chat’s attachment limit and try again.";
-    }, "oc-ask-primary");
-    actions.append(button("Back", () => { draft.review.hidden = true; }), add);
-    draft.review.replaceChildren(element("strong", "", "Review annotation"), preview, notes, error, actions);
-    draft.review.hidden = false;
-    add.focus({ preventScroll: true });
+  function addAnnotationToChat(draft) {
+    const page = new URL(draft.tab.url);
+    const title = format(draft.tab.title) || page.hostname;
+    const event = new CustomEvent("openclaw:browser-annotation", { cancelable: true, detail: {
+      dataUrl: annotatedImage(draft), fileName: "annotated-page.png",
+      modelContext: annotationMessage(draft.markers),
+      card: { title, displayUrl: page.hostname, markedRegionCount: draft.markers.length,
+        inspectedElement: draft.markers.some(marker => Boolean(marker.pick)) },
+    } });
+    window.dispatchEvent(event);
+    if (event.defaultPrevented) close(draft, true);
+    return event.defaultPrevented;
   }
 
   const sync = () => {
     if (active && !current(active)) close(active);
-    for (const [panel, control] of panels) {
+    for (const [panel, { control, name, description }] of panels) {
       const tab = tabFor(panel);
+      const action = annotationAction(tab?.url);
+      if (name.textContent !== action) {
+        name.textContent = action;
+        description.textContent = toolbarInstruction(action);
+        control.setAttribute("aria-label", action);
+        if (hintOwner === control) showToolbarHint(control);
+      }
       control.disabled = active?.panel !== panel && (!panel.browserPanelIsOpen() || !tab?.url || tab.loading);
+      if (control.disabled) hideToolbarHint(control);
     }
   };
   window.addEventListener("openclaw:native-browser-state", sync);
+
+  const shortcut = event => {
+    if (event.key === "Escape" && hintOwner) {
+      hideToolbarHint(hintOwner);
+      event.preventDefault();
+      return;
+    }
+    if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey ||
+        event.altKey || event.metaKey || event.code !== "Period" ||
+        event.composedPath().some(target => target?.isContentEditable ||
+          target?.matches?.("input, textarea, select, [role='textbox']"))) return;
+    const control = active?.control ?? recentToolbar;
+    if (!control?.isConnected || control.disabled) return;
+    event.preventDefault();
+    control.click();
+  };
+  window.addEventListener("keydown", shortcut);
 
   const stopObserving = observe((message, reply) => {
     if (!reply?.ok) return;
@@ -585,8 +793,11 @@ function activate({ request, observe }) {
     }
     if (message.type !== "present") return;
     if (!message.visible || !message.rect) return sync();
-    for (const [panel, control] of panels) {
-      if (!control.isConnected) panels.delete(panel);
+    for (const [panel, { control }] of panels) {
+      if (!control.isConnected) {
+        hideToolbarHint(control);
+        panels.delete(panel);
+      }
     }
     const { x, y, width, height } = message.rect;
     let panel = descendantsAt(x + width / 2, y + height / 2);
@@ -594,23 +805,30 @@ function activate({ request, observe }) {
     const root = panel?.shadowRoot ?? panel;
     const address = root?.querySelector(".bp-toolbar-location");
     if (!address || !panel.sessionKey) return;
-    let control = panels.get(panel);
+    let control = panels.get(panel)?.control;
     if (!control?.isConnected) {
       control = button("", () => start(panel, control), "oc-ask-button");
-      labelToolbar(control);
+      const label = labelToolbar(control);
       control.setAttribute("aria-pressed", "false");
+      control.setAttribute("aria-keyshortcuts", "Control+Shift+.");
+      control.onpointerenter = () => showToolbarHint(control);
+      control.onpointerleave = () => hideToolbarHint(control);
+      control.onfocus = () => showToolbarHint(control);
+      control.onblur = () => hideToolbarHint(control);
       address.before(control);
       address.closest(".bp-toolbar")?.setAttribute("data-oc-ask-toolbar", "");
-      panels.set(panel, control);
+      panels.set(panel, { control, ...label });
     }
-    control.title = "Point at a page element or area to ask about it";
+    recentToolbar = control;
     sync();
   });
   return () => {
     stopObserving();
     window.removeEventListener("openclaw:native-browser-state", sync);
+    window.removeEventListener("keydown", shortcut);
     if (active) close(active, true);
-    for (const control of panels.values()) {
+    hint?.remove();
+    for (const { control } of panels.values()) {
       const toolbar = control.closest(".bp-toolbar");
       control.remove();
       if (!toolbar?.querySelector(".oc-ask-button")) toolbar?.removeAttribute("data-oc-ask-toolbar");
