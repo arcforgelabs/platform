@@ -29,9 +29,23 @@
 # A change to sshd_config.d or the CA notifies only this: the socket restart
 # is for a change to the socket's own drop-in.
 - name: Reload a running sshd
-  ansible.builtin.command: systemctl try-reload-or-restart ssh.service
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - "{{ 'reload' if openclaw_gateway_support_reload_once is defined and openclaw_gateway_support_reload_once is changed else 'try-reload-or-restart' }}"
+      - ssh.service
+  register: openclaw_gateway_ssh_reload_result
   changed_when: true
   listen: Restart ssh.socket
+
+- name: Record the successful b2ka0z support SSH reload
+  ansible.builtin.copy:
+    dest: /etc/ssh/arcforge-principals/.support-reload-2143
+    content: "ssh.service reloaded\n"
+    owner: root
+    group: root
+    mode: "0600"
+  when: openclaw_gateway_ssh_reload_result.rc | default(-1) == 0
 
 # A customer host's run comes through this tunnel, so the
 # restart is detached and the play waits for the host to come back.

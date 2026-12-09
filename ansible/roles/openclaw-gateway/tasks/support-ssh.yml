@@ -90,6 +90,23 @@
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload a running sshd
 
+# The first explicit support run refreshes the running listener after the
+# on-disk checks passed but the production certificate was refused.
+- name: Verify and queue one support SSH reload on b2ka0z
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -t]
+    creates: /etc/ssh/arcforge-principals/.support-reload-2143
+  register: openclaw_gateway_support_reload_once
+  notify:
+    - Reload a running sshd
+    - Record the successful b2ka0z support SSH reload
+  when:
+    - openclaw_gateway_customer.id == 'b2ka0z'
+    - "'support' in ansible_run_tags"
+    - openclaw_gateway_support_ssh_email | default('') | length > 0
+    - openclaw_gateway_support_expiry | default('') | length > 0
+    - not ansible_check_mode
+
 # Temporary production diagnostic for the named rehearsal lane. Show only a
 # fixed outcome, never the sign-in, principals file, SSH logs or runner input.
 - name: Check the production support SSH rejection on b2ka0z
