@@ -44,8 +44,22 @@ pr_run_bounded() (
 )
 
 GIT_EXEC=$(command -v "${OPENCLAW_PR_GIT:-${GIT_EXEC:-git}}" 2>/dev/null || true)
+windows_shell=0
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) windows_shell=1 ;;
+esac
 if [ -n "$GIT_EXEC" ]; then
-  case "$GIT_EXEC" in /*) ;; *) GIT_EXEC="$PWD/$GIT_EXEC" ;; esac
+  if [ "$windows_shell" = 1 ]; then
+    # Git Bash finds git.exe via an extensionless POSIX name. Keep a native
+    # executable path for Node children and for any canonical wrapper handoff.
+    GIT_EXEC=$(cygpath -aw -- "$GIT_EXEC") || exit 1
+    case "$GIT_EXEC" in
+      *.[eE][xX][eE]) ;;
+      *) echo "scripts/pr requires native git.exe on Windows. Use WSL for a POSIX Git launcher." >&2; exit 1 ;;
+    esac
+  else
+    case "$GIT_EXEC" in /*) ;; *) GIT_EXEC="$PWD/$GIT_EXEC" ;; esac
+  fi
 fi
 if [ -z "$GIT_EXEC" ] || ! pr_run_bounded "$GIT_EXEC" --version >/dev/null 2>&1; then
   echo "scripts/pr git preflight failed or exceeded 10 seconds: ${GIT_EXEC:-${OPENCLAW_PR_GIT:-git (not found on PATH)}}" >&2
@@ -62,6 +76,9 @@ pr_bind_git_invocation() {
   # Current-wrapper recovery uses only explicit Git reads and exact-OID CAS.
   # It must not depend on the optional Node/temp-backed PATH context.
   [ "$requested_subcommand" != lock-recover ] || return 0
+  # Native Node cannot spawn a POSIX shell shim. GitHub subprocesses also
+  # verify that their PATH resolves to this same native Git executable.
+  [ "$windows_shell" != 1 ] || return 0
   local pr_git_path_dir
   pr_git_path_dir=$(mktemp -d "${TMPDIR:-/tmp}/openclaw-pr-git.XXXXXX") || return 1
   pr_git_path_dir=$(cd "$pr_git_path_dir" && pwd -P) || return 1
@@ -130,6 +147,11 @@ if [ "${1-}" = "--dev-wrapper" ]; then
   shift
 fi
 requested_subcommand="${1-}"
+
+if [ "$windows_shell" = 1 ] && { [ "$requested_subcommand" = gc ] || is_locked_pr_command "$requested_subcommand"; }; then
+  echo "scripts/pr operation locking requires a POSIX process group (use WSL on Windows)." >&2
+  exit 1
+fi
 
 # Never adopt Python-port receipts or create a second operation for a legacy PR.
 if is_locked_pr_command "$requested_subcommand" && [[ "${2-}" =~ ^[1-9][0-9]*$ ]]; then
@@ -1389,7 +1411,7 @@ if [ -n "${OPENCLAW_PR_ANCHOR_REPO_ROOT:-}" ]; then
   pr_materialize_dependencies "$script_parent_dir/pr-lib/materialize-dependencies.mjs" \
     "$script_parent_dir/../node_modules"
 elif common_git_dir=$(pr_git -C "$script_parent_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
-  canonical_repo_root="$(dirname "$common_git_dir")"
+  canonical_repo_root=$(cd "$(dirname "$common_git_dir")" && pwd -P) || exit 1
   # Establish recovery authority before bootstrap or cleanup can import helpers.
   if is_dependency_recovery_command; then
     pr_batch_wrapper_git bootstrap-cache-recovery-source "$canonical_repo_root" "" >/dev/null || exit 1

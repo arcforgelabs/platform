@@ -273,7 +273,7 @@
       "path": "scripts/pr",
       "upstreamPath": "scripts/pr",
       "upstreamSha256": "9b69836897a47cb930903512f9b7fdfe6afd38eab3bb8a421896315bd8e03400",
-      "localSha256": "dd113f7735729117ddb567e17b167f6bfdf2ba2b2b74c4c76cf54b62090f7e54",
+      "localSha256": "d3364099ec45c97305914eabc55e8f5fc982fc3fd1ddce71a1362630d284a7a4",
       "difference": "platform-adaptation"
     },
     {

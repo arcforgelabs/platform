@@ -80,6 +80,8 @@ The read commands use native `gh` from PATH or the executable pinned in `OCTOPOO
 
 The full check distinguishes a missing Octopool executable, a rejected caller token and a rewrite policy failure. It verifies the protected GitHub identity with a read-only request. Each protected operation still checks the policy and GitHub evaluates the actual write permission. A failed writer check leaves the ordinary inspection commands available.
 
+Run `scripts/pr workspace <pr>` in Git Bash for the local workspace check. Use WSL with Linux Git, Node, GitHub CLI and Octopool for review initialization, preparation and merge. Those commands require the POSIX process group that owns the operation lock and waits for GitHub children to finish.
+
 Verify `scripts/pr workspace <pr>` before initialization.
 Verify `scripts/pr ls` on the operator host.
 Then use the ordinary protected sequence below for authorized PR work.
