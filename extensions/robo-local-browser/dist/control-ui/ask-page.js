@@ -86,6 +86,24 @@ function activate({ request, observe }) {
     control.replaceChildren(icon, name);
   }
 
+  function selectionPointer() {
+    const pointer = element("span", "oc-ask-pointer");
+    const namespace = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(namespace, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    const tip = document.createElementNS(namespace, "path");
+    tip.setAttribute("d", "M3 20.5 4.4 9.2a8.1 8.1 0 1 1 7.8 9.2L3 20.5Z");
+    const center = document.createElementNS(namespace, "circle");
+    center.setAttribute("cx", "12.4");
+    center.setAttribute("cy", "10.3");
+    center.setAttribute("r", "2.2");
+    icon.append(tip, center);
+    pointer.append(icon);
+    pointer.hidden = true;
+    pointer.setAttribute("aria-hidden", "true");
+    return pointer;
+  }
+
   function tabFor(panel) {
     return window.__OPENCLAW_NATIVE_BROWSER__?.tabs?.find(tab => tab.id === panel.activeHostedTabId);
   }
@@ -317,6 +335,7 @@ function activate({ request, observe }) {
   function mountEditor(draft, overlay, image) {
     const layer = element("div", "oc-ask-layer");
     const surface = element("div", "oc-ask-surface");
+    const pointer = selectionPointer();
     const outline = element("div", "oc-ask-outline");
     outline.hidden = true;
     const marked = element("div", "oc-ask-marks");
@@ -449,27 +468,40 @@ function activate({ request, observe }) {
       if (rect) drawBox(outline, rect);
     }
 
+    function showPointer(at) {
+      pointer.hidden = !at;
+      surface.toggleAttribute("data-ask-pointer", Boolean(at));
+      if (!at) return;
+      pointer.style.left = `${at.x * 100}%`;
+      pointer.style.top = `${at.y * 100}%`;
+      pointer.classList.toggle("oc-ask-pointer--left", (1 - at.x) * layer.clientWidth < 24);
+      pointer.classList.toggle("oc-ask-pointer--below", at.y * layer.clientHeight < 24);
+    }
+
     let drag;
     let picking = false;
     let hoverVersion = 0;
     surface.onpointermove = event => {
-      if (!review.hidden || !adjusted.hidden) return;
+      if (!review.hidden || !adjusted.hidden) return showPointer();
       const at = point(layer, event);
       if (drag?.id === event.pointerId) {
+        showPointer();
         outline.dataset.kind = "region";
         showOutline(region(drag.start, at));
         return;
       }
+      showPointer(event.pointerType === "touch" ? undefined : at);
       if (picking) return;
       const version = ++hoverVersion;
       outline.dataset.kind = "element";
       clearTimeout(draft.hoverTimer);
       draft.hoverTimer = setTimeout(async () => {
         const target = await pickElement(draft, at);
-        if (current(draft) && version === hoverVersion) showOutline(target?.rect);
+        if (current(draft) && review.hidden && version === hoverVersion) showOutline(target?.rect);
       }, 70);
     };
     surface.onpointerleave = () => {
+      showPointer();
       if (drag) return;
       hoverVersion++;
       showOutline();
@@ -483,10 +515,11 @@ function activate({ request, observe }) {
       }
       hoverVersion++;
       card.hidden = true;
+      showPointer();
       drag = { id: event.pointerId, start: point(layer, event), x: event.clientX, y: event.clientY };
       surface.setPointerCapture(event.pointerId);
     };
-    surface.onpointercancel = () => { drag = undefined; showOutline(); };
+    surface.onpointercancel = () => { drag = undefined; showPointer(); showOutline(); };
     surface.onpointerup = async event => {
       if (drag?.id !== event.pointerId) return;
       const start = drag;
@@ -525,7 +558,12 @@ function activate({ request, observe }) {
         }
       }
     };
-    draft.beforePreview = () => { card.hidden = true; showOutline(); };
+    draft.beforePreview = () => {
+      hoverVersion++;
+      card.hidden = true;
+      showPointer();
+      showOutline();
+    };
     draft.backToSelection = () => {
       review.hidden = true;
       marked.inert = false;
@@ -538,7 +576,7 @@ function activate({ request, observe }) {
       review.hidden = false;
     };
     bar.append(status, compare, cancel, preview);
-    layer.append(adjusted, surface, outline, marked, card, bar, review);
+    layer.append(adjusted, surface, outline, marked, pointer, card, bar, review);
     overlay.after(layer);
     const position = () => {
       const stage = overlay.parentElement.getBoundingClientRect();

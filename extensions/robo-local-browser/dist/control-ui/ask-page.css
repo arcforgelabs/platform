@@ -87,6 +87,47 @@
   touch-action: none;
 }
 
+.oc-ask-surface[data-ask-pointer] {
+  cursor: none;
+}
+
+.oc-ask-pointer {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  width: 24px;
+  height: 24px;
+  transform: translate(-3px, -20.5px) scale(var(--oc-ask-pointer-x, 1), var(--oc-ask-pointer-y, 1));
+  transform-origin: 3px 20.5px;
+  color: var(--oc-ask-accent);
+  filter: drop-shadow(0 2px 4px #0005);
+}
+
+.oc-ask-pointer--left {
+  --oc-ask-pointer-x: -1;
+}
+
+.oc-ask-pointer--below {
+  --oc-ask-pointer-y: -1;
+}
+
+.oc-ask-pointer svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.oc-ask-pointer path {
+  fill: currentColor;
+  stroke: var(--oc-ask-panel);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+}
+
+.oc-ask-pointer circle {
+  fill: var(--oc-ask-panel);
+}
+
 .oc-ask-marks,
 .oc-ask-outline,
 .oc-ask-mark {
