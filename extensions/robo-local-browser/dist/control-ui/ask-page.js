@@ -576,8 +576,13 @@ function activate({ request, observe }) {
 
   const stopObserving = observe((message, reply) => {
     if (!reply?.ok) return;
-    if (message.type === "snapshot" && active && !active.layer && active.tab.id === message.tabId &&
-        reply.cssWidth > 0 && reply.cssHeight > 0 && reply.dataUrl) active.snapshot = reply;
+    if (message.type === "snapshot" && active?.tab.id === message.tabId) {
+      if (!(reply.cssWidth > 0 && reply.cssHeight > 0 && reply.dataUrl)) return;
+      if (!active.layer) active.snapshot = reply;
+      else if (active.snapshot.dataUrl !== reply.dataUrl || active.snapshot.cssWidth !== reply.cssWidth ||
+          active.snapshot.cssHeight !== reply.cssHeight) close(active, true);
+      return;
+    }
     if (message.type !== "present") return;
     if (!message.visible || !message.rect) return sync();
     for (const [panel, control] of panels) {
