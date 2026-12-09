@@ -405,7 +405,7 @@ function activate({ request, observe }) {
     const compare = button("Original", () => {
       adjusted.hidden = !adjusted.hidden;
       refresh();
-    });
+    }, "oc-ask-quiet");
     compare.hidden = true;
     draft.layer = layer;
     draft.image = image;
@@ -479,11 +479,15 @@ function activate({ request, observe }) {
       positionBadges();
       compare.hidden = !draft.adjusted;
       compare.textContent = adjusted.hidden ? "Changes" : "Original";
+      positionCard();
     }
 
     function positionCard() {
       if (card.hidden || !editedMarker || card.classList.contains("oc-ask-note--adjust")) return;
-      const { anchor, rect, pick } = editedMarker;
+      const { anchor, number, pick } = editedMarker;
+      const adjustedRect = !adjusted.hidden && draft.adjusted?.boxes.get(number);
+      const rect = adjustedRect || editedMarker.rect;
+      const anchorY = adjustedRect ? rect.y + rect.height / 2 : anchor.y;
       const { clientWidth: width, clientHeight: height } = layer;
       const left = rect.x * width;
       const right = (rect.x + rect.width) * width;
@@ -493,10 +497,10 @@ function activate({ request, observe }) {
       let y = above >= 8 ? above : below;
       if (pick && right + 14 + card.offsetWidth <= width - 8) {
         x = right + 14;
-        y = anchor.y * height - card.offsetHeight / 2;
+        y = anchorY * height - card.offsetHeight / 2;
       } else if (pick && left - 8 - card.offsetWidth >= 8) {
         x = left - 8 - card.offsetWidth;
-        y = anchor.y * height - card.offsetHeight / 2;
+        y = anchorY * height - card.offsetHeight / 2;
       }
       card.style.left = `${Math.max(8, Math.min(x, width - card.offsetWidth - 8))}px`;
       card.style.top = `${Math.max(8, Math.min(y, height - card.offsetHeight - 8))}px`;
@@ -551,15 +555,15 @@ function activate({ request, observe }) {
       confirm.title = "Add annotation to chat";
       line.onsubmit = async event => {
         event.preventDefault();
-        if (confirm.disabled) return;
-        confirm.disabled = remove.disabled = true;
+        if (remove.disabled) return;
+        remove.disabled = true;
         try {
           await attach(line);
         } finally {
-          confirm.disabled = remove.disabled = false;
+          remove.disabled = false;
         }
       };
-      line.append(note, remove, confirm);
+      line.append(note, compare, remove, confirm);
       card.replaceChildren(line);
       card.hidden = false;
       positionCard();
