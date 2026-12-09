@@ -1023,6 +1023,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py

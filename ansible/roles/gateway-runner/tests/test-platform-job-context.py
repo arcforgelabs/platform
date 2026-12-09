@@ -197,6 +197,57 @@ SHA = {SHA!r}
     def rows(self):
         return [json.loads(row) for row in self.events.read_text().splitlines()] if self.events.exists() else []
 
+    def test_fixed_listing_preservation_custody_and_selected_binary(self):
+        loader = importlib.machinery.SourceFileLoader("listing_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        job = module.Job.__new__(module.Job)
+        mode = "console-list-b2ka0z"
+        job.owner, job.owner_args, job.sha = str(self.owner), [mode, SHA], SHA
+        job.authority, job.source, job._approved = {"kind": "installed"}, str(self.tree), None
+        job._artifacts, job._plans = set(), {}
+        job._baseline = job._manifest(job.source)
+        prefix = ["tofu", "tofu/console"]
+        full = prefix + ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"]
+        selected = full + ["-var-file=console-listing.tfvars.json", "-target=cloudflare_workers_kv.claws"]
+        apply = prefix + ["apply", "-input=false", "-no-color", "reviewed.tfplan"]
+        show = prefix + ["show", "-json", "reviewed.tfplan"]
+        env = {"PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_PROFILE": mode}
+        with self.assertRaises(ValueError):
+            job._policy(selected, env)
+        with self.assertRaises(ValueError):
+            job.accept_console_listing_input()
+
+        def save_and_show(args, data):
+            job._policy(args, env)
+            job._allow_plan(args)
+            pending = job._plan_start(args)
+            Path(pending["path"]).write_text(data)
+            job._plan_done(pending, 0)
+            job._plan_done(job._plan_start(show), 0)
+
+        save_and_show(full, "full-plan fixture")
+        with self.assertRaisesRegex(ValueError, "may not apply the full"):
+            job._plan_start(apply)
+        artifact = self.tree / "tofu/console/console-listing.tfvars.json"
+        artifact.write_text('{"console_listing_preserve":[{"name":"c0test"}]}')
+        job.accept_console_listing_input()
+        with self.assertRaises(ValueError):
+            job._policy(selected[:-1] + ["-target=cloudflare_workers_kv.other"], env)
+        job.owner_args = ["tofu/console", SHA, "0", "1"]
+        with self.assertRaisesRegex(ValueError, "cannot borrow"):
+            job._policy(selected, env)
+        job.owner_args = [mode, SHA]
+        artifact.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "protected approved source changed"):
+            job._verify_source()
+        artifact.write_text('{"console_listing_preserve":[{"name":"c0test"}]}')
+        job._verify_source()
+        save_and_show(selected, "selected-plan fixture")
+        job._plan_start(apply)
+        with self.assertRaisesRegex(ValueError, "unknown/used plans cannot replay"):
+            job._plan_start(apply)
+
     def test_real_sibling_wrappers_use_registered_provider_children(self):
         # Load each actual wrapper's provider function, not a mocked Job.run.
         # Removing its provider_run integration makes the real tofu shell fail

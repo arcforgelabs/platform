@@ -16,6 +16,7 @@
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
     platform-reviewed-apply warp-session <full reviewed main SHA> (#1842)
     platform-reviewed-apply seat-expiry <full reviewed main SHA> (#822)
+    platform-reviewed-apply console-list-b2ka0z <full reviewed main SHA> (listing only)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 
@@ -158,6 +159,9 @@ SUPPORT_STACK = "tofu/customers@box-c235hc"
 SUPPORT_SSH = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_application.ssh[0]'
 APPLIED_DIR = "/var/lib/platform-tofu-applied"
 CONSOLE_RELEASE_MODE = False
+CONSOLE_LISTING_MODE = False
+CONSOLE_LISTING_KV = "cloudflare_workers_kv.claws"
+CONSOLE_LISTING_INPUT = "console-listing.tfvars.json"
 # #1722: the own state of one box, for the hooks apply only (hooks_counts).
 HOOKS_STACK = re.compile(r"tofu/customers@box-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})")
 HOOKS_ZONE = "arcforge.space"
@@ -557,7 +561,171 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
 
 
 def own_state(stack: str) -> bool:
-    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack)) or (CONSOLE_RELEASE_MODE and stack == "tofu/console")
+    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack)) or ((CONSOLE_RELEASE_MODE or CONSOLE_LISTING_MODE) and stack == "tofu/console")
+
+
+def console_listing_json(raw):
+    # Duplicate JSON keys must not disappear during decoding.
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise Refused("listing JSON has duplicate fields")
+            result[key] = value
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=pairs,
+                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+    except (ValueError, TypeError):
+        raise Refused("listing JSON is invalid") from None
+
+
+def console_listing_inventory(raw):
+    inventory = console_listing_json(raw)
+    if not isinstance(inventory, list) or not inventory:
+        raise Refused("listing inventory must be a nonempty list")
+    names = set()
+    for item in inventory:
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                or not re.fullmatch(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}", item["name"])
+                or item["name"] in names):
+            raise Refused("listing inventory has an invalid or duplicate name")
+        names.add(item["name"])
+    return inventory
+
+
+def console_listing_plan(plan, *, selected=False):
+    """Read refreshed KV from a saved plan. Return unrelated effects privately."""
+    if (not isinstance(plan, dict) or plan.get("errored") or plan.get("complete") is False
+            or plan.get("deferred_changes") or plan.get("action_invocations")):
+        raise Refused("listing plan is incomplete")
+    if any(check.get("status") != "pass" for check in plan.get("checks") or []):
+        raise Refused("listing plan check did not pass")
+    if selected and (outputs_change(plan) or any(
+            body.get("before") != body.get("after") or profile_unknown(body.get("after_unknown", False))
+            for body in (plan.get("output_changes") or {}).values())):
+        raise Refused("selected listing plan changes outputs")
+    seen, kv = set(), None
+    for row in plan.get("resource_changes", []):
+        address, body = row.get("address"), row.get("change")
+        if (not isinstance(address, str) or address in seen or not isinstance(body, dict)
+                or body.get("importing") is not None or row.get("previous_address") or row.get("deposed")):
+            raise Refused("listing plan has a duplicate, import or move")
+        seen.add(address)
+        if address != CONSOLE_LISTING_KV:
+            if selected and (body.get("actions") != ["no-op"] and not (
+                    row.get("mode") == "data" and body.get("actions") == ["read"])):
+                raise Refused("selected listing plan changes another resource")
+            if selected and row.get("mode") != "data" and (
+                    body.get("before") != body.get("after") or profile_unknown(body.get("after_unknown", False))):
+                raise Refused("selected listing plan has unknown managed effects")
+            continue
+        before, after = body.get("before"), body.get("after")
+        if (row.get("mode") != "managed" or row.get("type") != "cloudflare_workers_kv"
+                or body.get("actions") not in (["no-op"], ["update"])
+                or not isinstance(before, dict) or not isinstance(after, dict)
+                or profile_unknown(body.get("after_unknown", {}))):
+            raise Refused("listing KV must be an existing known resource")
+        if ({k: v for k, v in before.items() if k != "value"}
+                != {k: v for k, v in after.items() if k != "value"}
+                or before.get("account_id") != WARP_ACCOUNT or before.get("key_name") != "claws"
+                or not isinstance(before.get("namespace_id"), str) or not before["namespace_id"]
+                or not isinstance(before.get("id"), str) or not before["id"]):
+            raise Refused("listing KV identity changed")
+        observed = console_listing_inventory(before.get("value"))
+        desired = console_listing_inventory(after.get("value"))
+        if body["actions"] == ["no-op"] and before != after:
+            raise Refused("listing KV no-op differs")
+        kv = (observed, desired, before, after, body["actions"])
+    if kv is None:
+        raise Refused("listing plan has no existing KV row")
+    # Compare every unrelated full-plan effect after the partial apply. Values
+    # remain in memory; no inventory, addresses or provider payloads are printed.
+    residual = {key: value for key, value in plan.items() if key in (
+        "output_changes", "checks", "deferred_changes", "action_invocations")}
+    for key in ("resource_changes", "resource_drift"):
+        rows = plan.get(key) or []
+        if selected and key == "resource_drift" and rows:
+            raise Refused("selected listing plan has drift")
+        if key == "resource_drift":
+            drift_seen = set()
+            for row in rows:
+                body = row.get("change") or {}
+                if (not isinstance(row.get("address"), str) or row["address"] in drift_seen
+                        or row.get("previous_address") or row.get("deposed") or body.get("importing") is not None):
+                    raise Refused("listing drift has a duplicate, import or move")
+                drift_seen.add(row["address"])
+                if row["address"] == CONSOLE_LISTING_KV:
+                    left, right = body.get("before"), body.get("after")
+                    if (not isinstance(left, dict) or not isinstance(right, dict)
+                            or profile_unknown(body.get("after_unknown", {}))
+                            or {k: v for k, v in left.items() if k != "value"}
+                            != {k: v for k, v in right.items() if k != "value"} or right != kv[2]):
+                        raise Refused("refreshed listing drift changed KV identity")
+        residual[key] = sorted((row for row in rows if row.get("address") != CONSOLE_LISTING_KV),
+                               key=lambda row: row.get("address", ""))
+    return kv, residual
+
+
+def console_listing_expected(before, desired):
+    matches = [item for item in desired if item["name"] == "b2ka0z"]
+    if len(matches) != 1:
+        raise Refused("source plan lacks the fixed listing")
+    entry = matches[0]
+    if (set(entry) != {"name", "label", "hostname", "groups", "account"}
+            or entry["account"] != "c235hc" or entry["hostname"] != "b2ka0z.arcforge.space"
+            or entry["groups"] != ["claw:b2ka0z"]
+            or entry["label"] != "Arc restore rehearsal"):
+        raise Refused("source listing does not match the fixed box")
+    existing = [item for item in before if item["name"] == "b2ka0z"]
+    if existing and existing != [entry]:
+        raise Refused("existing fixed listing conflicts with source")
+    return before if existing else [*before, entry]
+
+
+def run_console_listing(dest: str) -> int:
+    """Apply only the inspected fixed KV binary; preserve the full code floor."""
+    stack = "tofu/console"
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", out=subprocess.DEVNULL, quiet=True)
+    def read_plan(selected):
+        args = ["plan", "-input=false", "-no-color", f"-out={PLAN}"]
+        if selected:
+            args += ["-var-file=" + CONSOLE_LISTING_INPUT, "-target=" + CONSOLE_LISTING_KV]
+        tofu(dest, stack, *args, out=subprocess.DEVNULL, quiet=True)
+        shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE, quiet=True)
+        return console_listing_plan(console_listing_json(shown.stdout), selected=selected)
+    full, deferred = read_plan(False)
+    before, desired, identity, _, _ = full
+    expected = console_listing_expected(before, desired)
+    path = os.path.join(dest, stack, CONSOLE_LISTING_INPUT)
+    # Only refreshed before-values enter this private file. Never caller data.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump({"console_listing_preserve": before}, stream, allow_nan=False)
+    _JOB.accept_console_listing_input()
+    selected, _ = read_plan(True)
+    wanted = {**identity, "value": selected[3]["value"]}
+    if (selected[0] != before or selected[1] != expected or selected[2] != identity
+            or selected[3] != wanted or selected[4] != (["no-op"] if expected == before else ["update"])):
+        raise Refused("selected listing does not preserve the refreshed inventory")
+    changed = expected != before
+    try:
+        if changed:
+            tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN, out=subprocess.DEVNULL, quiet=True)
+        selected_after, _ = read_plan(True)
+        full_after, residual = read_plan(False)
+        if (selected_after[0] != expected or selected_after[1] != expected
+                or selected_after[4] != ["no-op"] or selected_after[2] != wanted or selected_after[3] != wanted
+                or full_after[0] != expected or full_after[1] != desired or full_after[2] != wanted
+                or console_listing_expected(full_after[0], full_after[1]) != expected or residual != deferred):
+            raise Refused("listing readback or deferred full-plan effects changed")
+    except Exception:
+        if changed:
+            raise Applied("listing apply attempted; readback failed; reconcile on the journal") from None
+        raise
+    print(f"platform-reviewed-apply: partial listing verified; {int(changed)} KV update; existing inventory preserved", file=sys.stderr)
+    print("platform-reviewed-apply: deferred full-plan effects unchanged; full stack is not declared clean", file=sys.stderr)
+    return 0
 
 
 PROFILE = "cloudflare_zero_trust_device_default_profile.warp[0]"
@@ -2085,6 +2253,8 @@ def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess
     inherited = ()
     if WARP_PROFILE_MODE:
         env["PLATFORM_TOFU_PROFILE"] = "warp-include"
+    if CONSOLE_LISTING_MODE:
+        env["PLATFORM_TOFU_PROFILE"] = "console-list-b2ka0z"
     if RESET_PROOF_MODE:
         env["PLATFORM_TOFU_PROFILE"] = "c0test-exact-proof"
     if own_state(stack) or WARP_PROFILE_MODE or REBUILD_MODE:
@@ -2567,7 +2737,7 @@ def key_dates_dispatch(argv):
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB, CONSOLE_RELEASE_MODE
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB, CONSOLE_RELEASE_MODE, CONSOLE_LISTING_MODE
     if argv and argv[0].startswith("grafana-key-dates"):
         return key_dates_dispatch(argv)
     # #1646: keep certificate sudo on this fixed dispatcher, never generic tofu.
@@ -2615,6 +2785,7 @@ def main(argv: list[str]) -> int:
             print(f"platform-reviewed-apply: stopped ({type(error).__name__}); nothing was written", file=sys.stderr)
             return 1
     profile = len(argv) == 2 and argv[0] == "warp-profile" and bool(re.fullmatch(r"[0-9a-f]{40}", argv[1]))
+    listing = len(argv) == 2 and argv[0] == "console-list-b2ka0z" and bool(re.fullmatch(r"[0-9a-f]{40}", argv[1]))
     rebuild = (len(argv) == 2 and argv[0] in ("c0test-rebuild-plan", "c0test-rebuild")
                and re.fullmatch(r"[0-9a-f]{40}", argv[1]))
     rebuild_preview = bool(rebuild and argv[0] == "c0test-rebuild-plan")
@@ -2635,7 +2806,10 @@ def main(argv: list[str]) -> int:
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
-    if profile:
+    if listing:
+        stack, sha, want = "tofu/console", argv[1], None
+        CONSOLE_LISTING_MODE = True
+    elif profile:
         stack, sha, want = "tofu/customers", argv[1], (0, 1)
         WARP_PROFILE_MODE = True
     elif retirement:
@@ -2665,7 +2839,8 @@ def main(argv: list[str]) -> int:
         want = (int(argv[2]), int(argv[3]))
     owner_args = original_owner_args
     SOURCE_SHA = sha
-    CONSOLE_RELEASE_MODE = stack == "tofu/console" and sha == "05729bf1220179d7f5cbc37d402806f482d4619d"
+    CONSOLE_LISTING_MODE = listing
+    CONSOLE_RELEASE_MODE = not listing and stack == "tofu/console" and sha == "05729bf1220179d7f5cbc37d402806f482d4619d"
     # #1790: the hooks job on c235hc keeps its own hooks_counts rules, not this one.
     if stack == SUPPORT_STACK and not counting and not repair and not hooks and not warp and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
@@ -2680,7 +2855,7 @@ def main(argv: list[str]) -> int:
     _JOB = None
     try:
         approved_profile = installed_provider_source(RS, sha, stack)
-        if (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
+        if listing or (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
             RS.require_owner_go("platform-reviewed-apply", owner_args)
         if rebuild or reset or retirement:
             target_lock = RS.host_lock("customer-c0test", lock_dir=RS.LOCK_DIR)
@@ -2693,7 +2868,7 @@ def main(argv: list[str]) -> int:
                 raise Refused("unexpected source repository")
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        RS.resolve(token_tool.github, REPO, token, sha, trains=not retirement)
+        RS.resolve(token_tool.github, REPO, token, sha, trains=not (retirement or listing))
         if (own_state(stack) or profile or rebuild or reset or retirement) and not (reset and argv[0] == "c0test-reset-reconcile"):
             os.makedirs(APPLIED_DIR, mode=0o700, exist_ok=True)
             st = os.lstat(APPLIED_DIR)
@@ -2733,14 +2908,15 @@ def main(argv: list[str]) -> int:
                                 env={"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8",
                                      "PLATFORM_TOFU_JOB": "reviewed-apply",
                                      "PLATFORM_TOFU_STATE_LOCK": str(STATE_LOCK)}).returncode
-            if profile:
+            if profile or listing:
                 for name, installed in (("platform-reviewed-apply", os.path.realpath(__file__)), ("platform-tofu", TOFU),
                                         ("platform-tofu-sandbox", f"{TOOLS}/libexec/platform-runner/platform-tofu-sandbox"),
-                                        ("platform-reviewed-plan", f"{TOOLS}/sbin/platform-reviewed-plan")):
+                                        ("platform-reviewed-plan", f"{TOOLS}/sbin/platform-reviewed-plan"),
+                                        *((("platform-job-context", f"{TOOLS}/libexec/platform-runner/platform-job-context"),) if listing else ())):
                     with open(installed, "rb") as current, open(os.path.join(dest, "ansible/roles/gateway-runner/files", name), "rb") as reviewed:
                         if current.read() != reviewed.read():
-                            raise Refused("installed profile owner differs from selected source")
-                return run_profile(dest)
+                            raise Refused("installed fixed owner differs from selected source")
+                return run_console_listing(dest) if listing else run_profile(dest)
             if reset and argv[0] == "c0test-reset-view":
                 return c0test_reset_view(dest, argv[2])
             if reset:

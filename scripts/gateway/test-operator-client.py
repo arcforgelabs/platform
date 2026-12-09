@@ -36,6 +36,31 @@ def sudo_rows(account):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_console_listing_is_an_exact_haven_only_owner_wire(self):
+        mode, sha = "console-list-b2ka0z", "a" * 40
+        wire = f"{mode} {sha}"
+        rows = forced.commands(wire)
+        owner = "/usr/local/sbin/platform-reviewed-apply"
+        self.assertEqual(rows, [(owner, mode, sha)])
+        self.assertEqual(forced.lane_key(rows), "reviewed-apply." + mode)
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        claim = load("listing_claim", ROOT / "ansible/roles/gateway-runner/files/platform-go-claim")
+        self.assertEqual(claim._owner_wire("platform-reviewed-apply", [mode, sha]), wire)
+        self.assertIn(f"arc-operator ALL=(root) NOPASSWD: {owner} ^{mode} [0-9a-f]{{40}}$", sudo_rows("arc-operator"))
+        self.assertTrue(forced.admitted(rows, "arc-operator"))
+        for form in (wire, "sitting - - | " + wire):
+            self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
+            with self.assertRaises(client.Refused):
+                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+        with self.assertRaisesRegex(KeyError, "gateway_host"):
+            client.request(wire, {"machine_identity": "prod-arc-haven"})
+        for bad in (f"{mode} main", f"{wire} extra", f"console-list-c0test {sha}"):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaises(client.Refused):
+                client.request(bad, {"machine_identity": "prod-arc-haven"})
+
     def test_reset_id_arities_and_human_view_are_not_generic_routes(self):
         sha, ident = 'a' * 40, 'b' * 64
         for mode in ('c0test-reset', 'c0test-reset-reconcile'):

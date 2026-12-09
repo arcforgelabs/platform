@@ -413,12 +413,23 @@ exists), by journal from the gateway: apply `tofu/bootstrap` for the
 two tokens, then
 `platform-tofu apply tofu/console <main commit>`.
 
+### Fixed listing only
+
+`console-list-b2ka0z <main SHA>` uses the installed Haven operator route.
+It requires Samuel's YubiKey approval for the exact command.
+The job adds the source record to the refreshed list and preserves the other entries.
+It applies only the inspected saved plan for the existing `claws` KV value.
+The job checks the list and verifies that the deferred full-plan effects did not change.
+Its receipt records a partial listing only. The full Console release marker does not move.
+Worker, Access, and other inventory changes stay deferred.
+
 ## Tests
 
 ```bash
 tofu -chdir=tofu/console init -backend=false && tofu -chdir=tofu/console test
 python3 -I scripts/console/test-migrations.py
 python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
+python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
 ```
 
 ### Embedded claw payment

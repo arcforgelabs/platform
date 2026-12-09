@@ -112,7 +112,7 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.retire-state" if args[0] == "retire-state" else "reviewed-plan.plan"
     if name == "reviewed-apply":
-        if args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile"):
+        if args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile", "console-list-b2ka0z"):
             return "reviewed-apply." + args[0]
         if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile",
                        "c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
@@ -167,6 +167,8 @@ def owner_go(rows):
     if name == "platform-reviewed-apply":
         # These gated runtime owners spend the exact wire themselves. The
         # selector must not consume it before the owner sees the same window.
+        if args[0] == "console-list-b2ka0z":
+            return True
         if args[0] in ("warp-profile", "leak-guard-environment-apply"):
             return True
         return args[0] not in ("warp-session", "seat-expiry") and not args[0].startswith("leak-guard-environment-")
@@ -209,6 +211,9 @@ def sitting_rows(original):
 
 
 def route(original):
+    listing = re.fullmatch(r"console-list-b2ka0z ([0-9a-f]{40})", original)
+    if listing:
+        return [("/usr/local/sbin/platform-reviewed-apply", "console-list-b2ka0z", listing[1])]
     key_dates = re.fullmatch(r"2117 grafana-key-dates(-reconcile)? ([0-9a-f]{40})", original)
     if key_dates:
         return [("/usr/local/sbin/platform-reviewed-apply", "grafana-key-dates" + (key_dates[1] or ""), key_dates[2])]
@@ -460,7 +465,7 @@ def route(original):
 def own_box(rows):
     """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
-        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and row[1].startswith("grafana-key-dates"):
+        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and (row[1].startswith("grafana-key-dates") or row[1] == "console-list-b2ka0z"):
             return True
         if row[0] == "/usr/local/sbin/platform-customer-gateway" and row[1] == "bubblewrap-profile":
             return True  # Arc only, including nested sittings.
@@ -484,7 +489,7 @@ def own_box(rows):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
-    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1].startswith("grafana-key-dates"):
+    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and (rows[0][1].startswith("grafana-key-dates") or rows[0][1] == "console-list-b2ka0z"):
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "bubblewrap-profile":
         return account == "arc-operator"
@@ -504,7 +509,7 @@ def admitted(rows, account):
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
             if wire.startswith("support-git-repair ") and account not in ("arc-operator", "roboforge-operator"):
                 return False
-            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
+            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1] in ("c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
         return account == "arc-operator"

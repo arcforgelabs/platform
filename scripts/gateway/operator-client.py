@@ -230,6 +230,7 @@ def request(command, config, data=None):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
+    apply = apply or re.fullmatch(r"console-list-b2ka0z [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     rebuild = re.fullmatch(r"(?:c0test-rebuild(?:-plan)?|c0test-reset-plan) [0-9a-f]{40}|c0test-reset(?:-reconcile)? [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     c0test_retire = (re.fullmatch(r"1515 c0test-retire-plan [0-9a-f]{40}", command_checked)
@@ -280,6 +281,9 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
+    if identity != "prod-arc-haven" and (command_checked.startswith("console-list-b2ka0z ")
+            or any(wire.startswith("console-list-b2ka0z ") for wire in wires)):
+        raise Refused("Console listing is Arc/Haven only")
     if "2117 grafana-key-dates" in command_checked and identity != "prod-arc-haven":
         raise Refused("key-date repair is Arc/Haven only")
     if ("leak-guard-environment-" in command_checked or "public-guard-" in command_checked) and identity != "prod-arc-haven":

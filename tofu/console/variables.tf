@@ -1,3 +1,16 @@
+variable "console_listing_preserve" {
+  type        = any
+  default     = []
+  description = "Private refreshed inventory for the fixed listing owner only. Empty keeps normal source behavior."
+
+  validation {
+    condition = can(concat(var.console_listing_preserve, [])) && can([
+      for claw in var.console_listing_preserve : claw.name
+    ])
+    error_message = "The fixed listing preservation input must be an inventory list."
+  }
+}
+
 variable "state_passphrase" {
   type        = string
   sensitive   = true
