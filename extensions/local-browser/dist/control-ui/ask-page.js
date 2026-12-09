@@ -221,10 +221,13 @@ function activate({ request, observe }) {
     const sync = () => {
       if (!current(draft)) return close(draft);
       if (!draft.menuRequested) {
+        // The lazy menu can retain its items while closed or leaving. Its click
+        // handler discards selections until the overlay has actually opened.
+        if (trigger.getAttribute("aria-expanded") !== "true") return;
         const menuId = trigger.getAttribute("aria-controls");
         const menu = menuId && (root.querySelector(`#${CSS.escape(menuId)}`) ?? document.getElementById(menuId));
         const item = menu?.querySelector('[role="menuitem"][data-value="inspect"]');
-        if (!item || item.getAttribute("aria-disabled") === "true") return;
+        if (menu?.inert || !item || item.disabled || item.getAttribute("aria-disabled") === "true") return;
         draft.menuRequested = true;
         item.click();
       }
@@ -239,7 +242,7 @@ function activate({ request, observe }) {
 
     draft.observer = new MutationObserver(sync);
     draft.observer.observe(root, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ["class", "aria-expanded"] });
+      attributeFilter: ["class", "aria-expanded", "inert", "disabled", "aria-disabled"] });
     root.addEventListener("load", sync, { capture: true, signal: draft.listeners.signal });
     draft.timeout = setTimeout(() => {
       if (active !== draft) return;
