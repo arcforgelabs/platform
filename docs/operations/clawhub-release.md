@@ -8,8 +8,8 @@
 - Value: Samuel’s existing Bitwarden item, **Arc Forge publishing**.
 
 The token is account-wide. Shared names do not narrow its permissions.
-Only Fergus has an enabled publish path. Other plugins still need package
-proof and an explicitly enabled path. This guide does not publish a package.
+Fergus, Artifact Review, and Linux Desktop Browser have an enabled publish path.
+Each release requires package proof and approval for its exact artifact.
 
 ## Protect the environment first
 

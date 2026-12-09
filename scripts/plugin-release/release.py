@@ -45,7 +45,8 @@ def identity():
 
 
 def describe(root, plugin):
-    require(plugin in {'artifact-review', 'deputy', 'fergus', 'field', 'hubspot', 'xero'}, 'unknown plugin')
+    require(plugin in {'artifact-review', 'deputy', 'fergus', 'field', 'hubspot',
+                       'robo-local-browser', 'xero'}, 'unknown plugin')
     packs = [p for p in Path(root).iterdir() if p.suffix == '.tgz' and
              p.is_file() and not p.is_symlink()]
     require(len(packs) == 1, 'expected exactly one tarball')

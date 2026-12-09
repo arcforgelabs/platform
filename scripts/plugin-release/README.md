@@ -49,7 +49,7 @@ The optional [gateway placement tool](../../docs/operations/fergus-release-token
 uses the same fixed destination after a reviewed installation. It is not a
 prerequisite for manual placement. Never run both writers. Retain all existing
 placement intents and receipts; do not reset them for this change.
-The shared names do not enable other plugins. Fergus and Artifact Review have enabled upload paths.
+Fergus, Artifact Review, and Linux Desktop Browser have enabled upload paths.
 Each package keeps its own build proof and exact-run approval.
 
 ## Pinned action source contract
