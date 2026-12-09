@@ -54,6 +54,7 @@ const harness=
 'const storage={version:1,assertCurrent(){},getItem:k=>sessionStorage.getItem(k),setItem:(k,v)=>sessionStorage.setItem(k,v),removeItem:k=>sessionStorage.removeItem(k)};'+
 'const host={apiVersion:1,pluginId:"arcforgelabs-artifact-review",signal:controller.signal,basePath:"",locale:"en",connection:{connected:true,canRead:true,canWrite:true},recoveryStorage:storage,subscribe:f=>{listeners.add(f);return()=>listeners.delete(f)},request:async(method,params)=>{window.rpc.push(method);const r=await fetch("/rpc",{method:"POST",body:JSON.stringify({method,params})});const data=await r.json();if(!r.ok)throw Error(data.error);return data;},ui:{registerInlineView:v=>registrations.inline=v,registerPanel:v=>registrations.panel=v,registerReplacement:v=>registrations.composer=v,openPanel(){window.panel?.dispose?.();document.querySelector("#panel").replaceChildren();window.panel=registrations.panel.mount(document.querySelector("#panel"),context(binding));}},};'+
 'function context(props){return {host,props,signal:controller.signal,presented:true,mountDefault(node){const p=document.createElement("p");p.textContent="Built-in composer placeholder (local harness)";node.append(p);return()=>p.remove();}}}'+
+'window.setConnected=connected=>{host.connection.connected=connected;for(const listener of listeners)listener();};'+
 'plugin.activate(host);registrations.inline.mount(document.querySelector("#inline"),context({...binding,payload,toolName:"artifact_review_publish",toolCallId:"test"}));'+
 'window.mountComposer=()=>{window.composer?.dispose?.();const props={...binding,draft:"",canSend:false,sending:false,disabledReason:null,setDraft(){throw Error("Review must not write the host draft");},async send(){throw Error("Review must not use the stale composer snapshot");}};window.composerProps=props;window.composer=registrations.composer.mount(document.querySelector("#composer"),context(props));};window.ready=true;';
 let server,browser;
@@ -95,7 +96,12 @@ try{
     await page.reload();await page.waitForFunction(()=>window.ready);await page.getByRole('button',{name:'Open Artifact Review',exact:true}).click();await page.getByRole('status').filter({hasText:'Review ready'}).waitFor();await page.getByText('Region needs more space.',{exact:true}).first().waitFor();
     await page.evaluate(()=>window.mountComposer());await page.getByRole('button',{name:'Prepare chat handoff'}).click();await page.getByRole('button',{name:'Cancel handoff'}).click();assert.equal(sends.length,priorSends);
     await page.getByRole('button',{name:'Prepare chat handoff'}).click();
+    await page.getByRole('button',{name:'Load review draft'}).click();
+    await page.getByLabel('Review draft').waitFor({state:'visible'});
+    await page.evaluate(()=>window.setConnected(false));
     denySession=true;
+    await page.evaluate(()=>window.setConnected(true));
+    assert.equal(await page.getByLabel('Review draft').isVisible(),false);
     await page.getByRole('button',{name:'Load review draft'}).click();
     await page.getByRole('status').filter({hasText:'Session access ended.'}).waitFor();
     assert.equal(await page.getByLabel('Review draft').isVisible(),false);

@@ -106,21 +106,24 @@ export default defineControlUiPlugin({id:PLUGIN_ID,activate(host){
   }});
   host.ui.registerPanel({id:'review',label:'Artifact Review',icon:'scan',mount(container,ctx){const id=active.get(key(ctx.props as Binding));if(!id){const p=el('p','Open a saved Artifact Review from its chat result. Earlier revisions and notes remain separate.');container.append(p);return {dispose:()=>p.remove()};}return mountReview(container,ctx,id,stage);}});
   host.ui.registerReplacement({id:'review-handoff',label:'Review handoff',surface:'composer',mount(container,initial){
-    let ctx=initial,disposed=false,busy=false,loaded:Staged|undefined;
+    let ctx=initial,disposed=false,busy=false,previewEpoch=0,loaded:Staged|undefined;
     const root=el('section');root.className='ar-review';
     const info=el('p','Prepare notes in Artifact Review first.');info.setAttribute('role','status');
     const preview=el('pre');preview.className='ar-draft';preview.hidden=true;preview.setAttribute('aria-label','Review draft');
     const normal=el('div');const disposeDefault=ctx.mountDefault(normal);
     const binding=()=>({sessionKey:ctx.props.sessionKey!,agentId:ctx.props.agentId});
-    const available=()=>!disposed&&ctx.presented&&ctx.host.connection.connected&&ctx.host.connection.canWrite;
+    const available=()=>!disposed&&!ctx.signal.aborted&&!ctx.host.signal.aborted&&ctx.presented&&ctx.host.connection.connected&&ctx.host.connection.canWrite;
     const current=()=>{ctx.signal.throwIfAborted();if(!available())throw new Error('Composer is unavailable. Notes remain.');};
     const update=()=>{
-      const s=staged.get(key(binding()));
-      load.disabled=!available()||!s||busy||!!loaded;
-      send.disabled=!available()||!loaded||busy||key(binding())!==key(loaded.review.binding);
+      const ready=available(),s=staged.get(key(binding()));
+      if(!ready){
+        ++previewEpoch;
+        if(loaded){loaded=undefined;info.textContent='Reload the review draft when the composer is available.';}
+      }
+      load.disabled=!ready||!s||busy||!!loaded;
+      send.disabled=!ready||!loaded||busy||key(binding())!==key(loaded.review.binding);
       cancel.disabled=busy||(!loaded&&!s);
-      const showPreview=!!loaded&&available();
-      preview.textContent=showPreview?loaded!.text:'';preview.hidden=!showPreview;
+      preview.textContent=loaded?.text??'';preview.hidden=!loaded;
     };
     const showPrepared=()=>{
       if(!loaded&&!busy)info.textContent=staged.has(key(binding()))
@@ -131,11 +134,12 @@ export default defineControlUiPlugin({id:PLUGIN_ID,activate(host){
     const load=btn('Load review draft',()=>{void(async()=>{
       const b=binding(),currentKey=key(b),s=staged.get(currentKey);
       if(busy||loaded||!s||!available())return;
-      const sameChat=()=>!disposed&&!ctx.signal.aborted&&key(binding())===currentKey;
+      const epoch=previewEpoch,signal=ctx.signal;
+      const sameChat=()=>!disposed&&!signal.aborted&&key(binding())===currentKey;
       busy=true;update();
       try{
         const latest=await request(ctx.host,b,s.review.id,'get');
-        if(!sameChat())return;
+        if(!sameChat()||epoch!==previewEpoch)return;
         current();
         if(latest.version!==s.review.version||staged.get(currentKey)!==s){
           if(staged.get(currentKey)===s)staged.delete(currentKey);
@@ -178,7 +182,7 @@ export default defineControlUiPlugin({id:PLUGIN_ID,activate(host){
     const unsubscribe=ctx.host.subscribe(update);onStage();
     return {update(next){
       const previous=key(binding());ctx=next;
-      if(previous!==key(binding())){loaded=undefined;info.textContent='Prepare notes in Artifact Review first.';showPrepared();}
+      if(previous!==key(binding())){++previewEpoch;loaded=undefined;info.textContent='Prepare notes in Artifact Review first.';showPrepared();}
       update();
     },dispose(){disposed=true;unsubscribe();changed.removeEventListener('change',onStage);disposeDefault();root.remove();}};
   }});
