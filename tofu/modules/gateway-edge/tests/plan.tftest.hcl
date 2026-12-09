@@ -213,6 +213,7 @@ run "named_support_uses_only_the_dedicated_ssh_app" {
   variables {
     ssh_hostname           = "b2ka0z-ssh.arcforge.space"
     build_service_token_id = "svc-token-build"
+    ssh_named_support      = true
     ssh_support_email      = "operator@example.invalid"
   }
   assert {
@@ -227,15 +228,33 @@ run "named_support_uses_only_the_dedicated_ssh_app" {
   }
 }
 
+run "named_support_without_a_sign_in_keeps_only_build_access" {
+  command = plan
+  variables {
+    ssh_hostname           = "b2ka0z-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_named_support      = true
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1 &&
+      cloudflare_zero_trust_access_application.ssh[0].policies[0].precedence == 1 &&
+      cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
+    )
+    error_message = "Without a configured identity, named support cannot attach human SSH access."
+  }
+}
+
 run "named_support_cannot_open_the_ui" {
   command = plan
   variables {
     ssh_hostname           = "b2ka0z-ssh.arcforge.space"
     build_service_token_id = "svc-token-build"
-    ssh_support_email      = "operator@example.invalid"
+    ssh_named_support      = true
     support_until          = "always"
   }
-  expect_failures = [var.ssh_support_email]
+  expect_failures = [var.ssh_named_support]
 }
 
 run "internal_host_keeps_support" {

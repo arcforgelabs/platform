@@ -32,6 +32,7 @@ module "edge" {
   tunnel_secret          = random_bytes.tunnel_secret.base64
   build_service_token_id = var.build_service_token_id
   support_until          = var.support_until
+  ssh_named_support      = var.ssh_named_support
   ssh_support_email      = var.ssh_support_email
   # Connect a computer: the OpenClaw desktop app passes Access with the
   # person's WARP sign-in (tofu/keycloak warp.tf), as customer-gateway/edge.tf.

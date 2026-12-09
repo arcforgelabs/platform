@@ -129,10 +129,11 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
   app_launcher_visible = false
   session_duration     = "1h"
 
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 },
-    { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
-  ]
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
+    # Reveal only whether a sign-in was configured, never its address.
+    !var.ssh_named_support || nonsensitive(var.ssh_support_email != null) ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
 }
 
 # Access signs a short-lived SSH certificate for each support session. sshd

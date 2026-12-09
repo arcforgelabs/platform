@@ -49,7 +49,7 @@
     mode: "0755"
 
 # Access puts the user part of the signed-in email in the certificate.
-- name: Allow only the box's support sign-in as arcforge until the grant ends
+- name: Allow only the support address's name as arcforge, until the grant ends
   ansible.builtin.copy:
     dest: /etc/ssh/arcforge-principals/arcforge
     content: "{{ (support_line ~ '\n') if support_line | length > 0 else '' }}"

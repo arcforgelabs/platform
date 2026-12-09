@@ -38,7 +38,8 @@ The owner creates:
   signature before it acts.
 - Support access: internal callers can attach support to the UI. On customer
   boxes, the support policy applies only to SSH. It uses the shared group by
-  default. A caller can supply an exact support email for its dedicated SSH
+  default. A caller can require an exact support email for its dedicated SSH
+  app. Until that email is configured, only the build service can use that
   app. The host enforces the grant end and rejects fresh SSH connections
   after expiry, even if Cloudflare can still issue a certificate.
 

@@ -265,6 +265,7 @@ module "team_cloud" {
   plan = try(each.value.plan, null)
   # The Haven replacement has a larger worktree volume (platform#2005).
   worktrees_gb      = each.key == "b2ka0z" ? 100 : 40
+  ssh_named_support = each.key == "b2ka0z"
   ssh_support_email = each.key == "b2ka0z" ? local.rehearsal_ssh_email : null
 
   support_group_id       = local.support_group_id

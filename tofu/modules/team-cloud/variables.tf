@@ -69,6 +69,12 @@ variable "agent_name" {
   description = "The agent's name. Used by the Ansible role, kept here so the host record is complete."
 }
 
+variable "ssh_named_support" {
+  type        = bool
+  default     = false
+  description = "Require a named identity for human SSH support."
+}
+
 variable "ssh_support_email" {
   type        = string
   sensitive   = true
