@@ -469,11 +469,12 @@ sys.exit(99)
             if nested:cmd=[sys.executable,'-I','-c','import subprocess,sys;sys.exit(subprocess.run(sys.argv[1:]).returncode)',*cmd]
             result=subprocess.run(cmd,capture_output=True,text=True,env=env)
             self.assertEqual(result.returncode,5,result.stderr)
-            # Kernels without audit proc files still fail closed at observation,
-            # rather than claiming that a sudo lineage was inspected.
+            # Missing proc audit files and an unqualified runner sudo alternative
+            # refuse admission before the process lineage can be checked.
             self.assertIn(result.stdout.strip(), (
                 'ordinary owner requires its native sudo admission',
-                'native process observation unavailable or changed'))
+                'native process observation unavailable or changed',
+                'unknown sudo alternative chain; native qualification required'))
             self.assertNotIn('Traceback', result.stderr)
 
 
