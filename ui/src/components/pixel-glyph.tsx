@@ -9,6 +9,7 @@ export function PixelGlyph({
   rows,
   cell = 8,
   gap = 0,
+  hoverPulse = false,
   className,
 }: {
   rows: string[]
@@ -16,6 +17,7 @@ export function PixelGlyph({
   cell?: number
   // Space between pixels. 0 draws solid strokes, as Blacksmith's glyphs.
   gap?: number
+  hoverPulse?: boolean
   className?: string
 }) {
   const w = Math.max(...rows.map((r) => r.length))
@@ -39,10 +41,15 @@ export function PixelGlyph({
               width={cell - gap}
               height={cell - gap}
               fill='currentColor'
-              style={{ transitionDelay: `${y * 35}ms` }}
+              style={{
+                transitionDelay: `${y * 35}ms`,
+                animationDelay: hoverPulse ? `${x * 24}ms` : undefined,
+              }}
               className={cn(
                 'motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-[steps(2)]',
-                c === '+' && 'opacity-35 group-hover:opacity-100'
+                c === '+' && 'opacity-35 group-hover:opacity-100',
+                hoverPulse &&
+                  'motion-safe:group-hover:animate-[activity-glyph-pulse_220ms_ease-out]'
               )}
             />
           ) : null

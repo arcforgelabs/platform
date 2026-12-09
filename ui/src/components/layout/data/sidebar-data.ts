@@ -4,11 +4,13 @@ import {
   Bot,
   CreditCard,
   House,
+  MonitorCog,
   Palette,
   Plug,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Ticket,
   Users,
   Wrench,
 } from 'lucide-react'
@@ -31,7 +33,13 @@ export const sidebarData: SidebarData = {
       title: 'Manage',
       place: 'bottom',
       items: [
-        { title: 'Staff', url: '/staff', icon: Wrench, staffOnly: true },
+        {
+          title: 'Staff',
+          url: '/staff',
+          icon: Wrench,
+          match: ['/staff'],
+          staffOnly: true,
+        },
         // Usage keeps its own button, but its pages sit in Settings
         // (Samuel, 24 Nov 2026): the button opens Settings on Usage.
         {
@@ -58,6 +66,16 @@ export const sidebarData: SidebarData = {
     },
   ],
   sections: [
+    {
+      title: 'Staff',
+      paths: ['/staff'],
+      staffOnly: true,
+      items: [
+        { title: 'Accounts', url: '/staff/accounts', icon: Users },
+        { title: 'Provisioning', url: '/staff/provisioning', icon: MonitorCog },
+        { title: 'Tickets', url: '/staff/tickets', icon: Ticket },
+      ],
+    },
     {
       title: 'Settings',
       paths: ['/settings', '/usage', '/billing', '/team'],

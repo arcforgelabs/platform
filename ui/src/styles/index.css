@@ -216,6 +216,15 @@
   border: 1px solid currentColor;
   animation: status-ring 2.4s ease-out infinite;
 }
+
+@keyframes sidebar-status-reveal {
+  from {
+    clip-path: inset(0 72% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .status-pulse,
   .status-pulse::after {
@@ -223,29 +232,27 @@
   }
 }
 
-/* Home's square strips (features/home): a lit square fades in, in steps.
-   Each square's own delay makes the fill sweep from the left. */
-/* Home Usage card hover: a pulse that runs across the days. */
+/* The pulse begins at full intensity so it follows the rise smoothly. */
 @keyframes beat {
-  0% {
-    opacity: 0.15;
-  }
-  12% {
+  0%,
+  100% {
     opacity: 1;
   }
-  55% {
-    opacity: 0.8;
-  }
-  100% {
-    opacity: 0.15;
+
+  65% {
+    opacity: 0.25;
   }
 }
 
-@keyframes pixel-in {
-  from {
-    opacity: 0.15;
+/* Home Activity: a one-shot highlight and a separate scrolling log. */
+@keyframes activity-glyph-pulse {
+  40% {
+    fill: var(--primary);
   }
+}
+
+@keyframes activity-log {
   to {
-    opacity: 1;
+    transform: translateY(-50%);
   }
 }

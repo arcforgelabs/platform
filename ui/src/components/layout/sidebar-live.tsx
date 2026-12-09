@@ -1,13 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { type Claw, useClaws } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { useSidebar } from '@/components/ui/sidebar'
 
 // The live box at the foot of the sidebar, as the Blacksmith console's
@@ -22,6 +18,7 @@ export function SidebarLive() {
   const known = claws?.filter((c) => c.status).length ?? 0
   const down = known - online
   const shown = known ? String(online) : '–'
+  const docked = state === 'collapsed' && !isMobile
   const ok = !isError && known > 0 && down === 0
   const line =
     isError || (total > 0 && known === 0)
@@ -32,20 +29,15 @@ export function SidebarLive() {
           ? 'All agents online'
           : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
 
-  const panel = <LivePanel claws={claws} shown={shown} ok={ok} line={line} />
+  const panel = <LivePanel {...{ claws, shown, ok, line, docked }} />
 
-  // The rail: a click opens the full box in a small pop-out beside it, and
-  // the sidebar stays collapsed (Samuel, 24 Nov 2026).
-  if (state === 'collapsed' && !isMobile)
-    return <RailLive {...{ shown, line, ok, panel }} />
+  if (docked) return <RailLive {...{ shown, line, ok, panel }} />
 
   return panel
 }
 
-// The rail: on hover (and on click or focus for touch and keyboard) a small
-// drawer slides out of the rail over this spot, and shows the foot of the
-// open sidebar, the same size and in the same place (Samuel, 25 Nov 2026:
-// part of the sidebar, not a pop-out). The sidebar stays collapsed.
+// Anchor the drawer to the viewport corner, where the rail meets the edge.
+// Render it inside the sidebar so it uses the full sidebar width.
 function RailLive({
   shown,
   line,
@@ -58,22 +50,46 @@ function RailLive({
   panel: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const hoverOpened = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const enter = () => {
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const enter = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') return
     clearTimeout(timer.current)
-    setOpen(true)
+    if (!open) {
+      timer.current = setTimeout(() => {
+        hoverOpened.current = true
+        setOpen(true)
+      }, 150)
+    }
   }
-  const leave = () => {
+  const leave = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') return
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setOpen(false), 150)
+    if (open && hoverOpened.current) {
+      timer.current = setTimeout(() => setOpen(false), 150)
+    }
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
+    <Dialog.Root
+      modal={false}
+      open={open}
+      onOpenChange={(next) => {
+        clearTimeout(timer.current)
+        if (next) hoverOpened.current = false
+        setOpen(next)
+      }}
+    >
+      <Dialog.Trigger
         onPointerEnter={enter}
         onPointerLeave={leave}
+        onClick={(event) => {
+          if (!open || !hoverOpened.current) return
+          event.preventDefault()
+          clearTimeout(timer.current)
+          hoverOpened.current = false
+        }}
         aria-label={`${shown} agents online. ${line}. Show status.`}
-        onClick={(e) => e.stopPropagation()}
         className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
       >
         <Bot className='size-4' />
@@ -83,21 +99,21 @@ function RailLive({
         <span
           className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
         />
-      </PopoverTrigger>
-      <PopoverContent
-        side='right'
-        align='end'
-        // Back over the rail: the drawer starts at the rail's left edge,
-        // where the open sidebar's foot starts (8 px padding + 32 px item).
-        sideOffset={-40}
-        className='w-(--sidebar-width) rounded-s-none rounded-e-lg border-0 border-e border-sidebar-border bg-sidebar p-2 shadow-lg data-[side=right]:slide-in-from-left-12 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100'
+      </Dialog.Trigger>
+      <Dialog.Content
+        aria-describedby={undefined}
+        className='fixed bottom-0 left-0 z-20 w-(--sidebar-width) border-e border-t border-sidebar-border bg-sidebar px-4 py-3 outline-hidden focus-visible:ring-1 focus-visible:ring-sidebar-ring focus-visible:ring-inset motion-safe:animate-[sidebar-status-reveal_180ms_ease-out_both]'
         onPointerEnter={enter}
         onPointerLeave={leave}
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => {
+          if (hoverOpened.current) e.preventDefault()
+        }}
       >
+        <Dialog.Title className='sr-only'>Agent status</Dialog.Title>
         {panel}
-      </PopoverContent>
-    </Popover>
+      </Dialog.Content>
+    </Dialog.Root>
   )
 }
 
@@ -120,15 +136,22 @@ function LivePanel({
   shown,
   ok,
   line,
+  docked,
 }: {
   claws: Claw[] | undefined
   shown: string
   ok: boolean
   line: string
+  docked: boolean
 }) {
   return (
     <div className='flex flex-col gap-2'>
-      <div className='rounded-md border border-sidebar-border px-3 py-2.5'>
+      <div
+        className={cn(
+          'border-sidebar-border',
+          docked ? 'border-b pb-2' : 'rounded-md border px-3 py-2.5'
+        )}
+      >
         <div className='flex items-center justify-between'>
           <span className='text-[10.5px] font-medium tracking-[0.09em] text-muted-foreground uppercase'>
             Agents online
@@ -153,7 +176,12 @@ function LivePanel({
           </div>
         )}
       </div>
-      <div className='flex items-center gap-2 px-1 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase'>
+      <div
+        className={cn(
+          'flex items-center gap-2 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase',
+          !docked && 'px-1'
+        )}
+      >
         <StatusDot ok={ok} />
         {line}
       </div>

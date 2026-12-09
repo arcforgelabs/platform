@@ -1,3 +1,4 @@
+import { type CSSProperties } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
@@ -223,6 +224,7 @@ function SupportTile() {
 function WideRow({
   to,
   glyph,
+  pulseGlyph = false,
   title,
   tag,
   text,
@@ -230,6 +232,7 @@ function WideRow({
 }: {
   to?: '/usage'
   glyph: readonly string[]
+  pulseGlyph?: boolean
   title: string
   tag?: React.ReactNode
   text: string
@@ -238,7 +241,7 @@ function WideRow({
   const body = (
     <>
       <span className='flex w-[72px] shrink-0 justify-center text-strong'>
-        <PixelGlyph rows={[...glyph]} cell={8} />
+        <PixelGlyph rows={[...glyph]} cell={8} hoverPulse={pulseGlyph} />
       </span>
       <span className='min-w-0 flex-1'>
         <span className='flex items-center gap-2'>
@@ -277,44 +280,43 @@ function WideRow({
   )
 }
 
-// A strip of squares, as Blacksmith's Sandboxes picture: lit up to a share
-// (0 to 1), column by column. On hover the lit columns fill again from the
-// left, one step at a time.
-function Squares({
-  share,
-  cols = 22,
-  soon = false,
-}: {
-  share: number
-  cols?: number
-  soon?: boolean
-}) {
-  const lit = Math.round(Math.min(1, Math.max(0, share)) * cols)
+const activityLines = ['w-4/5', 'w-2/3', 'w-1/2', 'w-3/4']
+
+function ActivityMonitor() {
   return (
     <span
       aria-hidden
-      className='grid w-[240px] gap-[4px]'
-      style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
+      className='block w-[clamp(7.5rem,33cqw,15rem)] rounded-md border bg-background/60 px-2.5 py-1.5'
     >
-      {Array.from({ length: cols * 4 }, (_, i) => {
-        const col = i % cols
-        const on = col < lit
-        return (
-          <span
-            key={i}
-            style={{ transitionDelay: `${col * 25}ms` }}
-            className={cn(
-              'aspect-square rounded-[1.5px] motion-safe:transition-opacity motion-safe:ease-[steps(2)]',
-              on
-                ? cn(
-                    soon ? 'bg-muted-foreground/60' : 'bg-primary',
-                    'motion-safe:group-hover:animate-[pixel-in_400ms_steps(3)_both]'
-                  )
-                : 'bg-muted-foreground/25'
-            )}
-          />
-        )
-      })}
+      <span className='mb-1 flex items-center gap-1 border-b pb-1.5'>
+        <span className='size-1.5 rounded-full bg-muted-foreground/45 group-hover:bg-primary' />
+        <span className='size-1.5 rounded-full bg-muted-foreground/25' />
+        <span className='ms-auto h-0.5 w-5 rounded-full bg-muted-foreground/25' />
+      </span>
+      <span className='block h-12 overflow-hidden'>
+        <span className='block motion-safe:group-hover:animate-[activity-log_3.2s_steps(4,end)_infinite]'>
+          {[...activityLines, ...activityLines].map((width, i) => (
+            <span
+              key={i}
+              className='grid h-4 grid-cols-[0.375rem_minmax(0,1fr)_1rem] items-center gap-2'
+            >
+              <span
+                className={cn(
+                  'size-1.5 rounded-[1px] bg-muted-foreground/40',
+                  i % activityLines.length === 2 && 'group-hover:bg-primary'
+                )}
+              />
+              <span
+                className={cn(
+                  'h-0.5 rounded-full bg-muted-foreground/35',
+                  width
+                )}
+              />
+              <span className='h-0.5 rounded-full bg-muted-foreground/20' />
+            </span>
+          ))}
+        </span>
+      </span>
     </span>
   )
 }
@@ -357,15 +359,28 @@ function DailyBars({ usage }: { usage?: Usage }) {
         return (
           <span
             key={i}
-            style={{ animationDelay: `${col * 45 + level * 15}ms` }}
             className={cn(
-              'aspect-square rounded-[1px] transition-colors',
+              'relative aspect-square rounded-[1px] motion-safe:transition-colors',
               still && 'bg-muted-foreground/25',
-              alive &&
-                'group-hover:bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-out_infinite]',
               still && !alive && 'group-hover:bg-muted-foreground/15'
             )}
-          />
+          >
+            {alive && (
+              <span
+                className='absolute inset-0 origin-bottom scale-y-0 group-hover:scale-y-100 motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out motion-safe:group-hover:[transition-delay:var(--usage-rise-delay)]'
+                style={
+                  {
+                    '--usage-rise-delay': `${col * 6 + (level - 1) * 22}ms`,
+                  } as CSSProperties
+                }
+              >
+                <span
+                  className='block size-full rounded-[1px] bg-primary motion-safe:group-hover:animate-[beat_1.8s_ease-in-out_infinite]'
+                  style={{ animationDelay: `${560 + col * 45 + level * 15}ms` }}
+                />
+              </span>
+            )}
+          </span>
         )
       })}
     </span>
@@ -398,6 +413,7 @@ function ActivityRow() {
   return (
     <WideRow
       glyph={GLYPHS.activity}
+      pulseGlyph
       title='Activity'
       tag={
         <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>
@@ -405,7 +421,7 @@ function ActivityRow() {
         </span>
       }
       text='What each agent did, and who changed what.'
-      picture={<Squares share={0.4} soon />}
+      picture={<ActivityMonitor />}
     />
   )
 }

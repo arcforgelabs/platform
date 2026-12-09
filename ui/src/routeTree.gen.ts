@@ -23,7 +23,7 @@ import { Route as AuthenticatedBackupsRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedBillingRouteImport } from './routes/_authenticated/billing'
 import { Route as AuthenticatedCreateAgentRouteImport } from './routes/_authenticated/create-agent'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
-import { Route as AuthenticatedStaffRouteImport } from './routes/_authenticated/staff'
+import { Route as AuthenticatedStaffRouteRouteImport } from './routes/_authenticated/staff/route'
 import { Route as AuthenticatedSupportRouteImport } from './routes/_authenticated/support'
 import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/team'
 import { Route as AuthenticatedUsageRouteImport } from './routes/_authenticated/usage'
@@ -37,6 +37,10 @@ import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_a
 import { Route as AuthenticatedSettingsGeneralRouteImport } from './routes/_authenticated/settings/general'
 import { Route as AuthenticatedSettingsIntegrationsRouteImport } from './routes/_authenticated/settings/integrations'
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
+import { Route as AuthenticatedStaffIndexRouteImport } from './routes/_authenticated/staff/index'
+import { Route as AuthenticatedStaffAccountsRouteImport } from './routes/_authenticated/staff/accounts'
+import { Route as AuthenticatedStaffProvisioningRouteImport } from './routes/_authenticated/staff/provisioning'
+import { Route as AuthenticatedStaffTicketsRouteImport } from './routes/_authenticated/staff/tickets'
 import { Route as AuthenticatedAccountsAccountBuyRouteImport } from './routes/_authenticated/accounts.$account.buy'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
@@ -110,7 +114,7 @@ const AuthenticatedSettingsRouteRoute =
     path: '/settings',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedStaffRoute = AuthenticatedStaffRouteImport.update({
+const AuthenticatedStaffRouteRoute = AuthenticatedStaffRouteRouteImport.update({
   id: '/staff',
   path: '/staff',
   getParentRoute: () => AuthenticatedRouteRoute,
@@ -188,6 +192,29 @@ const AuthenticatedSettingsSecurityRoute =
     path: '/security',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedStaffIndexRoute = AuthenticatedStaffIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthenticatedStaffRouteRoute,
+} as any)
+const AuthenticatedStaffAccountsRoute =
+  AuthenticatedStaffAccountsRouteImport.update({
+    id: '/accounts',
+    path: '/accounts',
+    getParentRoute: () => AuthenticatedStaffRouteRoute,
+  } as any)
+const AuthenticatedStaffProvisioningRoute =
+  AuthenticatedStaffProvisioningRouteImport.update({
+    id: '/provisioning',
+    path: '/provisioning',
+    getParentRoute: () => AuthenticatedStaffRouteRoute,
+  } as any)
+const AuthenticatedStaffTicketsRoute =
+  AuthenticatedStaffTicketsRouteImport.update({
+    id: '/tickets',
+    path: '/tickets',
+    getParentRoute: () => AuthenticatedStaffRouteRoute,
+  } as any)
 const AuthenticatedAccountsAccountBuyRoute =
   AuthenticatedAccountsAccountBuyRouteImport.update({
     id: '/accounts/$account/buy',
@@ -200,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/buy': typeof BuyRouteWithChildren
   '/desk-panel': typeof DeskPanelRoute
   '/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
+  '/staff': typeof AuthenticatedStaffRouteRouteWithChildren
   '/401': typeof errors401Route
   '/403': typeof errors403Route
   '/404': typeof errors404Route
@@ -209,7 +237,6 @@ export interface FileRoutesByFullPath {
   '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
   '/create-agent': typeof AuthenticatedCreateAgentRoute
-  '/staff': typeof AuthenticatedStaffRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
   '/usage': typeof AuthenticatedUsageRoute
@@ -222,7 +249,11 @@ export interface FileRoutesByFullPath {
   '/settings/general': typeof AuthenticatedSettingsGeneralRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/staff/accounts': typeof AuthenticatedStaffAccountsRoute
+  '/staff/provisioning': typeof AuthenticatedStaffProvisioningRoute
+  '/staff/tickets': typeof AuthenticatedStaffTicketsRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/staff/': typeof AuthenticatedStaffIndexRoute
   '/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRoutesByTo {
@@ -236,7 +267,6 @@ export interface FileRoutesByTo {
   '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
   '/create-agent': typeof AuthenticatedCreateAgentRoute
-  '/staff': typeof AuthenticatedStaffRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
   '/usage': typeof AuthenticatedUsageRoute
@@ -250,7 +280,11 @@ export interface FileRoutesByTo {
   '/settings/general': typeof AuthenticatedSettingsGeneralRoute
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/staff/accounts': typeof AuthenticatedStaffAccountsRoute
+  '/staff/provisioning': typeof AuthenticatedStaffProvisioningRoute
+  '/staff/tickets': typeof AuthenticatedStaffTicketsRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/staff': typeof AuthenticatedStaffIndexRoute
   '/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRoutesById {
@@ -259,6 +293,7 @@ export interface FileRoutesById {
   '/buy': typeof BuyRouteWithChildren
   '/desk-panel': typeof DeskPanelRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
+  '/_authenticated/staff': typeof AuthenticatedStaffRouteRouteWithChildren
   '/(errors)/401': typeof errors401Route
   '/(errors)/403': typeof errors403Route
   '/(errors)/404': typeof errors404Route
@@ -268,7 +303,6 @@ export interface FileRoutesById {
   '/_authenticated/backups': typeof AuthenticatedBackupsRoute
   '/_authenticated/billing': typeof AuthenticatedBillingRoute
   '/_authenticated/create-agent': typeof AuthenticatedCreateAgentRoute
-  '/_authenticated/staff': typeof AuthenticatedStaffRoute
   '/_authenticated/support': typeof AuthenticatedSupportRoute
   '/_authenticated/team': typeof AuthenticatedTeamRoute
   '/_authenticated/usage': typeof AuthenticatedUsageRoute
@@ -282,7 +316,11 @@ export interface FileRoutesById {
   '/_authenticated/settings/general': typeof AuthenticatedSettingsGeneralRoute
   '/_authenticated/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/_authenticated/staff/accounts': typeof AuthenticatedStaffAccountsRoute
+  '/_authenticated/staff/provisioning': typeof AuthenticatedStaffProvisioningRoute
+  '/_authenticated/staff/tickets': typeof AuthenticatedStaffTicketsRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/staff/': typeof AuthenticatedStaffIndexRoute
   '/_authenticated/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRouteTypes {
@@ -292,6 +330,7 @@ export interface FileRouteTypes {
     | '/buy'
     | '/desk-panel'
     | '/settings'
+    | '/staff'
     | '/401'
     | '/403'
     | '/404'
@@ -301,7 +340,6 @@ export interface FileRouteTypes {
     | '/backups'
     | '/billing'
     | '/create-agent'
-    | '/staff'
     | '/support'
     | '/team'
     | '/usage'
@@ -314,7 +352,11 @@ export interface FileRouteTypes {
     | '/settings/general'
     | '/settings/integrations'
     | '/settings/security'
+    | '/staff/accounts'
+    | '/staff/provisioning'
+    | '/staff/tickets'
     | '/settings/'
+    | '/staff/'
     | '/accounts/$account/buy'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -328,7 +370,6 @@ export interface FileRouteTypes {
     | '/backups'
     | '/billing'
     | '/create-agent'
-    | '/staff'
     | '/support'
     | '/team'
     | '/usage'
@@ -342,7 +383,11 @@ export interface FileRouteTypes {
     | '/settings/general'
     | '/settings/integrations'
     | '/settings/security'
+    | '/staff/accounts'
+    | '/staff/provisioning'
+    | '/staff/tickets'
     | '/settings'
+    | '/staff'
     | '/accounts/$account/buy'
   id:
     | '__root__'
@@ -350,6 +395,7 @@ export interface FileRouteTypes {
     | '/buy'
     | '/desk-panel'
     | '/_authenticated/settings'
+    | '/_authenticated/staff'
     | '/(errors)/401'
     | '/(errors)/403'
     | '/(errors)/404'
@@ -359,7 +405,6 @@ export interface FileRouteTypes {
     | '/_authenticated/backups'
     | '/_authenticated/billing'
     | '/_authenticated/create-agent'
-    | '/_authenticated/staff'
     | '/_authenticated/support'
     | '/_authenticated/team'
     | '/_authenticated/usage'
@@ -373,7 +418,11 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/general'
     | '/_authenticated/settings/integrations'
     | '/_authenticated/settings/security'
+    | '/_authenticated/staff/accounts'
+    | '/_authenticated/staff/provisioning'
+    | '/_authenticated/staff/tickets'
     | '/_authenticated/settings/'
+    | '/_authenticated/staff/'
     | '/_authenticated/accounts/$account/buy'
   fileRoutesById: FileRoutesById
 }
@@ -492,7 +541,7 @@ declare module '@tanstack/react-router' {
       id: '/_authenticated/staff'
       path: '/staff'
       fullPath: '/staff'
-      preLoaderRoute: typeof AuthenticatedStaffRouteImport
+      preLoaderRoute: typeof AuthenticatedStaffRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/support': {
@@ -586,6 +635,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsSecurityRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/staff/': {
+      id: '/_authenticated/staff/'
+      path: '/'
+      fullPath: '/staff/'
+      preLoaderRoute: typeof AuthenticatedStaffIndexRouteImport
+      parentRoute: typeof AuthenticatedStaffRouteRoute
+    }
+    '/_authenticated/staff/accounts': {
+      id: '/_authenticated/staff/accounts'
+      path: '/accounts'
+      fullPath: '/staff/accounts'
+      preLoaderRoute: typeof AuthenticatedStaffAccountsRouteImport
+      parentRoute: typeof AuthenticatedStaffRouteRoute
+    }
+    '/_authenticated/staff/provisioning': {
+      id: '/_authenticated/staff/provisioning'
+      path: '/provisioning'
+      fullPath: '/staff/provisioning'
+      preLoaderRoute: typeof AuthenticatedStaffProvisioningRouteImport
+      parentRoute: typeof AuthenticatedStaffRouteRoute
+    }
+    '/_authenticated/staff/tickets': {
+      id: '/_authenticated/staff/tickets'
+      path: '/tickets'
+      fullPath: '/staff/tickets'
+      preLoaderRoute: typeof AuthenticatedStaffTicketsRouteImport
+      parentRoute: typeof AuthenticatedStaffRouteRoute
+    }
     '/_authenticated/accounts/$account/buy': {
       id: '/_authenticated/accounts/$account/buy'
       path: '/accounts/$account/buy'
@@ -621,13 +698,33 @@ const AuthenticatedSettingsRouteRouteWithChildren =
     AuthenticatedSettingsRouteRouteChildren,
   )
 
+interface AuthenticatedStaffRouteRouteChildren {
+  AuthenticatedStaffAccountsRoute: typeof AuthenticatedStaffAccountsRoute
+  AuthenticatedStaffProvisioningRoute: typeof AuthenticatedStaffProvisioningRoute
+  AuthenticatedStaffTicketsRoute: typeof AuthenticatedStaffTicketsRoute
+  AuthenticatedStaffIndexRoute: typeof AuthenticatedStaffIndexRoute
+}
+
+const AuthenticatedStaffRouteRouteChildren: AuthenticatedStaffRouteRouteChildren =
+  {
+    AuthenticatedStaffAccountsRoute: AuthenticatedStaffAccountsRoute,
+    AuthenticatedStaffProvisioningRoute: AuthenticatedStaffProvisioningRoute,
+    AuthenticatedStaffTicketsRoute: AuthenticatedStaffTicketsRoute,
+    AuthenticatedStaffIndexRoute: AuthenticatedStaffIndexRoute,
+  }
+
+const AuthenticatedStaffRouteRouteWithChildren =
+  AuthenticatedStaffRouteRoute._addFileChildren(
+    AuthenticatedStaffRouteRouteChildren,
+  )
+
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
+  AuthenticatedStaffRouteRoute: typeof AuthenticatedStaffRouteRouteWithChildren
   AuthenticatedAgentsRoute: typeof AuthenticatedAgentsRoute
   AuthenticatedBackupsRoute: typeof AuthenticatedBackupsRoute
   AuthenticatedBillingRoute: typeof AuthenticatedBillingRoute
   AuthenticatedCreateAgentRoute: typeof AuthenticatedCreateAgentRoute
-  AuthenticatedStaffRoute: typeof AuthenticatedStaffRoute
   AuthenticatedSupportRoute: typeof AuthenticatedSupportRoute
   AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
   AuthenticatedUsageRoute: typeof AuthenticatedUsageRoute
@@ -639,11 +736,11 @@ interface AuthenticatedRouteRouteChildren {
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
+  AuthenticatedStaffRouteRoute: AuthenticatedStaffRouteRouteWithChildren,
   AuthenticatedAgentsRoute: AuthenticatedAgentsRoute,
   AuthenticatedBackupsRoute: AuthenticatedBackupsRoute,
   AuthenticatedBillingRoute: AuthenticatedBillingRoute,
   AuthenticatedCreateAgentRoute: AuthenticatedCreateAgentRoute,
-  AuthenticatedStaffRoute: AuthenticatedStaffRoute,
   AuthenticatedSupportRoute: AuthenticatedSupportRoute,
   AuthenticatedTeamRoute: AuthenticatedTeamRoute,
   AuthenticatedUsageRoute: AuthenticatedUsageRoute,

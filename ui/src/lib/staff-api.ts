@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type MutationState,
+} from '@tanstack/react-query'
 import { WRITE_OUTCOME_UNKNOWN, apiErrorOf, getJson, sendJson } from './api'
 
 // Staff: build a box for a purchase made outside the console checkout
@@ -90,13 +96,100 @@ export function useAdoptions() {
   })
 }
 
+const adoptKey = ['staff-adopt']
+
+export function useAdoptionState() {
+  return useMutationState({
+    filters: { mutationKey: adoptKey, exact: true },
+    select: (mutation) => mutation.state as MutationState<Adopted, Error>,
+  }).slice(-1)[0]
+}
+
 export function useAdopt() {
   const client = useQueryClient()
-  return useMutation({
+  const { mutate } = useMutation({
+    mutationKey: adoptKey,
+    gcTime: Infinity,
+    retry: false,
     mutationFn: (input: AdoptInput) =>
       sendHigh<Adopted>('POST', '/api/staff/high/adoptions', input),
     onSuccess: () => client.invalidateQueries({ queryKey: ['adoptions'] }),
   })
+  return (input: AdoptInput) => {
+    // A lost response can hide a successful write even after the form unmounts.
+    const current = client
+      .getMutationCache()
+      .findAll({ mutationKey: adoptKey, exact: true })
+      .slice(-1)[0]?.state
+    if (
+      current?.status === 'pending' ||
+      (current?.error instanceof Error &&
+        current.error.message === HIGH_OUTCOME_UNKNOWN)
+    )
+      return
+    mutate(input)
+  }
+}
+
+export type ComputerRequestDetails = {
+  account: string
+  recipient: string
+  agent_name: string
+}
+
+export type ComputerRequest = ComputerRequestDetails & {
+  id: string
+  box_id: string | null
+  status: 'awaiting_review' | 'building' | 'needs_attention' | 'ready'
+}
+
+type ComputerRequestInput = ComputerRequestDetails & { id: string }
+
+const submitComputerRequestKey = ['staff-submit-computer-request']
+export const computerRequestsKey = ['box-build-requests']
+
+export function useComputerRequestState() {
+  return useMutationState({
+    filters: { mutationKey: submitComputerRequestKey, exact: true },
+    select: (mutation) =>
+      mutation.state as MutationState<ComputerRequest, Error>,
+  }).slice(-1)[0]
+}
+
+export function useSubmitComputerRequest() {
+  const client = useQueryClient()
+  const { mutate } = useMutation({
+    mutationKey: submitComputerRequestKey,
+    gcTime: Infinity,
+    retry: false,
+    mutationFn: (input: ComputerRequestInput) =>
+      sendJson<ComputerRequest>('POST', '/api/staff/box-build-requests', input),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: computerRequestsKey })
+    },
+  })
+
+  return (details: ComputerRequestDetails) => {
+    const attempts = client.getMutationCache().findAll({
+      mutationKey: submitComputerRequestKey,
+      exact: true,
+    })
+    if (attempts[attempts.length - 1]?.state.status === 'pending') return
+    // Retrying the same request must reuse its ID after a lost response.
+    const previous = attempts.reverse().find(({ state }) => {
+      const input = state.variables as ComputerRequestInput | undefined
+      return (
+        input?.account === details.account &&
+        input.recipient === details.recipient &&
+        input.agent_name === details.agent_name
+      )
+    })?.state
+    const retry =
+      previous?.status === 'error'
+        ? (previous.variables as ComputerRequestInput)
+        : undefined
+    mutate({ ...details, id: retry?.id ?? crypto.randomUUID() })
+  }
 }
 
 // Citadel account search and the account card (worker/routes/staff-accounts.ts).
@@ -180,9 +273,10 @@ export type StaffPerson = {
   support: boolean
 }
 
-export function useSupportList() {
+export function useSupportList(enabled: boolean) {
   return useQuery({
     queryKey: ['staff-support'],
+    enabled,
     queryFn: async () =>
       (await getJson<{ staff: StaffPerson[] }>('/api/staff/support')).staff,
   })

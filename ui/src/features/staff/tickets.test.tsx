@@ -1,6 +1,8 @@
-import { renderRoute } from '@/test/render-route'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
+import { StaffTickets } from './tickets'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -44,15 +46,11 @@ describe('Staff support tickets', () => {
         return Response.json({ tickets: [ticket] })
       return Response.json({ adoptions: [] })
     })
-    const s = await renderRoute('/staff', {
-      me: {
-        email: 's@arcforge.example',
-        name: 's',
-        accountsUrl: null,
-        staff: true,
-        staffRole: 'support',
-      },
-    })
+    const s = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaffTickets />
+      </QueryClientProvider>
+    )
     await userEvent.click(s.getByText('Agent stopped answering'))
     await expect.element(s.getByText('WhatsApp link dropped.')).toBeVisible()
     await expect.element(s.getByText(/Agent · Reef/)).toBeVisible()
