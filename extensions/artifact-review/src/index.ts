@@ -48,16 +48,33 @@ export function register(api:OpenClawPluginApi){
       const binding:Binding={sessionKey:p.sessionKey,agentId:p.agentId};
       // This SDK exposes write-participation policy only. Reads also require participation;
       // guest/read-only viewing is intentionally not approximated with an agent-only check.
-      const auth=opts.sessionMutationAuthorization;
-      if(!auth||!opts.assertHandlerCurrent)throw new Error('Host session authority is unavailable.');
-      const current=()=>{opts.assertHandlerCurrent!();auth.assertCurrent();auth.assertTargetCurrent(binding);};
+      const access=opts.sessionAccessAuthority;
+      const mutation=opts.sessionMutationAuthorization;
+      const assertHandlerCurrent=opts.assertHandlerCurrent;
+      if((!access&&!mutation)||!assertHandlerCurrent)throw new Error('Host session authority is unavailable.');
+      const current=()=>{
+        assertHandlerCurrent();
+        if(access){
+          access.assertCurrent();
+          if(access.target.agentId!==binding.agentId||access.target.sessionKey!==binding.sessionKey){
+            throw new Error('Host session authority does not match this review.');
+          }
+        }else{
+          mutation!.assertCurrent();
+          mutation!.assertTargetCurrent(binding);
+        }
+      };
       current();
       if(op==='get')return db().get(binding,p.id);
       if(!Number.isSafeInteger(p.version)||Number(p.version)<0)throw new Error('Invalid review version.');
       if(op==='save')return db().save(binding,p.id,p.version as number,p.notes as Note[],current);
       if(typeof p.requestId!=='string')throw new Error('A handoff request ID is required.');
       if(op==='begin'){
-        if(!auth.admittedTarget?.sessionId||db().get(binding,p.id).incarnation!==auth.admittedTarget.sessionId)throw new Error('Review belongs to an earlier conversation incarnation. Publish a parallel revision in the current conversation.');
+        // sessionAccess registrations receive their admitted target on the access grant.
+        // An absent target is different from a confirmed conversation reset.
+        const target=access?.target??mutation?.admittedTarget;
+        if(!target?.sessionId)throw new Error('Host conversation identity is unavailable for handoff.');
+        if(db().get(binding,p.id).incarnation!==target.sessionId)throw new Error('Review belongs to an earlier conversation incarnation. Publish a parallel revision in the current conversation.');
         if(!Array.isArray(p.noteIds)||!p.noteIds.every(n=>typeof n==='string'))throw new Error('Invalid note IDs.');
         return db().begin(binding,p.id,p.version as number,p.requestId,p.noteIds as string[],current);
       }
