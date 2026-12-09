@@ -14,10 +14,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
-           'lib', 'skills')
+           'lib', 'skills', 'assets/icon.png')
 RECEIPT = 'lib/build-receipt.json'
 BUILD_INPUTS = ('package.json', 'package-lock.json', 'openclaw.plugin.json',
-                'tsconfig.json', 'src', 'scripts/stage-release.py')
+                'tsconfig.json', 'src', 'scripts/stage-release.py', 'assets/icon.png')
 
 def _hashes(root, paths, exclude=()):
     files = []
@@ -236,7 +236,7 @@ def stage(output):
     package = json.loads((output / 'package.json').read_text())
     # The assembler itself is source-repo tooling, not a runtime dependency.
     package['files'] = ['lib', 'skills', 'openclaw.plugin.json',
-                        'README.md', 'LICENSE', 'PROVENANCE.json']
+                        'README.md', 'LICENSE', 'assets/icon.png', 'PROVENANCE.json']
     (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     provenance = {
         'sourceCommit': receipt['sourceCommit'],

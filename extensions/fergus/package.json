@@ -11,6 +11,7 @@
     "openclaw.plugin.json",
     "README.md",
     "skills",
+    "assets/icon.png",
     "LICENSE"
   ],
   "peerDependencies": {
