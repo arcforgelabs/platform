@@ -1,0 +1,14 @@
+{
+  "verified_at": "2026-12-09T02:32:54.063195+00:00",
+  "repository": "arcforgelabs/platform",
+  "branch": "migration/git-repair-20261209",
+  "archive_blob": "bfbc044cec69db5aaaa0c45852ea4f3d83cf9c4a",
+  "archive_bytes": 15692704,
+  "archive_sha256": "2b002896bb99e393432bd9d3951c676d2dd666bc00895e867ece4a1e9421b63f",
+  "remote_download_matches_local": true,
+  "manifest_members_verified_locally": 148,
+  "decryption_with_recovery_key": "not-tested",
+  "skill_repository": "arcforgelabs/agent-skills",
+  "skill_branch": "migration/git-repair-skill-20261209",
+  "skill_commit": "660c820416ce1a1af3f51e46a7c13385cce121b9"
+}
