@@ -28,7 +28,12 @@ output "gateways" {
 # Never printed (see the module's host_secrets).
 output "host_secrets" {
   sensitive = true
-  value     = { for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => g.host_secrets }
+  value = {
+    for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => merge(
+      g.host_secrets,
+      k == "b2ka0z" && local.rehearsal_ssh_email != null ? { ssh_support_email = local.rehearsal_ssh_email } : {},
+    )
+  }
 }
 
 # Never printed. platform-customer-gateway gives it to cloudflared through

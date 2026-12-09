@@ -38,7 +38,7 @@ resource "cloudflare_zero_trust_access_group" "staff" {
   }
 }
 
-# Reusable policies: each refers to a group, never to a list of addresses.
+# Reusable policies: staff and the default support policy refer to groups.
 resource "cloudflare_zero_trust_access_policy" "staff" {
   account_id       = var.account_id
   name             = "${var.name} staff"
@@ -52,7 +52,10 @@ resource "cloudflare_zero_trust_access_policy" "support" {
   name             = "${var.name} Arc Forge support"
   decision         = "allow"
   session_duration = "8h"
-  include          = [{ group = { id = var.support_group_id } }]
+  include = concat(
+    var.ssh_support_email == null ? [{ group = { id = var.support_group_id } }] : [],
+    [for email in var.ssh_support_email[*] : { email = { email = email } }],
+  )
 }
 
 resource "cloudflare_zero_trust_access_application" "gateway" {

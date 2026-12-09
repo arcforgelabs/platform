@@ -7,6 +7,7 @@ connections but do not terminate an established shell. Requires sshd/ssh-keygen.
 """
 from datetime import datetime, timedelta, timezone
 import getpass
+from itertools import count
 from pathlib import Path
 import shutil
 import socket
@@ -19,6 +20,7 @@ import jinja2
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
+REHEARSAL = ROLE.parents[1] / 'playbooks/host_vars/prod-gw-b2ka0z-01.yml'
 
 
 class SupportSSH(unittest.TestCase):
@@ -30,19 +32,32 @@ class SupportSSH(unittest.TestCase):
         task = next(t for t in role_tasks
                     if t.get('ansible.builtin.copy', {}).get('dest') == '/etc/ssh/arcforge-principals/arcforge')
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        host_vars = yaml.safe_load(REHEARSAL.read_text())
+        named_principal = 'operator'
+        named_support = {'openclaw_gateway_support_ssh_email': named_principal + '@example.invalid'}
+        self.assertIn('ssh_support_email | default', host_vars['openclaw_gateway_support_ssh_email'])
         with tempfile.TemporaryDirectory(prefix='support-sshd-') as tmp:
             root = Path(tmp)
-            for key in ('host', 'ca', 'client'):
+            for key in ('host', 'ca', 'client', 'legacy'):
                 subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)], check=True)
-            subprocess.run(['ssh-keygen', '-q', '-s', str(root / 'ca'), '-I', 'support-1534', '-n', 'support',
-                            '-V', '-1m:+10m', str(root / 'client.pub')], check=True)
+            for key, name in [('client', named_principal), ('legacy', 'support')]:
+                subprocess.run(['ssh-keygen', '-q', '-s', str(root / 'ca'), '-I', 'support-' + name, '-n', name,
+                                '-V', '-1m:+10m', str(root / (key + '.pub'))], check=True)
             principal = root / 'principals'
 
-            def write_grant(expiry):
+            def write_grant(expiry, identity):
                 values = {'openclaw_gateway_support_expiry': expiry,
-                          'openclaw_gateway_customer': {'support_email': 'support@example.invalid'}}
+                          'openclaw_gateway_customer': {'support_email': 'support@example.invalid'},
+                          **identity}
+                values['support_email'] = env.from_string(task['vars']['support_email']).render(**values)
                 values['support_line'] = env.from_string(task['vars']['support_line']).render(**values)
-                principal.write_text(env.from_string(task['ansible.builtin.copy']['content']).render(**values))
+                copy = task['ansible.builtin.copy']
+                principal.write_text(env.from_string(copy['content']).render(**values))
+                mode = env.from_string(copy['mode']).render(**values)
+                principal.chmod(int(mode, 8))
+                if identity:
+                    self.assertEqual(mode, '0640')
+                    self.assertEqual(env.from_string(copy['group']).render(**values), 'arcforge')
 
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
@@ -68,32 +83,60 @@ UsePAM no
                        '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
                        '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
                        '-o', 'ControlMaster=no', '-o', 'ConnectTimeout=3', getpass.getuser() + '@127.0.0.1']
+                legacy_ssh = [str(root / 'legacy') if arg == str(root / 'client') else arg for arg in ssh]
+                refused_sources = count(2)
+
+                def assert_refused(command):
+                    source = '127.0.0.' + str(next(refused_sources))
+                    result = subprocess.run(command[:1] + ['-b', source] + command[1:] + ['true'],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 255)
+                    self.assertIn('Permission denied', result.stderr)
+
+                alive = None
                 try:
                     time.sleep(.3)
                     if server.poll() is not None:
                         log.seek(0)
                         self.fail('disposable sshd failed: ' + log.read())
-                    until = datetime.now(timezone.utc) + timedelta(seconds=8)
+                    until = datetime.now(timezone.utc) + timedelta(seconds=10)
                     # Same conservative integer-second boundary as the runner.
                     host_expiry = (until - timedelta(seconds=1)).strftime('%Y%m%d%H%M%S')
-                    write_grant(host_expiry)
-                    alive = subprocess.Popen(ssh + ['echo READY; sleep 11; echo SURVIVED'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-                    self.assertEqual(alive.stdout.readline().strip(), 'READY')
+                    write_grant(host_expiry, {})
+                    legacy_result = subprocess.run(legacy_ssh + ['true'], capture_output=True, text=True)
+                    log.seek(0)
+                    self.assertEqual(legacy_result.returncode, 0, legacy_result.stderr + log.read())
+                    assert_refused(ssh)
+                    write_grant(host_expiry, {'openclaw_gateway_support_ssh_email': ''})
+                    assert_refused(ssh)
+                    assert_refused(legacy_ssh)
+                    write_grant(host_expiry, named_support)
+                    assert_refused(legacy_ssh)
+                    alive = subprocess.Popen(ssh + ['echo READY; sleep 11; echo SURVIVED'],
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    ready = alive.stdout.readline().strip()
+                    if ready != 'READY':
+                        _, error = alive.communicate(timeout=5)
+                        log.seek(0)
+                        self.fail(error + log.read() + 'Principals: ' + principal.read_text())
                     self.assertEqual(subprocess.run(ssh + ['true'], capture_output=True).returncode, 0)
-                    write_grant('')
-                    self.assertNotEqual(subprocess.run(ssh + ['true'], capture_output=True).returncode, 0)
-                    write_grant(host_expiry)
+                    write_grant('', named_support)
+                    assert_refused(ssh)
+                    write_grant(host_expiry, named_support)
                     time.sleep(max(0, until.timestamp() - time.time()) + .2)
-                    self.assertNotEqual(subprocess.run(ssh + ['true'], capture_output=True).returncode, 0)
+                    assert_refused(ssh)
                     out, _ = alive.communicate(timeout=10)
                     self.assertEqual(alive.returncode, 0)
                     self.assertEqual(out.strip(), 'SURVIVED')
                     log.flush(); log.seek(0)
                     seen = log.read()
-                    self.assertIn('support-1534', seen)
+                    self.assertIn('support-' + named_principal, seen)
                     self.assertIn('Accepted publickey', seen)
                     self.assertIn('Connection closed', seen)
                 finally:
+                    if alive is not None and alive.poll() is None:
+                        alive.terminate()
+                        alive.communicate(timeout=5)
                     server.terminate()
                     server.wait(timeout=5)
 

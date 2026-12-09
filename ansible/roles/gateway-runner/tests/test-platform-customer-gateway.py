@@ -1972,16 +1972,16 @@ tofu() {
         with self.assertRaises(ValueError):
             pcg.box_file(dest, "b4x9tz")
 
-    def run_v2(self, mode, outputs=None, users=None):
+    def run_v2(self, mode, outputs=None, users=None, box="b4x9tz", account="cqrs00"):
         rs, work, secrets = self.fake()
-        with open(os.path.join(secrets, "b4x9tz-backup.env"), "w") as f:
+        with open(os.path.join(secrets, box + "-backup.env"), "w") as f:
             f.write("r2_access_key_id=id-2\nr2_secret_access_key=sec-2\n")
         unpack = rs.unpack
 
         def unpack_v2(stream, dest, tops):
             unpack(stream, dest, tops)
-            with open(os.path.join(dest, "customers", "cqrs00.yaml"), "w") as f:
-                f.write(self.V2)
+            with open(os.path.join(dest, "customers", account + ".yaml"), "w") as f:
+                f.write(self.V2.replace("cqrs00", account).replace("b4x9tz", box))
         rs.unpack = unpack_v2
         seen = {}
 
@@ -1990,6 +1990,10 @@ tofu() {
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs or self.V2_OUTPUTS).encode())
             seen["cmd"] = cmd
             if mode == "support":
+                controller = json.loads(cmd[3])["openclaw_gateway_controller_secrets"]
+                seen["controller_mode"] = os.stat(controller).st_mode & 0o777
+                with open(controller) as f:
+                    seen["controller"] = json.load(f)
                 return types.SimpleNamespace(returncode=0)
             users_file = cmd[5].removeprefix("@")
             seen["mode"] = os.stat(users_file).st_mode & 0o777
@@ -2003,7 +2007,7 @@ tofu() {
                 mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
                 mock.patch.object(pcg, "keycloak_support_expiry", return_value="",
                                   side_effect=AssertionError("users read support grants") if mode == "users" else None):
-            code = pcg.main([mode, "b4x9tz", SHA])
+            code = pcg.main([mode, box, SHA])
         return code, seen, kc, rs
 
     def test_support_is_only_a_principals_job_and_never_initializes_box_secrets(self):
@@ -2016,6 +2020,23 @@ tofu() {
         self.assertEqual(seen["cmd"][-4:], ["--tags", "support", "--skip-tags", "base"])
         self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
         self.assertIn(("customer-b4x9tz", False), rs.locks)
+
+    def test_rehearsal_support_uses_the_applied_identity_without_passing_it_in_argv(self):
+        address = "operator@example.invalid"
+        ca = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
+        for box, account in [("b2ka0z", "c235hc"), ("b4x9tz", "cqrs00")]:
+            with self.subTest(box=box):
+                outputs = {
+                    "host_secrets": {"value": {box: {"ssh_support_email": address}}},
+                    "build_service_token": OUTPUTS["build_service_token"],
+                    "gateways": {"value": {box: {"account": account, "ssh_ca_key": ca}}},
+                }
+                code, seen, _, _ = self.run_v2("support", outputs=outputs, box=box, account=account)
+                self.assertEqual(code, 0)
+                self.assertEqual(seen["controller_mode"], 0o600)
+                self.assertNotIn(address, " ".join(seen["cmd"]))
+                expected = {"ssh_support_email": address} if box == "b2ka0z" else {}
+                self.assertEqual(seen["controller"], expected)
 
     def test_users_never_collects_unrelated_customer_secrets_or_support_config(self):
         with contextlib.ExitStack() as stack:

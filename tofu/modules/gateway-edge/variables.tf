@@ -110,10 +110,23 @@ variable "build_service_token_id" {
   default = ""
 }
 
-# The customer's support grant: the RFC 3339 time it ends.
-# While it is in the future, Access lets support reach the SSH route (the
-# host itself refuses support after this time). Null: no grant. Internal
-# callers set "always": support also on the UI, as before.
+variable "ssh_support_email" {
+  type        = string
+  sensitive   = true
+  default     = null
+  description = "Exact support sign-in for this SSH app. Null keeps the shared support policy."
+  validation {
+    condition = var.ssh_support_email == null || (
+      var.ssh_hostname != "" && var.support_until != "always" &&
+      can(regex("^[a-z0-9._+-]+@[a-z0-9.-]+$", var.ssh_support_email))
+    )
+    error_message = "A named support sign-in requires a dedicated SSH hostname and time-limited support."
+  }
+}
+
+# The legacy customer support grant end as an RFC 3339 time. The host
+# enforces customer grant expiry. Null leaves that grant closed. Internal
+# callers can use "always" to attach the support policy to the UI.
 variable "support_until" {
   type    = string
   default = null

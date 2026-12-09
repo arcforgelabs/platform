@@ -2,7 +2,7 @@
 # Support sessions over SSH: Cloudflare Access signs a
 # short-lived certificate for support. The host, not the Access plan, gates
 # new connections on the customer's grant. sshd trusts that CA for arcforge,
-# for the support address's name only. The gateway's own key still uses
+# for this box's support sign-in only. The gateway's own key still uses
 # authorized_keys. platform-customer-gateway passes the CA from the
 # customers stack's outputs; it is a public key, not a secret.
 # The host also enforces the grant end itself: the principals line carries
@@ -13,7 +13,10 @@
     that:
       - openclaw_gateway_customer.id is match('^[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$')
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
-      - openclaw_gateway_customer.support_email is match('^[a-z0-9._+-]+@[a-z0-9.-]+$')
+      - >-
+        (openclaw_gateway_support_ssh_email is defined and openclaw_gateway_support_ssh_email == '')
+        or (openclaw_gateway_support_ssh_email | default(openclaw_gateway_customer.support_email))
+        is match('^[a-z0-9._+-]+@[a-z0-9.-]+$')
     quiet: true
 
 - name: Check the Access SSH CA key
@@ -46,18 +49,20 @@
     mode: "0755"
 
 # Access puts the user part of the signed-in email in the certificate.
-- name: Allow only the support address's name as arcforge, until the grant ends
+- name: Allow only the box's support sign-in as arcforge until the grant ends
   ansible.builtin.copy:
     dest: /etc/ssh/arcforge-principals/arcforge
     content: "{{ (support_line ~ '\n') if support_line | length > 0 else '' }}"
     owner: root
-    group: root
-    mode: "0644"
+    # sshd reads the principals file with the target user's permissions.
+    group: "{{ 'arcforge' if openclaw_gateway_support_ssh_email is defined else 'root' }}"
+    mode: "{{ '0640' if openclaw_gateway_support_ssh_email is defined else '0644' }}"
   vars:
+    support_email: "{{ openclaw_gateway_support_ssh_email | default(openclaw_gateway_customer.support_email) }}"
     support_line: >-
-      {{ ('expiry-time="' ~ openclaw_gateway_support_expiry ~ 'Z" '
-          ~ openclaw_gateway_customer.support_email.split('@')[0])
-         if openclaw_gateway_support_expiry | default('') | length > 0 else '' }}
+      {{ ('expiry-time="' ~ openclaw_gateway_support_expiry ~ 'Z" ' ~ support_email.split('@')[0])
+         if support_email and openclaw_gateway_support_expiry | default('') else '' }}
+  no_log: "{{ openclaw_gateway_support_ssh_email is defined }}"
   register: openclaw_gateway_support_gate
 
 - name: Record a changed support gate in the host journal

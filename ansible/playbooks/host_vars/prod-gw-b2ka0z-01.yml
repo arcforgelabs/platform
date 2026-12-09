@@ -1,0 +1,4 @@
+---
+# Use the deployed SSH policy's protected sign-in. Without it, close the host gate.
+openclaw_gateway_support_ssh_email: >-
+  {{ (lookup('ansible.builtin.file', openclaw_gateway_controller_secrets) | from_json).ssh_support_email | default('') }}
