@@ -16,7 +16,10 @@ import {
 
 function Initials({ name }: { name: string }) {
   return (
-    <span className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] font-semibold text-primary-foreground'>
+    <span
+      aria-hidden='true'
+      className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] leading-none font-semibold text-primary-foreground'
+    >
       {name.slice(0, 2).toUpperCase()}
     </span>
   )
@@ -41,11 +44,14 @@ export function OrgSwitcher() {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               tooltip={name}
-              className='h-9 border border-sidebar-border group-data-[collapsible=icon]:border-transparent data-[state=open]:bg-sidebar-accent'
+              aria-label={name || 'Organisation'}
+              className='h-9 border border-sidebar-border group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:p-0! data-[state=open]:bg-sidebar-accent'
             >
               <Initials name={name} />
-              <span className='truncate font-medium text-strong'>{name}</span>
-              <ChevronsUpDown className='ms-auto text-muted-foreground' />
+              <span className='truncate font-medium text-strong group-data-[collapsible=icon]:hidden'>
+                {name}
+              </span>
+              <ChevronsUpDown className='ms-auto text-muted-foreground group-data-[collapsible=icon]:hidden' />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
