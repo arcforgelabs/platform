@@ -89,3 +89,47 @@
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload a running sshd
+
+# Temporary production diagnostic for the named rehearsal lane. Show only a
+# fixed outcome, never the sign-in, principals file, SSH logs or runner input.
+- name: Check the production support SSH rejection on b2ka0z
+  when: openclaw_gateway_customer.id == 'b2ka0z' and 'support' in ansible_run_tags
+  block:
+    - name: Collect the bounded support SSH outcome
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - "{{ lookup('ansible.builtin.file', role_path ~ '/files/support-ssh-status.py') }}"
+        stdin: >-
+          {{ {
+            'identity': openclaw_gateway_support_ssh_email | default(''),
+            'expiry': openclaw_gateway_support_expiry | default(''),
+            'ca_key': openclaw_gateway_ssh_ca
+          } | to_json }}
+      no_log: true
+      changed_when: false
+      failed_when: false
+      register: openclaw_gateway_support_diagnostic
+
+    - name: Report the support SSH outcome
+      ansible.builtin.debug:
+        msg: >-
+          {{ outcome if outcome in allowed else 'diagnostic-unavailable' }}
+      vars:
+        outcome: "{{ openclaw_gateway_support_diagnostic.stdout | default('') | trim }}"
+        allowed:
+          - named-sign-in-missing
+          - grant-missing-expired-or-invalid
+          - principals-file-missing
+          - principals-file-mismatch
+          - principals-file-unreadable
+          - signing-ca-file-mismatch
+          - sshd-on-disk-config-mismatch
+          - sshd-loopback-config-varies
+          - historical-sshd-principal-refusal
+          - historical-sshd-certificate-time-refusal
+          - historical-sshd-certificate-options-refusal
+          - historical-sshd-certificate-refusal
+          - no-matching-sshd-refusal-in-sample
