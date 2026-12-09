@@ -9,7 +9,6 @@ import captured from '../../test/fixtures/watch-pr-ci-queued-placeholder.mts';
 const backend = String.raw`
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-if (args.shift() !== 'gh') throw Error('wrong transport');
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + '\n');
 const fixture = JSON.parse(fs.readFileSync(process.env.FIXTURE, 'utf8'));
 const runPath = 'repos/openclaw/openclaw/actions/runs/' + fixture.run.id;
@@ -56,7 +55,7 @@ function replay(t, mutate = () => {}) {
   mutate(fixture);
   const fixturePath = join(root, 'fixture.json');
   writeFileSync(fixturePath, JSON.stringify(fixture));
-  writeFileSync(join(root, 'octopool'), '#!' + process.execPath + '\n' + backend, { mode: 0o700 });
+  writeFileSync(join(root, 'gh'), '#!' + process.execPath + '\n' + backend, { mode: 0o700 });
   const callsPath = join(root, 'calls.jsonl');
   const result = spawnSync(process.execPath, [resolve('scripts/watch-pr-ci.mjs'), '42',
     fixture.run.head_sha, '--repo', 'openclaw/openclaw', '--once', '--attach-timeout', '30', '--timeout', '30'], {
@@ -93,7 +92,7 @@ test('REST quota fallback collects same-name checks from each suite', (t) => {
   t.after(() => rmSync(root, {recursive: true, force: true}));
   const sha = 'b'.repeat(40);
   const backend = String.raw`
-const a=process.argv.slice(2);a.shift();
+const a=process.argv.slice(2);
 if(a.includes("graphql")){console.error("GraphQL: API rate limit exceeded");process.exit(1);}
 const endpoint=a.find(x=>x.startsWith("repos/"));
 const sha="b".repeat(40);
@@ -105,7 +104,7 @@ else if(endpoint.includes("actions/runs?"))value={total_count:2,workflow_runs:[1
 else throw Error("Unexpected "+endpoint);
 console.log(JSON.stringify(value));
 `;
-  writeFileSync(join(root, 'octopool'), '#!' + process.execPath + '\n' + backend, {mode: 0o700});
+  writeFileSync(join(root, 'gh'), '#!' + process.execPath + '\n' + backend, {mode: 0o700});
   const module = resolve('scripts/lib/watch-pr-ci-rollup.mts');
   const source = 'import {createPrRollupReader} from '+JSON.stringify(module)+';'+
     'const read=createPrRollupReader(7,"arcforgelabs/platform",()=>({state:"OPEN",headRefOid:"'+sha+'"}),()=>({timeout:10000}));'+

@@ -75,8 +75,8 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 
 - Bind diagnosis to the exact head, run and job. Read existing failed logs before attributing a failure.
   Prefer actual job state over a stale PR summary.
-- Use stock `octopool gh pr checks <pr> --repo arcforgelabs/platform --required` for required check state.
-  Use stock `octopool gh run view <run> --repo arcforgelabs/platform --log-failed` for available failure logs.
+- Use `node scripts/pr-lib/github.mjs read pr checks <pr> --repo arcforgelabs/platform --required` for required check state.
+  Use `node scripts/pr-lib/github.mjs read run view <run> --repo arcforgelabs/platform --log-failed` for available failure logs.
   Platform has no `pnpm test:ci-failed` command.
 - Distinguish product, test harness, infrastructure, credentials and superseded-run cancellation.
   Classify pre-existing, new or unknown failures from evidence, not matching job names alone.

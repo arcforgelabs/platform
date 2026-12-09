@@ -27,13 +27,13 @@ description: "Review, triage, repair, or land Platform issues and pull requests 
 
 ## Inspect the actual item
 
-- Start `git status -sb`; preserve unrelated work. Local `gitcrawl` → `octopool gh`, narrow live JSON. Stale/missing archive → `octopool gh`, no broad sync. PR source: `octopool gh pr view/diff` + checkout, not web search.
+- Start `git status -sb`; preserve unrelated work. Use the local `gitcrawl` archive and narrow live JSON. Use native `gh` for private Platform issue, PR, diff and CI inspection. Use `octopool gh` for pooled public repository reads.
 - Reuse the existing base/task worktree. Missing history does not require another clone: use the [filtered history and workspace route](references/landing.md#checkout-and-source).
 
 ```bash
-octopool gh pr view <pr> --repo arcforgelabs/platform \
+"${OCTOPOOL_GH_PATH:-gh}" pr view <pr> --repo arcforgelabs/platform \
   --json number,title,state,body,author,assignees,baseRefName,headRefName,headRefOid,files,comments,reviews
-octopool gh issue view <issue> --repo arcforgelabs/platform \
+"${OCTOPOOL_GH_PATH:-gh}" issue view <issue> --repo arcforgelabs/platform \
   --json number,title,state,body,author,assignees,comments
 ```
 
@@ -62,7 +62,7 @@ octopool gh issue view <issue> --repo arcforgelabs/platform \
 - Reopen review for substantive changes/unresolved concerns, not patch-identical rebase/mechanical head change. Address real human/bot findings; explain rejections. Bot scores/Rank-up lists create no separate obligations. ClawSweeper advisory; never wait for comment to land.
 - Current PR template: plain problem/impact; inventories in diff/details. Keep risks, migrations, actions, proof, gaps, credit current; explain material tradeoffs. No invented internal-only user benefit or universal LOC/provenance/alternate-fix essays.
 - `CHANGELOG.md` release-owned; release-note context in PR/commit. Agent transcripts only on explicit request.
-- Public mutation: verify author/committer + writer. Use `octopool gh` with real `--body-file <path>` payloads, never stdin (`--body-file -`, `--input -`, or `/dev/stdin`); the proxy does not forward stdin. Read changed bodies back with a fresh `octopool gh` read and verify exact nonempty bytes. Authorized scope only; update existing comment/body, no duplicates.
+- Public mutation: verify author/committer + writer. Set `OCTOPOOL_NO_FALLBACK=1` for the `octopool gh` call. Pass real `--body-file <path>` payloads because the proxy cannot forward stdin. Read changed bodies back fresh and verify exact nonempty bytes. Authorized scope only. Update existing comments or bodies without creating duplicates.
 - Publication/merge: read [landing](references/landing.md) (media, exact-head CI, native workflow).
 - Verify remote merge/closure + source. Report problem, owning change, proof/gaps, credit, linked final state in prose; worthwhile follow-ups only.
 
@@ -81,7 +81,7 @@ Read [Platform service differences](../../../docs/github-alignment/platform-land
 That guide owns the complete difference list and migration rules.
 
 - The native engine replaces the Python port. Review, correction, preparation, source selection, locks and recovery follow upstream.
-- Platform uses protected Octopool for all GitHub calls. Writes cannot use fallback.
+- Platform uses native GitHub CLI for ordinary private reads. Protected writes and writer-specific observations use Octopool with fallback disabled. Run the [workstation preflight](../../../docs/github-alignment/platform-landing.md#windows-preflight) to check both routes.
 - Platform selects completed hosted evidence by default. Auto-merge stays disabled.
 - Platform uses native Git worktrees. Source review must not start Gateway schema changes.
 - Platform CI owns product proof. Upstream local builds, Testboxes, Crabbox gates and release dispatch are unavailable here.
