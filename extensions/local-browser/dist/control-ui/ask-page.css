@@ -32,7 +32,7 @@
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  max-inline-size: 148px;
+  inline-size: max-content;
   min-block-size: 34px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -43,8 +43,6 @@
 }
 
 .oc-ask-button-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
