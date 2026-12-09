@@ -57,6 +57,14 @@ describe('Staff page', () => {
     await expect
       .element(s.getByRole('article', { name: 'Account c7k2mq' }))
       .toBeVisible()
+    const overview = s.getByRole('tabpanel', { name: 'Overview' })
+    for (const name of ['Boxes', 'People']) {
+      await expect
+        .element(
+          overview.getByRole('region', { name }).getByText('Coming soon')
+        )
+        .toBeVisible()
+    }
     await userEvent.fill(
       s.getByRole('textbox', { name: 'Find an account' }),
       'Example'
@@ -341,11 +349,30 @@ describe('Staff page', () => {
     await userEvent.click(s.getByRole('button', { name: 'Find' }))
     await userEvent.click(s.getByRole('button', { name: /Acme/ }))
     const card = s.getByRole('article', { name: 'Account c7k2mq' })
-    await card.getByRole('tab', { name: 'Boxes' }).click()
+    const overview = card.getByRole('tabpanel', { name: 'Overview' })
+    await expect
+      .element(
+        overview
+          .getByRole('button', { name: /Sales/ })
+          .getByText('Ready', { exact: true })
+      )
+      .toBeVisible()
+    const people = overview.getByRole('region', { name: 'People' })
+    await expect.element(people.getByText('Pat', { exact: true })).toBeVisible()
+    await expect.element(people.getByText('owner@acme.example')).toBeVisible()
+    await expect
+      .element(people.getByText('owner', { exact: true }))
+      .toBeVisible()
+    await expect
+      .element(people.getByText('new@acme.example'))
+      .not.toBeInTheDocument()
+    const studio = overview.getByRole('button', { name: /Studio/ })
+    await expect.element(studio.getByText('Status unavailable')).toBeVisible()
+    await studio.click()
     const box = card.getByRole('region', { name: 'Selected box' })
-    await expect.element(box.getByText('Sales')).toBeVisible()
-    await card.getByRole('button', { name: /Studio/ }).click()
     await expect.element(box.getByText('b4x9ty.arcforge.space')).toBeVisible()
+    await card.getByRole('button', { name: /Sales/ }).click()
+    await expect.element(box.getByText('Sales')).toBeVisible()
     await card.getByRole('button', { name: 'View account people' }).click()
     await expect
       .element(card.getByRole('tab', { name: 'People' }))

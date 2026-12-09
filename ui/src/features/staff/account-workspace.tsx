@@ -12,6 +12,7 @@ import { toast } from 'sonner'
 import { type StaffAccount } from '@/lib/staff-api'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -107,31 +108,79 @@ export function AccountWorkspace({
           ))}
         </TabsList>
 
-        <TabsContent
-          value='overview'
-          className='@container min-w-0 space-y-4 p-4'
-        >
-          <h3 className='font-semibold'>Overview</h3>
-          <ul className='grid gap-2 @xs:grid-cols-3'>
-            {(
-              [
-                ['people', 'People', account.members.length],
-                ['boxes', 'Boxes', account.boxes.length],
-                ['orders', 'Orders', account.orders.length],
-              ] as const
-            ).map(([id, label, count]) => (
-              <li key={id} className='min-w-0'>
-                <Button
-                  variant='outline'
-                  className='h-auto w-full justify-between p-3'
-                  onClick={() => showSection(id)}
-                >
-                  {label}
-                  <span className='tabular-nums'>{count}</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
+        <TabsContent value='overview' className='min-w-0 space-y-4 p-4'>
+          <section
+            aria-label='Boxes'
+            className='rounded-lg border bg-background'
+          >
+            <h3 className='px-3 py-2.5 font-semibold'>Boxes</h3>
+            {account.boxes.length ? (
+              <ul className='divide-y border-t'>
+                {account.boxes.map((entry) => (
+                  <li key={entry.id}>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      className='h-auto min-h-11 w-full justify-between px-3 py-2 text-start whitespace-normal focus-visible:ring-inset'
+                      onClick={() => {
+                        setBoxId(entry.id)
+                        showSection('boxes')
+                      }}
+                    >
+                      <span className='flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1'>
+                        <span className='min-w-0 grow break-words'>
+                          {entry.label}
+                        </span>
+                        <BoxStatus status={entry.status} />
+                      </span>
+                      <ChevronRight
+                        aria-hidden='true'
+                        className='text-muted-foreground'
+                      />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className='border-t px-3 py-2.5 text-sm text-muted-foreground'>
+                Coming soon
+              </p>
+            )}
+          </section>
+          <section
+            aria-label='People'
+            className='rounded-lg border bg-background'
+          >
+            <h3 className='px-3 py-2.5 font-semibold'>People</h3>
+            {account.members.length ? (
+              <ul className='divide-y border-t'>
+                {account.members.map((member) => (
+                  <li
+                    key={member.uid}
+                    className='flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm'
+                  >
+                    <div className='min-w-0 grow break-words'>
+                      <p className='font-medium'>
+                        {member.name || member.email}
+                      </p>
+                      {member.name && member.name !== member.email && (
+                        <p className='text-xs text-muted-foreground'>
+                          {member.email}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant='outline' className='capitalize'>
+                      {member.role}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className='border-t px-3 py-2.5 text-sm text-muted-foreground'>
+                Coming soon
+              </p>
+            )}
+          </section>
         </TabsContent>
         <TabsContent value='people' className='min-w-0 p-4'>
           {people}
