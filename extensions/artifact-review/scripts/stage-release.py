@@ -17,8 +17,8 @@ _spec.loader.exec_module(shared)
 shared.ROOT = ROOT
 RECEIPT = 'dist/build-receipt.json'
 INPUTS = ('package.json', 'package-lock.json', 'openclaw.plugin.json', 'src',
-          'scripts/build.mjs', 'scripts/stage-release.py', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
-PAYLOAD = ('package.json', 'openclaw.plugin.json', 'dist', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+          'scripts/build.mjs', 'scripts/stage-release.py', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'assets/icon.png')
+PAYLOAD = ('package.json', 'openclaw.plugin.json', 'dist', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'assets/icon.png')
 
 
 def require(ok, message):
@@ -79,11 +79,12 @@ def stage(output):
     for relative in PAYLOAD:
         source, target = ROOT / relative, output / relative
         # _hashes already refused every source symlink, including directories.
+        target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir(): shutil.copytree(source, target)
         else: shutil.copy2(source, target)
     require(expected == shared._hashes(output, PAYLOAD), 'Copied bytes differ')
     for key in ('devDependencies', 'scripts'): package.pop(key, None)
-    package['files'] = ['dist', 'openclaw.plugin.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'PROVENANCE.json']
+    package['files'] = ['dist', 'openclaw.plugin.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'assets/icon.png', 'PROVENANCE.json']
     (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     provenance = {'sourceCommit': receipt['sourceCommit'], 'sourcePath': 'extensions/artifact-review',
                   'buildReceipt': receipt, 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()

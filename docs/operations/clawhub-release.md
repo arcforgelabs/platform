@@ -11,6 +11,14 @@ The token is account-wide. Shared names do not narrow its permissions.
 Fergus, Artifact Review, and Linux Desktop Browser have an enabled publish path.
 Each release requires package proof and approval for its exact artifact.
 
+## Plugin icons
+
+Use the black Arc Forge mark on a white tile for Platform's ClawHub plugins.
+Copy the tile from `extensions/robo-local-browser/assets/icon.png` to
+`assets/icon.png` in the plugin. Include that file in the staging payload and
+the npm package allowlist. Verify it appears in the ClawPack before approval.
+ClawHub reads the icon from a published release.
+
 ## Protect the environment first
 
 Open [GitHub environments](https://github.com/arcforgelabs/platform/settings/environments).

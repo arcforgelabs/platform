@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = 'extensions/robo-local-browser'
 UI_ENTRY = 'dist/control-ui/ask-page.js'
 UI_STYLE = 'dist/control-ui/ask-page.css'
-PAYLOAD = ('package.json', 'index.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE', UI_ENTRY, UI_STYLE)
+PAYLOAD = ('package.json', 'index.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE', 'assets/icon.png', UI_ENTRY, UI_STYLE)
 spec = importlib.util.spec_from_file_location(
     'platform_plugin_stage', ROOT.parent / 'fergus/scripts/stage-release.py')
 shared = importlib.util.module_from_spec(spec)
