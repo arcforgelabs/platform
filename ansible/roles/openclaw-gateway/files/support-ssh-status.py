@@ -25,6 +25,7 @@ def historical_refusal(identity, fingerprint):
     loopback = r"(?:127\.0\.0\.1|::1)"
     result = subprocess.run(
         ["/usr/bin/journalctl", "--no-pager", "--output=cat", "--since=6 hours ago",
+         "--unit=ssh.service", "--unit=sshd.service",
          "--identifier=sshd", "--identifier=sshd-session", "--identifier=sshd-auth",
          rf"--grep=Refusing certificate ID|Failed publickey for arcforge from {loopback} port ",
          "-n", "100", "--reverse"],
@@ -119,8 +120,10 @@ def report(identity, expiry, ca_key):
         return "sshd-on-disk-config-mismatch"
     if not all(matched):
         return "sshd-loopback-config-varies"
-    if not all(algorithms_match):
+    if not any(algorithms_match):
         return "sshd-on-disk-rejects-support-certificate-algorithm"
+    if not all(algorithms_match):
+        return "sshd-loopback-config-varies"
     return historical_refusal(identity, fingerprint)
 
 
