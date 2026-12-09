@@ -21,7 +21,7 @@
       "path": ".agents/skills/platform-pr-maintainer/references/landing-recovery.md",
       "upstreamPath": ".agents/skills/openclaw-pr-maintainer/references/landing-recovery.md",
       "upstreamSha256": "db3bc58923cfa526d445d561dc9dd1f4570fb042f2e2e08364b243c7f31d5e19",
-      "localSha256": "bd8af287fcfc3771c6c1d64fd6907210f18fd6297aebe0d068916226cc1cf28b",
+      "localSha256": "21c415d4a9c54b5439bb2d0de2b4afbd6b9fd1e870ef314c58f16a62df6191c6",
       "difference": "platform-adaptation"
     },
     {
@@ -273,7 +273,7 @@
       "path": "scripts/pr",
       "upstreamPath": "scripts/pr",
       "upstreamSha256": "9b69836897a47cb930903512f9b7fdfe6afd38eab3bb8a421896315bd8e03400",
-      "localSha256": "96281eeefc759c4fed4412be18809216b7939394ae8f2d16948667ab9d0a9b4d",
+      "localSha256": "1c70c1ffd141243841422129cca0c82bbcb44c47209571166771905c5529f43b",
       "difference": "platform-adaptation"
     },
     {
@@ -511,8 +511,8 @@
       "path": "scripts/pr-lib/merge-outcome.sh",
       "upstreamPath": "scripts/pr-lib/merge-outcome.sh",
       "upstreamSha256": "34a2d4dd6d46f151f716c2e4d0b4dcf9ab9ef0f491511ce97077c630a93bfdc7",
-      "localSha256": "34a2d4dd6d46f151f716c2e4d0b4dcf9ab9ef0f491511ce97077c630a93bfdc7",
-      "difference": "exact"
+      "localSha256": "444dccf849fbb2bb4401dec3351481a7710dfedbe00b0b6462f7f9da0645fa8a",
+      "difference": "platform-adaptation"
     },
     {
       "path": "scripts/pr-lib/merge-pre-dispatch-refusal.mjs",
@@ -546,7 +546,7 @@
       "path": "scripts/pr-lib/merge-rest.mjs",
       "upstreamPath": "scripts/pr-lib/merge-rest.mjs",
       "upstreamSha256": "f53bca3462f39f2ae1588202caa2d8e2328dd28db835c7519ee2e0c42cdff9d8",
-      "localSha256": "585ddf2371ad936bdd654925dc263f46cfb460f184b78d3e8190967513fc7c8b",
+      "localSha256": "ec5b8cecc8873e6375502c57ca2d7ab035efa450b93c3d60c8a49c2a26fd174b",
       "difference": "platform-adaptation"
     },
     {

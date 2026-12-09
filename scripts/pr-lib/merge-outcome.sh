@@ -1572,11 +1572,11 @@ merge_outcome_post_comment() {
 }
 
 merge_outcome_head_branch() {
-  local pr="$1" head_json
-  head_json=$(pr_gh_plain pr view "$pr" --repo "$MERGE_REPO_URL" --json headRefOid,headRefName,headRepository,headRepositoryOwner) || return 1
-  MERGE_HEAD_REF=$(printf '%s\n' "$head_json" | jq -er --arg head "$(merge_outcome_receipt_head)" \
-    'select(.headRefOid == $head) | .headRefName | select(type == "string" and length > 0)') || return 1
-  MERGE_HEAD_REPO=$(printf '%s\n' "$head_json" | jq -er '.headRepositoryOwner.login + "/" + .headRepository.name | select(test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))') || return 1
+  local pr="$1" head head_json
+  head=$(merge_outcome_receipt_head) || return 1
+  head_json=$(merge_rest cleanup-head "$pr" "$head") || return 1
+  MERGE_HEAD_REF=$(jq -er .branch <<< "$head_json") || return 1
+  MERGE_HEAD_REPO=$(jq -er .repository <<< "$head_json") || return 1
   pr_git check-ref-format "refs/heads/$MERGE_HEAD_REF"
 }
 
@@ -1666,7 +1666,7 @@ retire_pr_workflow_binding() {
 }
 
 merge_complete() {
-  local pr="$1" expected_oid="$2" phase body="" audit
+  local pr="$1" expected_oid="$2" expected_comment_id="${3:-}" phase body="" audit
   local MERGE_OUTCOME_REF MERGE_OUTCOME_OID MERGE_OUTCOME_RECORD MERGE_REPO
   local MERGE_REPO_URL MERGE_REPO_HOST MERGE_REPO_NAME MERGE_OBSERVATION MERGE_ENTRY_OBSERVATION
   local MERGE_HEAD_REF MERGE_HEAD_REPO MERGE_COMPLETION_COMMENT_URL
@@ -1687,6 +1687,10 @@ merge_complete() {
     echo "merge-complete already complete for PR #$pr; no side effects."
     return 0
   fi
+  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ] && [ "$phase" != commented ]; then
+    merge_outcome_stop "current workflow completion requires a confirmed comment; no post attempted"
+    return 1
+  fi
   if [ "$phase" = merged ] && [ "$(printf '%s\n' "$MERGE_OUTCOME_RECORD" | jq -r .route)" = admin ]; then
     if ! printf '%s\n' "$MERGE_OUTCOME_RECORD" | jq -e 'has("priorCiAdmin")' >/dev/null; then
       echo "Delayed admin completion requires retained prior-CI evidence; preserve the original audit and receipt for owner review." >&2
@@ -1705,7 +1709,17 @@ merge_complete() {
   fi
   # Delayed completion only observes cleanup; it never deletes recreated resources.
   merge_outcome_require_cleanup_absent "$pr" || return 1
-  merge_outcome_find_comment "$pr" || return 1
+  if [ "${PR_WORKFLOW_RECOVERY_ACTION:-merge}" = complete ]; then
+    local attempt
+    attempt=$(jq -er .attempt <<< "$MERGE_OUTCOME_RECORD") || return 1
+    MERGE_COMPLETION_COMMENT_URL=$(merge_rest completion-comment "$pr" "$expected_comment_id" "$attempt") || return 1
+    if [ "$MERGE_COMPLETION_COMMENT_URL" != "$MERGE_REPO_URL/pull/$pr#issuecomment-$expected_comment_id" ]; then
+      merge_outcome_stop "current workflow completion requires the original completion comment ID; no post attempted"
+      return 1
+    fi
+  else
+    merge_outcome_find_comment "$pr" || return 1
+  fi
   if [ -n "$MERGE_COMPLETION_COMMENT_URL" ]; then
     merge_outcome_write "$(printf '%s\n' "$MERGE_OUTCOME_RECORD" | jq -c '.phase="commented"')" || return 1
   elif [ "$phase" = merged ]; then

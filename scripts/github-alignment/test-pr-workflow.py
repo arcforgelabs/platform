@@ -90,6 +90,32 @@ class NativeWorkflow(unittest.TestCase):
     def assert_no_provider(self):
         self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else "")
 
+    def test_current_workflow_completion_refuses_an_uncommented_receipt(self):
+        head = self.git("rev-parse", "HEAD")
+        url = "https://github.com/arcforgelabs/platform"
+
+        def record_commit(name, record):
+            file = self.root / name
+            file.write_text(json.dumps(record))
+            blob = self.git("hash-object", "-w", str(file))
+            tree = subprocess.check_output(["git", "-C", str(self.owner), "mktree"],
+                                           input=f"100644 blob {blob}\t{name}\n", env=self.env, text=True).strip()
+            return self.git("commit-tree", tree, "-p", head, "-m", "Fixture record")
+
+        binding = record_commit("binding.json", {"version": 1, "repository": url + ".git",
+                                                   "owner": str(self.owner / ".git"), "pr": "42", "source": head})
+        outcome = record_commit("outcome.json", {"version": 1, "pr": 42, "repo": {"url": url},
+                                                   "base": "main", "phase": "merged", "accepted": True, "landed": head})
+        self.git("update-ref", "refs/openclaw/pr-workflow-bindings/42", binding)
+        self.git("update-ref", "refs/openclaw/pr-merge-outcomes/42", outcome)
+        result = self.run_cli("merge-complete", "42", outcome, "--confirmed-operator-completion",
+                              "--current-workflow", "--comment-id", "123")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires an exact commented Platform merge receipt", result.stderr)
+        self.assertEqual(self.git("rev-parse", "refs/openclaw/pr-merge-outcomes/42"), outcome)
+        self.assertEqual(self.git("for-each-ref", "refs/openclaw/pr-operation-locks"), "")
+        self.assert_no_provider()
+
     def test_workspace_resolves_canonical_paths_without_provider_or_locks(self):
         result = self.run_cli("workspace", "42")
         self.assertEqual(result.returncode, 0, result.stderr)
