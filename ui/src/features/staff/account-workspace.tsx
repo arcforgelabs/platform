@@ -107,9 +107,12 @@ export function AccountWorkspace({
           ))}
         </TabsList>
 
-        <TabsContent value='overview' className='min-w-0 space-y-4 p-4'>
+        <TabsContent
+          value='overview'
+          className='@container min-w-0 space-y-4 p-4'
+        >
           <h3 className='font-semibold'>Overview</h3>
-          <ul className='grid gap-2 sm:grid-cols-3'>
+          <ul className='grid gap-2 @xs:grid-cols-3'>
             {(
               [
                 ['people', 'People', account.members.length],
