@@ -461,5 +461,48 @@ def fixed_git_auth():
 
 fixed_git_auth()
 
+
+def fixed_gateway_role_auth():
+    holder = "11111111-2222-4333-8444-555555555555"
+    other = "99999999-2222-4333-8444-555555555555"
+    action = "prod-forge-gateway/role-run"
+    client = "openbao-gateway-role"
+    path = Path(__file__).with_name("staff-login.py")
+    loader = importlib.machinery.SourceFileLoader("gateway_role_staff", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    claims = dict(aud=client, gateway_role_holder=holder, gateway_role_action=action, auth_time=305)
+    for subject in (holder, other):
+        signed = jwt(subject, client, **claims)
+        result = bao(["write", "-format=json", "auth/jwt-gateway-role/login", "-"],
+                     payload={"role": "gateway-role", "jwt": signed})
+        check(result.returncode == 0, "gateway role: the isolated role validates the dedicated signed claims")
+        if result.returncode:
+            continue
+        validated = json.loads(result.stdout)
+        token = validated["auth"]["client_token"]
+        try:
+            receipt = module.gateway_role_receipt(validated, signed, 300, 310)
+        except ValueError:
+            check(subject == other, "gateway role: a different staff subject has no approval receipt")
+        else:
+            check(subject == holder and receipt["approval_id"] == validated["request_id"],
+                  "gateway role: receipt identifies the named holder and actual sign-in")
+        for args in (["read", "kv-admin/data/cloudflare/master"], ["read", "secret/data/arc/a2a"],
+                     ["write", "ssh-operators/sign/openclaw", "public_key=invalid"],
+                     ["write", "sys/control-group/authorize", "accessor=synthetic"]):
+            check(denied(bao(args, token)), "gateway role authentication has no other authority")
+        check(bao(["token", "revoke", "-self"], token).returncode == 0, "gateway role: revoke the auth-only token")
+    for overrides in ({"aud": "openbao"}, {"azp": "openbao-cli"},
+                      {"gateway_role_action": "prod-forge-gateway/tools-run"}, {"iss": "https://wrong.example"}):
+        values = dict(claims, **overrides)
+        azp = values.pop("azp", client)
+        result = bao(["write", "-format=json", "auth/jwt-gateway-role/login", "-"],
+                     payload={"role": "gateway-role", "jwt": jwt(holder, azp, **values)})
+        check(result.returncode != 0, "gateway role: wrong issuer, audience, client or action is refused")
+
+
+fixed_gateway_role_auth()
+
 print(f"{passed} passed, {failed} failed (staff sign-in)")
 sys.exit(1 if failed else 0)

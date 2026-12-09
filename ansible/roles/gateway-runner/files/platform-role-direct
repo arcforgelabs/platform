@@ -1,0 +1,224 @@
+#!/usr/bin/python3 -I
+"""Attended, fixed full-role approval through Samuel's native SSH session."""
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+
+TARGET = "prod-forge-gateway"
+ACCOUNT = "samuel-direct"
+SWITCH = "/etc/arcforge/platform/direct-role-enabled"
+SHELVES = Path("/opt/platform-tools/releases")
+NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
+SHA = re.compile(r"[0-9a-f]{40}")
+JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
+
+
+def parse_request(argv):
+    if len(argv) == 2 and (argv[0] == "status" or SHA.fullmatch(argv[0])) and JOURNAL.fullmatch(argv[1]):
+        return argv[0], argv[1], None
+    if (len(argv) == 4 and argv[0] == "recover" and SHA.fullmatch(argv[1])
+            and JOURNAL.fullmatch(argv[2]) and JOURNAL.fullmatch(argv[3])):
+        return argv[1], argv[3], argv[2]
+    raise ValueError("invalid fixed direct role argv")
+
+
+def trusted_file(path):
+    leaf = Path(path)
+    for part in (leaf, *leaf.parents):
+        info = part.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError("direct role file lost root custody")
+    if not leaf.is_file():
+        raise ValueError("direct role file is not regular")
+    return leaf
+
+
+def require_tailnet(native, session):
+    local = ipaddress.ip_address(session["local"][0])
+    remote = ipaddress.ip_address(session["remote"][0])
+    if local.version == 6 and local.ipv4_mapped is not None:
+        local = local.ipv4_mapped
+    if remote.version == 6 and remote.ipv4_mapped is not None:
+        remote = remote.ipv4_mapped
+    if not any(local in net and remote in net for net in NETWORKS):
+        raise ValueError("native session is outside the tailnet")
+    ip = str(native.root_file(Path("/usr/sbin/ip").resolve(strict=True)))
+    routes = json.loads(native.native_probe([ip, "-j", "route", "get", str(remote), "from", str(local)]).stdout)
+    if len(routes) != 1 or routes[0].get("dev") != "tailscale0":
+        raise ValueError("native session is outside the enrolled network path")
+    tailscale = str(native.root_file(Path("/usr/bin/tailscale")))
+    node = json.loads(native.native_probe([tailscale, "whois", "--json", str(remote)]).stdout)["Node"]
+    addresses = {ipaddress.ip_interface(address).ip for address in node["Addresses"]}
+    if remote not in addresses or "tag:workstation" not in (node.get("Tags") or []) or not node["StableID"]:
+        raise ValueError("native session is outside the enrolled workstations")
+    return node["StableID"]
+
+
+def private_journal(path, trusted):
+    directory = path.parent
+    for part in (directory, *directory.parents):
+        info = part.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("direct journal custody unavailable")
+    if directory.stat().st_mode & 0o077:
+        raise ValueError("direct journal is not private")
+    if path.exists() or path.is_symlink():
+        if trusted(path).stat().st_mode & 0o077:
+            raise ValueError("direct journal is not private")
+
+
+class Approval:
+    def __init__(self, role, trusted, shelf, argv):
+        self.role = role
+        self.trusted = trusted
+        self.shelf = shelf
+        self.argv = argv
+        self.sha, self.journal, self.recovery_of = parse_request(argv)
+        self.approved = None
+        self.session = None
+        self.ledger = None
+        self.prior_sha = None
+
+    def load(self, name, path):
+        return self.role.load(name, str(self.trusted(path)))
+
+    def journal_owner(self):
+        journals = self.load("direct_journal", "/usr/local/libexec/platform-runner/platform-operator-command")
+        private_journal(journals.journal_file(ACCOUNT), self.trusted)
+        return journals
+
+    def admitted_session(self, native):
+        if self.trusted(SWITCH).read_text(encoding="ascii") != TARGET + "\n":
+            raise ValueError("direct role approval is disabled")
+        session = native.native_admission(self.argv, direct_role=True)
+        return session, require_tailnet(native, session)
+
+    def prepare(self):
+        native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
+        self.session = self.admitted_session(native)
+
+    def qualify(self, github, repo, token):
+        # The role owner holds its exclusive lock until the attempt and its
+        # receipt are done. A recovery may supersede only the latest start.
+        journals = self.journal_owner()
+        entries = journals.journal_entries(ACCOUNT, strict=True)
+        latest = next((entry for entry in reversed(entries) if entry.get("event") == "start"), None)
+        ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
+        if any(entry.get("journal") == self.journal for entry in entries):
+            raise ValueError("direct journal already used")
+        pending = latest if latest is not None and latest["job"] not in ended else None
+        if self.recovery_of is not None:
+            if pending is None or pending["journal"] != self.recovery_of:
+                raise ValueError("recovery must name the latest unresolved journal")
+            prior_sha = pending["source"]
+            if not SHA.fullmatch(prior_sha) or pending["target"] != TARGET:
+                raise ValueError("unresolved journal has an invalid target or source")
+            comparison = github("GET", f"/repos/{repo}/compare/{prior_sha}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("recovery requires a strictly newer reviewed main source")
+            self.prior_sha = prior_sha
+        elif pending is not None:
+            raise ValueError("a prior direct job needs reconciliation")
+        self.ledger = journals, entries
+
+    def authorize(self, target, sha):
+        if target != TARGET or sha != self.sha or self.approved is not None or self.ledger is None:
+            raise ValueError("direct request differs from the selected role")
+        libexec = self.shelf / "libexec/platform-runner"
+        native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
+        if self.admitted_session(native) != self.session:
+            raise ValueError("direct request lost its original admission")
+        journals, entries = self.ledger
+
+        staff = self.load("direct_staff", libexec / "staff-login.py")
+        self.trusted(libexec / "staff-jwt.json")
+        address = self.load("direct_address", self.shelf / "sbin/mint-token").openbao_addr()
+        # The named user initiates this directly on a pinned, authenticated SSH
+        # terminal. The verification URL goes only to that terminal, not job output.
+        with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
+            def deliver(link):
+                print(f"Approve gateway full role\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.recovery_of is not None:
+                    print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
+                print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
+
+            receipt = staff.login(deliver, gateway_role=True, environment={
+                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "BAO_ADDR": address,
+            })
+        if self.admitted_session(native) != self.session:
+            raise ValueError("direct request lost its original admission")
+        if any(entry.get("job") == receipt["approval_id"] or entry.get("proof_sha256") == receipt["proof_sha256"]
+               for entry in entries):
+            raise ValueError("direct approval receipt already consumed")
+        if time.monotonic() >= receipt["deadline"]:
+            raise ValueError("direct approval expired before consumption")
+        who = {"staff_subject": receipt["staff_subject"], "job": receipt["approval_id"],
+               "proof_sha256": receipt["proof_sha256"], "journal": self.journal, "source": sha, "target": target}
+        if self.recovery_of is not None:
+            who["recovery_of"] = self.recovery_of
+        journals.journal_append(ACCOUNT, {"event": "start", "command": "role-run " + sha, **who}, durable=True)
+        self.approved = (journals, who)
+
+    def status(self):
+        native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
+        require_tailnet(native, native.native_admission(self.argv, direct_role=True))
+        journals = self.journal_owner()
+        entries = [entry for entry in journals.journal_entries(ACCOUNT, strict=True)
+                   if self.journal in (entry.get("journal"), entry.get("recovery_of"))]
+        keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit")
+        status = {"journal": self.journal,
+                  "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
+        start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
+        if start is not None:
+            sha = start["source"]
+            if not SHA.fullmatch(sha):
+                raise ValueError("direct journal has an invalid source")
+            status["installation"] = self.role.installed_status(sha)
+        print(json.dumps(status))
+        return 0 if entries else 1
+
+    def finish(self, result):
+        if self.approved is not None and result == 0:
+            journals, who = self.approved
+            journals.journal_append(ACCOUNT, {"event": "end", "exit": 0, "result": "done", **who}, durable=True)
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        return 2
+    sha, _, _ = parse_request(argv)
+    # Resolve the launcher once and pin the root-owned shelf it was loaded
+    # from. A later role run may move current without changing these tools.
+    launcher = trusted_file(Path(__file__).resolve(strict=True))
+    shelf = launcher.parent.parent
+    if (shelf.parent != SHELVES or not SHA.fullmatch(shelf.name)
+            or launcher.relative_to(shelf).as_posix() != "sbin/platform-role-direct"):
+        return 2
+    owner = trusted_file(shelf / "sbin/platform-role-self")
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("direct_role_owner", str(owner))
+    role = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(role)
+    approval = Approval(role, trusted_file, shelf, argv)
+    if argv[0] == "status":
+        return approval.status()
+    approval.prepare()
+    result = role.main([sha], direct=approval)
+    approval.finish(result)
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+        sys.exit("direct gateway role refused or needs reconciliation")

@@ -7,6 +7,8 @@ type it. Use only a link that this script printed for you. The OpenBao token
 goes to the configured bao token helper. No access token goes to the
 terminal or a command argument.
 """
+import base64
+import hashlib
 import json
 import os
 import re
@@ -55,19 +57,29 @@ def bao(args, payload, env):
     return result.stdout
 
 
-def login(deliver, *, mint=False, git_repair=False):
+def login(deliver, *, mint=False, git_repair=False, gateway_role=False, environment=None):
     """Return a short-lived staff token in memory; deliver link only via caller custody."""
-    pins = Path(os.environ.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
+    environment = os.environ if environment is None else environment
+    pins = Path(environment.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
     issuer = json.loads(pins.read_text())["bound_issuer"]
-    if not issuer.startswith("https://") or not os.environ.get("BAO_ADDR", "").startswith("https://"):
+    if not issuer.startswith("https://") or not environment.get("BAO_ADDR", "").startswith("https://"):
         sys.exit("Set BAO_ADDR and the pinned staff issuer to HTTPS addresses; see scripts/openbao/README.md.")
-    ctx = ssl.create_default_context(cafile=os.environ.get("STAFF_KEYCLOAK_CA"))
+    ctx = ssl.create_default_context(cafile=environment.get("STAFF_KEYCLOAK_CA"))
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect(),
     )
-    if mint and git_repair:
+    if sum((mint, git_repair, gateway_role)) > 1:
         raise ValueError("ambiguous device purpose")
-    client = "openbao-git-repair" if git_repair else "openbao-mint" if mint else "openbao-cli"
+    if gateway_role:
+        client, mount, role = "openbao-gateway-role", "auth/jwt-gateway-role/login", "gateway-role"
+    elif git_repair:
+        client, mount, role = "openbao-git-repair", "auth/jwt-git-repair/login", "c235hc-git-repair"
+    elif mint:
+        client, mount, role = "openbao-mint", "auth/jwt-mint/login", "mint-parent"
+    else:
+        client, mount, role = "openbao-cli", "auth/jwt-staff/login", "staff"
+    requested_at = int(time.time())
+    started = time.monotonic()
     code, dev = post(op, issuer, "auth/device", {"client_id": client})
     if code != 200:
         sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
@@ -80,8 +92,10 @@ def login(deliver, *, mint=False, git_repair=False):
     interval = int(dev.get("interval", 5))
     if not 1 <= lifetime <= 600 or not 1 <= interval <= 60:
         sys.exit("Device flow supplied invalid timing bounds")
+    if gateway_role and time.monotonic() >= started + min(lifetime, 300):
+        sys.exit("The code expired. Start sign-in again.")
     deliver(link)
-    deadline = time.monotonic() + lifetime
+    deadline = started + min(lifetime, 300) if gateway_role else time.monotonic() + lifetime
     while time.monotonic() < deadline:
         time.sleep(interval)
         if time.monotonic() >= deadline:
@@ -91,19 +105,23 @@ def login(deliver, *, mint=False, git_repair=False):
             "client_id": client, "device_code": dev["device_code"],
         })
         if code == 200:
-            env = os.environ.copy()
+            if gateway_role and time.monotonic() >= deadline:
+                break
+            env = environment.copy()
             # An old token or a wrapping setting must not change this login.
             for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
                 env.pop(name, None)
-            mount = "auth/jwt-git-repair/login" if git_repair else "auth/jwt-mint/login" if mint else "auth/jwt-staff/login"
             reply = bao(["write", "-format=json", mount, "-"],
-                        json.dumps({"role": "c235hc-git-repair" if git_repair else "mint-parent" if mint else "staff", "jwt": token["access_token"]}).encode(), env)
+                        json.dumps({"role": role, "jwt": token["access_token"]}).encode(), env)
             validated = json.loads(reply)
             auth = validated["auth"]
-            if git_repair:
+            if git_repair or gateway_role:
                 # Only signature-validated OpenBao metadata is authority.
                 # Never decode an unverified JWT or trust STAFF_UUID.
                 try:
+                    if gateway_role:
+                        receipt = gateway_role_receipt(validated, token["access_token"], requested_at, int(time.time()))
+                        return {**receipt, "deadline": deadline}
                     return git_repair_receipt(validated)
                 finally:
                     revoke_env = dict(env, BAO_TOKEN=auth["client_token"])
@@ -114,6 +132,32 @@ def login(deliver, *, mint=False, git_repair=False):
         elif token.get("error") != "authorization_pending":
             sys.exit("Device sign-in stopped. Start again and approve your own code.")
     sys.exit("The code expired. Start sign-in again.")
+
+
+def gateway_role_receipt(validated, verified_jwt, requested_at, now):
+    auth = validated["auth"]
+    metadata = auth.get("metadata") or {}
+    subject = metadata.get("private_subject")
+    # OpenBao has validated the signature of these same JWT bytes. Numeric
+    # auth_time cannot be copied through its string-only claim mappings.
+    _, payload, _ = verified_jwt.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    auth_time = claims.get("auth_time")
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if (not isinstance(subject, str) or not re.fullmatch(uuid, subject)
+            or subject != metadata.get("configured_holder")
+            or metadata.get("action") != "prod-forge-gateway/role-run"
+            or claims.get("sub") != subject
+            or type(auth_time) is not int or not requested_at < auth_time <= now
+            or now - auth_time > 300
+            or auth.get("policies") != ["gateway-role-auth"]
+            or auth.get("token_policies") != ["gateway-role-auth"]
+            or bool(auth.get("identity_policies"))
+            or not isinstance(validated.get("request_id"), str)
+            or not re.fullmatch(uuid, validated["request_id"])):
+        raise ValueError("staff sign-in does not verify the fresh gateway-role entitlement")
+    return {"staff_subject": subject, "approval_id": validated["request_id"],
+            "proof_sha256": hashlib.sha256(verified_jwt.encode("ascii")).hexdigest()}
 
 
 def git_repair_receipt(validated):

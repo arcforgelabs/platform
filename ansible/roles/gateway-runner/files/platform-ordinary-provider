@@ -145,9 +145,17 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-def native_admission(argv, *, fergus=False, replacement=False, org_actions=False):
+def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
+    if direct_role:
+        digest = r"[0-9a-f]{40}"
+        journal = r"[a-z0-9][a-z0-9-]{2,63}"
+        expected_forms = ((digest + "|status", journal), ("recover", digest, journal, journal))
+        if fergus or replacement or org_actions or not any(
+                len(argv) == len(form) and all(re.fullmatch(pattern, arg) for pattern, arg in zip(form, argv))
+                for form in expected_forms):
+            raise ValueError("invalid fixed direct role argv")
     # Only this fixed sibling can reuse native admission; no caller path/menu.
     if fergus and (len(argv) != 2 or argv[0] != "place" or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise ValueError("invalid fixed Fergus placement argv")
@@ -161,7 +169,9 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
             or len(argv) == 4 and argv[0] == "challenge" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
             and all(re.fullmatch(r"[1-9][0-9]{0,17}", x) for x in argv[2:]))):
         raise ValueError("invalid fixed replacement setup argv")
-    if replacement_role:
+    if direct_role:
+        owner = str(root_file(root + "/sbin/platform-role-direct"))
+    elif replacement_role:
         # The role publishes this entrypoint as a plain file, not a shelf
         # symlink. Bind the actual sudo invocation to that exact fixed file.
         owner = str(root_file("/usr/local/sbin/platform-role-self"))
@@ -181,6 +191,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         public = "platform-org-actions-pin"
     if replacement:
         public = "platform-role-self" if replacement_role else "platform-replacement-setup"
+    if direct_role:
+        public = "platform-role-direct"
     expected = argv[1:] if public == "vultr-place-keys" else argv
     pinned = []
     def observe(pid):
@@ -207,7 +219,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if not entry or entry["account"] in EXCLUDED:
         raise ValueError("invoker is not an eligible ordinary hardware account")
     account = pwd.getpwnam(entry["account"])
-    if account.pw_uid != uid or (replacement and account.pw_name != "samuel"):
+    if account.pw_uid != uid or ((replacement or direct_role) and account.pw_name != "samuel"):
         raise ValueError("native policy UID no longer names its ordinary account")
     keys = root_file(policy_path.parent / ("ordinary-" + account.pw_name + ".authorized_keys")).read_bytes()
     if (hashlib.sha256(keys).hexdigest() != entry["keys_sha256"] or not keys.splitlines()
@@ -287,7 +299,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if replacement:
+    if replacement or direct_role:
         return dict(boot=boot.replace("-", ""), local=local, remote=remote,
                     session_us=min(int(ssh_user["ticks"]), int(privileged["ticks"]))
                     * 1_000_000 // os.sysconf("SC_CLK_TCK"))

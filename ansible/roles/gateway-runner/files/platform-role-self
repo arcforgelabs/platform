@@ -655,7 +655,7 @@ def replacement_update_status(sha):
         return dict(state="pending-reconcile")
 
 
-def source_status(sha):
+def installed_status(sha):
     """Stable installed-only observation; missing activation is a result."""
     def commit(path):
         try:
@@ -690,6 +690,11 @@ def source_status(sha):
             pass
     if socket.gethostname() == REPLACEMENT_HOST:
         result["replacement_update"] = replacement_update_status(sha)
+    return result
+
+
+def source_status(sha):
+    result = installed_status(sha)
     print(json.dumps(result, sort_keys=True), flush=True)
     return 0
 
@@ -735,11 +740,14 @@ def finish_install(cwd, sha, full=False, expected=None):
         record(sha, path=SUCCESS)
 
 
-def full_role(target, cwd, env, sha):
+def full_role(target, cwd, env, sha, *, lock_fd=None):
     expected = source_digest(os.path.dirname(cwd))
     with contextlib.suppress(FileNotFoundError):
         os.unlink(SUCCESS)
-    code = subprocess.run(command(target), cwd=cwd, env=env).returncode
+    # If the attended SSH process dies, Ansible may still be running. Its
+    # copy of the exclusive lock prevents concurrent recovery until it exits.
+    lock_options = {} if lock_fd is None else {"pass_fds": (lock_fd,)}
+    code = subprocess.run(command(target), cwd=cwd, env=env, **lock_options).returncode
     if code == 0:
         try:
             finish_install(cwd, sha, full=True, expected=expected)
@@ -768,7 +776,7 @@ def replacement_setup(target, sha, mode):
     return (setup, *setup.role_admission(owner, sha))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, direct=None) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     mode = argv[0] if len(argv) == 2 and argv[0] in ("tools", "check", "status") else None
@@ -776,6 +784,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1 + tools or not SHA.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[-1]
+    if direct is not None and mode is not None:
+        raise ValueError("direct approval is for the full role only")
     if mode == "status":
         return source_status(sha)
     phase = "lock"
@@ -785,12 +795,14 @@ def main(argv: list[str]) -> int:
             host_lock(TOOLS_LOCK)
             host_lock(ROLE_LOCK, shared=True)
         else:
-            host_lock(ROLE_LOCK)
+            role_lock_fd = host_lock(ROLE_LOCK)
         phase = "target"
         with open(TARGET) as f:
             target = f.read().strip()
         if not HOST.fullmatch(target):
             raise Refused(f"{TARGET} does not hold a host name")
+        if direct is not None and target != "prod-forge-gateway":
+            raise Refused("direct approval is for prod-forge-gateway only")
         phase = "replacement-admission"
         setup = replacement_setup(target, sha, mode)
         phase = "config"
@@ -812,7 +824,13 @@ def main(argv: list[str]) -> int:
             source_token = nullcontext(token_tool.installation_token({"contents": "read"}))
         with source_token as token:
             phase = "source-resolve"
-            if setup is None:
+            if direct is not None:
+                if repo != "arcforgelabs/platform":
+                    raise Refused("direct approval is for the Platform repository only")
+                sha = resolve(token_tool.github, repo, token, sha, trains=False)
+                phase = "direct-ci"
+                ci_gate_passed(repo, sha)
+            elif setup is None:
                 sha = resolve(token_tool.github, repo, token, sha)
             else:
                 sha = resolve(token_tool.github, repo, token, sha, trains=False)
@@ -826,6 +844,9 @@ def main(argv: list[str]) -> int:
                     raise Refused("replacement maintenance requires a newer main source")
             else:
                 not_older(token_tool.github, repo, token, sha)
+            if direct is not None:
+                phase = "direct-journal"
+                direct.qualify(token_tool.github, repo, token)
             dest = os.path.join(WORK, ("check-" if mode == "check" else "") + sha)
             shutil.rmtree(dest, ignore_errors=True)
             os.mkdir(dest, 0o755)
@@ -848,7 +869,10 @@ def main(argv: list[str]) -> int:
         phase = "approval"
         if setup is not None:
             native.native_admission(argv, replacement=True)
-        require_owner_go("platform-role-self", argv)
+        if direct is None:
+            require_owner_go("platform-role-self", argv)
+        else:
+            direct.authorize(target, sha)
         if setup is not None:
             phase = "replacement-closure-reservation"
             if current is None:
@@ -886,7 +910,8 @@ def main(argv: list[str]) -> int:
                 print(f"platform-role-self: installation verification failed ({type(error).__name__}); no source activation", file=sys.stderr)
                 return 1
         return execution_result(code, sha)
-    code = full_role(target, os.path.join(dest, "ansible"), env, sha)
+    lock_options = {} if direct is None else {"lock_fd": role_lock_fd}
+    code = full_role(target, os.path.join(dest, "ansible"), env, sha, **lock_options)
     if code == 0 and setup is not None:
         from types import SimpleNamespace
         owner = SimpleNamespace(INSTALLED=INSTALLED, SUCCESS=SUCCESS,
