@@ -248,7 +248,13 @@
   }
 }
 
-/* Home Activity: the repeated rows replace each other one line at a time. */
+/* Home Activity: a one-shot highlight and a separate scrolling log. */
+@keyframes activity-glyph-pulse {
+  40% {
+    fill: var(--primary);
+  }
+}
+
 @keyframes activity-log {
   to {
     transform: translateY(-50%);

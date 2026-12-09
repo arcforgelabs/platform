@@ -223,6 +223,7 @@ function SupportTile() {
 function WideRow({
   to,
   glyph,
+  pulseGlyph = false,
   title,
   tag,
   text,
@@ -230,6 +231,7 @@ function WideRow({
 }: {
   to?: '/usage'
   glyph: readonly string[]
+  pulseGlyph?: boolean
   title: string
   tag?: React.ReactNode
   text: string
@@ -238,7 +240,7 @@ function WideRow({
   const body = (
     <>
       <span className='flex w-[72px] shrink-0 justify-center text-strong'>
-        <PixelGlyph rows={[...glyph]} cell={8} />
+        <PixelGlyph rows={[...glyph]} cell={8} hoverPulse={pulseGlyph} />
       </span>
       <span className='min-w-0 flex-1'>
         <span className='flex items-center gap-2'>
@@ -397,6 +399,7 @@ function ActivityRow() {
   return (
     <WideRow
       glyph={GLYPHS.activity}
+      pulseGlyph
       title='Activity'
       tag={
         <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>
