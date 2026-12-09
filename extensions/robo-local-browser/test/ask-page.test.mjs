@@ -12,8 +12,11 @@ test("local development pages get change wording and public pages keep Ask Agent
     assert.equal(annotationAction(url), "Ask for changes", url);
   }
   for (const url of ["https://localhost.example.com/", "https://site.example/localhost",
-    "http://192.168.1.10/", "file:///workspace/index.html", "about:blank", "", undefined]) {
+    "http://192.168.1.10/"]) {
     assert.equal(annotationAction(url), "Ask Agent", String(url));
+  }
+  for (const url of ["file:///workspace/index.html", "about:blank", "", undefined]) {
+    assert.equal(annotationAction(url), "Annotate", String(url));
   }
 });
 
@@ -40,11 +43,10 @@ test("annotation chat text describes the notes and edits without exposing page d
     name: "Untrusted page text",
     rect: { x: .42, y: .28, width: .23, height: .08 },
   }, { number: 2, note: "" }];
-  assert.equal(annotationMessage(markers, true),
+  assert.equal(annotationMessage(markers),
     "2 marked areas on the attached page.\n" +
-    "The preview shows edits for review. The live page still has its original appearance.\n" +
-    "Marker 1 · Make this easier to see. · Text: Continue · Padding: 12 px");
-  assert.equal(annotationMessage([{ number: 1, note: "" }], false),
+    "Marker 1 · Make this easier to see. · Proposed edits: Text: Continue, Padding: 12 px");
+  assert.equal(annotationMessage([{ number: 1, note: "" }]),
     "1 marked area on the attached page.");
 });
 
