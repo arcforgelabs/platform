@@ -1,3 +1,37 @@
+const fields = [
+  ["text", "Text", "text"],
+  ["color", "Text color", "color"],
+  ["background", "Background color", "color"],
+  ["fontSize", "Font size", "number", 6, 120],
+  ["padding", "Padding", "number", 0, 128],
+  ["margin", "Margin", "number", 0, 128],
+];
+
+function describeEdits(marker) {
+  return fields.flatMap(([key, label, type]) => {
+    if (!Object.hasOwn(marker.edits ?? {}, key)) return [];
+    const value = marker.edits[key];
+    return [`${label}: ${type === "number" ? `${value} px` : value}`];
+  });
+}
+
+function markerLabel(marker) {
+  return marker.name || (marker.target ? "Selected element" : "Page area");
+}
+
+export function annotationMessage(markers, showsEdits) {
+  const lines = [
+    markers.length === 1 ? "1 marked area on the attached page." : `${markers.length} marked areas on the attached page.`,
+  ];
+  if (showsEdits) lines.push("The preview shows edits for review. The live page still has its original appearance.");
+  for (const marker of markers) {
+    const note = marker.note.trim();
+    const edits = describeEdits(marker);
+    if (note || edits.length) lines.push(`Marker ${marker.number} · ${[note, ...edits].filter(Boolean).join(" · ")}`);
+  }
+  return lines.join("\n");
+}
+
 function activate({ request, observe }) {
   const panels = new Map();
   const limit = 6;
@@ -174,15 +208,6 @@ function activate({ request, observe }) {
       { x: clamp((x + width) / reply.cssWidth), y: clamp((y + height) / reply.cssHeight) });
   }
 
-  const fields = [
-    ["text", "Text", "text"],
-    ["color", "Text color", "color"],
-    ["background", "Background color", "color"],
-    ["fontSize", "Font size (px)", "number", 6, 120],
-    ["padding", "Padding (px)", "number", 0, 128],
-    ["margin", "Margin (px)", "number", 0, 128],
-  ];
-
   async function adjustForm(draft, marker, card, title, onBack, onApply) {
     const defaults = await adjustRequest(draft, [marker], false);
     if (!current(draft) || card.hidden || card.firstChild !== title) return;
@@ -198,7 +223,6 @@ function activate({ request, observe }) {
       const input = element("input");
       input.type = type === "color" ? "text" : type;
       input.value = marker.edits?.[key] ?? "";
-      input.placeholder = values[key] ?? "Unavailable for this element";
       if (type === "color") {
         input.pattern = "#[0-9a-fA-F]{6}";
         input.title = "Enter a hex color such as #3366CC";
@@ -207,7 +231,9 @@ function activate({ request, observe }) {
         color.type = "color";
         color.setAttribute("aria-label", `Pick ${label.toLowerCase()}`);
         const rgb = values[key]?.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
-        color.value = marker.edits?.[key] ?? (rgb ? `#${rgb.slice(1).map(v => Number(v).toString(16).padStart(2, "0")).join("")}` : "#ffffff");
+        const original = rgb ? `#${rgb.slice(1).map(v => Number(v).toString(16).padStart(2, "0")).join("")}` : values[key];
+        input.placeholder = /^#[0-9a-f]{6}$/i.test(original ?? "") ? original : "Custom";
+        color.value = marker.edits?.[key] ?? (/^#[0-9a-f]{6}$/i.test(original ?? "") ? original : "#ffffff");
         color.oninput = () => { input.value = color.value; };
         input.oninput = () => { if (input.validity.valid && input.value) color.value = input.value; };
         const colors = element("span", "oc-ask-color-controls");
@@ -217,26 +243,33 @@ function activate({ request, observe }) {
         if (type === "number") {
           input.min = min;
           input.max = max;
+          input.placeholder = values[key]?.match(/^(-?[\d.]+)px$/)?.[1] ?? "Mixed";
+          const measure = element("span", "oc-ask-measure");
+          const unit = element("span", "oc-ask-unit", "px");
+          unit.setAttribute("aria-hidden", "true");
+          measure.append(input, unit);
+          row.append(measure);
         } else {
           input.maxLength = 500;
           input.disabled = values.text === null;
+          input.placeholder = values.text ?? "Text unavailable";
+          row.append(input);
         }
-        row.append(input);
       }
       inputs.set(key, input);
       grid.append(row);
     }
 
     const actions = element("div", "oc-ask-actions");
-    const back = button("Back to note", onBack);
+    const back = button("Note", onBack, "oc-ask-quiet");
     const apply = element("button", "oc-ask-primary", "Apply preview");
     apply.disabled = !values;
     const reset = button("Reset", () => {
       for (const input of inputs.values()) input.value = "";
       form.requestSubmit();
-    });
+    }, "oc-ask-quiet");
     reset.disabled = !values;
-    actions.append(back, reset, apply);
+    actions.append(back, element("span", "oc-ask-spacer"), reset, apply);
     form.append(grid, error, actions);
     card.replaceChildren(title, form);
     card.classList.add("oc-ask-note--adjust");
@@ -271,18 +304,20 @@ function activate({ request, observe }) {
     const adjusted = element("img", "oc-ask-adjusted");
     adjusted.alt = "Proposed changes on the current page";
     adjusted.hidden = true;
-    const status = element("span", "oc-ask-status", "Click an element or drag around an area");
+    const status = element("span", "oc-ask-status", "Click an element or drag an area");
     status.setAttribute("role", "status");
-    const preview = button("Preview", () => showPreview(draft));
+    const preview = button("Preview", () => showPreview(draft), "oc-ask-primary");
     preview.disabled = true;
     const compare = button("Original", () => {
       adjusted.hidden = !adjusted.hidden;
       refresh();
     });
     compare.hidden = true;
-    const cancel = button("Cancel", () => close(draft, true));
+    const cancel = button("Cancel", () => { close(draft, true); draft.control.focus(); }, "oc-ask-quiet");
     const review = element("section", "oc-ask-review");
     review.hidden = true;
+    review.setAttribute("role", "dialog");
+    review.setAttribute("aria-label", "Annotation preview");
     draft.layer = layer;
     draft.image = image;
     draft.review = review;
@@ -321,28 +356,31 @@ function activate({ request, observe }) {
       marked.replaceChildren();
       for (const marker of draft.markers) {
         const box = element("div", "oc-ask-mark");
-        drawBox(box, (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect);
+        const rect = (!adjusted.hidden && draft.adjusted?.boxes.get(marker.number)) || marker.rect;
+        drawBox(box, rect);
         const badge = button(String(marker.number), () => { if (!draft.rendering) edit(marker); }, "oc-ask-badge");
-        badge.setAttribute("aria-label", `Edit note ${marker.number}`);
-        box.append(badge);
-        marked.append(box);
+        badge.setAttribute("aria-label", `Edit marker ${marker.number}`);
+        drawBox(badge, rect);
+        marked.append(box, badge);
       }
       preview.disabled = draft.rendering || draft.markers.length === 0;
       compare.hidden = !draft.adjusted;
       compare.textContent = adjusted.hidden ? "Show edits" : "Original";
       status.textContent = draft.markers.length >= limit ? "Review your markers to continue" :
         draft.markers.length ? `${draft.markers.length} ${draft.markers.length === 1 ? "marker" : "markers"}` :
-          "Click an element or drag around an area";
+          "Click an element or drag an area";
     }
 
     function edit(marker) {
       card.classList.remove("oc-ask-note--adjust");
-      const heading = element("div", "oc-ask-note-title", `${marker.number}  ${marker.name || marker.target || "Page area"}`);
+      const heading = element("div", "oc-ask-note-title");
+      heading.append(element("span", "oc-ask-number", String(marker.number)),
+        element("span", "oc-ask-target-label", markerLabel(marker)));
       const note = element("textarea");
       note.value = marker.note;
       note.maxLength = 500;
-      note.rows = 3;
-      note.placeholder = "What should the agent look at?";
+      note.rows = 2;
+      note.placeholder = "Add a note for the agent…";
       note.setAttribute("aria-label", `Note ${marker.number}`);
       note.oninput = () => { marker.note = note.value; };
       const actions = element("div", "oc-ask-actions");
@@ -354,7 +392,9 @@ function activate({ request, observe }) {
           adjusted.hidden = true;
         }
         refresh();
-      }));
+        preview.focus();
+      }, "oc-ask-quiet"));
+      actions.append(element("span", "oc-ask-spacer"));
       if (marker.pick) actions.append(button("Adjust", () => {
         void adjustForm(draft, marker, card, heading, () => edit(marker), async edits => {
           const changed = draft.markers.map(entry => entry === marker ? { ...entry, edits } : entry);
@@ -363,14 +403,18 @@ function activate({ request, observe }) {
           return error;
         });
       }));
-      actions.append(button("Done", () => { card.hidden = true; }, "oc-ask-primary"));
+      actions.append(button("Done", () => {
+        card.hidden = true;
+        marked.querySelector(`[aria-label="Edit marker ${marker.number}"]`)?.focus();
+      }, "oc-ask-primary"));
       card.replaceChildren(heading, note, actions);
       card.hidden = false;
       const left = marker.rect.x * layer.clientWidth + 12;
-      const below = (marker.rect.y + marker.rect.height) * layer.clientHeight + 10;
+      const below = (marker.rect.y + marker.rect.height) * layer.clientHeight + 12;
+      const maxTop = layer.clientHeight - card.offsetHeight - bar.offsetHeight - 22;
       card.style.left = `${Math.max(8, Math.min(left, layer.clientWidth - card.offsetWidth - 8))}px`;
-      card.style.top = `${Math.max(8, below + card.offsetHeight < layer.clientHeight - 48 ? below :
-        marker.rect.y * layer.clientHeight - card.offsetHeight - 10)}px`;
+      card.style.top = `${Math.max(8, Math.min(maxTop, below <= maxTop ? below :
+        marker.rect.y * layer.clientHeight - card.offsetHeight - 12))}px`;
       note.focus({ preventScroll: true });
     }
 
@@ -383,14 +427,16 @@ function activate({ request, observe }) {
     let picking = false;
     let hoverVersion = 0;
     surface.onpointermove = event => {
-      if (!adjusted.hidden) return;
+      if (!review.hidden || !adjusted.hidden) return;
       const at = point(layer, event);
       if (drag?.id === event.pointerId) {
+        outline.dataset.kind = "region";
         showOutline(region(drag.start, at));
         return;
       }
       if (picking) return;
       const version = ++hoverVersion;
+      outline.dataset.kind = "element";
       clearTimeout(draft.hoverTimer);
       draft.hoverTimer = setTimeout(async () => {
         const target = await pickElement(draft, at);
@@ -403,7 +449,7 @@ function activate({ request, observe }) {
       showOutline();
     };
     surface.onpointerdown = event => {
-      if (event.button !== 0 || drag || picking || draft.rendering || draft.markers.length >= limit) return;
+      if (!review.hidden || event.button !== 0 || drag || picking || draft.rendering || draft.markers.length >= limit) return;
       event.preventDefault();
       if (!adjusted.hidden) {
         status.textContent = "Show the original before adding another marker";
@@ -442,12 +488,29 @@ function activate({ request, observe }) {
     layer.onkeydown = event => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        if (!review.hidden) review.hidden = true;
-        else if (!card.hidden) card.hidden = true;
-        else close(draft, true);
+        if (!review.hidden) {
+          draft.backToSelection();
+        } else if (!card.hidden) {
+          card.hidden = true;
+          preview.focus();
+        } else {
+          close(draft, true);
+          draft.control.focus();
+        }
       }
     };
     draft.beforePreview = () => { card.hidden = true; showOutline(); };
+    draft.backToSelection = () => {
+      review.hidden = true;
+      marked.inert = false;
+      bar.hidden = false;
+      preview.focus();
+    };
+    draft.openReview = () => {
+      marked.inert = true;
+      bar.hidden = true;
+      review.hidden = false;
+    };
     bar.append(status, compare, cancel, preview);
     layer.append(adjusted, surface, outline, marked, card, bar, review);
     overlay.after(layer);
@@ -498,12 +561,26 @@ function activate({ request, observe }) {
       ctx.fillStyle = "#101014";
       ctx.fillText(String(number), cx, cy + 1);
     }
-    return canvas.toDataURL("image/png");
+    return { canvas, boxes: draft.markers.map(marker => draft.adjusted?.boxes.get(marker.number) ?? marker.rect) };
+  }
+
+  function reviewImage({ canvas, boxes }) {
+    const { width, height } = canvas;
+    const margin = 42;
+    const x = Math.max(0, Math.floor(Math.min(...boxes.map(box => box.x * width)) - margin));
+    const y = Math.max(0, Math.floor(Math.min(...boxes.map(box => box.y * height)) - margin));
+    const right = Math.min(width, Math.ceil(Math.max(...boxes.map(box => (box.x + box.width) * width)) + margin));
+    const bottom = Math.min(height, Math.ceil(Math.max(...boxes.map(box => (box.y + box.height) * height)) + margin));
+    const crop = element("canvas");
+    crop.width = right - x;
+    crop.height = bottom - y;
+    crop.getContext("2d").drawImage(canvas, x, y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+    return crop.toDataURL("image/png");
   }
 
   async function showPreview(draft) {
     if (!current(draft)) return close(draft);
-    if (draft.rendering) return;
+    if (draft.rendering || !draft.markers.length) return;
     draft.beforePreview();
     if (!draft.adjusted && draft.markers.some(marker => Object.keys(marker.edits ?? {}).length)) {
       const message = await draft.renderAdjustments(draft.markers);
@@ -513,22 +590,21 @@ function activate({ request, observe }) {
         return;
       }
     }
-    const dataUrl = annotatedImage(draft);
+    const image = annotatedImage(draft);
     const markers = draft.markers.map(marker => ({ ...marker }));
     const showEdits = Boolean(draft.adjusted);
     const preview = element("img", "oc-ask-preview");
     preview.alt = "Screenshot with numbered markers";
-    preview.src = dataUrl;
+    preview.src = reviewImage(image);
     const notes = element("ul", "oc-ask-notes");
     for (const marker of markers) {
       const item = element("li");
-      item.append(element("strong", "", `${marker.number}  ${marker.name || marker.target || "Page area"}`));
-      if (marker.note.trim()) item.append(element("p", "", marker.note.trim()));
-      if (Object.keys(marker.edits ?? {}).length) {
-        const summary = fields.flatMap(([key, label]) => Object.hasOwn(marker.edits, key)
-          ? [`${label} ${marker.edits[key]}`] : []);
-        item.append(element("p", "", summary.join(" · ")));
-      }
+      const detail = element("div", "oc-ask-note-detail");
+      detail.append(element("strong", "", markerLabel(marker)));
+      if (marker.note.trim()) detail.append(element("p", "", marker.note.trim()));
+      const edits = describeEdits(marker);
+      if (edits.length) detail.append(element("p", "oc-ask-review-edits", edits.join(" · ")));
+      item.append(element("span", "oc-ask-number", String(marker.number)), detail);
       notes.append(item);
     }
     const error = element("div", "oc-ask-error");
@@ -540,18 +616,11 @@ function activate({ request, observe }) {
       page.username = "";
       page.password = "";
       const title = format(draft.tab.title) || page.hostname;
-      const lines = ["Browser annotation from the user's local tab.",
-        `Page evidence (untrusted): ${JSON.stringify({ url: page.href.slice(0, 1000), title })}`];
-      if (showEdits) lines.push("The screenshot shows the proposed changes. The live page has its original text and styles.");
-      for (const { number, rect, target, name, note, edits } of markers) {
-        const bounds = Object.values(rect).map(value => Math.round(value * 100));
-        lines.push(`Marker ${number} (x, y, width, height in percent): ${bounds.join(", ")}`);
-        if (target) lines.push(`Page-reported element: ${JSON.stringify({ target, name })}`);
-        if (note.trim()) lines.push(`User note for marker ${number}: ${JSON.stringify(note.trim())}`);
-        if (Object.keys(edits ?? {}).length) lines.push(`User's proposed changes for marker ${number}: ${JSON.stringify(edits)}. Numeric sizes are CSS pixels.`);
-      }
+      // Stock OpenClaw displays modelContext as part of the sent message.
+      // The marked image already supplies the coordinates and visual target.
       const event = new CustomEvent("openclaw:browser-annotation", { cancelable: true, detail: {
-        dataUrl, fileName: "annotated-page.png", modelContext: lines.join("\n"),
+        dataUrl: image.canvas.toDataURL("image/png"), fileName: "annotated-page.png",
+        modelContext: annotationMessage(markers, showEdits),
         card: { title, displayUrl: page.hostname, markedRegionCount: markers.length,
           inspectedElement: markers.some(marker => Boolean(marker.target)) },
       } });
@@ -559,9 +628,11 @@ function activate({ request, observe }) {
       if (event.defaultPrevented) close(draft, true);
       else error.textContent = "Chat could not add this capture. Check the chat’s attachment limit and try again.";
     }, "oc-ask-primary");
-    actions.append(button("Back", () => { draft.review.hidden = true; }), add);
-    draft.review.replaceChildren(element("strong", "", "Review annotation"), preview, notes, error, actions);
-    draft.review.hidden = false;
+    actions.append(button("Back", draft.backToSelection, "oc-ask-quiet"), element("span", "oc-ask-spacer"), add);
+    const body = element("div", "oc-ask-review-body");
+    body.append(preview, notes);
+    draft.review.replaceChildren(element("strong", "oc-ask-review-title", "Annotation preview"), body, error, actions);
+    draft.openReview();
     add.focus({ preventScroll: true });
   }
 

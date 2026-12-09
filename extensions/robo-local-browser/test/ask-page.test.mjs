@@ -3,7 +3,24 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
-const { default: ui } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+const { default: ui, annotationMessage } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+
+test("annotation chat text describes the notes and edits without exposing page data", () => {
+  const markers = [{
+    number: 1,
+    note: "Make this easier to see.",
+    edits: { text: "Continue", padding: 12 },
+    target: "button#internal-id",
+    name: "Untrusted page text",
+    rect: { x: .42, y: .28, width: .23, height: .08 },
+  }, { number: 2, note: "" }];
+  assert.equal(annotationMessage(markers, true),
+    "2 marked areas on the attached page.\n" +
+    "The preview shows edits for review. The live page still has its original appearance.\n" +
+    "Marker 1 · Make this easier to see. · Text: Continue · Padding: 12 px");
+  assert.equal(annotationMessage([{ number: 1, note: "" }], false),
+    "1 marked area on the attached page.");
+});
 
 test("the packaged entry leaves browser-only clients alone", () => {
   const window = {};
