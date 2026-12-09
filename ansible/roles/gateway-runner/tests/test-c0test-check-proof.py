@@ -68,7 +68,11 @@ class ExactProof(unittest.TestCase):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             frozen = FROZEN_PLAN_TEST.parent / Path(name).name
+            # Shared modules can evolve independently of the reset's accepted
+            # source. Keep the historical bytes in the positive test fixture.
+            frozen_source = FROZEN_PLAN_TEST.parent / 'source-inputs' / name
             source = (FROZEN_PLAN_TEST.parent / 'provider-inputs' / name if name in FROZEN_PROVIDER_INPUTS else
+                      frozen_source if frozen_source.is_file() else
                       FROZEN_PLAN_TEST if name == PLAN_TEST else
                       frozen if name in {'tofu/customers/tests/team-server-host.tftest.hcl', 'tofu/customers/tests/team-server.tftest.hcl'} else
                       frozen if name in {'tofu/customers/main.tf', 'tofu/customers/variables.tf', 'tofu/customers/warp.tf'} else ROOT / name)
