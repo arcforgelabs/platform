@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-09",
+  "base": "82f0a5304eee93bd0378188caccbd3dda460afac",
+  "trackedDiffSha256": "2a70e4f7c95ee6588953bdbb1cd9f17fc07e899bfc1b4108bd924acae8e53f21",
+  "worker": {
+    "command": "python3 ansible/roles/gateway-runner/tests/test-c235hc-bwrap-profile.py",
+    "tests": 60,
+    "result": "pass",
+    "includes": "acceptance and command-trace equality against pinned source82"
+  },
+  "controller": {
+    "command": "TMPDIR=<short private temporary directory> python3 ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py",
+    "tests": 173,
+    "result": "pass",
+    "firstAttempt": {
+      "tests": 173,
+      "errors": 3,
+      "cause": "AF_UNIX path too long under inherited long TMPDIR",
+      "resolution": "Used a private short temporary directory; no test assertions or product code changed for this environment failure."
+    }
+  },
+  "diffCheck": "pass",
+  "historyBundle": {
+    "heads": 15,
+    "verification": "pass with required prerequisite commits available in the Platform repository"
+  },
+  "credentialPatternCheck": "pass on six initial preserved text artifacts; not a universal secret certification",
+  "notRun": [
+    "hosted exact-head PR CI",
+    "live installation",
+    "customer retry",
+    "real ClawSweeper acceptance",
+    "same-profile isolation acceptance"
+  ]
+}

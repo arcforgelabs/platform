@@ -429,6 +429,10 @@ The structure stage has these exact fixed suffixes:
 - body_abi, body_construct, body_terminator and body_brace.
 
 Each suffix extends loaded_policy_complete_structure_ in the receipt.
+Header match failures can further use header_flags, header_continuation, header_compact,
+header_condition or header_assignment. These fixed labels describe unsupported shapes,
+not valid or invalid policy. Classification masks quoted text and examines at most 4096 characters.
+Long or unknown shapes retain header. These labels do not permit new header syntax.
 The generic loaded_policy_complete_structure label remains for unexpected failures.
 Nested structural failures retain only exact fixed labels. The controller rejects other labels.
 These labels are diagnostic only. They change no accepted map, command or effect order.

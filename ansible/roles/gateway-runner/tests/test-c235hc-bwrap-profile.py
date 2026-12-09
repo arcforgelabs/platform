@@ -74,8 +74,34 @@ def structure_cases():
         ("assignment_negative_brace", b'@{ROOT}=/opt/PRIVATE}\n' + good, "pattern"),
         ("assignment_depth", b'@{ROOT}=/opt/' + b'{' * 33 + b'PRIVATE' + b'}' * 33 + b'\n' + good, "pattern"),
         ("unbalanced_pattern", body(b'/opt/{PRIVATE,x r,'), "pattern"),
-        ("unsupported_flags", header(b'profile unrelated /opt/example flags=(complain) {'), "header"),
-        ("late_assignment", good + b'@{LATE}=/opt/PRIVATE\n', "header"),
+        ("unsupported_flags", header(b'profile unrelated /opt/example flags=(complain) {'), "header_flags"),
+        ("late_assignment", good + b'@{LATE}=/opt/PRIVATE\n', "header_assignment"),
+        ("bare_flags", header("profile unrelated /opt/example (attach_disconnected) {".encode()), "header_flags"),
+        ("spaced_flags", header("profile unrelated /opt/example flags = ( attach_disconnected ) {".encode()), "header_flags"),
+        ("flag_list", header("profile unrelated /opt/example flags=(enforce,mediate_deleted) {".encode()), "header_flags"),
+        ("invalid_flags", header("profile unrelated /opt/example flags=(PRIVATE) {".encode()), "header_flags"),
+        ("empty_flags", header("profile unrelated /opt/example flags=() {".encode()), "header_flags"),
+        ("conflicting_flags", header("profile unrelated /opt/example flags=(enforce,complain) {".encode()), "header_flags"),
+        ("continued_header", header("profile unrelated\n /opt/example\n {".encode()), "header_continuation"),
+        ("continued_flags", header("profile unrelated /opt/example flags=(".encode()), "header_continuation"),
+        ("continued_path", header("/opt/PRIVATE".encode()), "header_continuation"),
+        ("compact_empty", header("profile unrelated /opt/example {}".encode()), "header_compact"),
+        ("compact_body", header("profile unrelated /opt/example { /opt/file r, }".encode()), "header_compact"),
+        ("compact_multiple", header("profile unrelated {} profile helper {}".encode()), "header_compact"),
+        ("compact_flags_precedence", header("profile unrelated /opt/example flags=(PRIVATE) {}".encode()), "header_compact"),
+        ("condition", header("profile unrelated /opt/example xattrs=(user.PRIVATE=secret) {".encode()), "header_condition"),
+        ("condition_flags_precedence", header("profile unrelated /opt/example xattrs=(user.PRIVATE=secret) flags=(complain) {".encode()), "header_condition"),
+        ("unknown_header", header("PRIVATE unexpected tokens ??? {".encode()), "header"),
+        ("quoted_flag_text", header("profile \"PRIVATE flags=(complain)\" extra tokens {".encode()), "header"),
+        ("quoted_condition_text", header("profile \"PRIVATE xattrs=(user.secret=x)\" extra tokens {".encode()), "header"),
+        ("quoted_brace_text", header("profile \"PRIVATE {}\" extra tokens {".encode()), "header"),
+        ("malformed_flags", header("profile unrelated /opt/example flags=PRIVATE {".encode()), "header"),
+        ("oversized_header", header(b"profile " + b"PRIVATE" * 1000), "header"),
+        ("exotic_header", header("profile unrelated /opt/PRIVATE\u0000 flags=(complain) {".encode()), "charset"),
+        ("unicode_header", header("profile PRIVATE /opt/☃ flags=(complain) {".encode()), "charset"),
+        ("unclosed_header_quote", header("profile \"PRIVATE flags=(complain) {".encode()), "quote"),
+        ("escaped_header", header("profile PRIVATE /opt/escape\\ flags=(complain) {".encode()), "escape"),
+        ("protected_explicit_attachment", header("profile /opt/PRIVATE /usr/bin/bwrap {".encode()), "attachment"),
         ("namespace_name", header(b'profile :ns:PRIVATE /opt/example {'), "name"),
         ("qualified_name", header(b'profile extra//PRIVATE /opt/example {'), "name"),
         ("attachment_pattern", header(b'profile unrelated /opt/* {'), "attachment"),
@@ -778,17 +804,17 @@ else:
                 self.assertEqual(before, {p.relative_to(self.root): p.read_bytes()
                                          for p in self.root.rglob("*") if p.is_file()})
 
-    def test_complete_structure_acceptance_invariant_against_047f3042(self):
-        revision = "047f30429aeeaa6017fa0c24c0b44f88adbfbbc5"
+    def test_complete_structure_acceptance_invariant_against_82f0a530(self):
+        revision = "82f0a5304eee93bd0378188caccbd3dda460afac"
         relative = "ansible/roles/gateway-runner/files/c235hc-bwrap-profile-worker.py"
         result = subprocess.run(["git", "show", revision + ":" + relative],
                                 cwd=WORKER.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:
             self.skipTest("Pinned git baseline unavailable in this checkout")
         self.assertEqual(hashlib.sha256(result.stdout).hexdigest(),
-                         "2657bfc8362ab174c9284c86d87928762d716c924314c231a37a002337397ac1")
+                         "f03c7ad418bc2a6e37aeeceb9866cfcb8d5b3ae9f276d30749f83c41db4a48bd")
         baseline = types.ModuleType("baseline_worker")
-        exec(compile(result.stdout, "git:047f3042", "exec"), baseline.__dict__)
+        exec(compile(result.stdout, "git:82f0a530", "exec"), baseline.__dict__)
         binary = b"fixture complete original load buffer\x00"
         for label, expanded, expected in structure_cases():
             traces = []

@@ -1,0 +1,54 @@
+[
+  {
+    "case": "plain",
+    "compile_exit": 0,
+    "compiled_bytes": 4052,
+    "preprocess_exit": 0,
+    "map": {
+      "unrelated": "/opt/example",
+      "helper": null
+    }
+  },
+  {
+    "case": "flags_spaces",
+    "compile_exit": 0,
+    "compiled_bytes": 4076,
+    "preprocess_exit": 0,
+    "stage": "loaded_policy_complete_structure_header"
+  },
+  {
+    "case": "flag_enforce",
+    "compile_exit": 0,
+    "compiled_bytes": 4052,
+    "preprocess_exit": 0,
+    "stage": "loaded_policy_complete_structure_header"
+  },
+  {
+    "case": "flag_mediate_deleted",
+    "compile_exit": 0,
+    "compiled_bytes": 4076,
+    "preprocess_exit": 0,
+    "stage": "loaded_policy_complete_structure_header"
+  },
+  {
+    "case": "multiline_header",
+    "compile_exit": 0,
+    "compiled_bytes": 4052,
+    "preprocess_exit": 0,
+    "stage": "loaded_policy_complete_structure_header"
+  },
+  {
+    "case": "empty_compact",
+    "compile_exit": 0,
+    "compiled_bytes": 4052,
+    "preprocess_exit": 0,
+    "stage": "loaded_policy_complete_structure_header"
+  },
+  {
+    "case": "late_variable",
+    "compile_exit": 1,
+    "compiled_bytes": 0,
+    "preprocess_exit": 1,
+    "stage": "loaded_policy_complete_structure_header"
+  }
+]

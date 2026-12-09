@@ -1,0 +1,10 @@
+{
+  "job": "20261208T214621Z-3a5c7162",
+  "command": "customer-bubblewrap-profile c235hc 82f0a5304eee93bd0378188caccbd3dda460afac",
+  "caller": "arc-c235hc-structure-reasons",
+  "state": "done",
+  "exit": 1,
+  "offset": 68,
+  "next": 367,
+  "more": false
+}

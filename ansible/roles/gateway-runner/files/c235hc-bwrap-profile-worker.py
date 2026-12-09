@@ -421,6 +421,11 @@ COMPLETE_STRUCTURE_STAGES = frozenset((
     "loaded_policy_complete_structure_tokens",
     "loaded_policy_complete_structure_pattern",
     "loaded_policy_complete_structure_header",
+    "loaded_policy_complete_structure_header_flags",
+    "loaded_policy_complete_structure_header_continuation",
+    "loaded_policy_complete_structure_header_compact",
+    "loaded_policy_complete_structure_header_condition",
+    "loaded_policy_complete_structure_header_assignment",
     "loaded_policy_complete_structure_name",
     "loaded_policy_complete_structure_attachment",
     "loaded_policy_complete_structure_body_abi",
@@ -492,6 +497,27 @@ def proof_pattern(token):
                       "loaded_policy_complete_structure_pattern")
 
 
+def unsupported_header_stage(line):
+    # Shape diagnostics only. Never feed this result back into acceptance.
+    stage = "loaded_policy_complete_structure_header"
+    if len(line) > 4096:
+        return stage
+    visible = re.sub(r'"[^"\n]*"', '""', line)
+    if re.match(r'^@\{[A-Za-z_][A-Za-z0-9_]*\}\s*\+?=', visible):
+        return stage + "_assignment"
+    if not re.match(r'^(?:profile\s+|/)', visible):
+        return stage
+    if re.search(r'(?:^|\s)xattrs\s*=', visible):
+        return stage + "_condition"
+    if re.search(r'(?:^|\s)\{\s*\S', visible):
+        return stage + "_compact"
+    if "{" not in visible:
+        return stage + "_continuation"
+    if re.search(r'(?:\bflags\s*=\s*|\s)\([^()]*\)\s*\{$', visible):
+        return stage + "_flags"
+    return stage
+
+
 def complete_source_map(expanded):
     # Restricted grammar, not a semantic parser. Compile the complete source
     # afterwards to check real AppArmor semantics, without loading any policy.
@@ -522,8 +548,8 @@ def complete_source_map(expanded):
                     proof_pattern(token)
                 continue
             match = header.fullmatch(line)
-            structure_require(match is not None,
-                              "loaded_policy_complete_structure_header")
+            if match is None:
+                raise PolicyInspectionFailure(unsupported_header_stage(line))
             keyword, name, attachment, flags = match.groups()
             name = name.strip('"')
             attachment = attachment.strip('"') if attachment else None

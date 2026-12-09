@@ -1,0 +1,18 @@
+{
+  "window_status": "closed",
+  "window": 710291,
+  "start_ticks": "15619091",
+  "since": "2026-12-08T21:45:20Z",
+  "digest": "90186ded62093d020a0fcc16b11ad0f2e508e49bfea627a4f0057c08f9a12e94",
+  "covers": [
+    "go customer-bubblewrap-profile c235hc 82f0a5304eee93bd0378188caccbd3dda460afac"
+  ],
+  "approved_at": "2026-12-08T21:46:16Z",
+  "until": "2026-12-08T22:16:16Z",
+  "used": [
+    "go customer-bubblewrap-profile c235hc 82f0a5304eee93bd0378188caccbd3dda460afac"
+  ],
+  "unused": [],
+  "reason": "all used",
+  "closed_at": "2026-12-08T21:46:26Z"
+}

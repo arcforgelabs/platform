@@ -946,6 +946,11 @@ tofu() {
             "complete_structure_tokens",
             "complete_structure_pattern",
             "complete_structure_header",
+            "complete_structure_header_flags",
+            "complete_structure_header_continuation",
+            "complete_structure_header_compact",
+            "complete_structure_header_condition",
+            "complete_structure_header_assignment",
             "complete_structure_name",
             "complete_structure_attachment",
             "complete_structure_body_abi",
@@ -977,6 +982,11 @@ tofu() {
                       "loaded_policy_complete_structure_header\nPRIVATE"):
             with self.subTest(stage=stage), self.assertRaises(ValueError):
                 pcg.valid_bwrap_profile_receipt(dict(refused, stage=stage))
+        for suffix in ("flags", "continuation", "compact", "condition", "assignment"):
+            for extra in ("/private/path", ":17", "_PRIVATE", "\nPRIVATE", "_" + "a" * 64, "\x00"):
+                with self.subTest(suffix=suffix, extra=extra), self.assertRaises(ValueError):
+                    pcg.valid_bwrap_profile_receipt(dict(
+                        refused, stage="loaded_policy_complete_structure_header_" + suffix + extra))
         for key, value in (("status", "SYNTHETIC-SECRET"), ("prestate", "/private/path"),
                            ("created", 1), ("profile_sha256", "a" * 64), ("probe_status", "stderr"), ("stage", "/secret/path")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid fixed profile receipt"):
