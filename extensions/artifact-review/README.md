@@ -71,4 +71,4 @@ For a restricted tool profile, the compact tools.alsoAllow grant is the runtime 
 Exact tool names are the least-privilege alternative. tools.sandbox.tools remains a separate gate.
 Check policy in a fresh agent session after a change.
 
-This is an initial 0.1.0 release. Local source and browser checks do not establish every installed host's behavior.
+Check the installed review and handoff on the target Gateway after updating.

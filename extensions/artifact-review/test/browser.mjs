@@ -17,6 +17,23 @@ const tool=factories.get('artifact_review_publish').create({...binding,sessionId
 const published=await tool.execute('test',{title:'Parallel review sample',html,sha256:sha});
 assert.equal(descriptor.surface,'inline');assert.deepEqual(descriptor.requiredScopes,['operator.write']);assert.equal(published.details.pluginInlineView.version,1);
 const payload=published.details.pluginInlineView.payload;
+
+const beginParams={...binding,id:payload.id,version:0,requestId:'00000000-0000-4000-8000-000000000000',noteIds:[]};
+const handler={params:beginParams,assertHandlerCurrent(){}};
+const mutationWithoutTarget={assertCurrent(){},assertTargetCurrent(b){assert.deepEqual(b,binding);}};
+const hostAccess=(overrides={})=>({
+  target:{...binding,sessionId:'browser-incarnation',...overrides},assertCurrent(){}
+});
+assert.throws(()=>methods.get('artifact-review.begin')({
+  ...handler,sessionAccessAuthority:hostAccess({sessionId:'after-reset'}),
+  sessionMutationAuthorization:{...mutationWithoutTarget,admittedTarget:hostAccess().target}
+}),/earlier conversation incarnation/);
+assert.throws(()=>methods.get('artifact-review.begin')({
+  ...handler,sessionAccessAuthority:hostAccess({sessionKey:'agent:arc:other'})
+}),/does not match this review/);
+assert.throws(()=>methods.get('artifact-review.begin')({
+  ...handler,sessionMutationAuthorization:mutationWithoutTarget
+}),/identity is unavailable/);
 const pixelHtml='<style>body{margin:0}main{margin-left:50px;margin-top:40px}.square{width:180px;height:180px;background:#f00;position:relative}.stripe{position:absolute;left:40px;top:0;width:20px;height:180px;background:#00f}</style><div class="square"><div class="stripe"></div></div>';
 const pixelResult=await tool.execute('pixel',{title:'Offset pixel alignment',html:pixelHtml,sha256:createHash('sha256').update(pixelHtml).digest('hex')});const pixelPayload=pixelResult.details.pluginInlineView.payload;
 const manifest=JSON.parse(await readFile('openclaw.plugin.json','utf8'));
@@ -38,7 +55,7 @@ try{
       if(routes.has(url.pathname)){routes.get(url.pathname).handler(req,res);return;}
       if(url.pathname==='/rpc'){
         let body='';for await(const part of req)body+=part;if(body.length>4_000_000)throw Error('Too large');const {method,params}=JSON.parse(body);
-        const result=await methods.get(method)({params,assertHandlerCurrent(){},sessionMutationAuthorization:{admittedTarget:{...binding,sessionId:'browser-incarnation'},assertCurrent(){},assertTargetCurrent(b){assert.deepEqual(b,binding);}}});res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;
+        const result=await methods.get(method)({params,assertHandlerCurrent(){},sessionAccessAuthority:hostAccess(),sessionMutationAuthorization:mutationWithoutTarget});res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;
       }
       res.setHeader('Content-Security-Policy',csp);
       if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/'+manifest.controlUi.styles[0]+'"></head><body style="margin:0;--surface:#ffffff;--text:#172033;--accent:#487bff"><div id="inline"></div><div id="panel"></div><div id="composer"></div><script type="module" src="/harness.js"></script></body></html>');return;}

@@ -1,7 +1,7 @@
 {
   "id": "arcforgelabs-artifact-review",
   "name": "Artifact Review",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Review static HTML/SVG in a sandbox. Save session-shared notes without sending them.",
   "configSchema": {
     "type": "object",
