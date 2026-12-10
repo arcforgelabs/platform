@@ -500,11 +500,15 @@ master_frontend() {
   local origin=https://prod-keycloak.tail652898.ts.net
   bootstrap_env
   admin_session
-  admin_get master | jq -e 'select(.realm == "master") | (.attributes // {})' \
-    >"$run/master-attributes.json" || die "could not read master realm attributes"
+  # Keycloak's realm PUT replaces custom attributes and defaults omitted
+  # device authorization settings, so carry those fields through the update.
+  admin_get master | jq -e '
+    select(.realm == "master")
+    | {attributes: (.attributes // {}), oauth2DeviceCodeLifespan, oauth2DevicePollingInterval}
+  ' >"$run/master-settings.json" || die "could not read master realm settings"
 
-  if ! jq -e --arg origin "$origin" '.frontendUrl == $origin' "$run/master-attributes.json" >/dev/null; then
-    jq --arg origin "$origin" '{attributes: (. + {frontendUrl: $origin})}' "$run/master-attributes.json" \
+  if ! jq -e --arg origin "$origin" '.attributes.frontendUrl == $origin' "$run/master-settings.json" >/dev/null; then
+    jq --arg origin "$origin" '.attributes.frontendUrl = $origin' "$run/master-settings.json" \
       >"$run/master-frontend.json"
     curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
       --request PUT --header "@$run/header" --header 'Content-Type: application/json' \

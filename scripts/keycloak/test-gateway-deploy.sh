@@ -166,12 +166,12 @@ if out="$(run migrate-management)"; then bad "migration accepted failed validati
 [ "$(jq -r .secret "$work/kv/keycloak-customer_admin-client")" = "$adm" ] && ok "bootstrap recovery custody preserved" || bad "bootstrap custody changed"
 if out="$(run retire-bootstrap </dev/null)"; then bad "retirement accepted failed validation"; else ok "retirement refuses failed durable validation"; fi
 grep -q -- '--request PUT' "$work/log/curl.argv" && bad "retirement wrote before validation" || ok "no remote write after failed validation"
-echo '{"realm":"master","attributes":{"frontendUrl":"https://accounts.arcforge.au","unrelated":"keep"}}' >"$work/log/master-realm.json"
+echo '{"realm":"master","oauth2DeviceCodeLifespan":350,"oauth2DevicePollingInterval":7,"attributes":{"frontendUrl":"https://accounts.arcforge.au","unrelated":"keep"}}' >"$work/log/master-realm.json"
 : >"$work/log/curl.argv"
 out="$(run master-frontend)" && ok "master frontend operation verifies the new issuer" || bad "master frontend failed: $out"
-jq -e '.realm == "master" and .attributes == {
+jq -e '.realm == "master" and .oauth2DeviceCodeLifespan == 350 and .oauth2DevicePollingInterval == 7 and .attributes == {
     frontendUrl:"https://prod-keycloak.tail652898.ts.net", unrelated:"keep"
-  }' "$work/log/master-realm.json" >/dev/null && ok "master frontend preserves other attributes" || bad "master realm attributes changed unexpectedly"
+  }' "$work/log/master-realm.json" >/dev/null && ok "master frontend preserves other settings" || bad "master realm settings changed unexpectedly"
 out="$(run master-frontend)" && ok "master frontend can be verified again" || bad "repeated master frontend failed: $out"
 [ "$(grep -c -- '--request PUT' "$work/log/curl.argv")" = 1 ] && ok "master frontend writes only on change" || bad "expected exactly one master PUT"
 rm "$work/log/master-realm.json"
