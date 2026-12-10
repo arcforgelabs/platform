@@ -155,7 +155,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Apply the OpenBao port guard changes
 
 - name: Install the port guard unit
   ansible.builtin.copy:
@@ -164,7 +163,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Apply the OpenBao port guard changes
 
 - name: Enable the port guard
   ansible.builtin.systemd_service:
@@ -172,6 +170,13 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# OpenBao requires the guard unit. Replace the rules atomically without stopping
+# that unit. Apply the file on retry even if a previous run already copied it.
+- name: Apply the OpenBao port guard rules without a service restart
+  ansible.builtin.command: /usr/sbin/nft -f /etc/openbao-guard.nft
+  changed_when: false
+  when: not ansible_check_mode
 
 - name: Make the package cache directory
   ansible.builtin.file:
