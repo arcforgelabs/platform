@@ -48,10 +48,10 @@ key=$(sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}")
 echo "Step 2 of 2: sign in to the gateway. Type the FIDO PIN (prompt 'Enter PIN for ED25519-SK key'), then touch the key." >&2
 connection=(-T)
 if [ "$step" = gateway-role ]; then
-  connection+=(-o StrictHostKeyChecking=yes)
+  connection+=(-o StrictHostKeyChecking=yes --)
   gateway=gateway-samuel
 else
   gateway="${OPENBAO_GATEWAY:-prod-forge-gateway}"
 fi
 printf '%s\n' "$key" |
-  ssh "${connection[@]}" -- "$gateway" sudo -n platform-openbao "$step" "$1"
+  ssh "${connection[@]}" "$gateway" sudo -n platform-openbao "$step" "$1"
