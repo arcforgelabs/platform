@@ -287,6 +287,48 @@ def gateway_endpoint(value):
     )
 
 
+def saved_gateway(state):
+    if state.is_symlink():
+        raise RuntimeError("Refusing a linked Desktop config")
+    gateway = json.loads(state.read_text(encoding="utf-8")).get("gateway", {})
+    address = gateway.get("remote", {}).get("url")
+    if gateway.get("mode") == "remote" and isinstance(address, str):
+        try:
+            return gateway_endpoint(address)
+        except argparse.ArgumentTypeError:
+            pass
+    raise RuntimeError("The saved Desktop profile needs a valid remote Gateway address")
+
+
+def restore_window(state_dir):
+    expected = os.fsencode(f"OPENCLAW_STATE_DIR={state_dir}")
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            if (process.stat().st_uid != os.getuid() or
+                    os.readlink(process / "exe").removesuffix(" (deleted)") != APP):
+                continue
+            entries = (process / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if expected not in entries:
+            continue
+        key = b"DBUS_SESSION_BUS_ADDRESS="
+        address = next((entry.removeprefix(key) for entry in entries if entry.startswith(key)), b"")
+        if not address.startswith(b"unix:path=/tmp/dbus-"):
+            continue
+        try:
+            run(["/usr/bin/gdbus", "call", "--address", os.fsdecode(address), "--timeout", "2",
+                 "--dest", "au.arcforge.openclaw.desktop.SingleInstance",
+                 "--object-path", "/au/arcforge/openclaw/desktop/SingleInstance",
+                 "--method", "org.SingleInstance.DBus.ExecuteCallback", "[]", str(Path.home())])
+        except (RuntimeError, subprocess.SubprocessError):
+            continue
+        return True
+    return False
+
+
 def main():
     os.umask(0o077)
     if len(sys.argv) == 4 and sys.argv[1] == "--private-session":
@@ -298,6 +340,7 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--self-test", action="store_true")
     choice.add_argument("--gateway", type=gateway_endpoint, help="Gateway address from Platform")
+    choice.add_argument("--open", action="store_true", help="Open from the app menu")
     args = parser.parse_args()
     if args.self_test:
         with tempfile.TemporaryDirectory(prefix="oc-keyring-fixture-") as tmp:
@@ -317,28 +360,31 @@ def main():
                 raise RuntimeError("Could not reopen the unchanged keyring")
             print("PASS: automatic unlock, saved item reuse, and safe failure with corrupt protection data")
         return 0
+    profile = Path.home() / ".openclaw-wsl-desktop"
+    config = profile / "state" / "openclaw.json"
+    if args.open and (not os.environ.get("WSL_DISTRO_NAME") or os.getuid() == 0 or
+                      not (config.exists() or config.is_symlink())):
+        os.execv(APP, [APP])
     if os.getuid() == 0:
         raise RuntimeError("Use a regular Ubuntu user for this new Desktop profile")
-    home = Path.home()
-    root = private_dir(home / ".openclaw-wsl-desktop")
+    root = private_dir(profile)
+    state = private_dir(root / "state") / "openclaw.json"
+    address = saved_gateway(state) if args.open else args.gateway
     fd = os.open(root / "launch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        state = private_dir(root / "state") / "openclaw.json"
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if saved_gateway(state) != address:
+                raise RuntimeError("The saved profile does not match the requested remote Gateway")
+            if restore_window(state.parent):
+                return 0
+            raise RuntimeError("OpenClaw is still starting. Try opening it again.")
         try:
             with state.open("x", encoding="utf-8") as f:
-                json.dump({"gateway": {"mode": "remote", "remote": {"url": args.gateway}}}, f)
+                json.dump({"gateway": {"mode": "remote", "remote": {"url": address}}}, f)
         except FileExistsError:
-            # Do not overwrite app-owned settings. Do not admit local mode on this route.
-            if state.is_symlink():
-                raise RuntimeError("Refusing a linked Desktop config")
-            gateway = json.loads(state.read_text(encoding="utf-8")).get("gateway", {})
-            saved = gateway.get("remote", {}).get("url")
-            try:
-                matches = isinstance(saved, str) and gateway_endpoint(saved) == args.gateway
-            except argparse.ArgumentTypeError:
-                matches = False
-            if gateway.get("mode") != "remote" or not matches:
+            if saved_gateway(state) != address:
                 raise RuntimeError("The saved profile does not match the requested remote Gateway")
         return isolated_run(root, "app")
     finally:

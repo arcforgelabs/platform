@@ -52,7 +52,8 @@ Connection Settings.
 On Windows, download the same file and install it from the Ubuntu WSL terminal
 with `sudo apt install /mnt/c/Users/<you>/Downloads/<filename>.deb`. Start the
 remote profile with `openclaw-arcforge-wsl --gateway <address-from-platform>`.
-Use the same Ubuntu and Windows user accounts on later launches. The launcher
+Then use **Arc Forge OpenClaw** from Start to reopen that profile. Use the
+same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.
 
@@ -63,7 +64,8 @@ The socket sits in a private runtime directory and is removed when OpenClaw
 quits. OpenClaw still opens if accessibility cannot start.
 
 In the WSL desktop chat, **Ctrl+V** can attach a screenshot from the Windows
-clipboard. **Attach → File** opens the Windows file picker. Both use Windows
+clipboard. **Attach → File** and **Attach → Media** open the Windows file picker.
+These actions use Windows
 interop, which must be enabled for the Ubuntu distribution. Include a fresh
 Snipping Tool screenshot and a file selected from Windows Downloads in the
 Windows pilot. Also check text paste and picker cancellation.

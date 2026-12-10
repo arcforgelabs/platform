@@ -26,6 +26,7 @@ git -C "$source" apply "$component/desktop-cli-version.patch"
 git -C "$source" apply "$component/desktop-link-registration.patch"
 git -C "$source" apply "$component/gateway-switch-fixture.patch"
 git -C "$source" apply "$component/wsl-attachments.patch"
+git -C "$source" apply "$component/wsl-window-and-attachments.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -99,10 +100,12 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
     createUpdaterArtifacts: false,
     linux: {
       deb: {
+        desktopTemplate: "target/arcforge/openclaw-hidden.desktop",
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
                   "at-spi2-core", "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
         files: {
           "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl",
+          "/usr/share/applications/openclaw-arcforge-desktop.desktop": "target/arcforge/openclaw.desktop",
           "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
         }
       }
@@ -110,6 +113,10 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
   }
 }')
 install -Dm755 "$component/openclaw-arcforge-wsl" target/arcforge/openclaw-arcforge-wsl
+install -Dm644 "$component/openclaw.desktop" target/arcforge/openclaw.desktop
+# Keep Tauri's product-name entry hidden. WSLg looks up the running window by its app ID.
+cp target/arcforge/openclaw.desktop target/arcforge/openclaw-hidden.desktop
+printf 'NoDisplay=true\n' >> target/arcforge/openclaw-hidden.desktop
 pnpm --store-dir "$work/pnpm-store" dlx @tauri-apps/cli@2.11.4 build --bundles deb --config "$config"
 shopt -s nullglob
 packages=(target/release/bundle/deb/*.deb)
@@ -130,6 +137,10 @@ sudo apt-get install -y --reinstall -- "$package"
 cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge-desktop
 cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
 openclaw-arcforge-wsl --help >/dev/null
+cmp "$component/openclaw.desktop" "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
+grep -Fx 'NoDisplay=true' "$work/package/usr/share/applications/Arc Forge OpenClaw.desktop"
+test -s "$work/package/usr/share/icons/hicolor/32x32/apps/openclaw-arcforge-desktop.png"
+/usr/bin/python3 "$component/test-wsl-launcher.py" /usr/bin/openclaw-arcforge-wsl
 
 mkdir -p "$out/proof"
 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- \

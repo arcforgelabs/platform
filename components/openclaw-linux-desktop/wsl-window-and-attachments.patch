@@ -1,0 +1,495 @@
+diff --git a/apps/linux/src-tauri/src/window_chrome_linux.rs b/apps/linux/src-tauri/src/window_chrome_linux.rs
+index b5a08558d..c30b6c1b9 100644
+--- a/apps/linux/src-tauri/src/window_chrome_linux.rs
++++ b/apps/linux/src-tauri/src/window_chrome_linux.rs
+@@ -1,6 +1,25 @@
+ //! WebKit consumes edge presses before GTK's bubbling window handlers. Capture
+ //! them on the native window so dashboard and child browser views stay resizable.
+-use gtk::prelude::*;
++use gtk::{gdk, prelude::*};
++use std::{cell::RefCell, rc::Rc};
++
++const EDGE_WIDTH: f64 = 8.0;
++const CORNER_LENGTH: f64 = 16.0;
++
++struct ResizeCursor {
++    surface: gdk::Window,
++    previous: Option<gdk::Cursor>,
++    resize: gdk::Cursor,
++    edge: gdk::WindowEdge,
++}
++
++impl Drop for ResizeCursor {
++    fn drop(&mut self) {
++        if !self.surface.is_destroyed() && self.surface.cursor().as_ref() == Some(&self.resize) {
++            self.surface.set_cursor(self.previous.as_ref());
++        }
++    }
++}
+ 
+ pub fn install(window: &tauri::Window) -> Result<(), tauri::Error> {
+     let target = window.clone();
+@@ -8,6 +27,11 @@ pub fn install(window: &tauri::Window) -> Result<(), tauri::Error> {
+         let Ok(window) = target.gtk_window() else {
+             return;
+         };
++        window.add_events(
++            gdk::EventMask::POINTER_MOTION_MASK
++                | gdk::EventMask::ENTER_NOTIFY_MASK
++                | gdk::EventMask::LEAVE_NOTIFY_MASK,
++        );
+         let gesture = gtk::GestureMultiPress::new(&window);
+         gesture.set_button(1);
+         gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+@@ -16,17 +40,7 @@ pub fn install(window: &tauri::Window) -> Result<(), tauri::Error> {
+             let Some(window) = weak_window.upgrade() else {
+                 return;
+             };
+-            if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
+-                return;
+-            }
+-            if window
+-                .window()
+-                .is_some_and(|surface| surface.state().contains(gtk::gdk::WindowState::FULLSCREEN))
+-            {
+-                return;
+-            }
+-            let Some(edge) = resize_edge(x, y, window.allocated_width(), window.allocated_height())
+-            else {
++            let Some(edge) = active_edge(&window, x, y) else {
+                 return;
+             };
+             let Some(event) = gtk::current_event() else {
+@@ -38,29 +52,130 @@ pub fn install(window: &tauri::Window) -> Result<(), tauri::Error> {
+             gesture.set_state(gtk::EventSequenceState::Claimed);
+             window.begin_resize_drag(edge, 1, root_x as i32, root_y as i32, event.time());
+         });
++        let motion = gtk::EventControllerMotion::new(&window);
++        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
++        let hover = Rc::new(RefCell::new(None));
++        let weak_window = window.downgrade();
++        let hover_motion = hover.clone();
++        motion.connect_motion(move |_, x, y| {
++            let mut current = hover_motion.borrow_mut();
++            let target = weak_window.upgrade().and_then(|window| {
++                let edge = active_edge(&window, x, y)?;
++                // A WebKit surface can own the pointer even when GTK
++                // delivered the motion through our parent widget.
++                let surface = window
++                    .display()
++                    .default_seat()
++                    .and_then(|seat| seat.pointer())
++                    .and_then(|pointer| pointer.window_at_position().0)
++                    .or_else(|| gtk::current_event().and_then(|event| event.window()))
++                    .or_else(|| window.window())?;
++                Some((surface, edge))
++            });
++            let Some((surface, edge)) = target else {
++                current.take();
++                return;
++            };
++            if current.as_ref().is_some_and(|cursor: &ResizeCursor| {
++                cursor.surface == surface && cursor.edge == edge
++            }) {
++                return;
++            }
++            current.take();
++            let resize = gdk::Cursor::for_display(&surface.display(), cursor_type(edge));
++            if let Some(resize) = resize {
++                let previous = surface.cursor();
++                surface.set_cursor(Some(&resize));
++                *current = Some(ResizeCursor {
++                    surface,
++                    previous,
++                    resize,
++                    edge,
++                });
++                let hover_idle = hover_motion.clone();
++                gtk::glib::idle_add_local_once(move || {
++                    if let Some(cursor) = hover_idle.borrow().as_ref() {
++                        if !cursor.surface.is_destroyed() {
++                            cursor.surface.set_cursor(Some(&cursor.resize));
++                        }
++                    }
++                });
++            }
++        });
++        let hover_leave = hover.clone();
++        motion.connect_leave(move |_| {
++            hover_leave.borrow_mut().take();
++        });
++        let hover_state = hover.clone();
++        window.connect_window_state_event(move |_, _| {
++            hover_state.borrow_mut().take();
++            gtk::glib::Propagation::Proceed
++        });
+         // GTK 3 weakly stores controllers. This window-owned handler retains
+-        // ours; both the controller's widget link and its callback are weak.
+-        window.connect_destroy(move |_| gesture.reset());
++        // them; both controllers' widget links and their callbacks are weak.
++        window.connect_destroy(move |_| {
++            hover.borrow_mut().take();
++            gesture.reset();
++            motion.reset();
++        });
+     })
+ }
+ 
+-fn resize_edge(x: f64, y: f64, width: i32, height: i32) -> Option<gtk::gdk::WindowEdge> {
+-    use gtk::gdk::WindowEdge;
++fn active_edge(window: &gtk::ApplicationWindow, x: f64, y: f64) -> Option<gdk::WindowEdge> {
++    if window.is_decorated()
++        || !window.is_resizable()
++        || window.is_maximized()
++        || window.window().is_some_and(|surface| {
++            surface
++                .state()
++                .intersects(gdk::WindowState::FULLSCREEN | gdk::WindowState::MAXIMIZED)
++        })
++    {
++        return None;
++    }
++    resize_edge(x, y, window.allocated_width(), window.allocated_height())
++}
++
++fn resize_edge(x: f64, y: f64, width: i32, height: i32) -> Option<gdk::WindowEdge> {
++    use gdk::WindowEdge::*;
+ 
+-    // Gesture coordinates are logical pixels, including on scaled displays.
+-    let left = x < 5.0;
+-    let right = x >= f64::from(width) - 5.0;
+-    let top = y < 5.0;
+-    let bottom = y >= f64::from(height) - 5.0;
++    let width = f64::from(width);
++    let height = f64::from(height);
++    let left = x < EDGE_WIDTH;
++    let right = x >= width - EDGE_WIDTH;
++    let top = y < EDGE_WIDTH;
++    let bottom = y >= height - EDGE_WIDTH;
++    // Corners reach farther along each edge, without intercepting content on the diagonal.
++    if (left && y < CORNER_LENGTH) || (top && x < CORNER_LENGTH) {
++        return Some(NorthWest);
++    }
++    if (right && y < CORNER_LENGTH) || (top && x >= width - CORNER_LENGTH) {
++        return Some(NorthEast);
++    }
++    if (left && y >= height - CORNER_LENGTH) || (bottom && x < CORNER_LENGTH) {
++        return Some(SouthWest);
++    }
++    if (right && y >= height - CORNER_LENGTH) || (bottom && x >= width - CORNER_LENGTH) {
++        return Some(SouthEast);
++    }
+     match (left, right, top, bottom) {
+-        (true, _, true, _) => Some(WindowEdge::NorthWest),
+-        (_, true, true, _) => Some(WindowEdge::NorthEast),
+-        (true, _, _, true) => Some(WindowEdge::SouthWest),
+-        (_, true, _, true) => Some(WindowEdge::SouthEast),
+-        (true, _, _, _) => Some(WindowEdge::West),
+-        (_, true, _, _) => Some(WindowEdge::East),
+-        (_, _, true, _) => Some(WindowEdge::North),
+-        (_, _, _, true) => Some(WindowEdge::South),
++        (true, _, _, _) => Some(West),
++        (_, true, _, _) => Some(East),
++        (_, _, true, _) => Some(North),
++        (_, _, _, true) => Some(South),
+         _ => None,
+     }
+ }
++
++fn cursor_type(edge: gdk::WindowEdge) -> gdk::CursorType {
++    use gdk::{CursorType::*, WindowEdge::*};
++    match edge {
++        NorthWest => TopLeftCorner,
++        NorthEast => TopRightCorner,
++        SouthWest => BottomLeftCorner,
++        SouthEast => BottomRightCorner,
++        North | South => SbVDoubleArrow,
++        West | East => SbHDoubleArrow,
++        _ => LeftPtr,
++    }
++}
+diff --git a/apps/linux/src-tauri/src/wsl_attachments.ps1 b/apps/linux/src-tauri/src/wsl_attachments.ps1
+index 642569f9b..564e430b3 100644
+--- a/apps/linux/src-tauri/src/wsl_attachments.ps1
++++ b/apps/linux/src-tauri/src/wsl_attachments.ps1
+@@ -29,12 +29,24 @@ function Write-ClipboardPng([Windows.Forms.IDataObject]$data) {
+     }
+ }
+ 
++function Read-ClipboardRequests {
++    [Console]::WriteLine('ready')
++    while ([Console]::ReadLine() -eq 'paste') {
++        try { Write-ClipboardPng ([Windows.Forms.Clipboard]::GetDataObject()) } catch { }
++        [Console]::WriteLine()
++        [Console]::Out.Flush()
++    }
++}
++
+ function Write-FileSelection([bool]$multiple, [string]$filter) {
+     $owner = [Windows.Forms.Form]::new()
+     $picker = [Windows.Forms.OpenFileDialog]::new()
+     try {
+         $owner.ShowInTaskbar = $false
+         $owner.TopMost = $true
++        $owner.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
++        $owner.Size = [Drawing.Size]::new(1, 1)
++        $owner.Opacity = 0
+         $picker.Title = 'Attach files to OpenClaw'
+         $picker.AutoUpgradeEnabled = $true
+         $picker.Multiselect = $multiple
+@@ -42,6 +54,8 @@ function Write-FileSelection([bool]$multiple, [string]$filter) {
+         $picker.RestoreDirectory = $true
+         $picker.Filter = $filter
+         $detail = @()
++        $owner.Show()
++        $owner.Activate()
+         if ($picker.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {
+             $detail = $picker.FileNames
+         }
+diff --git a/apps/linux/src-tauri/src/wsl_attachments.rs b/apps/linux/src-tauri/src/wsl_attachments.rs
+index c298e67b7..b5f858299 100644
+--- a/apps/linux/src-tauri/src/wsl_attachments.rs
++++ b/apps/linux/src-tauri/src/wsl_attachments.rs
+@@ -8,13 +8,13 @@ use javascriptcore::ValueExt;
+ use serde_json::json;
+ use std::{
+     cell::{Cell, RefCell},
+-    io::Read,
++    io::{BufRead, BufReader, Read, Write},
+     path::Path,
+-    process::{Command, Stdio},
++    process::{Child, ChildStdin, Command, Stdio},
+     rc::Rc,
+     sync::{
+         atomic::{AtomicBool, Ordering},
+-        Arc,
++        mpsc, Arc, Mutex, Once,
+     },
+     thread,
+     time::Duration,
+@@ -32,7 +32,11 @@ const WINDOWS_HELPER: &str = include_str!("wsl_attachments.ps1");
+ const PASTE_SCRIPT: &str = include_str!("../../ui/wsl-attachment-paste.js");
+ const PASTE_WORLD: &str = "openclaw-wsl-paste";
+ const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
++const MAX_IMAGE_LINE: u64 = (MAX_IMAGE_BYTES.div_ceil(3) * 4 + 2) as u64;
+ const MAX_CHOOSER_BYTES: u64 = 8 * 1024 * 1024;
++const CLIPBOARD_WAIT: Duration = Duration::from_secs(3);
++static CLIPBOARD: Mutex<Option<WindowsClipboard>> = Mutex::new(None);
++static CLIPBOARD_START: Once = Once::new();
+ 
+ #[derive(Default)]
+ struct PendingAttachments {
+@@ -54,6 +58,17 @@ pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
+     if std::env::var_os("WSL_DISTRO_NAME").is_none() || !Path::new(POWERSHELL).is_file() {
+         return;
+     }
++    CLIPBOARD_START.call_once(|| {
++        // Start the STA process while the dashboard loads. It waits on stdin
++        // and reads the clipboard only after the user pastes into a composer.
++        tauri::async_runtime::spawn_blocking(|| {
++            if let Ok(mut clipboard) = CLIPBOARD.lock() {
++                if clipboard.is_none() {
++                    *clipboard = WindowsClipboard::start();
++                }
++            }
++        });
++    });
+     let dashboard = view.clone();
+     let registration = registration.clone();
+     let _ = view.with_webview(move |platform| {
+@@ -113,13 +128,13 @@ pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
+             glib::Propagation::Stop
+         });
+         browser.connect_run_file_chooser(move |browser, request| {
+-            // Explicit photo and media requests retain their platform filters.
+-            if !request.mime_types().is_empty()
+-                || browser.is_loading()
+-                || !registration.attachment_document_is_current(&dashboard)
+-            {
++            if browser.is_loading() || !registration.attachment_document_is_current(&dashboard) {
+                 return false;
+             }
++            let multiple = request.selects_multiple();
++            let Some(filter) = chooser_filter(&request.mime_types(), multiple) else {
++                return false;
++            };
+             if pending.chooser.borrow().is_some() {
+                 request.cancel();
+                 return true;
+@@ -127,16 +142,16 @@ pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
+             let cancelled = Arc::new(AtomicBool::new(false));
+             pending.chooser.replace(Some(cancelled.clone()));
+             let request = request.clone();
+-            let multiple = request.selects_multiple();
+             let browser = browser.downgrade();
+             let pending = pending.clone();
+             let navigation = pending.navigation.get();
+             let dashboard = dashboard.clone();
+             let registration = registration.clone();
+             glib::MainContext::default().spawn_local(async move {
+-                let result =
+-                    tauri::async_runtime::spawn_blocking(move || pick_files(multiple, &cancelled))
+-                        .await;
++                let result = tauri::async_runtime::spawn_blocking(move || {
++                    pick_files(multiple, filter, &cancelled)
++                })
++                .await;
+                 pending.chooser.borrow_mut().take();
+                 if let Ok(Some(paths)) = result {
+                     if !paths.is_empty()
+@@ -257,8 +272,8 @@ fn evaluate_paste(
+     );
+ }
+ 
+-fn windows_command(call: &str, clipboard: bool) -> Command {
+-    // The call is one of the fixed operations below. Page strings never reach PowerShell.
++fn windows_command(call: &str) -> Command {
++    // The caller supplies a fixed operation and, for the picker, a built-in filter.
+     let program = format!("{WINDOWS_HELPER}\ntry {{ {call} }} catch {{ exit 1 }}");
+     let command = STANDARD.encode(
+         program
+@@ -266,13 +281,7 @@ fn windows_command(call: &str, clipboard: bool) -> Command {
+             .flat_map(u16::to_le_bytes)
+             .collect::<Vec<_>>(),
+     );
+-    let mut process = if clipboard {
+-        let mut process = Command::new("/usr/bin/timeout");
+-        process.args(["10s", POWERSHELL]);
+-        process
+-    } else {
+-        Command::new(POWERSHELL)
+-    };
++    let mut process = Command::new(POWERSHELL);
+     process
+         .args([
+             "-NoLogo",
+@@ -289,17 +298,76 @@ fn windows_command(call: &str, clipboard: bool) -> Command {
+     process
+ }
+ 
++struct WindowsClipboard {
++    child: Child,
++    input: ChildStdin,
++    replies: mpsc::Receiver<String>,
++}
++
++impl WindowsClipboard {
++    fn start() -> Option<Self> {
++        let mut child = windows_command("Read-ClipboardRequests")
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .spawn()
++            .ok()?;
++        let input = child.stdin.take().expect("clipboard stdin is piped");
++        let stdout = child.stdout.take().expect("clipboard stdout is piped");
++        let (sender, replies) = mpsc::sync_channel(1);
++        let helper = Self {
++            child,
++            input,
++            replies,
++        };
++        thread::spawn(move || {
++            let mut stdout = BufReader::new(stdout);
++            loop {
++                let mut reply = String::new();
++                if stdout
++                    .by_ref()
++                    .take(MAX_IMAGE_LINE)
++                    .read_line(&mut reply)
++                    .is_err()
++                    || !reply.ends_with('\n')
++                {
++                    break;
++                }
++                reply.pop();
++                if reply.ends_with('\r') {
++                    reply.pop();
++                }
++                if sender.send(reply).is_err() {
++                    break;
++                }
++            }
++        });
++        (helper.replies.recv_timeout(CLIPBOARD_WAIT).ok().as_deref() == Some("ready"))
++            .then_some(helper)
++    }
++
++    fn request_image(&mut self) -> Option<String> {
++        self.input.write_all(b"paste\n").ok()?;
++        self.replies.recv_timeout(CLIPBOARD_WAIT).ok()
++    }
++}
++
++impl Drop for WindowsClipboard {
++    fn drop(&mut self) {
++        let _ = self.child.kill();
++        let _ = self.child.wait();
++    }
++}
++
+ fn read_image() -> Option<String> {
+-    let output = windows_command(
+-        "Write-ClipboardPng ([Windows.Forms.Clipboard]::GetDataObject())",
+-        true,
+-    )
+-    .output()
+-    .ok()?;
+-    if !output.status.success() {
+-        return None;
++    let mut clipboard = CLIPBOARD.lock().ok()?;
++    if clipboard.is_none() {
++        *clipboard = WindowsClipboard::start();
+     }
+-    let base64 = String::from_utf8(output.stdout).ok()?;
++    let Some(base64) = clipboard.as_mut()?.request_image() else {
++        *clipboard = None;
++        return None;
++    };
++    drop(clipboard);
+     if base64.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+         return None;
+     }
+@@ -307,13 +375,36 @@ fn read_image() -> Option<String> {
+     (png.len() <= MAX_IMAGE_BYTES && png.starts_with(b"\x89PNG\r\n\x1a\n")).then_some(base64)
+ }
+ 
+-fn pick_files(multiple: bool, cancelled: &AtomicBool) -> Option<Vec<String>> {
+-    let call = if multiple {
+-        "Write-FileSelection $true 'All files (*.*)|*.*'"
+-    } else {
+-        "Write-FileSelection $false 'All files (*.*)|*.*'"
+-    };
+-    let output = chooser_output(windows_command(call, false), cancelled)?;
++fn chooser_filter(types: &[glib::GString], multiple: bool) -> Option<&'static str> {
++    const IMAGES: &str = "Images|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.heic;*.heif;*.avif;*.bmp;*.tif;*.tiff;*.svg;*.ico;*.jfif";
++    const MEDIA: &str = concat!(
++        "Images and videos|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.heic;*.heif;*.avif;*.bmp;*.tif;*.tiff;*.svg;*.ico;*.jfif;",
++        "*.mp4;*.m4v;*.webm;*.mov;*.avi;*.mkv;*.mpeg;*.mpg;*.wmv;*.3gp;*.mts;*.m2ts"
++    );
++    if types.is_empty() || types.iter().all(|kind| kind == "*/*") {
++        return Some("All files (*.*)|*.*");
++    }
++    // Control UI File and Media allow multiple selections. Camera requests a
++    // single image and keeps WebKit's existing capture behavior.
++    if !multiple {
++        return None;
++    }
++    match types {
++        [image] if image == "image/*" => Some(IMAGES),
++        [first, second]
++            if (first == "image/*" && second == "video/*")
++                || (first == "video/*" && second == "image/*") =>
++        {
++            Some(MEDIA)
++        }
++        _ => None,
++    }
++}
++
++fn pick_files(multiple: bool, filter: &str, cancelled: &AtomicBool) -> Option<Vec<String>> {
++    let multiple_arg = if multiple { "$true" } else { "$false" };
++    let call = format!("Write-FileSelection {multiple_arg} '{filter}'");
++    let output = chooser_output(windows_command(&call), cancelled)?;
+     let paths: Vec<String> = serde_json::from_slice(&output).ok()?;
+     if paths.len() > if multiple { 64 } else { 1 } {
+         return None;
