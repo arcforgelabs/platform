@@ -68,19 +68,35 @@ class LeaseTest(unittest.TestCase):
         firewall["inbound"][0]["ipv6"] = ["::/0"]
         with self.assertRaisesRegex(ValueError, "gateway-only"):
             runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+        firewall["inbound"][0]["ipv6"] = []
+        plan["resource_changes"][0]["change"]["after_unknown"] = {"inbound": [{"ipv6": True}]}
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
 
     def test_review_rejects_linode_without_the_firewall_reference(self):
         node = {"label": "rehearsal-a", "region": runner.REGION, "type": runner.PLAN,
                 "image": "linode/ubuntu26.04", "backups_enabled": False, "tags": ["fixture-lease"]}
         config = {"address": "linode_instance.node", "expressions": {}}
+        firewall = {"id": "123", "inbound_policy": "DROP", "outbound_policy": "ACCEPT", "inbound": [
+            {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": ["192.0.2.8/32"], "ipv6": []}]}
         plan = {"configuration": {"root_module": {"resources": [config]}},
-                "resource_changes": [{"type": "linode_instance", "change": {"after": node}}]}
+                "resource_changes": [{"type": "linode_instance", "change": {"after": node}},
+                                     {"type": "linode_firewall", "change": {"after": firewall}}]}
         with self.assertRaisesRegex(ValueError, "attach"):
             runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
         address = "linode_firewall.rehearsal[0].id"
         config["expressions"]["firewall_id"] = {"references": [address]}
+        for identifier in (None, 124):
+            node["firewall_id"] = identifier
+            with self.assertRaisesRegex(ValueError, "attach"):
+                runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+        node["firewall_id"] = 123
         result = runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
         self.assertEqual(result["nodes"][0]["firewall"], address)
+        del node["firewall_id"], firewall["id"]
+        plan["resource_changes"][0]["change"]["after_unknown"] = {"firewall_id": True}
+        plan["resource_changes"][1]["change"]["after_unknown"] = {"id": True}
+        self.assertEqual(runner.plan_settings(plan, "fixture-lease", "192.0.2.8")["nodes"][0]["firewall"], address)
 
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
