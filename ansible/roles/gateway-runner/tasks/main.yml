@@ -99,6 +99,9 @@
 - name: Check the console database copy each day
   ansible.builtin.include_tasks: console-pg-watch.yml
 
+- name: Recover interrupted Keycloak failover rehearsal leases
+  ansible.builtin.include_tasks: keycloak-rehearsal.yml
+
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 

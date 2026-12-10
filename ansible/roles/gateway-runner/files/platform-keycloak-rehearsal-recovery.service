@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile an interrupted synthetic Keycloak rehearsal
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/platform-keycloak-rehearsal
+
+[Service]
+Type=oneshot
+TimeoutStartSec=4min
+ExecStart=/usr/local/sbin/platform-keycloak-rehearsal recover
