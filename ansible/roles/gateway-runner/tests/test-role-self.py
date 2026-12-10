@@ -182,6 +182,27 @@ class RoleCheckCleanupTests(unittest.TestCase):
             finally:
                 os.close(root_fd)
 
+    def test_reference_in_an_individual_threads_fd_table_is_protected(self):
+        name = "check-" + "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            root = fixture / "role"
+            payload = root / name / "payload"
+            payload.parent.mkdir(parents=True)
+            payload.touch()
+            processes = fixture / "proc"
+            process = processes / "101"
+            (process / "task" / "101" / "fd").mkdir(parents=True)
+            thread_fds = process / "task" / "102" / "fd"
+            thread_fds.mkdir(parents=True)
+            (thread_fds / "5").symlink_to(payload)
+            (process / "maps").touch()
+            with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
+                 mock.patch.object(role_cleanup, "PROC_ROOT", processes):
+                protected, sizes = role_cleanup.live_references(root.stat().st_dev)
+            self.assertEqual(protected, {name})
+            self.assertEqual(sizes["allocated_bytes"], 0)
+
     def test_failure_to_read_a_pin_leaves_every_copy_and_no_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

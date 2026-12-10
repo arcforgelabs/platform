@@ -11,6 +11,7 @@ import sys
 
 inventory = runpy.run_path(str(Path(__file__).with_name("platform-role-disk-inventory.py")))
 ROLE_ROOT = inventory["ROLE_ROOT"]
+PROC_ROOT = Path("/proc")
 CHECK_COPY = re.compile(r"check-[0-9a-f]{40}")
 INVENTORY_STARTED_NS = 1796861477 * 1_000_000_000
 MAX_COPIES = 57
@@ -41,7 +42,7 @@ def live_references(device):
             if CHECK_COPY.fullmatch(name):
                 protected.add(name)
 
-    for process in Path("/proc").iterdir():
+    for process in PROC_ROOT.iterdir():
         if not process.name.isdecimal():
             continue
         try:
@@ -55,15 +56,31 @@ def live_references(device):
         except OSError:
             unreadable_references += 1
 
-        links = [(process / name, True) for name in ("cwd", "exe", "root")]
-        for name, needed_for_references in (("fd", True), ("map_files", False)):
+        try:
+            threads = list((process / "task").iterdir())
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            unreadable_references += 1
+            continue
+        links = [(process / "exe", True)]
+        for thread in threads:
+            # Threads in a group share mappings but may unshare their
+            # descriptor table and current working/root directories.
+            links.extend((thread / name, True) for name in ("cwd", "root"))
             try:
-                links.extend((link, needed_for_references) for link in (process / name).iterdir())
-            except FileNotFoundError:
+                links.extend((link, True) for link in (thread / "fd").iterdir())
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             except OSError:
-                unreadable_references += int(needed_for_references)
+                unreadable_references += 1
                 unreadable_sizes += 1
+        try:
+            links.extend((link, False) for link in (process / "map_files").iterdir())
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        except OSError:
+            unreadable_sizes += 1
 
         for link, needed_for_references in links:
             try:
@@ -204,7 +221,7 @@ def clean(root_fd):
             "removed": candidates,
             "root_available_before": before,
             "root_available_after": available(root_fd),
-            "deleted_open_files": unlinked,
+            "deleted_open_files_before_removal": unlinked,
         }
         record(receipt, result)
         return result
@@ -215,14 +232,16 @@ def main():
         raise ValueError("root required")
     root_fd = os.open(ROLE_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        print(json.dumps(clean(root_fd)))
+        result = clean(root_fd)
+        print(json.dumps(result))
+        return int(result["status"] == "previous-interrupted")
     finally:
         os.close(root_fd)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError) as error:
         print(json.dumps({"status": "unavailable", "reason": type(error).__name__}))
         sys.exit(1)
