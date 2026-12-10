@@ -24,6 +24,7 @@ git -C "$source" apply "$component/webkit.patch"
 git -C "$source" apply "$component/webkit-input-admission.patch"
 git -C "$source" apply "$component/desktop-cli-version.patch"
 git -C "$source" apply "$component/desktop-link-registration.patch"
+git -C "$source" apply "$component/gateway-switch-fixture.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -86,11 +87,12 @@ df -h "$work"
 # Reuse the upstream Tauri bundle and native browser fixtures.
 cd apps/linux/src-tauri
 export ARCFORGE_DESKTOP_DEB=1 ARCFORGE_DESKTOP_RUNTIME_VERSION="${tag#v}"
-config=$(jq -cn --arg version "$version" '{
+app_id=au.arcforge.openclaw.desktop
+config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
   version: $version,
   productName: "Arc Forge OpenClaw",
   mainBinaryName: "openclaw-arcforge-desktop",
-  identifier: "au.arcforge.openclaw.desktop",
+  identifier: $appId,
   build: {beforeBuildCommand: null},
   bundle: {
     createUpdaterArtifacts: false,
@@ -132,7 +134,7 @@ mkdir -p "$out/proof"
 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- \
   /usr/bin/python3 ../tests/first_run.py /usr/bin/openclaw-arcforge-desktop --inline-browser \
   --artifacts-dir "$out/proof" 2>&1 | tee "$out/proof/native-browser.log"
-xvfb-run -a -s '-screen 0 1440x1080x24' dbus-run-session -- \
+OPENCLAW_TEST_APP_ID="$app_id" xvfb-run -a -s '-screen 0 1440x1080x24' dbus-run-session -- \
   /usr/bin/python3 ../tests/first_run.py /usr/bin/openclaw-arcforge-desktop --gateway-switch \
   --artifacts-dir "$out/proof" 2>&1 | tee "$out/proof/gateway-switch.log"
 
