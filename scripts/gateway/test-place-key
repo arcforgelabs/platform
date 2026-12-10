@@ -791,6 +791,32 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/stripe.env", "TF_VAR_stripe_api_key", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_archive_pilot_input_admits_only_robo_forge_in_the_console_apply_file(self):
+        for mode in ("plan", "apply"):
+            console = os.path.join(self.dir, mode, "console.env")
+            os.makedirs(os.path.dirname(console), 0o700, exist_ok=True)
+            with open(console, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(console, 0o600)
+
+        field = "TF_VAR_box_archive_ids"
+        settings = ["apply/console.env", field]
+        code, _, err = self.run_main(settings, '["c235hc"]')
+        self.assertEqual(code, 0, err)
+        for value in ('["c0test"]', '["c235hc","c0test"]', '"c235hc"'):
+            code, _, _ = self.run_main([*settings, "--replace"], value)
+            self.assertEqual(code, 1, value)
+        code, _, _ = self.run_main(["plan/console.env", field], '["c235hc"]')
+        self.assertEqual(code, 1)
+        with open(os.path.join(self.dir, "apply", "console.env")) as stream:
+            self.assertEqual(stream.read().splitlines(),
+                             ["AWS_ACCESS_KEY_ID=preserved", f'{field}=["c235hc"]'])
+        code, _, err = self.run_main([*settings, "--replace"], "[]")
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(self.dir, "apply", "console.env")) as stream:
+            self.assertEqual(stream.read().splitlines(),
+                             ["AWS_ACCESS_KEY_ID=preserved", f"{field}=[]"])
+
     def test_the_website_stack_takes_only_a_sendgrid_key(self):
         for env in ("plan", "apply", "plan"):
             target = os.path.join(self.dir, env, "website.env")

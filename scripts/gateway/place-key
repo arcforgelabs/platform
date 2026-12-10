@@ -158,6 +158,8 @@ NAMES = (
     # box-status-read token as JSON, placed by `platform-console
     # box-status-values`. Only apply/console.env accepts it.
     "TF_VAR_box_status_read",
+    # First production Archive pilot. This Console apply input is public.
+    "TF_VAR_box_archive_ids",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -215,6 +217,7 @@ VALUE_RES["TF_VAR_keycloak_admin_origin"] = re.compile(r"^https://[a-z0-9]([a-z0
 # An Access service token, in the forms of RUNNER_TOKEN_RES below (the same kind of token).
 VALUE_RES["TF_VAR_keycloak_access_client_id"] = re.compile(r"^[0-9A-Za-z._-]{8,128}$")
 VALUE_RES["TF_VAR_keycloak_access_client_secret"] = re.compile(r"^[A-Za-z0-9._-]{16,512}$")
+VALUE_RES["TF_VAR_box_archive_ids"] = re.compile(r'^\[(?:"c235hc")?\]$')
 CONSOLE_ACCOUNT_NAMES = ("TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
                          "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
@@ -444,7 +447,8 @@ def check_name(target: str, name: str) -> None:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":
         die(f"{name} goes only in apply/ci-runner.env")
-    if (name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES + ("TF_VAR_chatwoot_identity_key", "TF_VAR_box_status_read")
+    if (name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES
+            + ("TF_VAR_chatwoot_identity_key", "TF_VAR_box_status_read", "TF_VAR_box_archive_ids")
             and target != "apply/console.env"):
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:

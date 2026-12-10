@@ -357,13 +357,29 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
         self.assertEqual(self.service_calls, [])
 
-    def test_archive_rechecks_the_worktree_mount_before_recording_recovery(self):
-        self.mount_verified.side_effect = [True, True, False]
-        with self.assertRaisesRegex(rt.Failed, "mount and verify"):
-            rt.capture_archive(self.NAMESPACE, rt.CLI)
+    def check_mount_loss_from_cli(self, probes):
+        self.mount_verified.side_effect = probes
+        out = []
+        with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
+            with mock.patch.object(rt, "write_archive_record", wraps=rt.write_archive_record) as writes:
+                rc = rt.main(["--namespace", self.NAMESPACE, "--capture-archive"])
+        self.assertEqual((rc, out[-1]["result"]), (1, "failed"))
+        self.assertIn("mount and verify", out[-1]["reason"])
         self.assertIn(("disable", "--now"), self.service_calls)
         self.assertIn(("enable", "--now"), self.service_calls)
-        self.assertFalse((self.worktrees.parent / ".arcforge" / f"{self.NAMESPACE}.json").exists())
+        self.assertEqual([entry.args[0].name for entry in writes.call_args_list],
+                         [f"{self.NAMESPACE}.pending.json"])
+
+    def test_archive_refuses_a_mount_lost_at_shutdown_before_creating_a_backup(self):
+        self.check_mount_loss_from_cli([True, False])
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_archive_refuses_a_mount_lost_after_backup_before_publishing_a_receipt(self):
+        self.check_mount_loss_from_cli([True, True, False])
+        self.assertEqual(self.calls(), [
+            f"backup create --to offsite --namespace {self.NAMESPACE} --verify --json",
+            f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
+        ])
 
     def test_only_the_configured_loop_image_counts_as_the_mounted_worktree_filesystem(self):
         self.mount_probe.stop()
