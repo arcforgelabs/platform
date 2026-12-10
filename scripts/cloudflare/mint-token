@@ -2337,13 +2337,14 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
                 else:
                     # Match ordinary names in either order. Custom names
                     # retain the adjacent layout written by mint-token.
+                    secret_name = None
                     suffix = re.search(r"(?:ACCESS_KEY_ID|access_key_id)$", key)
                     if suffix:
                         ending = "SECRET_ACCESS_KEY" if suffix[0].isupper() else "secret_access_key"
-                        secret_name = key[:suffix.start()] + ending
-                        if secret_name not in keys:
-                            secret_name = None
-                    else:
+                        named_pair = key[:suffix.start()] + ending
+                        if named_pair in keys:
+                            secret_name = named_pair
+                    if not secret_name:
                         secret_name = lines[i + 1].partition("=")[0] if i + 1 < len(lines) else None
                     if not secret_name:
                         unmatched.setdefault(value, set()).add(path)
@@ -2516,22 +2517,34 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> No
         if file and unmatched.get(t["id"]):
             problems.append({"name": t["name"], "problem": file + " has a Cloudflare token with an unmatched storage key"})
             continue
-        have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
-        extra_groups = wanted(file, plan["add_dedicated_perms_file"].get(file, [])) if file else []
-        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], []) + extra_groups}
-        missing = {f"{ACCOUNT_SCOPE}.{api.account}": [
-            g for g in want.values() if g["name"] not in have and g["id"] not in have
-        ]}
+        policies = t.get("policies") or []
+        have = set(token_groups(t)) | {g.get("id") for p in policies for g in p.get("permission_groups") or []}
+        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], [])}
+        account = f"{ACCOUNT_SCOPE}.{api.account}"
+        missing = {account: [g for g in want.values() if g["name"] not in have and g["id"] not in have]}
+        extra = {account: wanted(file, plan["add_dedicated_perms_file"].get(file, []))} if file else {}
         if zone_row := plan["add_zone_perms_file"].get(file):
             zone = f"{ZONE_SCOPE}.{zone_row['zone']}"
-            covers_zone = [p for p in t.get("policies") or [] if p.get("effect", "allow") == "allow"
-                           and (p.get("resources") or {}).get(zone) == "*"]
-            if not covers_zone:
+            if not any(p.get("effect", "allow") == "allow" and (p.get("resources") or {}).get(zone) == "*" for p in policies):
                 problems.append({"name": t["name"], "problem": file + " needs a Cloudflare token that already covers the exact zone"})
                 continue
-            have_zone = {g["id"] for p in covers_zone for g in p.get("permission_groups") or []}
-            want_zone = wanted(file, zone_row["permissions"], ZONE_SCOPE, "zone")
-            missing[zone] = [g for g in {g["id"]: g for g in want_zone}.values() if g["id"] not in have_zone]
+            extra[zone] = wanted(file, zone_row["permissions"], ZONE_SCOPE, "zone")
+        blocked = False
+        for resource, groups in extra.items():
+            wildcard = resource.rsplit(".", 1)[0] + ".*"
+            applicable = [p for p in policies if any(
+                (p.get("resources") or {}).get(key) == "*" for key in (resource, wildcard)
+            )]
+            allow = {g["id"] for p in applicable if p.get("effect", "allow") == "allow" for g in p.get("permission_groups") or []}
+            deny = {g["id"] for p in applicable if p.get("effect") == "deny" for g in p.get("permission_groups") or []}
+            needed = {g["id"]: g for g in groups}
+            if needed.keys() & deny:
+                problems.append({"name": t["name"], "problem": file + " has a conflicting Cloudflare permission deny"})
+                blocked = True
+                break
+            missing.setdefault(resource, []).extend(g for g in needed.values() if g["id"] not in allow)
+        if blocked:
+            continue
         if t["id"] not in homes:
             report["unmapped"].append(t["name"])
         elif not any(missing.values()) and not is_due(t, now, a.due_days):

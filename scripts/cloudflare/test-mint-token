@@ -826,6 +826,22 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual({r["new"]: r["added"] for r in dry["rotated"]},
                          {"platform-console-plan-20261015": [], "platform-tailscale-plan-20261015": []})
 
+    def test_rotate_retains_support_for_custom_adjacent_storage_key_names(self):
+        self.rotation_setup()
+        env = read(self.console).replace("AWS_ACCESS_KEY_ID", "custom_access_key_id").replace(
+            "AWS_SECRET_ACCESS_KEY", "different_secret_name"
+        )
+        with open(self.console, "w") as f:
+            f.write(env)
+
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assert_no_secret_leak(out + err)
+        report = json.loads(out)
+        self.assertEqual(len(report["rotated"]), 1)
+        self.assertIn(f"custom_access_key_id={report['rotated'][0]['id']}\n", read(self.console))
+        self.assertIn(f"different_secret_name={hashlib.sha256(MINTED.encode()).hexdigest()}\n", read(self.console))
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
     def configure_zone_rotation(self):
         self.rotation_setup()
         with open(self.console, "w") as f:

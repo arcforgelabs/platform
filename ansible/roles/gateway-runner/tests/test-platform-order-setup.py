@@ -1913,6 +1913,18 @@ class CustomersKeyScopes(KeyScopes):
             self.job()
         self.assertEqual((self.reads(), self.deleted()), (0, []))
 
+    def test_a_denied_permission_is_not_reported_as_granted(self):
+        apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")
+        apply_token["policies"].append({
+            "effect": "deny", "resources": {"com.cloudflare.api.account.*": "*"},
+            "permission_groups": [{"id": "g-workers-scripts-write"}],
+        })
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+        with self.assertRaisesRegex(m.Refused, r"apply/customers\.env has a conflicting Cloudflare permission deny"):
+            self.job()
+        self.assertEqual((self.reads(), self.deleted()), (1, []))
+        self.assertFalse((self.state / "post.json").exists())
+
     def test_a_missing_file_or_row_stops_before_any_approval(self):
         def missing():
             self.files["apply"].unlink()
