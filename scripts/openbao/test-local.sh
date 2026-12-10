@@ -205,6 +205,12 @@ result() { # result <description> <command...>
 bad_input() { ! printf 'not a key\n' | setup >/dev/null 2>&1; }
 wrong_key() { ! openssl rand -base64 32 | setup >/dev/null 2>&1 && not_open; }
 right_key() { printf '%s\n' "$recovery" | setup >>"$work/setup.log" 2>&1 && not_open; }
+gateway_role_key() {
+  printf '%s\n' "$recovery" |
+    BAO_TOKEN='' "$REPO/scripts/openbao/staff-setup.sh" --gateway-role-only >"$work/gateway-role-setup.log" 2>&1 &&
+    not_open && grep -qx 'root token revoked; dedicated gateway approval rule set up' "$work/gateway-role-setup.log"
+}
+result "dedicated gateway role setup with the recovery key" gateway_role_key
 result "staff setup refuses stdin that is not a key" bad_input
 result "staff setup with a wrong recovery key fails and cancels the generation" wrong_key
 result "staff setup with the recovery key" right_key
