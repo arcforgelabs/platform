@@ -164,8 +164,37 @@
     - not ansible_check_mode
   vars:
     support_ssh_loaded_marker: /run/arcforge-support-ssh-config
-    support_ssh_fingerprint: "{{ openclaw_gateway_support_ca_file.checksum ~ ':' ~ openclaw_gateway_support_ssh_dropin.checksum }}"
+    support_ssh_fingerprint: >-
+      {{ [openclaw_gateway_support_ca_file.checksum, openclaw_gateway_support_ssh_dropin.checksum,
+          openclaw_gateway_support_ssh_service_dropin.checksum] | join(':') }}
   block:
+    - name: Verify the full SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Create the SSH service override directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/ssh.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Ubuntu ships an asynchronous ExecReload. Use OpenSSH's native reload
+    # notification on pilot boxes so systemd waits for this SIGHUP to finish.
+    - name: Require readiness notification for SSH reloads
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ssh.service.d/20-arcforge-support-reload.conf
+        content: |
+          [Service]
+          Type=notify-reload
+          ExecReload=
+          ExecReload=/usr/sbin/sshd -t
+        owner: root
+        group: root
+        mode: "0644"
+      register: openclaw_gateway_support_ssh_service_dropin
+
     - name: Check the receipt for the loaded SSH configuration
       ansible.builtin.stat:
         path: "{{ support_ssh_loaded_marker }}"
@@ -176,6 +205,7 @@
       when: >-
         openclaw_gateway_support_ca_file is changed
         or openclaw_gateway_support_ssh_dropin is changed
+        or openclaw_gateway_support_ssh_service_dropin is changed
         or (openclaw_gateway_support_ssh_loaded.stat.checksum | default('')) != (support_ssh_fingerprint | hash('sha256'))
       block:
         - name: Clear the loaded configuration receipt before trying the reload
@@ -183,64 +213,43 @@
             path: "{{ support_ssh_loaded_marker }}"
             state: absent
 
-        - name: Verify the full SSH configuration
-          ansible.builtin.command: /usr/sbin/sshd -t
+        - name: Load the SSH unit override
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+
+        - name: Confirm systemd loaded the SSH reload protocol
+          ansible.builtin.command: /usr/bin/systemctl show --property=Type --value ssh.service
+          register: openclaw_gateway_support_ssh_service_type
           changed_when: false
+          failed_when: openclaw_gateway_support_ssh_service_type.stdout != 'notify-reload'
 
-        - name: Check whether SSH is already listening as a service
-          ansible.builtin.command: /usr/bin/systemctl is-active ssh.service
-          register: openclaw_gateway_support_ssh_service
-          changed_when: false
-          failed_when: >-
-            openclaw_gateway_support_ssh_service.stdout not in ['active', 'inactive']
+        # The SSH tunnel uses this origin. A banner check also waits for a
+        # socket-activated service to finish starting before we ask it to reload.
+        - name: Wait for SSH on the customer tunnel origin
+          ansible.builtin.wait_for:
+            host: localhost
+            port: 2222
+            search_regex: '^SSH-2[.]0-OpenSSH'
+            timeout: 10
 
-        - name: Check the socket when SSH is waiting for activation
-          ansible.builtin.command: /usr/bin/systemctl is-active --quiet ssh.socket
-          changed_when: false
-          when: openclaw_gateway_support_ssh_service.stdout == 'inactive'
+        - name: Reload the configured SSH listener
+          ansible.builtin.command: /usr/bin/systemctl reload ssh.service
+          changed_when: true
 
-        - name: Reload and confirm the running SSH service
-          when: openclaw_gateway_support_ssh_service.stdout == 'active'
-          block:
-            - name: Capture the start time of this reload
-              ansible.builtin.command: /usr/bin/date +%s.%6N
-              register: openclaw_gateway_support_ssh_reload_start
-              changed_when: false
+        - name: Verify the SSH origin after reload
+          ansible.builtin.wait_for:
+            host: localhost
+            port: 2222
+            search_regex: '^SSH-2[.]0-OpenSSH'
+            timeout: 10
 
-            - name: Reload the configured SSH listener
-              ansible.builtin.command: /usr/bin/systemctl reload ssh.service
-              changed_when: true
-
-            # Ubuntu's ExecReload can return as soon as it signals sshd.
-            - name: Wait for the reloaded listener to open
-              ansible.builtin.command:
-                argv:
-                  - /usr/bin/journalctl
-                  - --unit=ssh.service
-                  - "--since=@{{ openclaw_gateway_support_ssh_reload_start.stdout }}"
-                  - --grep=^Server listening on
-                  - --lines=1
-                  - --output=cat
-                  - --quiet
-                  - --no-pager
-              register: openclaw_gateway_support_ssh_listening
-              until: openclaw_gateway_support_ssh_listening.stdout | length > 0
-              retries: 8
-              delay: 1
-              changed_when: false
-              no_log: true
-
-            - name: Verify SSH is active after the reload
-              ansible.builtin.command: /usr/bin/systemctl is-active --quiet ssh.service
-              changed_when: false
-
-            - name: Record the loaded SSH configuration
-              ansible.builtin.copy:
-                dest: "{{ support_ssh_loaded_marker }}"
-                content: "{{ support_ssh_fingerprint }}"
-                owner: root
-                group: root
-                mode: "0600"
+        - name: Record the loaded SSH configuration
+          ansible.builtin.copy:
+            dest: "{{ support_ssh_loaded_marker }}"
+            content: "{{ support_ssh_fingerprint }}"
+            owner: root
+            group: root
+            mode: "0600"
 
 - name: Record a changed support gate in the host journal
   ansible.builtin.command:

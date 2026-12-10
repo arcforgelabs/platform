@@ -259,9 +259,9 @@ The Console grant still targets one box and has a UTC expiry. Arc Forge
 SecOps owns group membership. Review pilot box enrollments in [the box
 list](../../customers/support-ssh.json). Deliver the verified canonical staff
 sign-ins privately as a JSON list in TF_VAR_support_ssh_members via the
-admitted place-key route for customers plan and apply inputs. That route
-retains its infrastructure approval. The same private list drives the
-dedicated Access group and the membership Worker. Remove an address, revoke
+admitted place-key route for the customers plan input. Plan and apply use
+that same private list. Placement and removal require infrastructure
+approval. The list drives the dedicated Access group and membership Worker. Remove an address, revoke
 the old Access sessions and wait for already issued certificates to expire
 before adding a reassigned address. The pilot list accepts boxes using Arc
 Forge sign-in. Keep the named b2ka0z exception until the replacement is
@@ -280,13 +280,14 @@ deploy the Worker.
 Apply the shared state first, verify the lookup service, then converge the
 host with its grant closed before applying the SSH application policy for
 that box. Use the existing gateway customer job to install the host gate.
-On the first run and when the CA or drop-in changes, the role validates
-the full SSH configuration, reloads an active ssh.service, waits for a new
-listener message and confirms the service is active. A boot-local receipt lets later runs skip a successful,
-unchanged reload. Failed reloads leave no receipt and the next run retries.
-When only ssh.socket is active, the next connection loads the validated
-configuration and there is no reload receipt. Compare a stock box and an
-existing box, and verify actual admission through the running listener.
+Each apply validates the full SSH configuration. On the first run and when
+managed files change, the role uses OpenSSH's native systemd reload
+notification and confirms that the tunnel's local SSH origin answers before
+recording a boot-local receipt. The origin probe waits for socket activation
+when needed. An unchanged run skips the reload. A failure leaves no receipt
+and retries on the next run. Confirm native reload notification on both a
+stock and an existing pilot image, then verify actual admission through the
+running listener.
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot

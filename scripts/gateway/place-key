@@ -433,8 +433,8 @@ def check_name(target: str, name: str) -> None:
         die("the target must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
-    if name == SSH_SUPPORT_MEMBERS and target not in ("plan/customers.env", "apply/customers.env"):
-        die("SSH support membership belongs only in customers plan or apply inputs")
+    if name == SSH_SUPPORT_MEMBERS and target != "plan/customers.env":
+        die("SSH support membership belongs only in plan/customers.env")
     if name in RETIRE_CLOUDFLARE_NAMES and target not in RETIRE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
@@ -803,6 +803,9 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
+        if argv[2] == SSH_SUPPORT_MEMBERS:
+            check_name(argv[1], argv[2])
+            require_local_owner_slot()
         action = remove_env(secrets, argv[1], argv[2])
         print(f"place-key: {argv[2]} {action} from {argv[1]}")
         return

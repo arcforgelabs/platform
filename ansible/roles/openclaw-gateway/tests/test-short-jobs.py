@@ -57,7 +57,7 @@ class ShortJobs(unittest.TestCase):
             "Install the box lookup credential and grant expiry",
             "Verify the full SSH configuration",
             "Reload the configured SSH listener",
-            "Wait for the reloaded listener to open",
+            "Verify the SSH origin after reload",
             "Record the loaded SSH configuration",
         )
         for name in support_tasks:
