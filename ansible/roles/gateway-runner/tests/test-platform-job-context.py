@@ -772,10 +772,12 @@ if __name__ == "__main__":
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(result.stderr.strip(), (
                 "ordinary provider refused: ordinary owner requires its native sudo admission",
-                "ordinary provider refused: native process observation unavailable or changed"))
+                "ordinary provider refused: native process observation unavailable or changed",
+                "ordinary provider refused: unknown sudo alternative chain; native qualification required"))
             self.assertEqual(self.rows(), [])
-        # This first invocation observes the real host /proc unchanged. An
-        # auditless kernel must refuse, not be mistaken for inspected sudo.
+
+        # This invocation uses the host's /proc and sudo alternatives. Missing
+        # audit metadata and an unqualified sudo chain both require refusal.
         assert_native_refusal(refused)
         # Also exercise the known CI absence explicitly. Only the loginuid
         # read is unavailable; actual owner, process/argv/source/UID checks and

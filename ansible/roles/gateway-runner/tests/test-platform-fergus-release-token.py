@@ -501,9 +501,14 @@ class SourceAndEntry(unittest.TestCase):
         rows=[row for row in rendered.splitlines() if 'ALL=' in row and 'platform-fergus-release-token' in row]
         self.assertEqual(rows,['hardware ALL=(root) NOPASSWD: /usr/local/sbin/platform-fergus-release-token ^(place|reconcile) [0-9a-f]{40}$'])
         self.assertIn('!log_input, !log_output',rendered)
+        # The gateway uses classic sudo. Its parser is installed alongside
+        # sudo-rs on Ubuntu releases that use alternatives.
+        visudo = Path('/usr/sbin/visudo.ws')
+        if not visudo.is_file():
+            visudo = Path('/usr/sbin/visudo')
         with tempfile.TemporaryDirectory() as folder:
             policy=Path(folder)/'sudoers';policy.write_text(rendered)
-            checked=subprocess.run(['/usr/sbin/visudo','-cf',str(policy)],capture_output=True,text=True)
+            checked=subprocess.run([str(visudo),'-cf',str(policy)],capture_output=True,text=True)
             self.assertEqual(checked.returncode,0,checked.stderr)
         self.assertNotIn('fergus-release-token',(role/'files/platform-operator-command').read_text())
         defaults=(role/'defaults/main.yml').read_text()
