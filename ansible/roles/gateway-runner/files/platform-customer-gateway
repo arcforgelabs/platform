@@ -2584,7 +2584,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             cmd += ["--check", "--diff"]
         if mode in MODE_TAGS and not (maintenance or team):
             cmd += ["--tags", MODE_TAGS[mode]]
-        if mode == "support":
+        if mode in ("support", "archive-cancel"):
             # Base has always-tagged service-user mutations, not needed by SSH.
             cmd += ["--skip-tags", "base"]
         if mode == "archive-capture" and not os.path.exists(archive_hold):

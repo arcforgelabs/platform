@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import textwrap
@@ -372,6 +373,30 @@ class ArchiveCaptureAndStageTests(Fixture):
         with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped workspace"):
             rt.capture_archive(self.NAMESPACE, rt.CLI)
         self.assertIn(("enable", "--now"), self.service_calls)
+
+    def test_sqlite_snapshot_compaction_preserves_the_durable_comparison(self):
+        path = self.source / "history.db"
+        before = path.read_bytes()
+        db = sqlite3.connect(path)
+        try:
+            db.executescript("CREATE TABLE scratch (value); DROP TABLE scratch; VACUUM;")
+        finally:
+            db.close()
+        self.assertNotEqual(path.read_bytes(), before)
+        self.assertEqual(rt.capture_archive(self.NAMESPACE, rt.CLI)["result"], "ok")
+
+    def test_configured_workspace_is_not_treated_as_runtime_scratch(self):
+        config = self.source / "openclaw.json"
+        content = json.loads(config.read_text())
+        workspace = self.source / "tmp" / "custom-workspace"
+        content["agents"]["defaults"] = {"workspace": str(workspace)}
+        config.write_text(json.dumps(content))
+        paths = rt.workspace_paths(self.source)
+        before = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
+        workspace.mkdir(parents=True)
+        (workspace / "notes.md").write_text("durable work")
+        after = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
+        self.assertNotEqual(before, after)
 
     def test_stage_binds_the_replacement_to_one_point_and_never_starts_it(self):
         shutil.rmtree(self.source)

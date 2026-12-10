@@ -2,6 +2,12 @@
 - name: Verify the original server identity before resuming the agent
   ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/roboforge-instance-check.yml"
 
+- name: Read the original service user's ID
+  ansible.builtin.command:
+    argv: [/usr/bin/id, -u, "{{ openclaw_gateway_user }}"]
+  register: archive_original_user
+  changed_when: false
+
 - name: Install the archive recovery checker
   ansible.builtin.copy:
     src: restore-test.py
@@ -16,5 +22,8 @@
            --namespace, "{{ openclaw_gateway_archive_namespace }}"]
   become: true
   become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
+  environment:
+    HOME: "{{ openclaw_gateway_home }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ archive_original_user.stdout }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ archive_original_user.stdout }}/bus"
   changed_when: true

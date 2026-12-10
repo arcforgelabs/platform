@@ -2776,6 +2776,7 @@ RESIZE_STATES = ("resizing", "resized", "halted")
 # resource is eligible for either provider operation.
 ARCHIVE_KEY = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
 ARCHIVE_DIGEST = re.compile(r"[0-9a-f]{64}")
+ARCHIVE_PROBE_ADDRESS = "1.1.1.1/32"  # Parse a public address without minting a key.
 SERVER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ARCHIVE_RECEIPTS = "/var/lib/platform-customer-gateway/{box}/archive-receipts/{namespace}.json"
 
@@ -3757,7 +3758,7 @@ def run_once(grant_request=None) -> int:
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             probe = [f"{TOOLS}/sbin/mint-token", "backup-key", box,
                      "--server-id", "00000000-0000-4000-8000-000000000000",
-                     "--allow-ip", "192.0.2.1/32", "--dry-run"]
+                     "--allow-ip", ARCHIVE_PROBE_ADDRESS, "--dry-run"]
             if subprocess.run(probe, env=env, stdin=subprocess.DEVNULL, capture_output=True).returncode:
                 raise Refused("the standing minter could not preview a replacement backup key")
 

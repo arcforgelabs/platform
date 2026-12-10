@@ -219,9 +219,38 @@ def regenerable(relative: Path) -> bool:
             and parts[3] in {"SingletonCookie", "SingletonLock", "SingletonSocket"})
 
 
-def fingerprint(root: Path, assets: list, *, allow_links: bool = True, durable_only: bool = False) -> str:
+def sqlite_file(path: Path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    with path.open("rb") as stream:
+        return stream.read(16) == b"SQLite format 3\x00"
+
+
+def sqlite_contents(path: Path) -> str:
+    # OpenClaw snapshots and vacuums its managed databases before upload.
+    # Page layouts can differ while the schema and committed rows agree.
+    digest = hashlib.sha256()
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema = OFF")
+            for setting in ("user_version", "application_id"):
+                digest.update(str(db.execute(f"PRAGMA {setting}").fetchone()[0]).encode() + b"\n")
+            for statement in db.iterdump():
+                digest.update(statement.encode() + b"\n")
+    except sqlite3.Error as exc:
+        raise Failed("a durable SQLite database could not be compared") from exc
+    return digest.hexdigest()
+
+
+def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
+                durable_only: bool = False, workspaces: tuple = ()) -> str:
     def raise_walk_error(error):
         raise error
+
+    def keep(path):
+        relative = path.relative_to(root)
+        return not regenerable(relative) or any(relative.is_relative_to(workspace)
+                                               or workspace.is_relative_to(relative) for workspace in workspaces)
 
     paths = set(assets)
     for directory in assets:
@@ -229,13 +258,16 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True, durable_o
             for parent, folders, files in os.walk(directory, onerror=raise_walk_error, followlinks=False):
                 parent = Path(parent)
                 if durable_only:
-                    folders[:] = [name for name in folders if not regenerable((parent / name).relative_to(root))]
-                    files = [name for name in files if not regenerable((parent / name).relative_to(root))]
+                    folders[:] = [name for name in folders if keep(parent / name)]
+                    files = [name for name in files if keep(parent / name)]
                 paths.update(parent / name for name in (*folders, *files))
     digest = hashlib.sha256()
     for path in sorted(paths):
         if path.name.endswith("-shm"):
             continue  # SQLite recreates this shared-memory cache.
+        if durable_only and path.name.endswith(("-wal", "-journal")) and sqlite_file(
+                path.with_name(path.name.rsplit("-", 1)[0])):
+            continue  # The logical comparison includes the committed WAL rows.
         name = path.relative_to(root).as_posix()
         if path.is_symlink():
             if not allow_links:
@@ -246,8 +278,11 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True, durable_o
         elif path.is_dir():
             kind, value = "directory", None
         elif path.is_file():
-            with path.open("rb") as stream:
-                kind, value = "file", hashlib.file_digest(stream, "sha256").hexdigest()
+            if durable_only and sqlite_file(path):
+                kind, value = "sqlite", sqlite_contents(path)
+            else:
+                with path.open("rb") as stream:
+                    kind, value = "file", hashlib.file_digest(stream, "sha256").hexdigest()
         else:
             raise Failed("the recovery payload contains an unsupported file type")
         digest.update(json.dumps([name, kind, value], ensure_ascii=True).encode() + b"\n")
@@ -258,6 +293,14 @@ def recovery_components(root: Path, source: Path, assets: list) -> dict:
     config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
     return {"knowledge_stores": knowledge_stores(root, source, assets),
             "lossless": lossless_history(root, source, config, assets)}
+
+
+def workspace_paths(root: Path) -> tuple:
+    config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
+    agents = config.get("agents") or {}
+    entries = [agents.get("defaults") or {}, *(agents.get("entries") or {}).values(),
+               *(agents.get("list") or [])]
+    return tuple(source_relative(entry["workspace"], root) for entry in entries if entry.get("workspace"))
 
 
 def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) -> tuple:
@@ -275,9 +318,12 @@ def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) 
         live = Path(LIVE)
         source_assets = []
         recovery_components(live, live, source_assets)
-        if fingerprint(root, restored_assets, allow_links=False) != fingerprint(live, source_assets, allow_links=False):
+        if fingerprint(root, restored_assets, allow_links=False, durable_only=True) != fingerprint(
+                live, source_assets, allow_links=False, durable_only=True):
             raise Failed("the backup omits or changes stopped Knowledge or Lossless data")
-        if fingerprint(root, [root], durable_only=True) != fingerprint(live, [live], durable_only=True):
+        workspaces = workspace_paths(live)
+        if fingerprint(root, [root], durable_only=True, workspaces=workspaces) != fingerprint(
+                live, [live], durable_only=True, workspaces=workspaces):
             raise Failed("the backup omits or changes stopped workspace or other agent state")
     if portable:
         evidence["sha256"] = fingerprint(root, [root])

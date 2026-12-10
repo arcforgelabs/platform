@@ -28956,7 +28956,7 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
   const now = Date.now();
   if (current2) {
     if (verb === "cancel-archive" && (status2 === "archiving" || status2 === "archive-blocked" || status2 === "archive-cancel-blocked")) {
-      await db.prepare(
+      const cancellation = await db.prepare(
         `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
           WHERE id = ?3 AND state IN ('requested', 'verified')
             AND (blocked_at = ?4 OR (blocked_at IS NULL AND ?4 IS NULL))`
@@ -28966,6 +28966,11 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
         current2.id,
         current2.blocked_at
       ).run();
+      if (!cancellation.meta.changes)
+        return json(
+          { error: "The archive state changed. Refresh and try again." },
+          409
+        );
     } else if (status2 === "archive-blocked" && verb === "archive" || status2 === "restore-blocked" && verb === "unarchive") {
       await db.prepare(
         `UPDATE box_archives SET retry_at = ?1, retry_by = ?4

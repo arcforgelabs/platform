@@ -90,7 +90,7 @@ export const handleArchives: Route = async (request, ctx) => {
         status === 'archive-blocked' ||
         status === 'archive-cancel-blocked')
     ) {
-      await db
+      const cancellation = await db
         .prepare(
           `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
           WHERE id = ?3 AND state IN ('requested', 'verified')
@@ -103,6 +103,11 @@ export const handleArchives: Route = async (request, ctx) => {
           current.blocked_at
         )
         .run()
+      if (!cancellation.meta.changes)
+        return json(
+          { error: 'The archive state changed. Refresh and try again.' },
+          409
+        )
     } else if (
       (status === 'archive-blocked' && verb === 'archive') ||
       (status === 'restore-blocked' && verb === 'unarchive')

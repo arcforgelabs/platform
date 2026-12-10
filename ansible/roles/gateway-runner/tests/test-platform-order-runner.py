@@ -2674,6 +2674,10 @@ class ArchiveLifecycle(unittest.TestCase):
         self.assertEqual(r.archive_plan_digest({**plan, "timestamp": "afternoon"}), digest)
         self.assertNotEqual(r.archive_plan_digest({**plan, "resource_changes": []}), digest)
 
+    def test_replacement_minter_probe_satisfies_the_installed_address_contract(self):
+        minter = load("archive_fixture_minter", REPO / "scripts/cloudflare/mint-token")
+        self.assertEqual(minter.host_addresses([r.ARCHIVE_PROBE_ADDRESS], 2), [r.ARCHIVE_PROBE_ADDRESS])
+
     def test_ordinary_apply_cannot_remove_archive_compute(self):
         host = self.host_change("delete")
         plan = {"resource_changes": [host], "planned_values": {
