@@ -70,6 +70,7 @@ TOOLS = tools_root(__file__)
 
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
+PLAYBOOK_LOCK = "/run/platform-keycloak-playbook.lock"
 REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 CONNECTOR_STEPS = ("connector-install", "connector-failover")
@@ -137,7 +138,7 @@ def main(argv: list[str]) -> int:
     # The normal playbook can restart the original connector. Serialize it
     # with connector installation and the one-at-a-time stop test.
     serialized = step in ("playbook", *CONNECTOR_STEPS)
-    with (open("/run/platform-keycloak-playbook.lock", "a") if serialized else nullcontext()) as lock:
+    with (open(PLAYBOOK_LOCK, "a") if serialized else nullcontext()) as lock:
         if serialized:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
