@@ -1,0 +1,59 @@
+name: OpenClaw Linux Desktop
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/openclaw-linux-desktop.yml
+      - components/openclaw-linux-desktop/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-linux-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.1
+      - name: Install upstream Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            at-spi2-core build-essential dbus-x11 ffmpeg file gir1.2-atspi-2.0 gnome-keyring \
+            gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-good gstreamer1.0-tools imagemagick \
+            libatk-adaptor libayatana-appindicator3-dev libegl1 libgles2 librsvg2-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev mesa-utils openbox patchelf pciutils procps psmisc \
+            python3-gi unzip wget wmctrl x11-utils xauth xdg-utils xdotool xvfb
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+      - name: Build and exercise the Linux installer
+        run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop"
+      - name: Stage the exact package for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arcforge-linux-desktop
+          path: |
+            ${{ runner.temp }}/arcforge-linux-desktop/*.deb
+            ${{ runner.temp }}/arcforge-linux-desktop/SHA256SUMS
+            ${{ runner.temp }}/arcforge-linux-desktop/build.json
+          if-no-files-found: error
+      - name: Keep native browser validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arcforge-linux-desktop-proof
+          path: ${{ runner.temp }}/arcforge-linux-desktop/proof
+          if-no-files-found: ignore
