@@ -32,6 +32,7 @@ Steps (tofu/keycloak-host/README.md, "Apply"):
     check-management    validate durable credential and read-only full plan
     retire-bootstrap    separately confirmed bootstrap disablement
     master-events       master audit policy during bootstrap/private recovery
+    master-frontend     set the master browser sign-in origin to the private host
 
 Each step is scripts/keycloak/gateway-deploy.sh <step>. An operator on
 prod-forge-gateway has no root shell, and only root signs in to OpenBao
@@ -66,7 +67,7 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
-STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
+STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 
