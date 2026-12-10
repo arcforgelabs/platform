@@ -138,6 +138,7 @@ node, or mismatched host key stops the run.
 
 1. Use the fixed `drill-host-up` operation for the disposable host. Check its
    SSH fingerprint against the approved host record before the first role run.
+   The drill inventory keeps its pin in a separate gateway file.
 2. Reconcile the separate drill transit credential. Use the fixed mint ceremony
    above only when an authorized owner confirms the prior credential is absent
    or revoked. The mint needs the YubiKey for the unseal recovery kit. The
@@ -151,13 +152,17 @@ node, or mismatched host key stops the run.
    with seal verification, and a local one-voter membership check. The final
    read verifies an existing `gate/audit-*` check marker from the restored copy.
    The receipt contains the object ID and digest, plus pass or fail.
-5. An attempted restore marks the drill as used, blocks future service starts
-   and ends with the service stopped and disabled. Delete the named drill
-   resources and revoke its own transit credential with the fixed revoke
-   ceremony. Retire that device's Tailnet registration and its recorded gateway
-   SSH pin. Record each cleanup step and verify the next host's fingerprint
-   before trusting its key. The revoke needs the YubiKey. Keep the encrypted
-   accessor until revocation is confirmed.
+5. An attempted restore marks the drill as used and blocks future service
+   starts. The fixed `drill` operation verifies the service stopped and
+   removes only the drill's dedicated SSH pin. Its receipt records that
+   removal. Delete the named drill with `drill-host-down` and revoke its
+   own transit credential with the fixed revoke ceremony. The Tailnet owner
+   removes the exact drill device and confirms that its recorded device ID is
+   absent from Machines. Record each cleanup step.
+   [Tailscale device removal](https://tailscale.com/docs/features/access-control/device-management/how-to/remove)
+   The revoke needs the YubiKey. Keep the encrypted accessor until revocation
+   is confirmed. If cleanup is incomplete, stop before provisioning another
+   device with the same name.
 
 Successful source tests qualify the command and role boundaries. A live record
 must show the isolation checks, the stored-backup readback and cleanup.

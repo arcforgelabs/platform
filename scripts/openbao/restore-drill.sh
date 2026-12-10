@@ -15,6 +15,7 @@ unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 unset BAO_SKIP_VERIFY VAULT_SKIP_VERIFY BAO_TLS_SERVER_NAME VAULT_TLS_SERVER_NAME
 export BAO_DISABLE_REDIRECTS=true
 DRILL=prod-forge-openbao-drill
+DRILL_KNOWN_HOSTS=/root/.ssh/openbao-drill.known_hosts
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
 
@@ -23,6 +24,7 @@ BAO_ADDR="$(bao_addr "$DRILL")"
 export BAO_ADDR
 drill_ssh=(ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o BatchMode=yes
   -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+  -o UserKnownHostsFile="$DRILL_KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no
   -o StrictHostKeyChecking=yes "root@$DRILL")
 identity="$("${drill_ssh[@]}" tailscale status --json)" || die "cannot verify drill identity; no snapshot fetched"
 jq -e --arg host "$DRILL" --arg dns "${BAO_ADDR#https://}" '
@@ -36,7 +38,7 @@ unseal_ipv4="$(jq -er --arg dns "${BAO_ADDR#https://}" '
   select(length == 1) | first
 ' <<<"$identity")" || die "cannot verify the unseal peer; no snapshot fetched"
 
-egress="$("${drill_ssh[@]}" 'id -u openbao && /usr/sbin/nft -jnn list chain inet openbao_guard drill_egress')" ||
+egress="$("${drill_ssh[@]}" 'id -u openbao && /usr/sbin/nft -jnn list table inet openbao_guard')" ||
   die "cannot verify drill egress guard; no snapshot fetched"
 uid="${egress%%$'\n'*}"
 [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "invalid drill service identity; no snapshot fetched"
@@ -44,14 +46,17 @@ jq -e --argjson uid "$uid" --arg unseal "$unseal_ipv4" '
   def match($op; $left; $right): {match: {op: $op, left: $left, right: $right}};
   def interface($name): match("=="; {meta: {key: "oifname"}}; $name);
   def returned: {return: null};
-  [.nftables[] | .chain? // empty] as $chain |
-  [.nftables[] | .rule? // empty] as $rule |
-  ($chain | length) == 1 and
-  ($chain[0] | .family == "inet" and .table == "openbao_guard" and .name == "drill_egress" and
-    .type == "filter" and .hook == "output" and .prio == 0 and .policy == "accept") and
-  ($rule | all(.family == "inet" and .table == "openbao_guard" and .chain == "drill_egress")) and
-  ($rule | map(.expr)) == [
-    [match("!="; {meta: {key: "skuid"}}; $uid), returned],
+  def owner: .family == "inet" and .table == "openbao_guard";
+  def chain($name): [.nftables[] | .chain? // empty | select(owner and .name == $name)];
+  def rules($name): [.nftables[] | .rule? // empty | select(owner and .chain == $name) | .expr];
+  [.nftables[] | .table? // empty] as $table |
+  ($table | length) == 1 and
+  ($table[0] | .family == "inet" and .name == "openbao_guard" and ((.flags // []) | length == 0)) and
+  (chain("drill_egress") | length == 1 and
+    (.[0] | .type == "filter" and .hook == "output" and .prio == 0 and .policy == "accept")) and
+  (chain("drill_only") | length == 1 and (.[0] | has("hook") | not)) and
+  rules("drill_egress") == [[match("=="; {meta: {key: "skuid"}}; $uid), {jump: {target: "drill_only"}}]] and
+  rules("drill_only") == [
     [interface("lo"), returned],
     [interface("tailscale0"), match("=="; {ct: {key: "direction"}}; 1), returned],
     [interface("tailscale0"), match("=="; {payload: {protocol: "ip", field: "daddr"}}; $unseal),
@@ -68,11 +73,18 @@ cleanup() {
     say "could not revoke a drill login token; reconcile the isolated drill before reuse" >&2
     [ "$rc" != 0 ] || rc=1
   fi
-  if "$started" && ! "${drill_ssh[@]}" 'systemctl disable --now openbao.service &&
-    test "$(systemctl is-enabled openbao.service)" = disabled &&
-    test "$(systemctl is-active openbao.service)" = inactive'; then
-    say "could not keep the isolated drill stopped; resolve its custody before leaving the job" >&2
-    [ "$rc" != 0 ] || rc=1
+  if "$started"; then
+    if ! "${drill_ssh[@]}" 'systemctl disable --now openbao.service &&
+      test "$(systemctl is-enabled openbao.service)" = disabled &&
+      test "$(systemctl is-active openbao.service)" = inactive'; then
+      say "could not keep the isolated drill stopped; resolve its custody before leaving the job" >&2
+      [ "$rc" != 0 ] || rc=1
+    elif ! rm -f -- "$DRILL_KNOWN_HOSTS" || [ -e "$DRILL_KNOWN_HOSTS" ] || [ -L "$DRILL_KNOWN_HOSTS" ]; then
+      say "could not retire the isolated drill SSH pin; do not reuse its hostname" >&2
+      [ "$rc" != 0 ] || rc=1
+    else
+      say "isolated drill SSH pin retired"
+    fi
   fi
   rm -rf -- "$work"
   if [ "$rc" = 0 ]; then
@@ -150,6 +162,7 @@ started=true
   die "cannot reserve this one-use drill target"
 BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -er '.root_token | select(type == "string" and length > 0)')"
 export BAO_TOKEN
+curl() { command curl -q "$@"; }
 wait_active || die "$DRILL did not become active after the throwaway init"
 BAO_MAX_RETRIES=0 bao operator raft snapshot restore "$work/raft.snap"
 unset BAO_TOKEN

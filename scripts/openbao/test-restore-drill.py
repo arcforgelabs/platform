@@ -24,7 +24,9 @@ IDENTITY = {
 PEER = {"node_id": DRILL, "address": f"{ADDRESS}:8201", "leader": True, "voter": True}
 CHAIN = {"family": "inet", "table": "openbao_guard", "name": "drill_egress",
          "type": "filter", "hook": "output", "prio": 0, "policy": "accept"}
-RULE = {"family": "inet", "table": "openbao_guard", "chain": "drill_egress"}
+DRILL_ONLY = {"family": "inet", "table": "openbao_guard", "name": "drill_only"}
+RULE = {"family": "inet", "table": "openbao_guard", "chain": "drill_only"}
+TABLE = {"family": "inet", "name": "openbao_guard"}
 
 
 def match(op, left, right):
@@ -37,8 +39,11 @@ def interface(name):
 
 RETURN = {"return": None}
 GUARD = {"nftables": [
+    {"table": TABLE},
     {"chain": CHAIN},
-    {"rule": {**RULE, "expr": [match("!=", {"meta": {"key": "skuid"}}, 123), RETURN]}},
+    {"chain": DRILL_ONLY},
+    {"rule": {**RULE, "chain": "drill_egress",
+              "expr": [match("==", {"meta": {"key": "skuid"}}, 123), {"jump": {"target": "drill_only"}}]}},
     {"rule": {**RULE, "expr": [interface("lo"), RETURN]}},
     {"rule": {**RULE, "expr": [interface("tailscale0"), match("==", {"ct": {"key": "direction"}}, 1), RETURN]}},
     {"rule": {**RULE, "expr": [interface("tailscale0"), match("==", {"payload": {
@@ -65,6 +70,8 @@ elif tool == "tailscale":
     print('{"MagicDNSSuffix":"example.invalid"}')
 elif tool == "ssh":
     assert "StrictHostKeyChecking=yes" in args and "root@prod-forge-openbao-drill" in args
+    assert ("UserKnownHostsFile=" + str(root / "drill.known_hosts")) in args
+    assert (root / "drill.known_hosts").exists()
     if args[-1] == "--json":
         print(json.dumps(case["identity"]))
         sys.exit(case["ssh_rc"])
@@ -75,7 +82,7 @@ elif tool == "ssh":
         assert "is-enabled openbao.service" in args[-1] and "is-active openbao.service" in args[-1]
         effect("stop-drill")
         sys.exit(case["stop_rc"])
-    assert "nft -jnn list chain inet openbao_guard drill_egress" in args[-1]
+    assert "nft -jnn list table inet openbao_guard" in args[-1]
     print(case["uid"])
     print(json.dumps(case["guard"]))
 elif tool == "mktemp":
@@ -97,6 +104,7 @@ elif tool == "curl":
             effect("fetch-backup")
             shutil.copyfile(root / "synthetic.snap", args[args.index("-o") + 1])
     else:
+        assert args[0] == "-q"
         assert args[-1] == "https://prod-forge-openbao-drill.example.invalid:8200/v1/sys/health"
         print("200", end="")
 elif tool == "bao":
@@ -167,7 +175,10 @@ class RestoreDrillTest(unittest.TestCase):
             (root / "case.json").write_text(json.dumps(case))
             script = root / "restore-drill.sh"
             script.write_text((SOURCE / script.name).read_text().replace(
-                "R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env", 'R2_ENV="$FIXTURE/r2-reader.env"'))
+                "R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env", 'R2_ENV="$FIXTURE/r2-reader.env"').replace(
+                "DRILL_KNOWN_HOSTS=/root/.ssh/openbao-drill.known_hosts", 'DRILL_KNOWN_HOSTS="$FIXTURE/drill.known_hosts"'))
+            pin = root / "drill.known_hosts"
+            pin.touch()
             (root / "lib.sh").write_text((SOURCE / "lib.sh").read_text())
             (root / "r2-reader.env").write_text(
                 "R2_ACCOUNT_ID=synthetic-account\nR2_ACCESS_KEY_ID=synthetic-access-id\n"
@@ -194,9 +205,11 @@ class RestoreDrillTest(unittest.TestCase):
             )
             effects = root / "effects"
             self.assertFalse((root / "scratch").exists(), "gateway scratch survives the drill")
+            saved_effects = effects.read_text().splitlines() if effects.exists() else []
+            self.assertEqual(pin.exists(), "stop-drill" not in saved_effects or case["stop_rc"] != 0)
             for secret in ("synthetic-root-token", "synthetic-session-token", "synthetic-r2-secret", "audit-20261210T100000Z"):
                 self.assertNotIn(secret, result.stdout + result.stderr)
-            return result, effects.read_text().splitlines() if effects.exists() else []
+            return result, saved_effects
 
     def test_unsafe_targets_never_read_the_backup(self):
         for args in (
@@ -207,6 +220,7 @@ class RestoreDrillTest(unittest.TestCase):
             {"identity": {**IDENTITY, "Peer": {
                 "node": {**IDENTITY["Peer"]["node"], "TailscaleIPs": ["100.64.23.8"]}}}},
             {"ssh_rc": 255}, {"guard": {"nftables": []}}, {"uid": 124},
+            {"guard": {"nftables": [{"table": {**TABLE, "flags": ["dormant"]}}, *GUARD["nftables"][1:]]}},
             {"guard": {"nftables": GUARD["nftables"][:-1]}},
             {"status": {"type": "static", "initialized": False, "sealed": True}},
             {"status": {"type": "transit", "initialized": True, "sealed": False}},

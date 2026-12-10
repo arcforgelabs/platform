@@ -140,6 +140,7 @@ class RaftTest(unittest.TestCase):
         drill = guard.render(inventory_hostname="prod-forge-openbao-drill",
                              openbao_drill_unseal_ipv4=["100.64.23.7"])
         self.assertNotIn("hook output", production)
+        self.assertIn('meta skuid "openbao" jump drill_only', drill)
         self.assertIn('oifname "tailscale0" ct direction reply return', drill)
         self.assertIn('oifname "tailscale0" ip daddr 100.64.23.7 tcp dport 8200 return', drill)
         self.assertIn("    reject\n", drill)
