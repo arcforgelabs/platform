@@ -1294,7 +1294,7 @@ class KeyScopes(RealMint):
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
         names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write",
-                 "Access: Apps and Policies Read", "Access: Apps and Policies Write", "Workers Scripts Read", "Workers Scripts Write"]
+                 "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
             for name in names]))
@@ -1779,13 +1779,14 @@ class CustomersKeyScopes(KeyScopes):
         plan = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())
         self.stems = plan["add_perms"]
         self.zone_rows = plan["add_zone_perms_file"]
-        self.dedicated_files = plan["dedicated_files"]
+        self.dedicated = plan["add_dedicated_perms_file"]
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         have = {g["name"] for g in groups}
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
-            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write", "Workers R2 Storage Read")
+            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write", "Workers R2 Storage Read",
+                         "Workers Scripts Read", "Workers Scripts Write")
             if name not in have] + [
             {"id": "g-workers-routes-write", "name": "Workers Routes Write", "scopes": ["com.cloudflare.api.account.zone"]}
         ]))
@@ -1803,11 +1804,10 @@ class CustomersKeyScopes(KeyScopes):
 
     def write_plan(self, rows, skip=("platform-master",), env_dir=None, stems=None):
         stems = getattr(self, "stems", {}) if stems is None else stems
-        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n'
-        text += f'dedicated_files = {json.dumps(getattr(self, "dedicated_files", []))}\n[add_perms]\n'
+        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms]\n'
         text += "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items())
-        text += "\n[add_perms_file]\n"
-        text += "".join(f"{json.dumps(file)} = {json.dumps(rows[file])}\n" for file in m.CUSTOMERS_KEY_FILES if file in rows)
+        text += "\n[add_dedicated_perms_file]\n"
+        text += "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in getattr(self, "dedicated", {}).items())
         for file, row in getattr(self, "zone_rows", {}).items():
             text += f'\n[add_zone_perms_file.{json.dumps(file)}]\nzone = {json.dumps(row["zone"])}\n'
             text += f'permissions = {json.dumps(row["permissions"])}\n'
@@ -1836,9 +1836,11 @@ class CustomersKeyScopes(KeyScopes):
         self.assertEqual(m.CUSTOMERS_KEY_FILES, ("plan/customers.env", "apply/customers.env"))
         self.assertIn("Zero Trust Read", self.stems["platform-customers-plan-cf"])
         self.assertIn("Zero Trust Write", self.stems["platform-customers-apply-cf"])
-        self.assertEqual(self.rows["plan/customers.env"], ["Workers Scripts Read"])
-        self.assertEqual(self.rows["apply/customers.env"], ["Workers Scripts Write"])
-        self.assertCountEqual(self.dedicated_files, m.CUSTOMERS_KEY_FILES)
+        self.assertEqual(self.dedicated, {
+            "plan/customers.env": ["Workers Scripts Read"],
+            "apply/customers.env": ["Workers Scripts Write"]
+        })
+        self.assertFalse(self.dedicated.keys() & self.rows.keys())
         self.assertEqual(self.zone_rows, {
             "apply/customers.env": {"zone": "12fe42498f29eb06c3eefc6a147e5625", "permissions": ["Workers Routes Write"]}
         })

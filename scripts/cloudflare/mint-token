@@ -116,8 +116,8 @@ token(s) to change" on stderr; a stop with no such line changed nothing.
 
 [add_zone_perms_file] gives an env file's dedicated Cloudflare token extra
 groups on one zone it already covers. Each entry names the exact zone ID
-and permission groups. The plan's dedicated_files list extends that same
-single-file rule to other Cloudflare tokens.
+and permission groups. [add_dedicated_perms_file] adds account groups
+under the same single-file rule. Older tools ignore both tables.
 
 rotate --preflight runs the checks that need no master and changes nothing:
 the plan, --ttl, the --only-file names, every env file under env_dir (one
@@ -2233,11 +2233,6 @@ def load_rotation_plan(path: str, stdin) -> dict:
         die(f"could not read the rotation plan: {error}")
     if not os.path.isabs(plan.get("env_dir", "")):
         die("the rotation plan needs an absolute env_dir")
-    dedicated_files = plan.setdefault("dedicated_files", [])
-    if not isinstance(dedicated_files, list) or not all(
-        isinstance(file, str) and ENV_FILE.fullmatch(file) for file in dedicated_files
-    ):
-        die("dedicated_files needs a list of env files")
     for stack in plan.setdefault("openbao_stacks", []):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", stack):
             die("invalid OpenBao rotation stack")
@@ -2249,11 +2244,15 @@ def load_rotation_plan(path: str, stdin) -> dict:
             die(f"bad add_perms name {stem!r}: lowercase stem, no date")
         if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
             die(f"add_perms {stem!r} needs a list of permission group names")
-    for file, perms in plan.setdefault("add_perms_file", {}).items():
-        if not ENV_FILE.fullmatch(file):
-            die(f"bad add_perms_file name {file!r}: an env file under env_dir, as plan/<stack>.env")
-        if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
-            die(f"add_perms_file {file!r} needs a list of permission group names")
+    for table in ("add_perms_file", "add_dedicated_perms_file"):
+        rows = plan.setdefault(table, {})
+        if not isinstance(rows, dict):
+            die(f"{table} needs a table of env files")
+        for file, perms in rows.items():
+            if not ENV_FILE.fullmatch(file):
+                die(f"bad {table} name {file!r}: an env file under env_dir, as plan/<stack>.env")
+            if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
+                die(f"{table} {file!r} needs a list of permission group names")
     zone_rows = plan.setdefault("add_zone_perms_file", {})
     if not isinstance(zone_rows, dict):
         die("add_zone_perms_file needs a table of env files")
@@ -2263,7 +2262,7 @@ def load_rotation_plan(path: str, stdin) -> dict:
                 or not isinstance(row["permissions"], list) or not row["permissions"]
                 or not all(isinstance(perm, str) and perm for perm in row["permissions"])):
             die("add_zone_perms_file needs an env file, an exact zone ID and a list of zone permission group names")
-    plan["dedicated_files"] = set(dedicated_files) | zone_rows.keys()
+    plan["dedicated_files"] = plan["add_dedicated_perms_file"].keys() | zone_rows.keys()
     return plan
 
 
@@ -2451,7 +2450,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     cf_at = {os.path.relpath(path, plan["env_dir"]): token_id for token_id, files in homes.items()
              for path, keys in files.items() if "cf" in keys.values()}
     adds, adds_at = {}, {}
-    if plan["add_perms"] or plan["add_perms_file"] or plan["add_zone_perms_file"]:
+    if any(plan[table] for table in ("add_perms", "add_perms_file", "add_dedicated_perms_file", "add_zone_perms_file")):
         groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
         by_name = {g["name"]: g for g in groups}
 
@@ -2493,7 +2492,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             problems.append({"name": t["name"], "problem": file + " needs its own Cloudflare token"})
             continue
         have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
-        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], [])}
+        extra_groups = wanted(file, plan["add_dedicated_perms_file"].get(file, [])) if file else []
+        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], []) + extra_groups}
         missing = {f"{ACCOUNT_SCOPE}.{api.account}": [
             g for g in want.values() if g["name"] not in have and g["id"] not in have
         ]}
