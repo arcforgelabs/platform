@@ -1294,7 +1294,7 @@ class KeyScopes(RealMint):
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
         names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write", "Hyperdrive Read", "Hyperdrive Write",
-                 "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
+                 "Access: Apps and Policies Read", "Access: Apps and Policies Write", "Workers Scripts Read", "Workers Scripts Write"]
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
             for name in names]))
@@ -1785,8 +1785,7 @@ class CustomersKeyScopes(KeyScopes):
         have = {g["name"] for g in groups}
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
-            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write",
-                         "Workers R2 Storage Read", "Workers Scripts Read", "Workers Scripts Write")
+            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write", "Workers R2 Storage Read")
             if name not in have] + [
             {"id": "g-workers-routes-write", "name": "Workers Routes Write", "scopes": ["com.cloudflare.api.account.zone"]}
         ]))
@@ -1807,6 +1806,8 @@ class CustomersKeyScopes(KeyScopes):
         text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n'
         text += f'dedicated_files = {json.dumps(getattr(self, "dedicated_files", []))}\n[add_perms]\n'
         text += "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items())
+        text += "\n[add_perms_file]\n"
+        text += "".join(f"{json.dumps(file)} = {json.dumps(rows[file])}\n" for file in m.CUSTOMERS_KEY_FILES if file in rows)
         for file, row in getattr(self, "zone_rows", {}).items():
             text += f'\n[add_zone_perms_file.{json.dumps(file)}]\nzone = {json.dumps(row["zone"])}\n'
             text += f'permissions = {json.dumps(row["permissions"])}\n'
@@ -1835,8 +1836,8 @@ class CustomersKeyScopes(KeyScopes):
         self.assertEqual(m.CUSTOMERS_KEY_FILES, ("plan/customers.env", "apply/customers.env"))
         self.assertIn("Zero Trust Read", self.stems["platform-customers-plan-cf"])
         self.assertIn("Zero Trust Write", self.stems["platform-customers-apply-cf"])
-        self.assertIn("Workers Scripts Read", self.stems["platform-customers-plan-cf"])
-        self.assertIn("Workers Scripts Write", self.stems["platform-customers-apply-cf"])
+        self.assertEqual(self.rows["plan/customers.env"], ["Workers Scripts Read"])
+        self.assertEqual(self.rows["apply/customers.env"], ["Workers Scripts Write"])
         self.assertCountEqual(self.dedicated_files, m.CUSTOMERS_KEY_FILES)
         self.assertEqual(self.zone_rows, {
             "apply/customers.env": {"zone": "12fe42498f29eb06c3eefc6a147e5625", "permissions": ["Workers Routes Write"]}
@@ -1854,6 +1855,11 @@ class CustomersKeyScopes(KeyScopes):
             "effect": "allow", "resources": {self.apply_zone: "*"}, "permission_groups": [{"id": "g-workers-routes-write"}]
         })
         self.assertFalse(any(self.apply_zone in policy["resources"] for policy in plan["policies"]))
+        apply_groups = {group["id"] for policy in apply["policies"] for group in policy["permission_groups"]}
+        plan_groups = {group["id"] for policy in plan["policies"] for group in policy["permission_groups"]}
+        self.assertIn("g-workers-scripts-write", apply_groups)
+        self.assertNotIn("g-workers-scripts-write", plan_groups)
+        self.assertIn("g-workers-scripts-read", plan_groups)
 
     def test_shared_customer_credentials_stop_before_approval(self):
         for kind in ("plan", "apply"):

@@ -886,6 +886,23 @@ class MintTokenTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
                 self.assertEqual(self.deleted(), [])
 
+    def test_rotate_skips_a_token_before_checking_its_zone(self):
+        self.configure_zone_rotation()
+        text = read(self.plan).replace('skip = ["platform-master"]', 'skip = ["platform-master", "platform-console-plan"]')
+        with open(self.plan, "w") as f:
+            f.write(text)
+
+        out, _ = self.run_rotate(["--dry-run"])
+        report = json.loads(out)
+        self.assertIn("platform-console-plan-20261027", report["skipped"])
+        self.assertEqual(report["problems"], [])
+        self.assertEqual([row["old"] for row in report["rotated"]], ["platform-tailscale-plan-20261027"])
+
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assertIsNone(out)
+        self.assertIn("--only-file names a token that the plan skips", err)
+        self.assertEqual(self.deleted(), [])
+
     def test_rotate_only_file_and_only_select_together(self):
         self.rotation_setup()
         dry = json.loads(self.run_rotate(["--only-file", "plan/console.env", "--only", "platform-tailscale-plan", "--dry-run"])[0])

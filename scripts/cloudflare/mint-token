@@ -2386,8 +2386,7 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
         if file not in live:
             problems.append({"env_file": os.path.join(plan["env_dir"], file),
                              "problem": "--only-file names a file with no live CLOUDFLARE_API_TOKEN line"})
-    selected_files = set(a.only_file) if a.only or a.only_file else live.keys()
-    for file in sorted(selected_files & plan["dedicated_files"]):
+    for file in sorted(set(a.only_file) & plan["dedicated_files"]):
         if file in live and any(path != file and token_id == live[file] for path, token_id in live.items()):
             problems.append({"env_file": file, "problem": "needs its own Cloudflare token"})
     if problems:
@@ -2442,7 +2441,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     # The token behind each file's CLOUDFLARE_API_TOKEN line, whatever its name.
     cf_at = {os.path.relpath(path, plan["env_dir"]): token_id for token_id, files in homes.items()
              for path, keys in files.items() if "cf" in keys.values()}
-    adds, adds_at, zone_adds = {}, {}, {}
+    adds, adds_at = {}, {}
     if plan["add_perms"] or plan["add_perms_file"] or plan["add_zone_perms_file"]:
         groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
         by_name = {g["name"]: g for g in groups}
@@ -2465,10 +2464,6 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             found = wanted(file, perms)
             if file in cf_at:  # one token behind two files gets the groups of both rows
                 adds_at.setdefault(cf_at[file], []).extend(found)
-        for file, row in plan["add_zone_perms_file"].items():
-            if token_id := cf_at.get(file):
-                zone_adds[token_id] = (file, f"{ZONE_SCOPE}.{row['zone']}",
-                                       wanted(file, row["permissions"], ZONE_SCOPE, "zone"))
     only_ids = {cf_at[file] for file in a.only_file if file in cf_at}
     dedicated_at = {cf_at[file]: file for file in sorted(plan["dedicated_files"]) if file in cf_at}
     selected = a.only or a.only_file
@@ -2480,6 +2475,11 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         if selected and stem not in a.only and t["id"] not in only_ids:
             report["not_selected"].append(t["name"])
             continue
+        if stem in plan["skip"]:
+            report["skipped"].append(t["name"])
+            if t["id"] in only_ids:
+                problems.append({"name": t["name"], "problem": "--only-file names a token that the plan skips"})
+            continue
         if (file := dedicated_at.get(t["id"])) and set(homes[t["id"]]) != {os.path.join(plan["env_dir"], file)}:
             problems.append({"name": t["name"], "problem": file + " needs its own Cloudflare token"})
             continue
@@ -2488,20 +2488,17 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         missing = {f"{ACCOUNT_SCOPE}.{api.account}": [
             g for g in want.values() if g["name"] not in have and g["id"] not in have
         ]}
-        if zone_row := zone_adds.get(t["id"]):
-            file, zone, want_zone = zone_row
+        if zone_row := plan["add_zone_perms_file"].get(file):
+            zone = f"{ZONE_SCOPE}.{zone_row['zone']}"
             covers_zone = [p for p in t.get("policies") or [] if p.get("effect", "allow") == "allow"
                            and (p.get("resources") or {}).get(zone) == "*"]
             if not covers_zone:
                 problems.append({"name": t["name"], "problem": file + " needs a Cloudflare token that already covers the exact zone"})
                 continue
             have_zone = {g["id"] for p in covers_zone for g in p.get("permission_groups") or []}
+            want_zone = wanted(file, zone_row["permissions"], ZONE_SCOPE, "zone")
             missing[zone] = [g for g in {g["id"]: g for g in want_zone}.values() if g["id"] not in have_zone]
-        if stem in plan["skip"]:
-            report["skipped"].append(t["name"])
-            if t["id"] in only_ids:
-                problems.append({"name": t["name"], "problem": "--only-file names a token that the plan skips"})
-        elif t["id"] not in homes:
+        if t["id"] not in homes:
             report["unmapped"].append(t["name"])
         elif not any(missing.values()) and not is_due(t, now, a.due_days):
             report["not_due"].append({"name": t["name"], "expires_on": t.get("expires_on")})
