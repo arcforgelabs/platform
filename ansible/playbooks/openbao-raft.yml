@@ -126,6 +126,11 @@
   any_errors_fatal: true
   gather_facts: false
   tasks:
+    - name: Clear the old Raft configuration receipt before starting this voter
+      ansible.builtin.file:
+        path: /etc/openbao/.applied-raft-inputs
+        state: absent
+
     - name: Start OpenBao on this stopped voter
       ansible.builtin.systemd_service:
         name: openbao.service

@@ -29,6 +29,15 @@
   listen: Restart OpenBao
   when: openbao_before_restart.json is defined
 
+- name: Clear the old Raft configuration receipt before the process restarts
+  ansible.builtin.file:
+    path: /etc/openbao/.applied-raft-inputs
+    state: absent
+  listen: Restart OpenBao
+  when:
+    - not ansible_check_mode
+    - openbao_raft_rollout or openbao_raft_peers | length > 0
+
 - name: Restart the OpenBao service
   ansible.builtin.systemd_service:
     name: openbao.service
