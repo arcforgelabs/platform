@@ -68,10 +68,10 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(raft[0]["src"], ["tag:openbao"])
         self.assertEqual(raft[0]["dst"], ["tag:openbao"])
         self.assertEqual(set(raft[0]["ip"]), {"tcp:8200", "tcp:8201"})
-        drill = [g for g in grants if "tag:openbao-drill" in g["dst"] or "tag:openbao-drill" in g["src"]]
-        self.assertEqual(len(drill), 1)
-        self.assertEqual(drill[0]["src"], ["tag:gateway"])
-        self.assertEqual(set(drill[0]["ip"]), {"tcp:22", "tcp:8200"})
+        incoming = [g for g in grants if "tag:openbao-drill" in g["dst"] or "*" in g["dst"]]
+        outgoing = [g for g in grants if "tag:openbao-drill" in g["src"] or "*" in g["src"]]
+        self.assertEqual(incoming, [{"src": ["tag:gateway"], "dst": ["tag:openbao-drill"], "ip": ["tcp:22", "tcp:8200"]}])
+        self.assertEqual(outgoing, [{"src": ["tag:openbao-drill"], "dst": ["tag:openbao-unseal"], "ip": ["tcp:8200"]}])
 
     def test_maintenance_egress_is_only_machine_api_and_operator_ssh(self) -> None:
         # #848: Agent admission and distinct operator consumers are merged.

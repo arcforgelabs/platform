@@ -67,22 +67,13 @@ Samuel's named-item delete go. Existing main and unseal resources are preserved.
 ### Step
 #675, #193, #742, #743; customer step 5.2 stays blocked on live proof.
 
-## Restore drill after three voters
+## Isolated backup restore
 Snapshots represent the whole cluster, uploaded only by the leader under the
 stable prod-forge-openbao prefix. The standalone drill inventory has no peers
-and MUST never join production. The old static-seal restore-drill.sh is NOT
-valid for new transit snapshots: refuse operational use until the named #675 follow-up "Transit-sealed isolated restore drill" sets the drill to transit, provisions its token securely,
-permits only drill-to-unseal 8200 and verifies single-node restored membership
-before reads (restore-force alone is not a claimed proof). Do not change the
-production Raft membership to rehearse. No drill delete is authorised here.
-
-
-Named source follow-up owner: platform#675 — **Transit-sealed isolated restore
-drill** (required by its Restore gate). The current static-only path deliberately
-refuses transit before effects. That follow-up must design a separate drill-only
-transit identity and reviewed minimal route without reopening drill -> production
-Raft/API, demonstrate isolated single-node restored membership, then rehearse with
-Deploy/go. Until then recoverability is NOT PROVED; this source does not claim it.
+and never joins production. Follow the [isolated restore runbook](../../../ansible/roles/openbao/README.md#restore-a-production-backup-on-the-isolated-drill-778)
+under #778. Recoverability requires a live proof on a dedicated drill host with
+the separate credential and verified route. Do not change production membership
+to rehearse. Authorize the named drill cleanup in its own Deploy record.
 
 Known-host order is intentional: raft-playbook runs first through ansible.cfg's
 StrictHostKeyChecking=accept-new as root on the gateway, pinning the new tailnet
@@ -97,12 +88,9 @@ the dispatcher's printed commit with the queue-check job approved --head;
 abort on a mismatch.
 
 
-Before merging the policy (which applies on merge), coordinator must verify no
-existing drill device still carries legacy tag:openbao. An already-created host
-ignores first-boot metadata changes and spent join keys are never recreated, so
-this source cannot silently retag it. If one exists, a separate reviewed retag
-source/Deploy/go must establish tag:openbao-drill before the peer grant activates;
-no delete or live retag is authorised by this PR.
+Before the operator applies the Tailnet policy, verify no existing drill device
+still carries legacy `tag:openbao`. An already-created host ignores first-boot
+metadata changes. Use a reviewed fresh drill with `tag:openbao-drill` only.
 
 The cluster snapshot alert now groups only the three production voter hostnames
 into one cluster backup domain; unseal/drill retain independent domains. Run the

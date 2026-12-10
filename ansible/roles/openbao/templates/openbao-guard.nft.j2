@@ -9,4 +9,12 @@ table inet openbao_guard {
     type filter hook input priority filter - 10; policy accept;
     iifname != { "lo", "tailscale0" } tcp dport { 22, 8200, 8201 } drop
   }
+{% if inventory_hostname == 'prod-forge-openbao-drill' %}
+  # Keep OpenBao and its plugins off public networks after restore. Tailnet
+  # policy limits the drill's connections on tailscale0 to the unseal API.
+  chain drill_egress {
+    type filter hook output priority filter; policy accept;
+    meta skuid "openbao" oifname != { "lo", "tailscale0" } reject
+  }
+{% endif %}
 }

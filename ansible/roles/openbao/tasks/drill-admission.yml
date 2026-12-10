@@ -1,0 +1,41 @@
+---
+- name: Verify the drill's single Tailnet tag and DNS name
+  vars:
+    openbao_drill_identity: "{{ openbao_tailscale_status.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - openbao_drill_identity.Self.HostName == inventory_hostname
+      - openbao_drill_identity.Self.Tags == ['tag:openbao-drill']
+      - openbao_drill_identity.MagicDNSSuffix | length > 0
+      - openbao_fqdn == inventory_hostname ~ '.' ~ openbao_drill_identity.MagicDNSSuffix
+    quiet: true
+    fail_msg: The restore drill needs its own Tailnet identity. Rebuild the owned drill before use.
+
+# Refuse to repurpose a box that has carried backup credentials or jobs.
+- name: Inspect backup paths on the drill
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop:
+    - /etc/openbao/backup
+    - /etc/openbao/client
+    - /var/lib/openbao-backup
+    - /usr/local/sbin/openbao-snapshot
+    - /usr/local/sbin/openbao-audit-ship
+    - /etc/systemd/system/openbao-snapshot.service
+    - /etc/systemd/system/openbao-audit-ship.service
+    - /etc/systemd/system/openbao-snapshot.timer
+    - /etc/systemd/system/openbao-audit-ship.timer
+  register: openbao_drill_backup_paths
+
+- name: Refuse any backup material on the drill
+  ansible.builtin.assert:
+    that: not item.stat.exists
+    quiet: true
+    fail_msg: The drill contains backup material. Rebuild the owned drill before restoring.
+  loop: "{{ openbao_drill_backup_paths.results }}"
+  loop_control:
+    label: "{{ item.item }}"

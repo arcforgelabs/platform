@@ -121,6 +121,40 @@ The owner proof is `python3 -I scripts/openbao/test-drill-token.py`.
 It uses the pinned OpenBao and SOPS binaries with synthetic loopback data.
 SSH identity and routing remain fixtures.
 The proof covers root generation, encrypted handover, exact revocation, failure cleanup and refusal of duplicate tokens.
+
+## Restore a production backup on the isolated drill (#778)
+
+Use a named Deploy record and an exclusive gateway slot. Review the current
+Tailnet plan and the `drill` workspace plan. The Tailnet policy allows the
+gateway to reach the drill's SSH and OpenBao API, and the drill to reach only
+the unseal API. Confirm the device has only `tag:openbao-drill`. A legacy tag,
+unexpected node, or mismatched host key stops the run. The drill's OpenBao
+process has a host firewall rule that denies public network egress.
+
+1. Use the fixed `drill-host-up` operation for the disposable host. Check its
+   SSH fingerprint against the approved host record before the first role run.
+2. Reconcile the separate drill transit credential. Use the fixed mint ceremony
+   above only when an authorized owner confirms the prior credential is absent
+   or revoked. The mint needs the YubiKey for the unseal recovery kit. The
+   credential is never the production transit token.
+3. Use `drill-playbook` from reviewed main to configure only the drill. It has
+   no Raft join peers, snapshot certificates, R2 writer keys, or upload timers.
+   Ensure the gateway has its existing read-only R2 backup credential.
+4. Run the fixed `drill` operation. It checks the SSH pin, device identity,
+   applied egress rule, and fresh transit state before fetching a backup. It
+   uses the latest stored snapshot within two hours, the normal OpenBao restore
+   with seal verification, and a local one-voter membership check. The final
+   read verifies an existing `gate/audit-*` check marker from the restored copy.
+   The receipt contains the object ID and digest, plus pass or fail.
+5. The restore command stops the drill service after an attempted restore. End
+   the drill and revoke its own transit credential with the fixed revoke
+   ceremony. Confirm the revoked access and the named resource cleanup in the
+   Deploy record. The revoke needs the YubiKey. Keep the encrypted accessor
+   until revocation is confirmed. A failed or uncertain restore consumes the
+   target. Reconcile it before another attempt.
+
+Successful source tests qualify the command and role boundaries. A live record
+must show the isolation checks, the stored-backup readback and cleanup.
 It also refuses a main accessor and preserves another open recovery flow.
 Its native cryptographic lifecycle takes about 13 seconds.
 A cheaper mock cannot prove actual token rejection or SOPS custody.
@@ -192,12 +226,9 @@ production voters into one backup domain, independently from unseal/drill.
 
 Deploy/queue source and explicit unrun/bootstrap/restore gates:
 [docs/deploy-drafts/openbao-raft](../../../docs/deploy-drafts/openbao-raft/record.md).
-The follow-up **Transit-sealed isolated restore drill** remains a live gate, not a claim that the old
-static-only drill works. No resources or credentials were created by this source.
-
-
-The drill role rejects production transit/migrate seals before SOPS lookups.
-The separate tag:openbao-drill grants no production/unseal route. The system CA
+The [isolated restore drill](#restore-a-production-backup-on-the-isolated-drill-778)
+is a separate live gate. It uses its own transit credential and the reviewed
+unseal API route. The system CA
 bundle remains deliberate: Tailscale renews public HTTPS certificate chains; pinning
 one issuing intermediate would introduce another rotation owner and could strand
 joins. DNS servername verification and tailnet peer restrictions remain mandatory.

@@ -183,17 +183,11 @@ key holder ready, since its service restart can leave the box sealed. See the
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`
    writes and reads `secret/gate/audit-<UTC>`, finds the read in
    `/var/log/openbao/audit.log` and ships the log to the locked bucket.
-2. **A snapshot restores on a throwaway host.** In the `drill` workspace:
-   ```bash
-   sudo platform-openbao drill-host-up <commit>    # workspace "drill" only
-   sudo platform-openbao drill-playbook <commit>   # inventory/drill.yml
-   sudo platform-openbao drill <commit>            # latest snapshot from R2
-   sudo platform-openbao drill-host-down <commit>  # deletes the drill host
-   ```
-   The drill reads the snapshot with the read-only key `openbao-r2-reader`
-   (`/etc/arcforge/secrets/openbao/r2-reader.env`, from `mint-token`). The
-   drill passes when the drill host unseals with the shared seal key and
-   the gateway signs in and reads the gate secret back.
+2. **A snapshot restores on a throwaway host.** Use the `drill` workspace and
+   follow the [isolated restore runbook](../../ansible/roles/openbao/README.md#restore-a-production-backup-on-the-isolated-drill-778).
+   The gateway keeps the `openbao-r2-reader` key in its existing read-only
+   backup configuration. The drill uses its own transit credential. The
+   restore must verify one voter and read the existing check marker.
 
 ## Transit unseal box (#675, #193 point 3)
 
@@ -259,19 +253,14 @@ startup and TLS retry_join; never initialise these boxes separately or run a
 static-seal play against them. This stack never distributes a seal key.
 
 The restore drill joins as tag:openbao-drill, separate from production voters.
-Only the gateway reaches its SSH/API; neither drill nor production voters can
-reach each other's API/cluster ports, and the drill cannot reach the unseal box.
+Only the gateway reaches its SSH/API. The drill can reach the unseal API on
+8200 through the reviewed Tailnet policy. It has no route to the production
+Raft cluster.
 The original production/unseal resource addresses remain unchanged.
 
-Two limits, on purpose:
-
-- The drill keeps its old static seal and has no route to the unseal box, so
-  it cannot open a snapshot made after the seal move. The #675 follow-up
-  "Transit-sealed isolated restore drill" adds that route and seal; until
-  then the drill is not a restore proof.
-- The new drill tag changes only the drill's join key. A drill host that is
-  already running keeps `tag:openbao`. Check that no drill host runs before
-  this stack and `tofu/tailscale` are applied.
+The drill uses its own access to the current transit seal. An older host stays on
+its original tag, so verify a fresh device with only `tag:openbao-drill` before
+using it. Follow the [restore drill runbook](../../ansible/roles/openbao/README.md#restore-a-production-backup-on-the-isolated-drill-778).
 
 ## Voter spread
 
