@@ -3,6 +3,7 @@
 import argparse
 import base64
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -206,14 +207,21 @@ def gateway_endpoint(value):
                 not any(character.isspace() for character in value) and
                 not any(character in value for character in "?#\\")):
             host = url.hostname
-            authority = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
+            if ":" in host and "%" not in host:
+                authority = f"[{ipaddress.IPv6Address(host)}]"
+            elif re.fullmatch(r"[a-z0-9.-]+", host):
+                # Platform supplies ASCII domains. Accept already encoded IDNs
+                # without changing their identity with Python's legacy codec.
+                authority = host
+            else:
+                raise ValueError("Invalid Gateway host")
             if port not in (None, 443):
                 authority += f":{port}"
             return urlunsplit(("wss", authority, "", "", ""))
     except ValueError:
         pass
     raise argparse.ArgumentTypeError(
-        "Use an HTTPS or WSS Gateway address with a valid port and no credentials or path."
+        "Use the HTTPS or WSS address from Platform, with no credentials or path."
     )
 
 
