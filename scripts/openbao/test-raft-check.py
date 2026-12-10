@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the fixed checker with synthetic command-line peers; no root/network."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 
@@ -78,6 +80,36 @@ esac
                                     text=True, capture_output=True, env=env)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("raft-check takes no arguments, --addresses, or --members", result.stderr)
+
+
+class RaftHealthTest(unittest.TestCase):
+    def test_requires_current_heartbeats_and_bounded_log_lag_from_the_leader(self):
+        spec = importlib.util.spec_from_file_location("raft_health", HERE / "raft-health.py")
+        health = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(health)
+        voters = {name: f"https://{name}.example.ts.net:8200" for name in ("main", "second", "third")}
+        healthy = (
+            'vault_raft_storage_follower_last_heartbeat_ms{peer_id="second"} 300\n'
+            'vault_raft_storage_follower_applied_index_delta{peer_id="second"} 3\n'
+            'vault_raft_storage_follower_last_heartbeat_ms{peer_id="third"} 1400\n'
+            'vault_raft_storage_follower_applied_index_delta{peer_id="third"} 0\n'
+        )
+
+        def response(address, path):
+            if path.startswith("/v1/sys/health?"):
+                return json.dumps({"standby": address != voters["main"]})
+            self.assertEqual(address, voters["main"])
+            self.assertEqual(path, "/v1/sys/metrics?format=prometheus")
+            return metrics
+
+        for metrics, expected in ((healthy, True), (healthy.replace("1400", "10000"), False),
+                                  (healthy.replace(" 3\n", " 1001\n"), False), ("", False)):
+            with self.subTest(metrics=metrics), patch.object(health, "read", side_effect=response):
+                if expected:
+                    health.check(voters)
+                else:
+                    with self.assertRaisesRegex(ValueError, "no healthy Raft heartbeat"):
+                        health.check(voters)
 
 
 class CeremonyTest(unittest.TestCase):

@@ -8,6 +8,38 @@
   ansible.builtin.include_vars:
     file: "{{ role_path }}/../openbao/defaults/main.yml"
 
+- name: Rehearse the OpenBao Agent package change
+  ansible.builtin.include_tasks: "{{ role_path }}/../openbao/tasks/rehearse-package.yml"
+  vars:
+    openbao_package_restart_note: >-
+      {{ 'This preparation leaves the Agent stopped.' if openbao_agent_prepare_only
+         else 'A package version change restarts openbao-agent.service.' }}
+  when: ansible_check_mode
+
+- name: Identify the existing OpenBao Agent process
+  ansible.builtin.command: systemctl show --property=MainPID --value openbao-agent.service
+  register: openbao_agent_pid
+  check_mode: false
+  changed_when: false
+  when: not openbao_agent_prepare_only
+
+- name: Compare the running OpenBao Agent with the installed executable
+  ansible.builtin.command:
+    argv: [stat, --dereference, '--format=%d:%i', '/proc/{{ openbao_agent_pid.stdout | int }}/exe', /usr/bin/bao]
+  register: openbao_agent_executable
+  check_mode: false
+  changed_when: false
+  when: not openbao_agent_prepare_only and openbao_agent_pid.stdout | int > 0
+
+- name: Restart an Agent still running the replaced executable
+  ansible.builtin.debug:
+    msg: The running OpenBao Agent needs a restart to load the installed package.
+  changed_when: true
+  notify: Restart the OpenBao Agent
+  when:
+    - openbao_agent_executable.stdout_lines is defined
+    - openbao_agent_executable.stdout_lines | unique | length > 1
+
 - name: Make the package cache directory
   ansible.builtin.file:
     path: /var/cache/openbao

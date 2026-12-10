@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Check the active voter's existing read-only Raft telemetry before a restart."""
+
+import json
+import re
+import sys
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+
+FOLLOWER_GAUGE = re.compile(
+    r'vault_raft_storage_follower_(last_heartbeat_ms|applied_index_delta)'
+    r'\{peer_id="([^"]+)"\} (\S+)'
+)
+
+
+def read(address, path):
+    url = address + path
+    with urlopen(url, timeout=5) as response:
+        if response.geturl() != url:
+            raise ValueError("OpenBao health or telemetry was redirected")
+        return response.read().decode()
+
+
+def check(voters):
+    active = []
+    for name, address in voters.items():
+        health = json.loads(read(address, "/v1/sys/health?standbyok=true"))
+        if health.get("standby") is False:
+            active.append(name)
+        elif health.get("standby") is not True:
+            raise ValueError(f"No standby state from {name}")
+    if len(active) != 1:
+        raise ValueError("Expected one active OpenBao voter")
+
+    text = read(voters[active[0]], "/v1/sys/metrics?format=prometheus")
+    gauges = {}
+    for line in text.splitlines():
+        sample = FOLLOWER_GAUGE.fullmatch(line)
+        if sample:
+            metric, peer, value = sample.groups()
+            gauges[peer, metric] = float(value)
+
+    # The same defaults as OpenBao Raft Autopilot for heartbeat age and log lag.
+    for peer in voters.keys() - set(active):
+        age = gauges.get((peer, "last_heartbeat_ms"), -1)
+        lag = gauges.get((peer, "applied_index_delta"), -1)
+        if not (0 <= age < 10_000 and 0 <= lag <= 1000):
+            raise ValueError(f"Active voter has no healthy Raft heartbeat and applied index for {peer}")
+
+
+if __name__ == "__main__":
+    try:
+        check({urlsplit(address).hostname.split(".", 1)[0]: address for address in sys.argv[1:]})
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

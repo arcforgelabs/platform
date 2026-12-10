@@ -168,6 +168,12 @@
     group: root
     mode: "0755"
 
+- name: Rehearse the OpenBao server package change
+  ansible.builtin.include_tasks: rehearse-package.yml
+  vars:
+    openbao_package_restart_note: A package version change restarts openbao.service.
+  when: ansible_check_mode
+
 - name: Download the OpenBao package (checked by sha256)
   ansible.builtin.get_url:
     url: "{{ openbao_deb_url }}"

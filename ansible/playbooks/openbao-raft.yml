@@ -64,14 +64,14 @@
           - openbao_unregistered | intersect(openbao_serving | map(attribute='item') | list) | length == 0
           - openbao_running_versions | difference([openbao_version, openbao_previous_version]) | length == 0
           - openbao_unregistered | length == 0 or (openbao_unavailable | length == 0 and openbao_running_versions | length == 1)
-          - openbao_unavailable | length == 0 or openbao_running_versions == [openbao_version]
         quiet: true
 
     - name: Select the package and whether this is a full rolling upgrade
       ansible.builtin.set_fact:
         openbao_rollout_version: "{{ openbao_running_versions[0] if openbao_unregistered | length > 0 else openbao_version }}"
         openbao_rollout_checksum: "{{ openbao_previous_deb_sha256 if openbao_unregistered | length > 0 and openbao_running_versions == [openbao_previous_version] else openbao_deb_sha256 }}"
-        openbao_upgrade_pending: "{{ openbao_unregistered | length == 0 and openbao_previous_version in openbao_running_versions }}"
+        openbao_upgrade_pending: "{{ openbao_unregistered | length == 0 and openbao_unavailable | length == 0 and openbao_previous_version in openbao_running_versions }}"
+        openbao_health_arguments: "{{ groups['openbao'] | map('regex_replace', '^', 'https://') | map('regex_replace', '$', '.tail652898.ts.net:8200') | list }}"
 
     - name: Confirm the service on each unavailable member is stopped
       ansible.builtin.command: systemctl show --property=ActiveState --value openbao.service
@@ -104,6 +104,36 @@
         groups: openbao_rollout
       loop: "{{ openbao_unregistered or ((groups['openbao'] | difference(openbao_active) | sort) + openbao_active) }}"
       changed_when: false
+      when: openbao_unavailable | length == 0
+
+    - name: Queue only the stopped voters when repairing a cluster
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: openbao_raft_repair
+      loop: "{{ openbao_unavailable }}"
+      changed_when: false
+
+- name: Start stopped voters on the target package without changing serving voters
+  hosts: openbao_raft_repair
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: Start OpenBao on this stopped voter
+      ansible.builtin.systemd_service:
+        name: openbao.service
+        state: started
+
+    - name: Verify the repaired voter is serving on the target package
+      ansible.builtin.uri:
+        url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      register: openbao_repaired
+      until: openbao_repaired.json.version | default('') == hostvars['localhost'].openbao_rollout_version
+      retries: 60
+      delay: 2
+      delegate_to: localhost
+      when: not ansible_check_mode
 
 - name: Configure production Raft voters one at a time
   hosts: openbao_rollout
@@ -134,6 +164,18 @@
         that: ansible_play_hosts_all | sort == groups['openbao'] | sort
         quiet: true
         fail_msg: "Upgrade the full Raft cluster so the active voter runs last."
+      when: hostvars['localhost'].openbao_upgrade_pending
+
+    - name: Require all voters to be connected before a version change
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
+      register: openbao_health_before
+      changed_when: false
+      until: openbao_health_before.rc == 0
+      retries: 12
+      delay: 5
+      delegate_to: localhost
+      check_mode: false
       when: hostvars['localhost'].openbao_upgrade_pending
 
     - name: Recheck the voter before a version change
@@ -174,3 +216,22 @@
       retries: 60
       delay: 2
       when: not ansible_check_mode
+
+    # Wait longer than the accepted heartbeat age, so previous-process
+    # samples cannot pass after the restarted service starts listening.
+    - name: Allow pre-restart Raft heartbeat samples to expire
+      ansible.builtin.wait_for:
+        timeout: 12
+      delegate_to: localhost
+      when: hostvars['localhost'].openbao_upgrade_pending and not ansible_check_mode
+
+    - name: Wait for all voters to reconnect and catch up before continuing
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
+      register: openbao_health_after
+      changed_when: false
+      until: openbao_health_after.rc == 0
+      retries: 12
+      delay: 5
+      delegate_to: localhost
+      when: hostvars['localhost'].openbao_upgrade_pending and not ansible_check_mode

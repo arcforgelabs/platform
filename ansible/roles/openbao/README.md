@@ -160,7 +160,11 @@ A voter restart can also move leadership, so `openbao-raft.yml` uses
 `raft-check.sh --members` to check the registered voter addresses first.
 If the cluster is still adding voters, only the new voters run, on the
 release the existing voters are serving. For a version change, all voters
-must be registered and serving. The play updates the active voter last.
+must be registered and serving. The play checks the active voter's existing
+Raft heartbeat and applied-index metrics before moving on, and updates the
+active voter last. If a registered voter is stopped but already has the
+target package, the play can start just the stopped voter. Run the preflight
+again before resuming the rolling upgrade.
 
 Clients use any healthy voter, as the OpenBao docs allow: a standby sends a
 write on to the leader (request forwarding, on by default). `bao_any_addr` in

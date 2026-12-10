@@ -1,0 +1,17 @@
+---
+- name: Read the installed OpenBao package version and hold
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, '--showformat=${db:Status-Status} ${db:Status-Want} ${Version}', openbao]
+    expand_argument_vars: false
+  register: openbao_package_status
+  check_mode: false
+  changed_when: false
+  failed_when: openbao_package_status.rc not in [0, 1]
+
+- name: Show the proposed OpenBao package and hold
+  ansible.builtin.debug:
+    msg: >-
+      OpenBao package is {{ openbao_package_status.stdout | default('absent', true) }}.
+      This run selects {{ openbao_version }} and holds it.
+      {{ openbao_package_restart_note }}
+  changed_when: openbao_package_status.stdout != ('installed hold ' ~ openbao_version)
