@@ -193,7 +193,7 @@ def request(command, config, data=None):
     plan = plan or re.fullmatch(r"1646 leak-guard-environment-reconcile [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
-    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status|connector-install|connector-failover)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     lane = lane or re.fullmatch(r"support-git-check c235hc [0-9a-f]{40}|support-git-repair c235hc [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit|profile) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.

@@ -1,0 +1,62 @@
+---
+- name: Verify the token file without reading its value
+  ansible.builtin.stat:
+    path: /etc/cloudflared/token
+    get_checksum: false
+    get_mime: false
+  register: keycloak_connector_token
+
+- name: Require the existing root-only token
+  ansible.builtin.assert:
+    that:
+      - keycloak_connector_token.stat.isreg | default(false)
+      - keycloak_connector_token.stat.uid == 0
+      - keycloak_connector_token.stat.gid == 0
+      - keycloak_connector_token.stat.mode == '0600'
+      - keycloak_connector_token.stat.size > 0
+    quiet: true
+
+- name: Pull the pinned Cloudflare connector image
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, pull, "{{ connector_replica_image }}"]
+  register: connector_image_pull
+  changed_when: "'Downloaded newer image' in connector_image_pull.stdout"
+
+# Use the host's loopback because the shared tunnel routes to localhost.
+# The container runs as UID 0 solely to read the existing 0600 bind mount.
+# It gets no Linux capabilities, no writeable mounts, and no Docker socket.
+- name: Install the independent connector service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cloudflared-replica.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Second Cloudflare Tunnel connector for customer Keycloak
+      After=network-online.target docker.service keycloak.service
+      Wants=network-online.target
+      Requires=docker.service
+      PartOf=docker.service
+
+      [Service]
+      ExecStart=/usr/bin/docker run --rm --name keycloak-cloudflared-replica --pull=never \
+        --network=host --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=0:0 \
+        --mount type=bind,src=/etc/cloudflared/token,dst=/run/keycloak-tunnel-token,readonly \
+        {{ connector_replica_image }} \
+        --no-autoupdate tunnel --metrics 127.0.0.1:42021 run --token-file /run/keycloak-tunnel-token
+      ExecStop=/usr/bin/docker stop --time 40 keycloak-cloudflared-replica
+      Restart=on-failure
+      RestartSec=5
+      TimeoutStopSec=50
+
+      [Install]
+      WantedBy=multi-user.target
+  register: connector_replica_installed
+
+- name: Enable and start the second connector
+  ansible.builtin.systemd_service:
+    name: cloudflared-replica.service
+    daemon_reload: true
+    enabled: true
+    state: started

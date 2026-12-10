@@ -9,6 +9,8 @@ Steps (tofu/keycloak-host/README.md, "Apply"):
                 OpenBao, each once; check that the R2 backup key is there
     playbook    ansible-playbook playbooks/keycloak.yml, with the three keys
                 read from OpenBao into one root-only file for the run
+    connector-install   start the second customer Keycloak tunnel connector
+    connector-failover  check public discovery with each connector stopped in turn
     profile-schema  fixed application profile GET via durable credential
     profile-schema-bootstrap  explicit pre-migration read via existing bootstrap
     staff-status  read managed public staff enrollment state
@@ -42,6 +44,7 @@ and that commit) into a fresh root-owned directory, and runs one fixed
 command there. No other argument, option or path reaches the step, and no
 step prints a secret.
 """
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -50,6 +53,7 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 
 
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
@@ -68,6 +72,7 @@ ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
+CONNECTOR_STEPS = ("connector-install", "connector-failover")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 
@@ -79,7 +84,9 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in STEPS or not REF.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in STEPS + CONNECTOR_STEPS or not REF.fullmatch(argv[1]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    if argv[0] in CONNECTOR_STEPS and argv[1] == "main":
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -104,10 +111,7 @@ def fetch(rs, ref: str, step: str) -> tuple[str, str]:
     return dest, sha
 
 
-def main(argv: list[str]) -> int:
-    step, sha = parse(argv)
-    if os.geteuid() != 0:
-        raise SystemExit("run as root")
+def run_step(step: str, sha: str) -> int:
     rs = load_role_self()
     try:
         dest, sha = fetch(rs, sha, step)
@@ -124,6 +128,23 @@ def main(argv: list[str]) -> int:
     lifetime = helper.start(__file__, sha, dest, authority="installed")
     with lifetime as context:
         return context.run_keycloak(step, env=env).returncode
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    # The normal playbook can restart the original connector. Serialize it
+    # with connector installation and the one-at-a-time stop test.
+    serialized = step in ("playbook", *CONNECTOR_STEPS)
+    with (open("/run/platform-keycloak-playbook.lock", "a") if serialized else nullcontext()) as lock:
+        if serialized:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("platform-keycloak: another playbook or connector job is running", file=sys.stderr)
+                return 1
+        return run_step(step, sha)
 
 
 if __name__ == "__main__":

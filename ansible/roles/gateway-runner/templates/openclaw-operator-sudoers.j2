@@ -87,6 +87,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delive
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|bootstrap-regrant|management-handoff) [0-9a-f]{40}$
 # #1333: the customer Keycloak role run (playbooks/keycloak.yml), like staff-keycloak apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^playbook [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^connector-(install|failover) [0-9a-f]{40}$
 # #1166: read-only state of the managed application staff in realm arcforge (no invite).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-status [0-9a-f]{40}$
 # #1166: stock set-up email for one managed staff email on stdin; the owner refuses any other email.

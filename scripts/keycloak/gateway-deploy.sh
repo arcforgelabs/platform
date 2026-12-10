@@ -42,12 +42,21 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover) ;; *) usage ;; esac
 
 need_root
+# The two connector jobs use the token already on prod-keycloak.
+# They need no OpenBao lookup or theme download.
+case "$step" in
+  connector-install | connector-failover)
+    cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
+    exec ansible-playbook playbooks/keycloak-connector.yml --limit prod-keycloak \
+      -e "connector_operation=${step#connector-}"
+    ;;
+esac
 # Local artifact operations neither read credentials nor contact a provider.
 case "$step" in
   profile-review | profile-adopt)

@@ -156,6 +156,15 @@ class GoClaim(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-2:], ["--owner", m.hashlib.sha256(("go:role-run " + sha).encode()).hexdigest()])
             self.assertNotIn("SUDO_USER", run.call_args.kwargs["env"])
 
+    def test_connector_jobs_require_an_open_journal(self):
+        loader = importlib.machinery.SourceFileLoader("forced_connector_journal", str(FILES / "platform-operator-command"))
+        forced = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(forced)
+        for operation in ("install", "failover"):
+            wire = f"keycloak-connector-{operation} " + "a" * 40
+            with self.assertRaisesRegex(ValueError, "requires a detached job in an open journal"):
+                forced.start_job(wire, "arc-operator")
+
     def test_owner_wires_round_trip_the_actual_forced_routes(self):
         loader = importlib.machinery.SourceFileLoader("forced_owner_claim", str(FILES / "platform-operator-command"))
         forced = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -164,7 +173,8 @@ class GoClaim(unittest.TestCase):
         wires = [kind + " " + sha for kind in ("role-run", "tools-run", "role-check",
                  "1585 roboforge-install", "1585 roboforge-withdraw", "1585 roboforge-groups-recover-drained",
                  "1585 roboforge-repair-output-c235hc", "1534 support-ssh-apply-c235hc",
-                 "1722 hooks-apply c235hc", "1842 warp-apply c235hc", "1118 warp-profile-apply")]
+                 "1722 hooks-apply c235hc", "1842 warp-apply c235hc", "1118 warp-profile-apply",
+                 "keycloak-connector-install", "keycloak-connector-failover")]
         wires += ["1646 leak-guard-environment-apply " + sha + " " + "b" * 64]
         wires += ["customer-" + mode + " c235hc " + sha for mode in (
             "check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "bubblewrap-only", "bubblewrap-audit")]

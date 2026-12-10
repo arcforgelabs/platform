@@ -675,6 +675,12 @@ Interpret that count alongside any unreadable process entries.
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
 `staff-keycloak-apply`.
+`keycloak-connector-install SHA` starts a second connector on prod-keycloak.
+`keycloak-connector-failover SHA` tests public discovery with each connector
+stopped in turn. The test restores one connector before it stops the other.
+Start each as a detached job in an open journal. Each job requires a YubiKey
+approval for its exact commit and command.
+See [the connector drill](../ansible/roles/keycloak/README.md#tunnel-connector-drill).
 `keycloak-staff-status SHA` runs `platform-keycloak staff-status`: read-only,
 it shows each managed application staff person in realm `arcforge` (enabled,
 email verified, required actions). It sends no email. Lane no-stop.

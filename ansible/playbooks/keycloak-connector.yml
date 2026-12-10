@@ -1,0 +1,93 @@
+---
+# This play uses the token already on the Keycloak host.
+- name: Maintain the customer Keycloak tunnel connector
+  hosts: keycloak
+  become: true
+  gather_facts: false
+  vars:
+    connector_replica_image: docker.io/cloudflare/cloudflared:2026.11.2@sha256:a402a90577df31aa392dbce73d056ece0fe9083642eeefff28a5a94656e9e4a2
+    connector_replica_ready: http://127.0.0.1:42021/ready
+    connector_issuer: https://accounts.arcforge.au/realms/arcforge
+  tasks:
+    - name: Require the fixed host and operation
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'prod-keycloak'
+          - connector_operation in ['install', 'failover']
+        quiet: true
+
+    - name: Verify the original connector is active
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, is-active, --quiet, cloudflared.service]
+      changed_when: false
+
+    - name: Check the public route before making changes
+      ansible.builtin.include_tasks: tasks/keycloak-connector-public-check.yml
+
+    - name: Check the sign-in origin
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 5
+
+    - name: Check whether the second connector was already running
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, is-active, --quiet, cloudflared-replica.service]
+      register: replica_before
+      changed_when: false
+      failed_when: replica_before.rc not in [0, 3, 4]
+      when: connector_operation == 'install'
+
+    - name: Check whether the second connector already starts at boot
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, is-enabled, --quiet, cloudflared-replica.service]
+      register: replica_enabled_before
+      changed_when: false
+      failed_when: replica_enabled_before.rc not in [0, 1, 4]
+      when: connector_operation == 'install'
+
+    - name: Prepare and verify both connectors
+      block:
+        - name: Install the second connector
+          ansible.builtin.include_tasks: tasks/keycloak-connector-install.yml
+          when: connector_operation == 'install'
+
+        - name: Check that the second connector can reach Cloudflare
+          ansible.builtin.uri:
+            url: "{{ connector_replica_ready }}"
+            status_code: 200
+            timeout: 3
+          register: replica_ready
+          until: replica_ready.status == 200
+          retries: 12
+          delay: 5
+
+        - name: Check public discovery with both connectors present
+          ansible.builtin.include_tasks: tasks/keycloak-connector-public-check.yml
+      rescue:
+        - name: Stop a new replica if its checks fail
+          ansible.builtin.systemd_service:
+            name: cloudflared-replica.service
+            enabled: "{{ replica_enabled_before.rc == 0 }}"
+            state: stopped
+          when:
+            - connector_operation == 'install'
+            - replica_before.rc != 0
+            - connector_replica_installed is defined
+            - connector_replica_installed is succeeded
+
+        - name: Stop before any failover test
+          ansible.builtin.fail:
+            msg: "Connector checks failed in {{ ansible_failed_task.name }}."
+
+    - name: Prove each connector can carry requests by itself
+      ansible.builtin.script: ../roles/keycloak/files/connector-failover.py
+      args:
+        executable: /usr/bin/python3
+      register: connector_proof
+      when: connector_operation == 'failover'
+
+    - name: Report the result of the connector checks
+      ansible.builtin.debug:
+        var: connector_proof.stdout_lines
+      when: connector_operation == 'failover'

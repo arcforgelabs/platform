@@ -24,6 +24,27 @@ ansible-playbook playbooks/keycloak.yml --diff
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `arcforge-keycloak-backups` (made by `tofu/bootstrap`) with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. After a good upload it writes `keycloak_backup_last_success_timestamp_seconds` to `/var/lib/arcforge/metrics/keycloak_backup.prom` for the 26-hour alert. The Alloy scrape and the alert rules belong to the Wazuh thread. |
 | `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the master realm and `/admin/` are a 404 on accounts.arcforge.au. |
 
+## Tunnel connector drill
+
+The second connector protects against a connector process stopping. Both
+connectors use the same Keycloak host and the existing tunnel token. The
+second connector runs in its own container and reaches the loopback origin.
+
+1. Run `keycloak-connector-install SHA` through the gateway and verify two
+   distinct healthy connectors in Cloudflare. The original unit stays running.
+2. Run `keycloak-connector-failover SHA` with both connectors healthy. It
+   checks the public discovery address throughout the drill and checks it
+   again with each connector running alone. It restores the paused unit in
+   the job and arms a host timer to start the unit if the job is interrupted.
+3. Confirm that Cloudflare shows both connectors healthy again. Check Grafana
+   for sign-in errors during the drill. Use the approved test account to check
+   sign-in and its return to the console before booking a token rotation.
+
+These commands use the existing host token file and do not change DNS or
+Keycloak settings. A future token rotation must update the connectors one
+at a time. Recreate the container after the token file is replaced so its bind
+mount reads the new file.
+
 ## Restarts
 
 A change to the theme, the Keycloak image, the compose file or an env file
