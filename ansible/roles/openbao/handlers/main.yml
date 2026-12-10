@@ -5,11 +5,31 @@
     state: restarted
     daemon_reload: true
 
-- name: Restart OpenBao
+- name: Read standby state immediately before restarting an upgrade voter
+  ansible.builtin.uri:
+    url: "https://{{ openbao_fqdn }}:{{ openbao_port }}/v1/sys/health?standbyok=true"
+    return_content: true
+  register: openbao_before_restart
+  listen: Restart OpenBao
+  when:
+    - not ansible_check_mode
+    - openbao_before_rollout.json is defined
+    - inventory_hostname not in hostvars['localhost'].openbao_active
+
+- name: Refuse to restart a standby that took over during the upgrade
+  ansible.builtin.assert:
+    that: openbao_before_restart.json.standby
+    quiet: true
+    fail_msg: "This voter became active before its restart. Recheck the cluster before resuming."
+  listen: Restart OpenBao
+  when: openbao_before_restart.json is defined
+
+- name: Restart the OpenBao service
   ansible.builtin.systemd_service:
     name: openbao.service
     state: restarted
     daemon_reload: true
+  listen: Restart OpenBao
 
 - name: Reload sshd
   ansible.builtin.systemd_service:
