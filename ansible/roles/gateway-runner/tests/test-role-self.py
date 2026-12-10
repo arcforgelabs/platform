@@ -182,8 +182,9 @@ class RoleCheckCleanupTests(unittest.TestCase):
             finally:
                 os.close(root_fd)
 
-    def test_reference_in_an_individual_threads_fd_table_is_protected(self):
+    def test_individual_thread_descriptors_and_mappings_are_protected(self):
         name = "check-" + "a" * 40
+        mapped = "check-" + "b" * 40
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)
             root = fixture / "role"
@@ -198,10 +199,13 @@ class RoleCheckCleanupTests(unittest.TestCase):
             (thread_fds / "5").symlink_to(payload)
             for thread in (process / "task").iterdir():
                 (thread / "maps").touch()
+            (thread_fds.parent / "maps").write_text(
+                f"1234-5678 r--p 00000000 00:00 1234 {root / mapped / 'payload'}\n"
+            )
             with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
                  mock.patch.object(role_cleanup, "PROC_ROOT", processes):
                 protected, sizes = role_cleanup.live_references(root.stat().st_dev)
-            self.assertEqual(protected, {name})
+            self.assertEqual(protected, {name, mapped})
             self.assertEqual(sizes["allocated_bytes"], 0)
 
     def test_visible_process_without_a_task_directory_refuses_cleanup(self):

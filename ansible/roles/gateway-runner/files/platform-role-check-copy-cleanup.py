@@ -58,7 +58,10 @@ def live_references(device):
         if not threads:
             unreadable_references += int(process.exists())
             continue
+        links = [(process / "exe", True)]
         for thread in threads:
+            # An exiting thread can expose an empty map while a sibling
+            # still maps a file. Threads can also have their own fd table.
             try:
                 with (thread / "maps").open(errors="surrogateescape") as mappings:
                     for mapping in mappings:
@@ -66,15 +69,7 @@ def live_references(device):
                         if len(fields) == 6:
                             protect(fields[5])
             except OSError:
-                continue
-            break
-        else:
-            unreadable_references += int(process.exists())
-
-        links = [(process / "exe", True)]
-        for thread in threads:
-            # Threads in a group share mappings but may unshare their
-            # descriptor table and current working/root directories.
+                unreadable_references += int(thread.exists())
             links.extend((thread / name, True) for name in ("cwd", "root"))
             try:
                 links.extend((link, True) for link in (thread / "fd").iterdir())
