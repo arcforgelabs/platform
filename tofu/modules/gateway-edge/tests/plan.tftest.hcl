@@ -497,3 +497,42 @@ run "warp_sign_in_when_the_caller_opts_in" {
     error_message = "WARP sign-in works only with Allow or Block policies; the box policy must stay Allow."
   }
 }
+
+run "group_support_uses_a_separate_ssh_policy" {
+  command = plan
+  variables {
+    account_claim          = "cacme0"
+    staff_email_domain     = ""
+    staff_emails           = []
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_group_support      = true
+    ssh_support_group      = { id = "grp-staff-ssh" }
+  }
+  assert {
+    condition = (
+      one(cloudflare_zero_trust_access_policy.ssh_support[0].include).group.id == "grp-staff-ssh" &&
+      one(cloudflare_zero_trust_access_policy.support.include).group.id == "grp-support" &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2 &&
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
+    )
+    error_message = "Group support uses its own SSH policy and preserves the customer web and build lanes."
+  }
+}
+
+run "group_support_cannot_attach_the_legacy_policy" {
+  command = plan
+  variables {
+    account_claim          = "cacme0"
+    staff_email_domain     = ""
+    staff_emails           = []
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    ssh_group_support      = true
+  }
+  assert {
+    condition     = one(cloudflare_zero_trust_access_application.ssh[0].policies).precedence == 1
+    error_message = "An unavailable group leaves only the build policy."
+  }
+}

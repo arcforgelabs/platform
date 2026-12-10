@@ -252,3 +252,97 @@ An own-state plan must not create or manage this bucket.
 Do not apply until the actual plan proves a move, with no bucket create or delete.
 Inspect every remaining delete and preserve all shared resources.
 The source change does not apply or reconcile saved state.
+
+## Pilot for group-based support SSH
+
+The Console grant still targets one box and has a UTC expiry. Arc Forge
+SecOps owns group membership. Review pilot box enrollments in [the box
+list](../../customers/support-ssh.json). Deliver the verified canonical staff
+sign-ins privately as a JSON list in TF_VAR_support_ssh_members via the
+admitted place-key route for the customers plan input. Plan and apply use
+that same private list. Placement and removal require infrastructure
+approval. The list drives the dedicated Access group and membership Worker. Remove an address, revoke
+the old Access sessions and wait for already issued certificates to expire
+before adding a reassigned address. The pilot list accepts boxes using Arc
+Forge sign-in. Keep the named b2ka0z exception until the replacement is
+proven and Arc no longer needs it. Both inputs start empty.
+
+The shared state installs the membership Worker and a read-only lookup
+credential per opted-in box. The ordinary customers apply credential currently
+lacks Workers Scripts permission. Before activation, arrange reviewed
+Workers Scripts Read for plan and Workers Scripts Write for apply with the
+Cloudflare credential owner and verify the custom-domain permission on the
+target zone. The reviewed plan must name the new Worker, its custom domain,
+the dedicated Access group and only the pilot lookup credentials. Use the
+attended deployment cut. The bounded Access-only shared command cannot
+deploy the Worker.
+
+Apply the shared state first, verify the lookup service, then converge the
+host with its grant closed before applying the SSH application policy for
+that box. Use the existing gateway customer job to install the host gate.
+Each apply validates the full SSH configuration. On the first run and when
+managed files change, the role uses OpenSSH's native systemd reload
+notification and confirms that the tunnel's local SSH origin answers before
+recording a boot-local receipt. The origin probe waits for socket activation
+when needed. An unchanged run skips the reload. A failure leaves no receipt
+and retries on the next run. Confirm native reload notification on both a
+stock and an existing pilot image, then verify actual admission through the
+running listener.
+A pilot rollback should close the host grant and verify denial before
+removing the box from the pilot list. A converted host keeps the group gate
+closed if its lookup credential goes missing. Removing a box from the pilot
+does not restore the old static principal.
+
+OpenSSH checks the box's Access CA, exact signed certificate key ID and
+matching local-part principal. A verified full Arc Forge address must match
+the live roster on each new authentication. OpenSSH checks expiry locally
+even if the membership service is down. An unavailable lookup denies new
+support logins. The lookup has a three-second socket timeout and neither it
+nor the host uses a positive cache. Gateway build authentication keeps its
+service token and deploy key. Customer web policy has its own application. The existing `arcforge` SSH
+account has passwordless sudo. Approve staff who are trusted with root
+access on the pilot box. The grant gates SSH authentication and does not
+constrain actions taken by an admitted shell.
+Keep the CLI login chooser and branding checks separate from this rollout.
+
+Membership removal takes effect at the host once the updated Worker serves
+the roster at the box. A cached Access session can still issue certificates
+until the edge rechecks membership. An already issued certificate still
+requires the live check. Measure time from removal through deployment and
+propagation in the pilot and agree the maximum operational delay before
+rollout. For urgent removal while deployment is pending, use **End support
+access now** on open affected grants and confirm the host receipts. Natural
+expiry and End now govern new connections. For an established connection
+that must end, an admitted host operator matches the full certificate
+identity and serial in the SSH acceptance log to the live SSH connection
+and terminates only that connection's SSH process tree. Verify the
+connection closes and the build lane still works.
+
+Use an approved member and a real nonmember with their own Arc Forge
+accounts. On authorized pilot targets, record time, box, grant receipt and
+bounded result for:
+
+- A fresh member connection with the expected pinned host key and hostname.
+  Verify the issuer supplies the canonical full key ID on both identities
+  where certificates are issued. A local-part or alias collision must fail.
+- Nonmember absence of admission, then denial after natural expiry and
+  after End now. Distinguish edge login, issuance, host pin and certificate
+  acceptance.
+- Removal during an open grant, using a cached Access session and a still
+  valid certificate where possible. Record the last success and first
+  refusal. Retry during a lookup outage and confirm expiry still holds.
+- Cross-box denial, independent build and web success, and scoped
+  termination of one established support connection.
+
+Record each step separately. A saved or queued grant does not confirm that
+the host has applied it. Wait for the host job receipt, then check certificate
+issuance and fresh SSH admission against the pinned host key. A certificate
+minted before a renewal reaches the host can still work after the host has
+applied that renewal.
+
+Use the full path to the installed cloudflared.exe or reopen the terminal
+if Windows still has a stale PATH after MSI installation. If cached Access
+authorization has gone stale, repeat the browser sign-in and approval.
+Check the returned certificate's key ID, principal, CA and validity.
+Keep tokens, signing URLs, private keys, raw logs and customer data out of
+the issue and PR.

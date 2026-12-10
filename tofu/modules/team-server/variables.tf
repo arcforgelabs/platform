@@ -153,3 +153,13 @@ variable "hooks_host" {
   description = "The <box id>-hooks host (DNS name only, no route unless a webhook plugin is on). True for every box; false only in a box file whose rollout has not run yet."
   default     = true
 }
+
+variable "ssh_group_support" {
+  type    = bool
+  default = false
+}
+
+variable "ssh_support_group" {
+  type    = object({ id = string })
+  default = null
+}

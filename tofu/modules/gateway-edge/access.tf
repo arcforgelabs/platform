@@ -91,6 +91,16 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   )
 }
 
+resource "cloudflare_zero_trust_access_policy" "ssh_support" {
+  count = var.ssh_group_support && var.ssh_support_group != null ? 1 : 0
+
+  account_id       = var.account_id
+  name             = "${var.name} staff SSH support"
+  decision         = "allow"
+  session_duration = "15m"
+  include          = [{ group = { id = var.ssh_support_group.id } }]
+}
+
 # SSH through the tunnel: the gateway's build runs with the
 # shared service token. Support-group people can obtain a short-lived
 # certificate, but the host accepts it only while its grant is open.
@@ -132,7 +142,8 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
   policies = concat(
     [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
     # Reveal only whether a sign-in was configured, never its address.
-    !var.ssh_named_support || nonsensitive(var.ssh_support_email != null) ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+    !var.ssh_group_support && (!var.ssh_named_support || nonsensitive(var.ssh_support_email != null)) ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+    [for policy in cloudflare_zero_trust_access_policy.ssh_support : { id = policy.id, precedence = 2 }],
   )
 }
 

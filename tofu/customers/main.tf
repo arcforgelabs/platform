@@ -83,6 +83,12 @@ data "cloudflare_zone" "space" {
       error_message = "The workspace is default (the shared state) or box-<box id> (the own state of one box)."
     }
     precondition {
+      condition = alltrue([
+        for box in local.support_ssh_boxes : try(box != "b2ka0z" && local.boxes[box].login == "arcforge", false)
+      ])
+      error_message = "SSH support pilot boxes must exist and use Arc Forge sign-in. Keep b2ka0z on named access."
+    }
+    precondition {
       condition     = local.shared || !contains(var.shared_state_boxes, coalesce(local.own_box, "-"))
       error_message = "This box is in the shared state (shared_state_boxes). It has no own state."
     }
@@ -204,6 +210,8 @@ module "gateway" {
   hubspot    = try(each.value.hubspot, false) == true
   hooks_host = try(each.value.hooks_host, true) != false
 
+  ssh_group_support      = contains(local.support_ssh_boxes, each.key)
+  ssh_support_group      = contains(local.support_ssh_boxes, each.key) && local.support_ssh_enabled ? { id = local.support_ssh_group_id } : null
   support_group_id       = local.support_group_id
   account_id             = var.account_id
   zone_id                = data.cloudflare_zone.space.zone_id
@@ -234,6 +242,8 @@ module "team_server" {
   hubspot            = try(each.value.hubspot, false) == true
   hooks_host         = try(each.value.hooks_host, true) != false
 
+  ssh_group_support      = contains(local.support_ssh_boxes, each.key)
+  ssh_support_group      = contains(local.support_ssh_boxes, each.key) && local.support_ssh_enabled ? { id = local.support_ssh_group_id } : null
   support_group_id       = local.support_group_id
   account_id             = var.account_id
   zone_id                = data.cloudflare_zone.space.zone_id
@@ -268,6 +278,8 @@ module "team_cloud" {
   ssh_named_support = each.key == "b2ka0z"
   ssh_support_email = each.key == "b2ka0z" ? local.rehearsal_ssh_email : null
 
+  ssh_group_support      = contains(local.support_ssh_boxes, each.key)
+  ssh_support_group      = contains(local.support_ssh_boxes, each.key) && local.support_ssh_enabled ? { id = local.support_ssh_group_id } : null
   support_group_id       = local.support_group_id
   account_id             = var.account_id
   zone_id                = data.cloudflare_zone.space.zone_id

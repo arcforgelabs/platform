@@ -9,18 +9,51 @@ from datetime import datetime, timedelta, timezone
 import getpass
 from itertools import count
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 import jinja2
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
 REHEARSAL = ROLE.parents[1] / 'playbooks/host_vars/prod-gw-b2ka0z-01.yml'
+
+
+class GroupSupportSSH(unittest.TestCase):
+    def test_full_signed_identity_and_current_membership_gate_principal(self):
+        helper = runpy.run_path(str(ROLE / 'files/support-ssh-principal.py'))
+        principal = helper['allowed_principal']
+        member = 'operator@' + helper['SUPPORT_DOMAIN']
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime('%Y%m%d%H%M%S')
+        grant = {'box': 'c0test', 'expiry': expiry, 'token': 'a' * 64}
+        connection = Mock()
+        open_connection = Mock(return_value=connection)
+        with patch.dict(principal.__globals__, HTTPSConnection=open_connection):
+            for identity in ('operator', 'operator@example.invalid', member + ' other'):
+                self.assertEqual(principal(identity, grant), '')
+            self.assertEqual(principal(member, {**grant, 'expiry': ''}), '')
+            self.assertEqual(principal(member, {**grant, 'expiry': '20000101000000'}), '')
+            self.assertEqual(principal(member, {**grant, 'token': ''}), '')
+            open_connection.assert_not_called()
+
+            connection.getresponse.return_value.status = 204
+            self.assertEqual(principal(member, grant),
+                             f'restrict,pty,expiry-time="{expiry}Z" operator')
+            connection.request.assert_called_once_with('POST', '/c0test', headers={
+                'Authorization': 'Bearer ' + grant['token'],
+                'X-Support-Identity': member,
+            })
+
+            # A previously accepted certificate still needs a live allow.
+            for status in (404, 302, 503):
+                connection.getresponse.return_value.status = status
+                self.assertEqual(principal(member, grant), '')
 
 
 class SupportSSH(unittest.TestCase):
@@ -62,8 +95,9 @@ class SupportSSH(unittest.TestCase):
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]
-            dropin = next(t['ansible.builtin.copy']['content'] for t in role_tasks
+            snippet = next(t['vars']['support_sshd_config'] for t in role_tasks
                           if t.get('ansible.builtin.copy', {}).get('dest') == '/etc/ssh/sshd_config.d/20-arcforge-access.conf')
+            dropin = env.from_string(snippet).render(openclaw_gateway_support_ssh_grouped=False)
             dropin = dropin.replace('/etc/ssh/arcforge-access-ca.pub', str(root / 'ca.pub')).replace('/etc/ssh/arcforge-principals/%u', str(principal)).replace('Match User arcforge', 'Match User ' + getpass.getuser())
             config = root / 'sshd.conf'
             config.write_text(f'''Port {port}

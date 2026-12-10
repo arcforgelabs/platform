@@ -462,7 +462,7 @@ job_check() {
 }
 
 load_env() { # <plan|apply> <stack name>
-  local key value
+  local key value pilot
   # Locks can queue for an hour. Recheck the live source/plan contract after
   # waiting and immediately before reading credentials, still in the bound cwd.
   case "$mode" in
@@ -472,6 +472,25 @@ load_env() { # <plan|apply> <stack name>
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
   credentials "$1" "$2" "$tmp/provider.env"
+  if [ "$2" = customers ]; then unset TF_VAR_support_ssh_members; fi
+  if [ "$1" = apply ] && [ "$2" = customers ] && [ "$mode" != output ] && [ -f customers/support-ssh.json ]; then
+    pilot="$(/usr/bin/python3 -I -c 'import json, sys; print(bool(json.load(sys.stdin)["boxes"]))' <customers/support-ssh.json)" \
+      || die "invalid customer SSH pilot box list"
+    if [ "$pilot" = True ]; then
+      # Both cuts use the one owner-approved roster; the apply credentials
+      # cannot replace it. No other plan credential enters the apply env.
+      if grep -q '^TF_VAR_support_ssh_members=' "$tmp/provider.env"; then
+        die "customer SSH roster must be placed only in the customers plan inputs"
+      fi
+      credentials plan customers "$tmp/customers-plan.env"
+      while IFS='=' read -r key value; do
+        if [ "$key" = TF_VAR_support_ssh_members ]; then
+          printf '%s=%s\n' "$key" "$value" >>"$tmp/provider.env"
+        fi
+      done <"$tmp/customers-plan.env"
+      rm -f -- "$tmp/customers-plan.env"
+    fi
+  fi
   while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
   export TF_IN_AUTOMATION=1
 }

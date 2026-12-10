@@ -74,6 +74,7 @@ NAMES = (
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
+    "TF_VAR_support_ssh_members",
     # tofu/grafana: Samuel's Grafana login, the IRM user that critical
     # alerts page. Not secret, but kept out of git. Only plan/grafana.env
     # and apply/grafana.env accept it.
@@ -326,6 +327,7 @@ ACTIVATION_NAMES = {"TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
                     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
                     "TF_VAR_application_staff", "TF_VAR_internal_account_owner"}
 KEYCLOAK_INPUTS = ("TF_VAR_application_staff", "TF_VAR_internal_account_owner")
+SSH_SUPPORT_MEMBERS = "TF_VAR_support_ssh_members"
 STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
 
 
@@ -431,6 +433,8 @@ def check_name(target: str, name: str) -> None:
         die("the target must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
+    if name == SSH_SUPPORT_MEMBERS and target != "plan/customers.env":
+        die("SSH support membership belongs only in plan/customers.env")
     if name in RETIRE_CLOUDFLARE_NAMES and target not in RETIRE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
@@ -455,7 +459,17 @@ def check_name(target: str, name: str) -> None:
 
 def check_value(target: str, name: str, value: str) -> None:
     """The form of the value. No message holds the value."""
-    if name == "TF_VAR_credit_packs":
+    if name == SSH_SUPPORT_MEMBERS:
+        try:
+            members = json.loads(value)
+            valid = (value.splitlines() == [value] and isinstance(members, list) and len(members) <= 100
+                     and all(isinstance(e, str) and len(e) <= 76 and STAFF_EMAIL.fullmatch(e)
+                             for e in members) and len(members) == len(set(members)))
+        except ValueError:
+            valid = False
+        if not valid:
+            die("stdin did not hold a valid SSH support membership list")
+    elif name == "TF_VAR_credit_packs":
         if not credit_packs(value):
             die("stdin did not hold one CREDIT_PACKS line")
     elif not activation_value(target, name, value) and not VALUE_RES.get(name, VALUE_RE).match(value):
@@ -747,7 +761,7 @@ def migrate_openbao(target, secrets, preflight=False):
 # destination policy, not a caller-set "privileged" bit. OpenBao keeps its
 # own staff gate. Product billing/model/mail tokens remain ordinary writes.
 INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token"))
-INFRA_ENV_NAMES = frozenset(("CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
+INFRA_ENV_NAMES = frozenset((SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 def infrastructure_slot(target, name=None):
     return target in INFRA_KEY_FILES or name in INFRA_ENV_NAMES
@@ -789,6 +803,9 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
+        if argv[2] == SSH_SUPPORT_MEMBERS:
+            check_name(argv[1], argv[2])
+            require_local_owner_slot()
         action = remove_env(secrets, argv[1], argv[2])
         print(f"place-key: {argv[2]} {action} from {argv[1]}")
         return

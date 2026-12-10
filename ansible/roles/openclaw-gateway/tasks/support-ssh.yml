@@ -8,13 +8,28 @@
 # The host also enforces the grant end itself: the principals line carries
 # OpenSSH expiry-time (UTC), so sshd refuses support certificates after the
 # grant ends even if no plan or run happens. No open grant: an empty file.
-- name: Check the support identity
+# Keep the root-owned state file as an enrollment marker. Once converted,
+# missing applied credentials must never restore a static principal.
+- name: Check for installed group support SSH state
+  ansible.builtin.stat:
+    path: /etc/ssh/arcforge-principals/group-support.json
+  register: openclaw_gateway_support_group_state
+
+- name: Select the group support SSH gate
+  ansible.builtin.set_fact:
+    openclaw_gateway_support_ssh_grouped: >-
+      {{ openclaw_gateway_support_group_state.stat.exists
+         or openclaw_gateway_support_ssh_enrolled | default(false)
+         or openclaw_gateway_support_ssh_lookup | length > 0 }}
+
+- name: Check the support target and legacy identity
   ansible.builtin.assert:
     that:
       - openclaw_gateway_customer.id is match('^[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$')
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
       - >-
-        (openclaw_gateway_support_ssh_email is defined and openclaw_gateway_support_ssh_email == '')
+        openclaw_gateway_support_ssh_grouped
+        or (openclaw_gateway_support_ssh_email is defined and openclaw_gateway_support_ssh_email == '')
         or (openclaw_gateway_support_ssh_email | default(openclaw_gateway_customer.support_email))
         is match('^[a-z0-9._+-]+@[a-z0-9.-]+$')
     quiet: true
@@ -38,7 +53,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload a running sshd
+  register: openclaw_gateway_support_ca_file
 
 - name: Make the principals folder
   ansible.builtin.file:
@@ -61,9 +76,180 @@
     support_email: "{{ openclaw_gateway_support_ssh_email | default(openclaw_gateway_customer.support_email) }}"
     support_line: >-
       {{ ('expiry-time="' ~ openclaw_gateway_support_expiry ~ 'Z" ' ~ support_email.split('@')[0])
-         if support_email and openclaw_gateway_support_expiry | default('') else '' }}
+         if not openclaw_gateway_support_ssh_grouped | default(false) and support_email and openclaw_gateway_support_expiry | default('') else '' }}
   no_log: "{{ openclaw_gateway_support_ssh_email is defined }}"
   register: openclaw_gateway_support_gate
+
+- name: Install the group support SSH check
+  when: openclaw_gateway_support_ssh_grouped
+  block:
+    - name: Validate group support input
+      ansible.builtin.assert:
+        that:
+          - openclaw_gateway_customer.id != 'b2ka0z'
+          - openclaw_gateway_customer.login == 'arcforge'
+          - openclaw_gateway_support_ssh_lookup.token | default('') is match('^([a-f0-9]{64})?$')
+      no_log: true
+
+    - name: Create the unprivileged support lookup account
+      ansible.builtin.group:
+        name: arcforge-ssh-lookup
+        system: true
+
+    - name: Set the support lookup account permissions
+      ansible.builtin.user:
+        name: arcforge-ssh-lookup
+        group: arcforge-ssh-lookup
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+        password_lock: true
+
+    - name: Install the certificate principals command
+      ansible.builtin.copy:
+        src: support-ssh-principal.py
+        dest: /usr/local/sbin/arcforge-support-ssh-principal
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the box lookup credential and grant expiry
+      ansible.builtin.copy:
+        dest: /etc/ssh/arcforge-principals/group-support.json
+        content: >-
+          {{ {
+            'box': openclaw_gateway_customer.id,
+            'expiry': openclaw_gateway_support_expiry | default(''),
+            'token': openclaw_gateway_support_ssh_lookup.token | default('')
+          } | to_json }}
+        owner: root
+        group: arcforge-ssh-lookup
+        mode: "0440"
+      register: openclaw_gateway_support_group_gate
+      no_log: true
+
+- name: Point sshd at the CA and the principals
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/20-arcforge-access.conf
+    content: "{{ support_sshd_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  vars:
+    support_sshd_config: |
+      TrustedUserCAKeys /etc/ssh/arcforge-access-ca.pub
+      AuthorizedPrincipalsFile /etc/ssh/arcforge-principals/%u
+      Match User arcforge
+        LogLevel VERBOSE
+      {% if openclaw_gateway_support_ssh_grouped %}
+        AuthorizedPrincipalsFile none
+        AuthorizedPrincipalsCommand /usr/local/sbin/arcforge-support-ssh-principal %i
+        AuthorizedPrincipalsCommandUser arcforge-ssh-lookup
+      {% endif %}
+      Match all
+  register: openclaw_gateway_support_ssh_dropin
+
+- name: Queue a reload when legacy support SSH files change
+  ansible.builtin.debug:
+    msg: "The SSH CA or configuration changed."
+  when: not openclaw_gateway_support_ssh_grouped
+  changed_when: openclaw_gateway_support_ca_file is changed or openclaw_gateway_support_ssh_dropin is changed
+  notify: Reload a running sshd
+
+- name: Converge the running SSH configuration for group support
+  when:
+    - openclaw_gateway_support_ssh_grouped
+    - not ansible_check_mode
+  vars:
+    support_ssh_loaded_marker: /run/arcforge-support-ssh-config
+    support_ssh_fingerprint: >-
+      {{ [openclaw_gateway_support_ca_file.checksum, openclaw_gateway_support_ssh_dropin.checksum,
+          openclaw_gateway_support_ssh_service_dropin.checksum] | join(':') }}
+  block:
+    - name: Verify the full SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Create the SSH service override directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/ssh.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Ubuntu ships an asynchronous ExecReload. Use OpenSSH's native reload
+    # notification on pilot boxes so systemd waits for this SIGHUP to finish.
+    - name: Require readiness notification for SSH reloads
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ssh.service.d/20-arcforge-support-reload.conf
+        content: |
+          [Service]
+          Type=notify-reload
+          ExecReload=
+          ExecReload=/usr/sbin/sshd -t
+        owner: root
+        group: root
+        mode: "0644"
+      register: openclaw_gateway_support_ssh_service_dropin
+
+    - name: Check the receipt for the loaded SSH configuration
+      ansible.builtin.stat:
+        path: "{{ support_ssh_loaded_marker }}"
+        checksum_algorithm: sha256
+      register: openclaw_gateway_support_ssh_loaded
+
+    - name: Refresh SSH when the loaded configuration needs convergence
+      when: >-
+        openclaw_gateway_support_ca_file is changed
+        or openclaw_gateway_support_ssh_dropin is changed
+        or openclaw_gateway_support_ssh_service_dropin is changed
+        or (openclaw_gateway_support_ssh_loaded.stat.checksum | default('')) != (support_ssh_fingerprint | hash('sha256'))
+      block:
+        - name: Clear the loaded configuration receipt before trying the reload
+          ansible.builtin.file:
+            path: "{{ support_ssh_loaded_marker }}"
+            state: absent
+
+        - name: Load the SSH unit override
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+
+        - name: Confirm systemd loaded the SSH reload protocol
+          ansible.builtin.command: /usr/bin/systemctl show --property=Type --value ssh.service
+          register: openclaw_gateway_support_ssh_service_type
+          changed_when: false
+          failed_when: openclaw_gateway_support_ssh_service_type.stdout != 'notify-reload'
+
+        # The SSH tunnel uses this origin. A banner check also waits for a
+        # socket-activated service to finish starting before we ask it to reload.
+        - name: Wait for SSH on the customer tunnel origin
+          ansible.builtin.wait_for:
+            host: localhost
+            port: 2222
+            search_regex: '^SSH-2[.]0-OpenSSH'
+            timeout: 10
+
+        - name: Reload the configured SSH listener
+          ansible.builtin.command: /usr/bin/systemctl reload ssh.service
+          changed_when: true
+
+        - name: Verify the SSH origin after reload
+          ansible.builtin.wait_for:
+            host: localhost
+            port: 2222
+            search_regex: '^SSH-2[.]0-OpenSSH'
+            timeout: 10
+
+        - name: Record the loaded SSH configuration
+          ansible.builtin.copy:
+            dest: "{{ support_ssh_loaded_marker }}"
+            content: "{{ support_ssh_fingerprint }}"
+            owner: root
+            group: root
+            mode: "0600"
 
 - name: Record a changed support gate in the host journal
   ansible.builtin.command:
@@ -72,23 +258,8 @@
       - --tag
       - arcforge-support
       - "box={{ openclaw_gateway_customer.id }} event=support.gate expiry={{ openclaw_gateway_support_expiry | default('') }}"
-  when: openclaw_gateway_support_gate is changed
+  when: openclaw_gateway_support_gate is changed or (openclaw_gateway_support_group_gate | default({})) is changed
   changed_when: false
-
-- name: Point sshd at the CA and the principals
-  ansible.builtin.copy:
-    dest: /etc/ssh/sshd_config.d/20-arcforge-access.conf
-    content: |
-      TrustedUserCAKeys /etc/ssh/arcforge-access-ca.pub
-      AuthorizedPrincipalsFile /etc/ssh/arcforge-principals/%u
-      Match User arcforge
-        LogLevel VERBOSE
-      Match all
-    owner: root
-    group: root
-    mode: "0644"
-    validate: /usr/sbin/sshd -t -f %s
-  notify: Reload a running sshd
 
 # The first explicit support run refreshes the running listener after the
 # on-disk checks passed but the production certificate was refused.

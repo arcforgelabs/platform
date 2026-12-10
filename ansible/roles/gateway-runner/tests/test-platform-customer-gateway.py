@@ -2021,6 +2021,21 @@ tofu() {
         self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
         self.assertIn(("customer-b4x9tz", False), rs.locks)
 
+    def test_group_support_enrollment_survives_missing_lookup_credentials(self):
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"].update(
+            ssh_ca_key="ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA", ssh_group_support=True,
+        )
+        lookup = {"hostname": "support-ssh-auth.arcforge.space", "token": "a" * 64}
+        for entry in ({}, {"b4x9tz": lookup}):
+            with self.subTest(has_credential=bool(entry)):
+                outputs["support_ssh_lookup"] = {"value": entry}
+                code, seen, _, _ = self.run_v2("support", outputs=outputs)
+                self.assertEqual(code, 0)
+                self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_support_ssh_enrolled"], True)
+                self.assertEqual(seen["controller"].get("support_ssh_lookup"), entry.get("b4x9tz"))
+                self.assertNotIn(lookup["token"], " ".join(seen["cmd"]))
+
     def test_rehearsal_support_uses_the_applied_identity_without_passing_it_in_argv(self):
         address = "operator@example.invalid"
         ca = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
