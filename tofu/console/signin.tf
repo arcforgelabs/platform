@@ -19,12 +19,12 @@ variable "console_signin" {
 }
 
 locals {
-  # A for over a tuple: the two objects differ in shape (checkout.tf).
-  signin_bindings = [for b in [
+  signin_bindings = concat(var.console_signin ? [
     { type = "plain_text", name = "CONSOLE_SIGNIN", text = "on" },
+    ] : [], (var.console_signin || local.accounts_on) ? [
     # Sign-in starts per address (ui/worker/signin.ts): 20 a minute.
     { type = "ratelimit", name = "AUTH_LIMITER", namespace_id = "1927", simple = { limit = 20, period = 60 } },
-  ] : b if var.console_signin]
+  ] : [])
   # What the console Access app covers.
   console_access_path = var.console_signin ? "${var.hostname}/api/staff" : var.hostname
 }

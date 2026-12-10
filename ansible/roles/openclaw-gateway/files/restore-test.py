@@ -64,6 +64,12 @@ import time
 HOME = os.path.expanduser("~")
 LIVE = os.path.join(HOME, ".openclaw")
 WORKTREES = Path("/srv/openclaw-worktrees")
+WORKTREE_IMAGE = "/var/lib/openclaw-worktrees.img"
+WORKTREE_LABEL = "openclaw-worktrees"
+FSTAB = Path("/etc/fstab")
+BLOCK_DEVICES = Path("/sys/class/block")
+BTRFS_FILESYSTEMS = Path("/sys/fs/btrfs")
+DISK_LABELS = Path("/dev/disk/by-label")
 PREFIX = ".openclaw-restore-"
 # A stock offsite key: UTC time and eight hex characters (docs/cli/backup.md).
 POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
@@ -400,9 +406,50 @@ def archive_gateway_epoch() -> str:
     return epoch
 
 
+def worktree_mount_verified() -> bool:
+    try:
+        entries = [line.partition("#")[0].split() for line in FSTAB.read_text().splitlines()]
+        configured = [entry for entry in entries if len(entry) >= 3 and entry[1] == str(WORKTREES)]
+        if len(configured) != 1 or configured[0][2] != "btrfs":
+            return False
+        source = configured[0][0]
+        probe = subprocess.run(
+            ["/usr/bin/findmnt", "--json", "--mountpoint", str(WORKTREES),
+             "--output", "SOURCE,FSTYPE,FSROOT,UUID"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if probe.returncode:
+            return False
+        mounts = json.loads(probe.stdout)["filesystems"]
+        if len(mounts) != 1 or mounts[0]["fstype"] != "btrfs" or mounts[0]["fsroot"] != "/":
+            return False
+        mount = mounts[0]
+        if source == WORKTREE_IMAGE:
+            match = re.fullmatch(r"/dev/(loop[0-9]+)", mount["source"])
+            if not match:
+                return False
+            backing = BLOCK_DEVICES / match[1] / "loop" / "backing_file"
+            return backing.read_bytes() == os.fsencode(source) + b"\n"
+        if source != f"LABEL={WORKTREE_LABEL}":
+            return False
+        filesystem = str(mount.get("uuid") or "")
+        if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", filesystem):
+            return False
+        members = BTRFS_FILESYSTEMS / filesystem / "devices"
+        expected = (DISK_LABELS / WORKTREE_LABEL).resolve(strict=True)
+        mounted = Path(mount["source"]).resolve(strict=True)
+        return all((members / device.name).resolve(strict=True) ==
+                   (BLOCK_DEVICES / device.name).resolve(strict=True)
+                   for device in (expected, mounted))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return False
+
+
 def check_archive_worktrees() -> None:
     # OpenClaw's state archive does not cover the separate bare-metal filesystem.
-    if WORKTREES.is_dir() and any(WORKTREES.iterdir()):
+    if WORKTREES.is_symlink() or not WORKTREES.is_dir() or not worktree_mount_verified():
+        raise Failed("mount and verify the separate worktree filesystem before archiving this server")
+    if any(WORKTREES.iterdir()):
         raise Failed("save and verify the separate worktree filesystem before archiving this server")
 
 
@@ -452,6 +499,7 @@ def capture_archive(namespace: str, cli: list) -> dict:
         if gateway_service("disable", "--now").returncode:
             raise Failed("the Gateway did not stop before archive capture")
         epoch = archive_gateway_epoch()
+        check_archive_worktrees()
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
         location = backup.get("location") or {}

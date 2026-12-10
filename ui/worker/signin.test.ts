@@ -2,6 +2,8 @@ import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from 'jose'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import worker, { handleApi, type Env } from './index'
 import {
+  archiveAccessSession,
+  archiveFresh,
   CHECK_MS,
   CLIENT_ID,
   GRACE_MS,
@@ -28,6 +30,11 @@ const env = {
   KEYCLOAK_ISSUER: ISSUER,
   KEYCLOAK_CLIENT_SECRET: 'fixture-secret',
 } as unknown as Env
+
+const archiveAccessEnv = {
+  ...env,
+  CONSOLE_SIGNIN: undefined,
+}
 
 let privateKey: CryptoKey
 let otherKey: CryptoKey
@@ -172,6 +179,102 @@ describe('GET /auth/sign-in', () => {
       env
     )
     expect(post!.status).toBe(405)
+  })
+})
+
+describe('Archive step-up with Cloudflare Access', () => {
+  const box = 'c235hc'
+  const assertion = 'fixture-access-session'
+  const request = new Request(
+    `${ORIGIN}/auth/sign-in?archive=${box}&to=/agents`,
+    {
+      headers: { 'cf-access-jwt-assertion': assertion },
+    }
+  )
+
+  it('requires Access and signs in freshly for one box and one identity', async () => {
+    expect(
+      (await handleSignIn(request, archiveAccessEnv, { now: T0 }))!.status
+    ).toBe(404)
+    const access = (await archiveAccessSession(request, UID))!
+    const start = (await handleSignIn(
+      request,
+      archiveAccessEnv,
+      { now: T0 },
+      access
+    ))!
+    const authorize = new URL(start.headers.get('location')!)
+    expect(authorize.searchParams.get('prompt')).toBe('login')
+    expect(authorize.searchParams.get('max_age')).toBe('0')
+    const flow = cookiesOf(start)['__Host-af-signin-flow']
+    const callback = new Request(
+      `${ORIGIN}/auth/callback?code=c1&state=${authorize.searchParams.get('state')}`,
+      { headers: { cookie: `__Host-af-signin-flow=${flow}` } }
+    )
+
+    const differentAccount = tokenEndpoint(
+      ok({
+        id_token: await idToken({
+          nonce: authorize.searchParams.get('nonce'),
+          sub: OTHER,
+        }),
+      })
+    )
+    const mismatch = (await handleSignIn(
+      callback,
+      archiveAccessEnv,
+      { now: T0, keys, ...differentAccount },
+      access
+    ))!
+    expect(cookiesOf(mismatch)['__Host-af-archive']).toBeUndefined()
+
+    const endpoint = tokenEndpoint(
+      ok({
+        id_token: await idToken({ nonce: authorize.searchParams.get('nonce') }),
+      })
+    )
+    const deps = { fetcher: endpoint.fetcher, keys, now: T0 }
+    const changedAccess = (await handleSignIn(
+      callback,
+      archiveAccessEnv,
+      deps,
+      { ...access, uid: OTHER }
+    ))!
+    expect(cookiesOf(changedAccess)['__Host-af-archive']).toBeUndefined()
+    expect(endpoint.bodies).toHaveLength(0)
+    const completed = (await handleSignIn(
+      callback,
+      archiveAccessEnv,
+      deps,
+      access
+    ))!
+    expect(completed.headers.get('location')).toBe('/agents')
+    const cookies = cookiesOf(completed)
+    expect(cookies['__Host-af-signin']).toBeUndefined()
+    expect(cookies['__Host-af-archive']).toBeTruthy()
+    const action = new Request(`${ORIGIN}/api/high/claws/${box}/archive`, {
+      headers: {
+        cookie: `__Host-af-archive=${cookies['__Host-af-archive']}`,
+        'cf-access-jwt-assertion': assertion,
+      },
+    })
+    expect(await archiveFresh(action, archiveAccessEnv, UID, box, T0)).toBe(
+      true
+    )
+    expect(await archiveFresh(action, archiveAccessEnv, OTHER, box, T0)).toBe(
+      false
+    )
+    expect(
+      await archiveFresh(action, archiveAccessEnv, UID, 'cqrs00', T0)
+    ).toBe(false)
+    expect(
+      await archiveFresh(action, archiveAccessEnv, UID, box, T0 + 600_000)
+    ).toBe(false)
+    const replaced = new Request(action)
+    replaced.headers.set('cf-access-jwt-assertion', 'another-access-session')
+    expect(await archiveFresh(replaced, archiveAccessEnv, UID, box, T0)).toBe(
+      false
+    )
   })
 })
 

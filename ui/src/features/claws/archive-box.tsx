@@ -103,7 +103,7 @@ export function ArchiveBox({
               {fresh ? (
                 <a
                   className='underline'
-                  href={`/api/high/ready?to=${encodeURIComponent(window.location.pathname)}`}
+                  href={`/api/high/claws/${encodeURIComponent(claw.name)}/archive-ready`}
                 >
                   Sign in again to continue
                 </a>

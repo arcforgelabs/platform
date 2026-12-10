@@ -755,6 +755,31 @@ run "console_signin_on_leaves_access_on_staff_paths_only" {
   }
 }
 
+run "archive_step_up_keeps_access_on_the_whole_console" {
+  command = plan
+
+  variables {
+    box_archive_ids               = ["c235hc"]
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "CONSOLE_SIGNIN"]) == 0
+    error_message = "Archive step-up keeps the existing console Access app and leaves the normal sign-in switch off."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c235hc" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
+    error_message = "Archive gets the named pilot box and the sign-in rate limit."
+  }
+}
+
 run "console_signin_needs_the_account_routes" {
   command = plan
   variables { console_signin = true }

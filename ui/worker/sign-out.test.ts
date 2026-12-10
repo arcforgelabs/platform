@@ -46,6 +46,7 @@ describe('sign out', () => {
     expect(cleared(res)).toEqual([
       '__Host-af-account',
       '__Host-af-account-flow',
+      '__Host-af-archive',
       '__Host-af-session',
       '__Host-af-signin-flow',
       '__Host-af-signin-tried',

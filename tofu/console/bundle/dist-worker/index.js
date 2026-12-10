@@ -28897,13 +28897,451 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ mascot });
 }, "handleAppearance");
 
+// worker/sealed-cookie.ts
+var enc = new TextEncoder();
+var dec = new TextDecoder();
+function b64url(bytes) {
+  let s = "";
+  for (const b2 of bytes) s += String.fromCharCode(b2);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(b64url, "b64url");
+function fromB64url(s) {
+  const b2 = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b2, (c) => c.charCodeAt(0));
+}
+__name(fromB64url, "fromB64url");
+async function cookieKey(source, purpose = "me-account-cookie-v1") {
+  const base = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(source),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: enc.encode("arcforge-console"),
+      info: enc.encode(purpose)
+    },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+__name(cookieKey, "cookieKey");
+async function seal2(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      enc.encode(JSON.stringify(value))
+    )
+  );
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv);
+  out.set(ct, iv.length);
+  return b64url(out);
+}
+__name(seal2, "seal");
+async function open2(key, sealed, now) {
+  if (!sealed) return null;
+  try {
+    const raw = fromB64url(sealed);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.slice(0, 12) },
+      key,
+      raw.slice(12)
+    );
+    const v = JSON.parse(dec.decode(pt));
+    return typeof v.exp === "number" && v.exp > now ? v : null;
+  } catch {
+    return null;
+  }
+}
+__name(open2, "open");
+function cookieOf(request, name) {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return void 0;
+}
+__name(cookieOf, "cookieOf");
+function setCookie(name, value, seconds) {
+  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+__name(setCookie, "setCookie");
+
+// worker/signin.ts
+var CLIENT_ID = "console-signin";
+var SIGN_IN = "/auth/sign-in";
+var CALLBACK = "/auth/callback";
+var ARCHIVE_COOKIE = "__Host-af-archive";
+var SIGNIN_COOKIE = "__Host-af-signin";
+var SIGNIN_FLOW_COOKIE = "__Host-af-signin-flow";
+var SIGNIN_TRIED_COOKIE = "__Host-af-signin-tried";
+var TRIED_SECONDS = 30;
+var MAX_COOKIE = 3800;
+var RETRY_MS = 60 * 1e3;
+var FLOW_SECONDS = 600;
+var SESSION_SECONDS = 10 * 60 * 60;
+var CHECK_MS = 5 * 60 * 1e3;
+var GRACE_MS = 15 * 60 * 1e3;
+var FRESH_SECONDS = 2 * 60;
+var ARCHIVE_FRESH_SECONDS = 10 * 60;
+var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var BOX2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var AMR2 = ["pwd", "otp", "hwk"];
+var BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/;
+function signInOn(env) {
+  return !!(env.CONSOLE_SIGNIN === "on" && env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET);
+}
+__name(signInOn, "signInOn");
+function archiveAccessOn(env) {
+  return !!(env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET);
+}
+__name(archiveAccessOn, "archiveAccessOn");
+function isSignInPath(path) {
+  return path === SIGN_IN || path === CALLBACK;
+}
+__name(isSignInPath, "isSignInPath");
+var keyOf = /* @__PURE__ */ __name((env, kind) => cookieKey(env.KEYCLOAK_CLIENT_SECRET, `console-signin-${kind}-v1`), "keyOf");
+async function archiveAccessSession(request, uid2) {
+  const assertion = request.headers.get("cf-access-jwt-assertion");
+  if (!assertion || !UID2.test(uid2)) return null;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(assertion)
+  );
+  return { uid: uid2, session: b64url(new Uint8Array(digest)) };
+}
+__name(archiveAccessSession, "archiveAccessSession");
+async function archiveFresh(request, env, uid2, box3, now = Date.now()) {
+  if (!archiveAccessOn(env)) return false;
+  const access = await archiveAccessSession(request, uid2);
+  if (!access) return false;
+  const cookie = await open2(
+    await keyOf(env, "archive"),
+    cookieOf(request, ARCHIVE_COOKIE),
+    now
+  );
+  return cookie?.uid === uid2 && cookie.box === box3 && cookie.session === access.session;
+}
+__name(archiveFresh, "archiveFresh");
+var issuerOf = /* @__PURE__ */ __name((env) => env.KEYCLOAK_ISSUER.replace(/\/+$/, ""), "issuerOf");
+var keySets2 = /* @__PURE__ */ new Map();
+function keysOf(issuer) {
+  let keys = keySets2.get(issuer);
+  if (!keys) {
+    keys = createRemoteJWKSet(
+      new URL(`${issuer}/protocol/openid-connect/certs`)
+    );
+    keySets2.set(issuer, keys);
+  }
+  return keys;
+}
+__name(keysOf, "keysOf");
+function safeBack(to2) {
+  return to2 && BACK.test(to2) ? to2 : "/";
+}
+__name(safeBack, "safeBack");
+function noStore(status2, headers2 = {}) {
+  return new Response(null, {
+    status: status2,
+    headers: { "cache-control": "no-store", ...headers2 }
+  });
+}
+__name(noStore, "noStore");
+function failed(cookies) {
+  const headers2 = new Headers({
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store"
+  });
+  for (const c of cookies) headers2.append("set-cookie", c);
+  return new Response(
+    "The sign-in did not finish. Open the console again to sign in.\n",
+    { status: 400, headers: headers2 }
+  );
+}
+__name(failed, "failed");
+async function challengeOf(verifier) {
+  return b64url(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
+    )
+  );
+}
+__name(challengeOf, "challengeOf");
+var random = /* @__PURE__ */ __name((n) => b64url(crypto.getRandomValues(new Uint8Array(n))), "random");
+function claimsOf(payload) {
+  const sub = typeof payload.sub === "string" ? payload.sub : "";
+  const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+  if (!UID2.test(sub) || !email) return null;
+  const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : email.split("@")[0];
+  const raw = payload.organization;
+  const list3 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : raw && typeof raw === "object" ? Object.keys(raw) : [];
+  const orgs = list3.filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort();
+  const amr = (Array.isArray(payload.amr) ? payload.amr : []).filter(
+    (m) => typeof m === "string" && AMR2.includes(m)
+  );
+  const t = payload.auth_time;
+  const authTime = typeof t === "number" && Number.isSafeInteger(t) && t > 0 ? t : void 0;
+  return { uid: sub, email, name, orgs, amr, authTime };
+}
+__name(claimsOf, "claimsOf");
+async function checkIdToken(token, env, deps, nonce) {
+  if (typeof token !== "string") return null;
+  try {
+    const { payload } = await jwtVerify(
+      token,
+      deps.keys ?? keysOf(issuerOf(env)),
+      {
+        issuer: issuerOf(env),
+        audience: CLIENT_ID,
+        algorithms: ["RS256"],
+        currentDate: deps.now ? new Date(deps.now) : void 0
+      }
+    );
+    if (payload.azp !== void 0 && payload.azp !== CLIENT_ID) return null;
+    if (nonce !== void 0 && payload.nonce !== nonce) return null;
+    return claimsOf(payload);
+  } catch {
+    return null;
+  }
+}
+__name(checkIdToken, "checkIdToken");
+async function tokenCall(env, deps, body8) {
+  try {
+    const res = await (deps.fetcher ?? fetch)(
+      `${issuerOf(env)}/protocol/openid-connect/token`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ client_id: CLIENT_ID, ...body8 })
+      }
+    );
+    const json3 = await res.json().catch(() => ({}));
+    return { status: res.status, json: json3 };
+  } catch {
+    return null;
+  }
+}
+__name(tokenCall, "tokenCall");
+async function limited2(request, env) {
+  const ip = request.headers.get("cf-connecting-ip");
+  if (!env.AUTH_LIMITER || !ip) return false;
+  return !(await env.AUTH_LIMITER.limit({ key: `auth:${ip}` })).success;
+}
+__name(limited2, "limited");
+async function handleSignIn(request, env, deps = {}, access) {
+  const url = new URL(request.url);
+  if (!isSignInPath(url.pathname)) return null;
+  const archiveAccess = !signInOn(env);
+  if (archiveAccess && (!archiveAccessOn(env) || !access)) return noStore(404);
+  if (request.method !== "GET") return noStore(405, { allow: "GET" });
+  if (await limited2(request, env)) return noStore(429, { "retry-after": "60" });
+  const now = deps.now ?? Date.now();
+  const flowKey = await keyOf(env, "flow");
+  const key = await keyOf(env, "held");
+  const origin = env.CONSOLE_ORIGIN || url.origin;
+  const redirectUri = `${origin}${CALLBACK}`;
+  if (url.pathname === SIGN_IN) {
+    const box3 = url.searchParams.get("archive");
+    const archive = archiveAccess && box3 && BOX2.test(box3) && access ? { ...access, box: box3 } : void 0;
+    if (archiveAccess && !archive) return noStore(404);
+    if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key, cookieOf(request, SIGNIN_COOKIE), now))
+      return failed([setCookie(SIGNIN_TRIED_COOKIE, "", 0)]);
+    const flow2 = {
+      state: random(24),
+      nonce: random(24),
+      verifier: random(32),
+      to: safeBack(url.searchParams.get("to")),
+      fresh: archiveAccess || url.searchParams.get("fresh") === "1",
+      archive,
+      exp: now + FLOW_SECONDS * 1e3
+    };
+    const q = new URLSearchParams({
+      client_id: CLIENT_ID,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      // organization:* puts every account of the person in one claim
+      // (tofu/keycloak main.tf, the same scope Access asked for).
+      scope: "openid email profile organization:*",
+      state: flow2.state,
+      nonce: flow2.nonce,
+      code_challenge: await challengeOf(flow2.verifier),
+      code_challenge_method: "S256"
+    });
+    if (flow2.fresh) {
+      q.set("prompt", "login");
+      q.set("max_age", "0");
+    }
+    return noStore(302, {
+      location: `${issuerOf(env)}/protocol/openid-connect/auth?${q}`,
+      "set-cookie": setCookie(
+        SIGNIN_FLOW_COOKIE,
+        await seal2(flowKey, flow2),
+        FLOW_SECONDS
+      )
+    });
+  }
+  const clearFlow = setCookie(SIGNIN_FLOW_COOKIE, "", 0);
+  const flow = await open2(
+    flowKey,
+    cookieOf(request, SIGNIN_FLOW_COOKIE),
+    now
+  );
+  const code = url.searchParams.get("code");
+  if (!flow || url.searchParams.get("state") !== flow.state || !code)
+    return failed([clearFlow]);
+  if (archiveAccess ? !access || !flow.archive || flow.archive.uid !== access.uid || flow.archive.session !== access.session : flow.archive)
+    return failed([clearFlow]);
+  const got = await tokenCall(env, deps, {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: flow.verifier
+  });
+  if (!got || got.status !== 200) return failed([clearFlow]);
+  const claims = await checkIdToken(got.json.id_token, env, deps, flow.nonce);
+  if (!claims) return failed([clearFlow]);
+  if (flow.fresh && !(claims.authTime && now / 1e3 - claims.authTime <= FRESH_SECONDS))
+    return failed([clearFlow]);
+  if (flow.archive) {
+    const authTime = claims.authTime ?? 0;
+    if (claims.uid !== flow.archive.uid || authTime > now / 1e3 + 30)
+      return failed([clearFlow]);
+    const grant = {
+      ...flow.archive,
+      exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1e3
+    };
+    const headers3 = new Headers({
+      location: flow.to,
+      "cache-control": "no-store"
+    });
+    headers3.append("set-cookie", clearFlow);
+    headers3.append(
+      "set-cookie",
+      setCookie(
+        ARCHIVE_COOKIE,
+        await seal2(await keyOf(env, "archive"), grant),
+        ARCHIVE_FRESH_SECONDS
+      )
+    );
+    return new Response(null, { status: 302, headers: headers3 });
+  }
+  if (typeof got.json.refresh_token !== "string") return failed([clearFlow]);
+  const held2 = {
+    ...claims,
+    issuedAt: Math.floor(now / 1e3),
+    rt: got.json.refresh_token,
+    checked: now,
+    exp: now + SESSION_SECONDS * 1e3
+  };
+  const sealed = await seal2(key, held2);
+  if (sealed.length > MAX_COOKIE) return failed([clearFlow]);
+  const headers2 = new Headers({
+    location: flow.to,
+    "cache-control": "no-store"
+  });
+  headers2.append("set-cookie", clearFlow);
+  headers2.append(
+    "set-cookie",
+    setCookie(SIGNIN_COOKIE, sealed, SESSION_SECONDS)
+  );
+  headers2.append(
+    "set-cookie",
+    setCookie(SIGNIN_TRIED_COOKIE, "1", TRIED_SECONDS)
+  );
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(handleSignIn, "handleSignIn");
+function identityOf(h) {
+  return {
+    email: h.email,
+    name: h.name,
+    uid: h.uid,
+    orgs: h.orgs,
+    amr: h.amr,
+    ...h.authTime ? { authTime: h.authTime } : {},
+    issuedAt: h.issuedAt
+  };
+}
+__name(identityOf, "identityOf");
+var clearSignIn = /* @__PURE__ */ __name(() => setCookie(SIGNIN_COOKIE, "", 0), "clearSignIn");
+async function hasSession(request, env, now = Date.now()) {
+  if (!signInOn(env)) return true;
+  const key = await keyOf(env, "held");
+  return !!await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+}
+__name(hasSession, "hasSession");
+async function sessionOf(request, env, deps = {}) {
+  const now = deps.now ?? Date.now();
+  const key = await keyOf(env, "held");
+  const held2 = await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
+  if (!held2 || typeof held2.rt !== "string" || !UID2.test(held2.uid))
+    return { identity: null };
+  if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
+  if (held2.retry && now < held2.retry && now - held2.checked < GRACE_MS)
+    return { identity: identityOf(held2) };
+  const got = await tokenCall(env, deps, {
+    grant_type: "refresh_token",
+    refresh_token: held2.rt
+  });
+  if (got && (got.status === 400 || got.status === 401))
+    return { identity: null, cookie: clearSignIn() };
+  if (!got || got.status !== 200 || typeof got.json.refresh_token !== "string") {
+    if (now - held2.checked >= GRACE_MS) return { identity: null };
+    const wait = { ...held2, retry: now + RETRY_MS };
+    return {
+      identity: identityOf(held2),
+      cookie: setCookie(
+        SIGNIN_COOKIE,
+        await seal2(key, wait),
+        Math.max(1, Math.floor((held2.exp - now) / 1e3))
+      )
+    };
+  }
+  const claims = await checkIdToken(got.json.id_token, env, deps);
+  if (!claims || claims.uid !== held2.uid)
+    return { identity: null, cookie: clearSignIn() };
+  const next = {
+    ...held2,
+    ...claims,
+    // The sign-in time stays the console's own (the idle clock).
+    issuedAt: held2.issuedAt,
+    rt: got.json.refresh_token,
+    checked: now,
+    retry: void 0
+  };
+  return {
+    identity: identityOf(next),
+    cookie: setCookie(
+      SIGNIN_COOKIE,
+      await seal2(key, next),
+      Math.max(1, Math.floor((next.exp - now) / 1e3))
+    )
+  };
+}
+__name(sessionOf, "sessionOf");
+
 // worker/routes/archives.ts
-var BOX2 = "[bc][0-9a-hjkmnp-tv-z]{5}";
+var BOX3 = "[bc][0-9a-hjkmnp-tv-z]{5}";
 var ASK = new RegExp(
-  `^/api/high/claws/(${BOX2})/(archive|unarchive|cancel-archive)$`
+  `^/api/high/claws/(${BOX3})/(archive|unarchive|cancel-archive)$`
 );
+var READY = new RegExp(`^/api/high/claws/(${BOX3})/archive-ready$`);
+function archiveBoxOnPath(path) {
+  return (ASK.exec(path) ?? READY.exec(path))?.[1];
+}
+__name(archiveBoxOnPath, "archiveBoxOnPath");
 function archiveBoxes(value) {
-  const valid = new RegExp(`^${BOX2}$`);
+  const valid = new RegExp(`^${BOX3}$`);
   return new Set((value ?? "").split(",").filter((box3) => valid.test(box3)));
 }
 __name(archiveBoxes, "archiveBoxes");
@@ -28933,24 +29371,51 @@ async function archiveConflict(db, box3) {
   );
 }
 __name(archiveConflict, "archiveConflict");
-var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
-  const action2 = ASK.exec(ctx.url.pathname);
-  if (!action2) return null;
-  const [, box3, verb] = action2;
-  if (!ctx.data || !ctx.dir) return json({ error: "not found" }, 404);
-  if (request.method !== "POST")
-    return json({ error: "method not allowed" }, 405);
+async function archiveAccount(ctx, box3) {
+  if (!ctx.dir) throw new HttpError(404, "not found");
   const record = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === box3 && r.account
   );
   if (!record?.account) throw new HttpError(404, "not found");
   await authorizeBox(ctx.dir, ctx.identity, record.account, box3, "boxes.remove");
+  return record.account;
+}
+__name(archiveAccount, "archiveAccount");
+async function authorizeArchiveSignIn(ctx, box3) {
+  if (!box3 || !ctx.data) throw new HttpError(404, "not found");
+  const account2 = await archiveAccount(ctx, box3);
+  if (!ctx.archiveBoxes?.has(box3) && !await archiveConflict(await ctx.data.forAccount(account2), box3))
+    throw new HttpError(404, "not found");
+}
+__name(authorizeArchiveSignIn, "authorizeArchiveSignIn");
+var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const ready = READY.exec(path);
+  const action2 = ASK.exec(path) ?? ready;
+  if (!action2) return null;
+  const [, box3, verb] = action2;
+  if (!ctx.data || !ctx.dir) return json({ error: "not found" }, 404);
+  if (request.method !== (ready ? "GET" : "POST"))
+    return json({ error: "method not allowed" }, 405);
+  if (ready) {
+    await authorizeArchiveSignIn(ctx, box3);
+    const query2 = new URLSearchParams({
+      archive: box3,
+      fresh: "1",
+      to: "/agents"
+    });
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${SIGN_IN}?${query2}`, "cache-control": "no-store" }
+    });
+  }
+  const account2 = await archiveAccount(ctx, box3);
   if (!ctx.identity.fresh)
     return json({ error: "Sign in again to continue.", reason: "fresh" }, 401);
   const content = await request.json().catch(() => null);
   if (content?.confirm !== box3)
     return json({ error: `Type the agent ID ${box3} to continue.` }, 400);
-  const db = await ctx.data.forAccount(record.account);
+  const db = await ctx.data.forAccount(account2);
   const current2 = (await openArchives(db)).get(box3);
   const status2 = current2 ? archiveStatus(current2) : null;
   const now = Date.now();
@@ -29009,7 +29474,7 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
          AND NOT EXISTS (SELECT 1 FROM box_resizes WHERE box_id = r.box_id AND state <> 'resized')
       ON CONFLICT DO NOTHING
     `
-      ).bind(crypto.randomUUID(), ctx.identity.uid, now, box3, record.account).run();
+      ).bind(crypto.randomUUID(), ctx.identity.uid, now, box3, account2).run();
       if (!queued.meta.changes)
         return json(
           {
@@ -29023,7 +29488,7 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
       throw error;
     }
   }
-  await audit(ctx, record.account, `box.${verb}`, box3);
+  await audit(ctx, account2, `box.${verb}`, box3);
   return json(
     {
       status: verb === "cancel-archive" ? "archive-cancelling" : verb === "archive" ? "archiving" : "unarchiving"
@@ -29033,23 +29498,23 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleArchives");
 
 // worker/routes/backups.ts
-var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST2 = /^\/api\/backups$/;
-var SCHEDULE = new RegExp(`^/api/backups/${BOX3}$`);
-var NOW2 = new RegExp(`^/api/backups/${BOX3}/now$`);
-var RESTORE = new RegExp(`^/api/backups/${BOX3}/restore$`);
-var ONE = new RegExp(`^/api/backups/${BOX3}/${POINT}$`);
-var EXPORT = new RegExp(`^/api/claws/${BOX3}/export$`);
-var DOWNLOAD = new RegExp(`^/api/claws/${BOX3}/export/${UUID2}$`);
-var UPDATE = new RegExp(`^/api/claws/${BOX3}/update$`);
-var IMPORT = new RegExp(`^/api/claws/${BOX3}/import$`);
+var SCHEDULE = new RegExp(`^/api/backups/${BOX4}$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX4}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX4}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX4}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX4}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX4}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX4}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX4}/import$`);
 var IMPORT_PART = new RegExp(
-  `^/api/claws/${BOX3}/import/${UUID2}/(\\d{1,5})$`
+  `^/api/claws/${BOX4}/import/${UUID2}/(\\d{1,5})$`
 );
-var IMPORT_DONE = new RegExp(`^/api/claws/${BOX3}/import/${UUID2}/done$`);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX4}/import/${UUID2}/done$`);
 var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
 var IMPORT_PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
@@ -29545,7 +30010,7 @@ function display(row) {
 }
 __name(display, "display");
 var ACCOUNT2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
 var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
@@ -29574,7 +30039,7 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
       "Send only the request ID, account, owner ID and agent name"
     );
   const { id, account: account2, recipient, agent_name } = input2;
-  if (typeof id !== "string" || !REQUEST_ID.test(id) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
+  if (typeof id !== "string" || !REQUEST_ID.test(id) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
     throw new HttpError(
       400,
       "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
@@ -29595,12 +30060,12 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   return json(display(row), inserted.meta.changes ? 201 : 200);
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var BOX4 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
 async function reportStaffBoxBuild(db, id, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
   const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
-  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX4.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
+  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX5.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
     return json({ error: "invalid build report" }, 400);
   if (status2 === "building") {
     await db.prepare(
@@ -29624,11 +30089,11 @@ __name(reportStaffBoxBuild, "reportStaffBoxBuild");
 
 // worker/routes/boxes.ts
 var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var UID3 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var UID4 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
 var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
 var USER = new RegExp(
-  `^/api/accounts/${ACCOUNT3}/boxes/${BOX5}/(users|blocked)/${UID3}$`
+  `^/api/accounts/${ACCOUNT3}/boxes/${BOX6}/(users|blocked)/${UID4}$`
 );
 var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -29771,8 +30236,8 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/connector.ts
 var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX6}/connector$`);
+var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX7}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -29968,10 +30433,10 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 
 // worker/routes/devices.ts
 var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX7}/devices`;
+var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX8}/devices`;
 var LIST4 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
@@ -30431,97 +30896,17 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ error: "method not allowed" }, 405);
 }, "handleLocalGateways");
 
-// worker/sealed-cookie.ts
-var enc = new TextEncoder();
-var dec = new TextDecoder();
-function b64url(bytes) {
-  let s = "";
-  for (const b2 of bytes) s += String.fromCharCode(b2);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-__name(b64url, "b64url");
-function fromB64url(s) {
-  const b2 = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(b2, (c) => c.charCodeAt(0));
-}
-__name(fromB64url, "fromB64url");
-async function cookieKey(source, purpose = "me-account-cookie-v1") {
-  const base = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(source),
-    "HKDF",
-    false,
-    ["deriveKey"]
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt: enc.encode("arcforge-console"),
-      info: enc.encode(purpose)
-    },
-    base,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-__name(cookieKey, "cookieKey");
-async function seal2(key, value) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      key,
-      enc.encode(JSON.stringify(value))
-    )
-  );
-  const out = new Uint8Array(iv.length + ct.length);
-  out.set(iv);
-  out.set(ct, iv.length);
-  return b64url(out);
-}
-__name(seal2, "seal");
-async function open2(key, sealed, now) {
-  if (!sealed) return null;
-  try {
-    const raw = fromB64url(sealed);
-    const pt = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: raw.slice(0, 12) },
-      key,
-      raw.slice(12)
-    );
-    const v = JSON.parse(dec.decode(pt));
-    return typeof v.exp === "number" && v.exp > now ? v : null;
-  } catch {
-    return null;
-  }
-}
-__name(open2, "open");
-function cookieOf(request, name) {
-  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name) return v.join("=");
-  }
-  return void 0;
-}
-__name(cookieOf, "cookieOf");
-function setCookie(name, value, seconds) {
-  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
-}
-__name(setCookie, "setCookie");
-
 // worker/routes/me-account.ts
 var enc2 = new TextEncoder();
 var dec2 = new TextDecoder();
-var CLIENT_ID = "console-account";
+var CLIENT_ID2 = "console-account";
 var DONE_PATH = "/api/me/account/done";
 var PAGE = "/settings/security";
 var SIGNED_OUT_PATH = "/auth/signed-out";
 var GENERAL = "/settings/general";
 var TOKEN_COOKIE = "__Host-af-account";
 var FLOW_COOKIE = "__Host-af-account-flow";
-var FLOW_SECONDS = 600;
+var FLOW_SECONDS2 = 600;
 var ADD = {
   name: "UPDATE_PROFILE",
   password: "UPDATE_PASSWORD",
@@ -30533,12 +30918,12 @@ var ADD = {
 var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
 var ID = /^[0-9a-zA-Z-]{1,64}$/;
 var ALIAS = /^[a-z0-9-]{1,32}$/;
-async function challengeOf(verifier) {
+async function challengeOf2(verifier) {
   return b64url(
     new Uint8Array(await crypto.subtle.digest("SHA-256", enc2.encode(verifier)))
   );
 }
-__name(challengeOf, "challengeOf");
+__name(challengeOf2, "challengeOf");
 function issuerUrl(issuer, path) {
   return `${issuer.replace(/\/+$/, "")}${path}`;
 }
@@ -30552,15 +30937,15 @@ async function start(ctx, key, now, opts) {
     action: opts.action,
     ...opts.end ? { end: true } : {},
     page: opts.page,
-    exp: now + FLOW_SECONDS * 1e3
+    exp: now + FLOW_SECONDS2 * 1e3
   };
   const q = new URLSearchParams({
-    client_id: CLIENT_ID,
+    client_id: CLIENT_ID2,
     redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
     response_type: "code",
     scope: "openid",
     state: flow.state,
-    code_challenge: await challengeOf(flow.verifier),
+    code_challenge: await challengeOf2(flow.verifier),
     code_challenge_method: "S256"
   });
   if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
@@ -30570,7 +30955,7 @@ async function start(ctx, key, now, opts) {
     status: 302,
     headers: {
       location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
-      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key, flow), FLOW_SECONDS),
+      "set-cookie": setCookie(FLOW_COOKIE, await seal2(key, flow), FLOW_SECONDS2),
       "cache-control": "no-store"
     }
   });
@@ -30617,7 +31002,7 @@ async function done(request, ctx, key, now) {
       method: "POST",
       body: new URLSearchParams({
         grant_type: "authorization_code",
-        client_id: CLIENT_ID,
+        client_id: CLIENT_ID2,
         code,
         redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
         code_verifier: flow.verifier
@@ -30636,7 +31021,7 @@ async function done(request, ctx, key, now) {
         {
           method: "POST",
           body: new URLSearchParams({
-            client_id: CLIENT_ID,
+            client_id: CLIENT_ID2,
             refresh_token: body8.refresh_token
           })
         }
@@ -30668,7 +31053,7 @@ async function endKeycloak(ctx, flow, code, clearFlow) {
     method: "POST",
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      client_id: CLIENT_ID,
+      client_id: CLIENT_ID2,
       code,
       redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
       code_verifier: flow.verifier
@@ -30681,7 +31066,7 @@ async function endKeycloak(ctx, flow, code, clearFlow) {
       {
         method: "POST",
         body: new URLSearchParams({
-          client_id: CLIENT_ID,
+          client_id: CLIENT_ID2,
           refresh_token: body8.refresh_token
         })
       }
@@ -30689,7 +31074,7 @@ async function endKeycloak(ctx, flow, code, clearFlow) {
     if (out?.ok) return go(signedOut);
   }
   const q = new URLSearchParams({
-    client_id: CLIENT_ID,
+    client_id: CLIENT_ID2,
     post_logout_redirect_uri: signedOut
   });
   if (body8.id_token) q.set("id_token_hint", body8.id_token);
@@ -30838,296 +31223,6 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   throw new HttpError(404, "not found");
 }, "handleMeAccount");
 
-// worker/signin.ts
-var CLIENT_ID2 = "console-signin";
-var SIGN_IN = "/auth/sign-in";
-var CALLBACK = "/auth/callback";
-var SIGNIN_COOKIE = "__Host-af-signin";
-var SIGNIN_FLOW_COOKIE = "__Host-af-signin-flow";
-var SIGNIN_TRIED_COOKIE = "__Host-af-signin-tried";
-var TRIED_SECONDS = 30;
-var MAX_COOKIE = 3800;
-var RETRY_MS = 60 * 1e3;
-var FLOW_SECONDS2 = 600;
-var SESSION_SECONDS = 10 * 60 * 60;
-var CHECK_MS = 5 * 60 * 1e3;
-var GRACE_MS = 15 * 60 * 1e3;
-var FRESH_SECONDS = 2 * 60;
-var UID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var AMR2 = ["pwd", "otp", "hwk"];
-var BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/;
-function signInOn(env) {
-  return !!(env.CONSOLE_SIGNIN === "on" && env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET);
-}
-__name(signInOn, "signInOn");
-var keyOf = /* @__PURE__ */ __name((env, kind) => cookieKey(env.KEYCLOAK_CLIENT_SECRET, `console-signin-${kind}-v1`), "keyOf");
-var issuerOf = /* @__PURE__ */ __name((env) => env.KEYCLOAK_ISSUER.replace(/\/+$/, ""), "issuerOf");
-var keySets2 = /* @__PURE__ */ new Map();
-function keysOf(issuer) {
-  let keys = keySets2.get(issuer);
-  if (!keys) {
-    keys = createRemoteJWKSet(
-      new URL(`${issuer}/protocol/openid-connect/certs`)
-    );
-    keySets2.set(issuer, keys);
-  }
-  return keys;
-}
-__name(keysOf, "keysOf");
-function safeBack(to2) {
-  return to2 && BACK.test(to2) ? to2 : "/";
-}
-__name(safeBack, "safeBack");
-function noStore(status2, headers2 = {}) {
-  return new Response(null, {
-    status: status2,
-    headers: { "cache-control": "no-store", ...headers2 }
-  });
-}
-__name(noStore, "noStore");
-function failed(cookies) {
-  const headers2 = new Headers({
-    "content-type": "text/plain; charset=utf-8",
-    "cache-control": "no-store"
-  });
-  for (const c of cookies) headers2.append("set-cookie", c);
-  return new Response(
-    "The sign-in did not finish. Open the console again to sign in.\n",
-    { status: 400, headers: headers2 }
-  );
-}
-__name(failed, "failed");
-async function challengeOf2(verifier) {
-  return b64url(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-    )
-  );
-}
-__name(challengeOf2, "challengeOf");
-var random = /* @__PURE__ */ __name((n) => b64url(crypto.getRandomValues(new Uint8Array(n))), "random");
-function claimsOf(payload) {
-  const sub = typeof payload.sub === "string" ? payload.sub : "";
-  const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-  if (!UID4.test(sub) || !email) return null;
-  const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : email.split("@")[0];
-  const raw = payload.organization;
-  const list3 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : raw && typeof raw === "object" ? Object.keys(raw) : [];
-  const orgs = list3.filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort();
-  const amr = (Array.isArray(payload.amr) ? payload.amr : []).filter(
-    (m) => typeof m === "string" && AMR2.includes(m)
-  );
-  const t = payload.auth_time;
-  const authTime = typeof t === "number" && Number.isSafeInteger(t) && t > 0 ? t : void 0;
-  return { uid: sub, email, name, orgs, amr, authTime };
-}
-__name(claimsOf, "claimsOf");
-async function checkIdToken(token, env, deps, nonce) {
-  if (typeof token !== "string") return null;
-  try {
-    const { payload } = await jwtVerify(
-      token,
-      deps.keys ?? keysOf(issuerOf(env)),
-      {
-        issuer: issuerOf(env),
-        audience: CLIENT_ID2,
-        algorithms: ["RS256"],
-        currentDate: deps.now ? new Date(deps.now) : void 0
-      }
-    );
-    if (payload.azp !== void 0 && payload.azp !== CLIENT_ID2) return null;
-    if (nonce !== void 0 && payload.nonce !== nonce) return null;
-    return claimsOf(payload);
-  } catch {
-    return null;
-  }
-}
-__name(checkIdToken, "checkIdToken");
-async function tokenCall(env, deps, body8) {
-  try {
-    const res = await (deps.fetcher ?? fetch)(
-      `${issuerOf(env)}/protocol/openid-connect/token`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: CLIENT_ID2, ...body8 })
-      }
-    );
-    const json3 = await res.json().catch(() => ({}));
-    return { status: res.status, json: json3 };
-  } catch {
-    return null;
-  }
-}
-__name(tokenCall, "tokenCall");
-async function limited2(request, env) {
-  const ip = request.headers.get("cf-connecting-ip");
-  if (!env.AUTH_LIMITER || !ip) return false;
-  return !(await env.AUTH_LIMITER.limit({ key: `auth:${ip}` })).success;
-}
-__name(limited2, "limited");
-async function handleSignIn(request, env, deps = {}) {
-  const url = new URL(request.url);
-  if (url.pathname !== SIGN_IN && url.pathname !== CALLBACK) return null;
-  if (!signInOn(env)) return noStore(404);
-  if (request.method !== "GET") return noStore(405, { allow: "GET" });
-  if (await limited2(request, env)) return noStore(429, { "retry-after": "60" });
-  const now = deps.now ?? Date.now();
-  const flowKey = await keyOf(env, "flow");
-  const key = await keyOf(env, "held");
-  const origin = env.CONSOLE_ORIGIN || url.origin;
-  const redirectUri = `${origin}${CALLBACK}`;
-  if (url.pathname === SIGN_IN) {
-    if (cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key, cookieOf(request, SIGNIN_COOKIE), now))
-      return failed([setCookie(SIGNIN_TRIED_COOKIE, "", 0)]);
-    const flow2 = {
-      state: random(24),
-      nonce: random(24),
-      verifier: random(32),
-      to: safeBack(url.searchParams.get("to")),
-      fresh: url.searchParams.get("fresh") === "1",
-      exp: now + FLOW_SECONDS2 * 1e3
-    };
-    const q = new URLSearchParams({
-      client_id: CLIENT_ID2,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      // organization:* puts every account of the person in one claim
-      // (tofu/keycloak main.tf, the same scope Access asked for).
-      scope: "openid email profile organization:*",
-      state: flow2.state,
-      nonce: flow2.nonce,
-      code_challenge: await challengeOf2(flow2.verifier),
-      code_challenge_method: "S256"
-    });
-    if (flow2.fresh) {
-      q.set("prompt", "login");
-      q.set("max_age", "0");
-    }
-    return noStore(302, {
-      location: `${issuerOf(env)}/protocol/openid-connect/auth?${q}`,
-      "set-cookie": setCookie(
-        SIGNIN_FLOW_COOKIE,
-        await seal2(flowKey, flow2),
-        FLOW_SECONDS2
-      )
-    });
-  }
-  const clearFlow = setCookie(SIGNIN_FLOW_COOKIE, "", 0);
-  const flow = await open2(
-    flowKey,
-    cookieOf(request, SIGNIN_FLOW_COOKIE),
-    now
-  );
-  const code = url.searchParams.get("code");
-  if (!flow || url.searchParams.get("state") !== flow.state || !code)
-    return failed([clearFlow]);
-  const got = await tokenCall(env, deps, {
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: redirectUri,
-    code_verifier: flow.verifier
-  });
-  if (!got || got.status !== 200 || typeof got.json.refresh_token !== "string")
-    return failed([clearFlow]);
-  const claims = await checkIdToken(got.json.id_token, env, deps, flow.nonce);
-  if (!claims) return failed([clearFlow]);
-  if (flow.fresh && !(claims.authTime && now / 1e3 - claims.authTime <= FRESH_SECONDS))
-    return failed([clearFlow]);
-  const held2 = {
-    ...claims,
-    issuedAt: Math.floor(now / 1e3),
-    rt: got.json.refresh_token,
-    checked: now,
-    exp: now + SESSION_SECONDS * 1e3
-  };
-  const sealed = await seal2(key, held2);
-  if (sealed.length > MAX_COOKIE) return failed([clearFlow]);
-  const headers2 = new Headers({
-    location: flow.to,
-    "cache-control": "no-store"
-  });
-  headers2.append("set-cookie", clearFlow);
-  headers2.append(
-    "set-cookie",
-    setCookie(SIGNIN_COOKIE, sealed, SESSION_SECONDS)
-  );
-  headers2.append(
-    "set-cookie",
-    setCookie(SIGNIN_TRIED_COOKIE, "1", TRIED_SECONDS)
-  );
-  return new Response(null, { status: 302, headers: headers2 });
-}
-__name(handleSignIn, "handleSignIn");
-function identityOf(h) {
-  return {
-    email: h.email,
-    name: h.name,
-    uid: h.uid,
-    orgs: h.orgs,
-    amr: h.amr,
-    ...h.authTime ? { authTime: h.authTime } : {},
-    issuedAt: h.issuedAt
-  };
-}
-__name(identityOf, "identityOf");
-var clearSignIn = /* @__PURE__ */ __name(() => setCookie(SIGNIN_COOKIE, "", 0), "clearSignIn");
-async function hasSession(request, env, now = Date.now()) {
-  if (!signInOn(env)) return true;
-  const key = await keyOf(env, "held");
-  return !!await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
-}
-__name(hasSession, "hasSession");
-async function sessionOf(request, env, deps = {}) {
-  const now = deps.now ?? Date.now();
-  const key = await keyOf(env, "held");
-  const held2 = await open2(key, cookieOf(request, SIGNIN_COOKIE), now);
-  if (!held2 || typeof held2.rt !== "string" || !UID4.test(held2.uid))
-    return { identity: null };
-  if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
-  if (held2.retry && now < held2.retry && now - held2.checked < GRACE_MS)
-    return { identity: identityOf(held2) };
-  const got = await tokenCall(env, deps, {
-    grant_type: "refresh_token",
-    refresh_token: held2.rt
-  });
-  if (got && (got.status === 400 || got.status === 401))
-    return { identity: null, cookie: clearSignIn() };
-  if (!got || got.status !== 200 || typeof got.json.refresh_token !== "string") {
-    if (now - held2.checked >= GRACE_MS) return { identity: null };
-    const wait = { ...held2, retry: now + RETRY_MS };
-    return {
-      identity: identityOf(held2),
-      cookie: setCookie(
-        SIGNIN_COOKIE,
-        await seal2(key, wait),
-        Math.max(1, Math.floor((held2.exp - now) / 1e3))
-      )
-    };
-  }
-  const claims = await checkIdToken(got.json.id_token, env, deps);
-  if (!claims || claims.uid !== held2.uid)
-    return { identity: null, cookie: clearSignIn() };
-  const next = {
-    ...held2,
-    ...claims,
-    // The sign-in time stays the console's own (the idle clock).
-    issuedAt: held2.issuedAt,
-    rt: got.json.refresh_token,
-    checked: now,
-    retry: void 0
-  };
-  return {
-    identity: identityOf(next),
-    cookie: setCookie(
-      SIGNIN_COOKIE,
-      await seal2(key, next),
-      Math.max(1, Math.floor((next.exp - now) / 1e3))
-    )
-  };
-}
-__name(sessionOf, "sessionOf");
-
 // worker/routes/removals.ts
 var FRESH_PREFIX = "/api/high/";
 var FRESH_SECONDS2 = 10 * 60;
@@ -31139,10 +31234,10 @@ function freshSignIn(identity, now = Date.now()) {
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS2;
 }
 __name(freshSignIn, "freshSignIn");
-var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var STATE = new RegExp(`^/api/claws/${BOX8}/removal$`);
-var ASK2 = new RegExp(`^/api/high/claws/${BOX8}/removal$`);
-var READY = "/api/high/ready";
+var BOX9 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var STATE = new RegExp(`^/api/claws/${BOX9}/removal$`);
+var ASK2 = new RegExp(`^/api/high/claws/${BOX9}/removal$`);
+var READY2 = "/api/high/ready";
 var BACK2 = /^\/[a-z0-9/-]{0,80}$/;
 async function boxRecord(ctx, box3) {
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -31161,11 +31256,11 @@ async function latest(db, box3) {
 __name(latest, "latest");
 var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  if (path === READY) {
+  if (path === READY2) {
     if (request.method !== "GET") return json({ error: "not found" }, 404);
     const to2 = ctx.url.searchParams.get("to") ?? "";
     const back2 = BACK2.test(to2) && !to2.startsWith("//") ? to2 : "/";
-    const location = ctx.identity.fresh ? back2 : `${SIGN_IN}?${new URLSearchParams({ to: `${READY}?${new URLSearchParams({ to: back2 })}`, fresh: "1" })}`;
+    const location = ctx.identity.fresh ? back2 : `${SIGN_IN}?${new URLSearchParams({ to: `${READY2}?${new URLSearchParams({ to: back2 })}`, fresh: "1" })}`;
     return new Response(null, {
       status: 302,
       headers: { location, "cache-control": "no-store" }
@@ -31282,8 +31377,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleRemovals");
 
 // worker/routes/resizes.ts
-var BOX9 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH7 = new RegExp(`^/api/claws/${BOX9}/resize$`);
+var BOX10 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH7 = new RegExp(`^/api/claws/${BOX10}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -31747,7 +31842,7 @@ var MAX_MS = {
 };
 var ROLES2 = ["support", "support-deep"];
 var ACCOUNT6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX10 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX11 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -31785,7 +31880,7 @@ function checkGrant(g, now = Date.now()) {
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
   if (!text5(g.scope.account, ACCOUNT6)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text5(g.scope.box, BOX10)) fail("invalid box id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX11)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -33313,6 +33408,7 @@ var SIGNIN = "__Host-af-signin";
 var COOKIES = [
   "__Host-af-account",
   "__Host-af-account-flow",
+  "__Host-af-archive",
   "__Host-af-session",
   "__Host-af-signin-flow",
   "__Host-af-signin-tried",
@@ -33474,9 +33570,10 @@ async function handleApi(request, env, deps = {}) {
   const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
   const signIn = signInOn(env);
+  const archiveBox = archiveAccessOn(env) ? archiveBoxOnPath(url.pathname) : void 0;
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX);
   const staffPath = url.pathname.startsWith("/api/staff/");
-  if (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+  if (!signIn && !archiveBox && url.pathname.startsWith(FRESH_PREFIX))
     return json({ error: "not found" }, 404);
   const stepUpApp = staffHigh;
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
@@ -33512,7 +33609,7 @@ async function handleApi(request, env, deps = {}) {
     signInCookie = session.cookie;
   }
   identity.stepUp = staffHigh && stepUpFresh(identity);
-  identity.fresh = url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity);
+  identity.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity) : !!archiveBox && await archiveFresh(request, env, identity.uid, archiveBox);
   if (report2)
     return withCookie(
       await handleErrorReport(request, env, deps.fetcher),
@@ -33588,7 +33685,9 @@ async function routeApi(request, env, url, identity, deps) {
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
-    archiveBoxes: archiveBoxes(signInOn(env) ? env.BOX_ARCHIVE_IDS : void 0),
+    archiveBoxes: archiveBoxes(
+      signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : void 0
+    ),
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
@@ -33695,6 +33794,37 @@ async function builtIn(url, env, ctx) {
   }
 }
 __name(builtIn, "builtIn");
+async function handleConsoleSignIn(request, url, env) {
+  if (signInOn(env) || !archiveAccessOn(env) || !isSignInPath(url.pathname))
+    return handleSignIn(request, env);
+  try {
+    const identity = await verifyAccess(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: env.ACCESS_AUD
+    });
+    const session = await archiveAccessSession(request, identity.uid);
+    if (!session) return json({ error: "not signed in", reason: "access" }, 401);
+    if (request.method === "GET" && url.pathname === SIGN_IN)
+      await authorizeArchiveSignIn(
+        {
+          archiveBoxes: archiveBoxes(env.BOX_ARCHIVE_IDS),
+          claws: env.CLAWS,
+          data: consoleData(env),
+          dir: directoryFrom(env),
+          identity
+        },
+        url.searchParams.get("archive")
+      );
+    return handleSignIn(request, env, {}, session);
+  } catch (error) {
+    if (error instanceof AccessError)
+      return json({ error: "not signed in", reason: "access" }, 401);
+    if (error instanceof HttpError)
+      return json({ error: error.message }, error.status);
+    throw error;
+  }
+}
+__name(handleConsoleSignIn, "handleConsoleSignIn");
 var security = {
   "content-security-policy": [
     "default-src 'self'",
@@ -33718,7 +33848,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? await handleSignIn(request, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0
