@@ -1863,16 +1863,21 @@ class CustomersKeyScopes(KeyScopes):
 
     def test_shared_customer_credentials_stop_before_approval(self):
         for kind in ("plan", "apply"):
-            with self.subTest(kind=kind):
-                unrelated = self.files[kind].with_name("unrelated.env")
-                unrelated.write_text(self.files[kind].read_text())
-                unrelated.chmod(0o600)
-                try:
-                    with self.assertRaisesRegex(m.Refused, rf"{kind}/customers\.env: needs its own Cloudflare token"):
-                        self.job()
-                    self.assertEqual((self.reads(), self.deleted()), (0, []))
-                finally:
-                    unrelated.unlink()
+            unrelated = self.files[kind].with_name("unrelated.env")
+            variants = {
+                "API": f"CLOUDFLARE_API_TOKEN={self.OLD[kind]}\n",
+                "R2": f"custom_access_key_id=tok-{kind}\ncustom_secret_access_key=synthetic\n",
+            }
+            for key_type, content in variants.items():
+                with self.subTest(kind=kind, key_type=key_type):
+                    unrelated.write_text(content)
+                    unrelated.chmod(0o600)
+                    try:
+                        with self.assertRaisesRegex(m.Refused, rf"{kind}/customers\.env: needs its own Cloudflare token"):
+                            self.job()
+                        self.assertEqual((self.reads(), self.deleted()), (0, []))
+                    finally:
+                        unrelated.unlink()
 
     def test_missing_zone_policy_reports_the_reason_and_changes_nothing(self):
         apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")

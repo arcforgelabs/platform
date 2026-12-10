@@ -2362,6 +2362,8 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
             die(f"bad --only-file {file!r}: an env file under env_dir, as plan/<stack>.env; nothing changed")
     is_root = os.geteuid() == 0
     files, live, problems = 0, {}, []
+    dedicated_files = set(a.only_file) & plan["dedicated_files"]
+    paired_ids = {}
     if set(plan["openbao_stacks"]) != switched_stacks():
         die("openbao_stacks in the rotation plan and the gateway's switched stacks differ; nothing changed")
     for path in rotation_files(plan["env_dir"], plan["openbao_stacks"]):
@@ -2372,22 +2374,29 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
             problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
             continue
         with open(path) as f:
-            values = [line.partition("=")[2] for line in f.read().splitlines() if line.partition("=")[0] == "CLOUDFLARE_API_TOKEN"]
+            lines = [line.partition("=") for line in f.read().splitlines()]
+        file = os.path.relpath(path, plan["env_dir"])
+        values = [value for key, _, value in lines if key == "CLOUDFLARE_API_TOKEN"]
+        if dedicated_files:
+            # Legacy R2 keys can have custom names. Like find_homes, match
+            # the verified token ID in a line followed by the derived secret.
+            paired_ids[file] = {value for key, _, value in lines[:-1] if key != "CLOUDFLARE_API_TOKEN"}
         if len(values) > 1:
             problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
             continue
         for value in values:
             found = verify_value(curl, ACCOUNT_ID, value)
             if found.get("id") and found.get("status") == "active":
-                live[os.path.relpath(path, plan["env_dir"])] = found["id"]
+                live[file] = found["id"]
             else:
                 problems.append({"env_file": path, "problem": "CLOUDFLARE_API_TOKEN did not verify as a live token"})
     for file in a.only_file:
         if file not in live:
             problems.append({"env_file": os.path.join(plan["env_dir"], file),
                              "problem": "--only-file names a file with no live CLOUDFLARE_API_TOKEN line"})
-    for file in sorted(set(a.only_file) & plan["dedicated_files"]):
-        if file in live and any(path != file and token_id == live[file] for path, token_id in live.items()):
+    for file in sorted(dedicated_files & live.keys()):
+        token_id = live[file]
+        if any(path != file and (live.get(path) == token_id or token_id in ids) for path, ids in paired_ids.items()):
             problems.append({"env_file": file, "problem": "needs its own Cloudflare token"})
     if problems:
         die("; ".join(f"{p['env_file']}: {p['problem']}" for p in problems) + "; nothing changed")
