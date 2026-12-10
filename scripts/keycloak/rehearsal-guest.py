@@ -45,8 +45,10 @@ def start(node, config):
     expected = {"image", "host", "schema", "db_user", "db_password", "tunnel_token", "realm"}
     if set(config) != expected or node not in ("a", "b"):
         raise ValueError("invalid rehearsal input")
+    if config["schema"] != "keycloak_ha_rehearsal":
+        raise ValueError("unexpected rehearsal schema")
     env = {
-        "KC_DB": "postgres", "KC_DB_URL": DATABASE, "KC_DB_SCHEMA": config["schema"],
+        "KC_DB": "postgres", "KC_DB_URL": f"{DATABASE}&currentSchema={config['schema']}", "KC_DB_SCHEMA": config["schema"],
         "KC_DB_USERNAME": config["db_user"], "KC_DB_PASSWORD": config["db_password"],
         "KC_DB_POOL_INITIAL_SIZE": "1", "KC_DB_POOL_MIN_SIZE": "1", "KC_DB_POOL_MAX_SIZE": "2",
         "KC_HOSTNAME": f"https://{config['host']}", "KC_HTTP_ENABLED": "true",

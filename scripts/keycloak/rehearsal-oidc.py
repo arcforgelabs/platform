@@ -4,7 +4,10 @@ import base64
 import hashlib
 import io
 import json
+from pathlib import Path
 import secrets
+import subprocess
+import tempfile
 import time
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
@@ -20,6 +23,46 @@ USER = "fixture-user"
 
 class CheckFailed(RuntimeError):
     pass
+
+
+def decode_url64(segment):
+    return base64.b64decode(segment + "=" * (-len(segment) % 4), altchars=b"-_", validate=True)
+
+
+def der(tag, data):
+    length = len(data)
+    if length < 128:
+        return bytes((tag, length)) + data
+    encoded_length = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes((tag, 128 + len(encoded_length))) + encoded_length + data
+
+
+def rsa_public_key(jwk):
+    def integer(field):
+        raw = decode_url64(jwk[field]).lstrip(b"\0")
+        return der(2, (b"\0" if not raw or raw[0] & 128 else b"") + raw)
+
+    return der(48, integer("n") + integer("e"))
+
+
+def claims(token, keys):
+    header, payload, signature = token.split(".")
+    params = json.loads(decode_url64(header))
+    matches = [key for key in keys if key.get("kid") == params.get("kid") and key.get("kty") == "RSA"
+               and key.get("use", "sig") == "sig" and key.get("alg", "RS256") == "RS256"]
+    if params.get("alg") != "RS256" or len(matches) != 1:
+        raise CheckFailed("the ID token did not use a unique RS256 signing key")
+    with tempfile.TemporaryDirectory(prefix="rehearsal-verify-") as directory:
+        key = Path(directory) / "public.der"
+        sig = Path(directory) / "signature"
+        key.write_bytes(rsa_public_key(matches[0]))
+        sig.write_bytes(decode_url64(signature))
+        verified = subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-keyform", "DER", "-verify", str(key),
+                                   "-signature", str(sig)], input=f"{header}.{payload}".encode(),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    if verified.returncode:
+        raise CheckFailed("the ID token signature did not verify against the realm JWKS")
+    return json.loads(decode_url64(payload))
 
 
 class LoginForm(HTMLParser):
@@ -60,12 +103,24 @@ class Probe:
     def new_browser(self):
         return build_opener(HTTPCookieProcessor(CookieJar()), SameIssuerRedirect(self.issuer, self.callback))
 
-    def request(self, browser, url, fields=None):
+    def request(self, browser, url, fields=None, access_token=None):
         if not url.startswith(f"{self.issuer}/"):
             raise CheckFailed("request left the rehearsal issuer")
         headers = {"Cache-Control": "no-cache, no-store"}
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
         body = urlencode(fields).encode() if fields is not None else None
         return browser.open(Request(url, body, headers), timeout=12)
+
+    def assure_id_token(self, token, nonce):
+        identity = claims(token, self.keys["keys"])
+        audience = identity.get("aud")
+        expected_audience = audience == CLIENT or (isinstance(audience, list) and CLIENT in audience)
+        if (identity.get("iss") != self.issuer or not expected_audience or identity.get("azp", CLIENT) != CLIENT
+                or identity.get("nonce") != nonce or not identity.get("sub")
+                or type(identity.get("exp")) is not int or identity["exp"] <= time.time()):
+            raise CheckFailed("the ID token claims did not match the requested browser session")
+        return identity["sub"]
 
     def json(self, browser, path, fields=None):
         with self.request(browser, f"{self.issuer}/{path}", fields) as response:
@@ -75,8 +130,9 @@ class Probe:
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         state = secrets.token_urlsafe(20)
+        nonce = secrets.token_urlsafe(20)
         request = {"client_id": CLIENT, "response_type": "code", "scope": "openid",
-                   "redirect_uri": self.callback, "state": state, "code_challenge_method": "S256",
+                   "redirect_uri": self.callback, "state": state, "nonce": nonce, "code_challenge_method": "S256",
                    "code_challenge": challenge}
         if password is None:
             request["prompt"] = "none"
@@ -102,8 +158,9 @@ class Probe:
             "code": parameters["code"][0], "code_verifier": verifier,
         })
         if served_by != expected_node or not all(tokens.get(key) for key in (
-                "access_token", "refresh_token", "session_state")):
+                "access_token", "refresh_token", "session_state", "id_token")):
             raise CheckFailed("authorization-code exchange returned no session on the expected node")
+        tokens["verified_subject"] = self.assure_id_token(tokens["id_token"], nonce)
         return tokens
 
     def discover(self, node):
@@ -128,8 +185,12 @@ class Probe:
             "grant_type": "refresh_token", "client_id": CLIENT, "refresh_token": self.session["refresh_token"],
         })
         session_id = self.session["session_state"]
-        if server != "b" or refreshed.get("session_state") != session_id:
+        if server != "b" or refreshed.get("session_state") != session_id or not refreshed.get("access_token"):
             raise CheckFailed("the pre-outage session did not refresh through node B")
+        with self.request(self.browser, f"{self.issuer}/protocol/openid-connect/userinfo",
+                          access_token=refreshed["access_token"]) as response:
+            if response.headers.get("X-Rehearsal-Node") != "b" or json.load(response).get("sub") != self.session["verified_subject"]:
+                raise CheckFailed("the refreshed access token did not identify the original user through node B")
         refresh_elapsed = time.monotonic() - stopped_at
         if self.sign_in(self.browser, "b")["session_state"] != session_id:
             raise CheckFailed("silent SSO did not retain the original browser session")

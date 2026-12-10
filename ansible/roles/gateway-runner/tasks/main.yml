@@ -101,6 +101,7 @@
 
 - name: Recover interrupted Keycloak failover rehearsal leases
   ansible.builtin.include_tasks: keycloak-rehearsal.yml
+  when: inventory_hostname == 'prod-forge-gateway'
 
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml

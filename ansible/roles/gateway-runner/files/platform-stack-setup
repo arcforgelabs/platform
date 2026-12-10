@@ -114,6 +114,12 @@ STACKS = {
                   "Access: Organizations, Identity Providers, and Groups Read"),
         "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
     },
+    "keycloak-rehearsal": {
+        "plan": ("Cloudflare Tunnel Read",),
+        "apply": ("Cloudflare Tunnel Write",),
+        "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
+        "ttl": "2d",
+    },
     # arcforge.au on Cloudflare (tofu/website), register row website-stack.
     # zone: groups on that one zone (mint-token --zone-name), with Zone Read,
     # for the Workers custom domains. github: the one repo whose Actions
@@ -325,7 +331,10 @@ def keys(stack):
     for kind, right in (("plan", "Read"), ("apply", "Write")):
         target = targets[kind]
         if os.path.lexists(target):
-            if names_of(target) != env_names(stack):
+            fields = names_of(target)
+            if stack == "keycloak-rehearsal":
+                fields.discard("TF_VAR_linode_token")  # The separate Linode minter appends this field.
+            if fields != env_names(stack):
                 raise Refused(f"{kind}/{stack}.env is there with other names; this job never adds to a file")
             continue
         perms = [arg for perm in table[kind] for arg in ("--perm", perm)]
@@ -341,7 +350,7 @@ def keys(stack):
         steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
         steps.append(["mint", f"platform-{stack}-{kind}", *perms,
                       "--perm", f"Workers R2 Storage Bucket Item {right}",
-                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", table.get("ttl", "90d"), "--allow-ip", GATEWAY_IP,
                       "--env-file", str(target), "--fields", "cf,s3"])
         done.append(kind)
     if steps and "upload" in table:

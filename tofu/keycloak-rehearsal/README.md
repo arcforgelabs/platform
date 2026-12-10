@@ -12,13 +12,19 @@ Install the reviewed gateway-runner role, then verify the
 `platform-keycloak-rehearsal-recovery.timer` installation. The job refuses paid
 work if its recovery timer is off.
 
-Follow [Bootstrap](../bootstrap/README.md) to create the stack state bucket and
-install its encrypted state passphrase. Mint the R2 state-bucket object writer
-and the Arc Forge zone DNS and tunnel writer via `mint-token`. Mint a Linode
-child with `linodes:read_write` and `firewall:read_write` via
-`linode-mint-token`. Place these in `apply/keycloak-rehearsal.env`. Give the
-credentials enough life to reconcile the lease after a gateway outage. Revoke
-the short-lived provider credentials after verification.
+Follow [Bootstrap](../bootstrap/README.md) to create the stack state bucket.
+Use `platform-stack-setup state-key keycloak-rehearsal FULL_MAIN_SHA` to make
+the encrypted passphrase and follow the review and install path in Bootstrap.
+Use `platform-stack-setup keys keycloak-rehearsal FULL_MAIN_SHA` for the R2,
+DNS, and tunnel credentials. Add a read-only Linode child for planning and one
+with `linodes:read_write` and `firewall:read_write` for apply and cleanup via
+`linode-mint-token`. Revoke the temporary credentials after verification.
+
+Run `sudo -n platform-keycloak-rehearsal plan JOURNAL FULL_MAIN_SHA` to save
+the encrypted create plan and print the resource list, plan digest and Sydney
+rate. Independently review this receipt before proceeding. The plan expires in
+one hour. The paid job verifies the same plan digest and rate before creating
+resources.
 
 Create a short-lived user-defined role on the rehearsal branch with no inherited
 grants. Create the `keycloak_ha_rehearsal` schema and grant `USAGE, CREATE` only
@@ -27,13 +33,13 @@ grant. Send one JSON object with `username` and `password` on the standard input
 of `sudo -n platform-keycloak-rehearsal stage`. The job consumes the staged
 login within one hour and removes its copy on completion or recovery.
 
-Run `sudo -n platform-keycloak-rehearsal run JOURNAL FULL_MAIN_SHA` from the
-same operator route. The job verifies the current Sydney hourly rate and
-requires room for 24 billable hours per host within US$2. The active job runs
-under systemd with a 45-minute time limit. On retryable cleanup failures the
-recovery timer reconciles every five minutes, including after reboot. Linode
-bills stopped VMs until deletion. Keep the deploy journal open and verify the
-cleanup receipt with `sudo -n platform-keycloak-rehearsal status`.
+Run `sudo -n platform-keycloak-rehearsal run JOURNAL FULL_MAIN_SHA PLAN_ID`
+from the same operator route. The job verifies the branch version and schema
+grants before sending the login to the Linodes. The active job runs under
+systemd with a 45-minute time limit. The recovery timer retries every five
+minutes, including after reboot. Linode bills stopped VMs until deletion. Keep
+the deploy journal open and verify the cleanup receipt with
+`sudo -n platform-keycloak-rehearsal status`.
 
 The probe signs in through node A, verifies both connectors carry traffic,
 waits for Linode's API to show node A offline, then checks the issuer, signing

@@ -21,7 +21,6 @@ mock_provider "random" {}
 
 variables {
   state_passphrase = "fixture-passphrase-with-32-characters"
-  linode_token     = "fixture"
 }
 
 run "no_resources_without_a_rehearsal_window" {

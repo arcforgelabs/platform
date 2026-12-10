@@ -33,7 +33,10 @@ terraform {
     skip_requesting_account_id  = true
     skip_metadata_api_check     = true
     skip_s3_checksum            = true
-    use_lockfile                = true
+    # The verified lease runner owns one unique state key while the gateway
+    # service is active. Recovery waits for that service to exit before editing
+    # its state and can run after an interrupted OpenTofu process or reboot.
+    use_lockfile = false
   }
 
   encryption {
@@ -56,6 +59,4 @@ terraform {
 
 provider "cloudflare" {}
 
-provider "linode" {
-  token = var.linode_token
-}
+provider "linode" {}

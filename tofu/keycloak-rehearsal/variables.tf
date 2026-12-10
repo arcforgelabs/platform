@@ -8,12 +8,6 @@ variable "state_passphrase" {
   }
 }
 
-variable "linode_token" {
-  type        = string
-  sensitive   = true
-  description = "The rehearsal stack's scoped Linode token on the gateway."
-}
-
 variable "keycloak_rehearsal" {
   type = object({
     gateway_ssh_public_key = string

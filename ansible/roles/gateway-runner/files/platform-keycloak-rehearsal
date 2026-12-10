@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ PYTHON = "/usr/bin/python3"
 SYSTEMD = "/usr/bin/systemctl"
 BRANCH_USER = re.compile(r"[A-Za-z0-9_-]{8,80}\.uyuuhs590znj")
 SHA = re.compile(r"[a-f0-9]{40}")
+PLAN_ID = re.compile(r"[a-f0-9]{64}")
 JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
 STAGED_TTL = 3600
 
@@ -69,14 +71,11 @@ def sync(path):
         os.close(descriptor)
 
 
-def begin(journal, sha, active):
+def plan(journal, sha, active):
     if active.exists():
         raise ValueError("an earlier lease still requires cleanup")
     if subprocess.run([SYSTEMD, "is-active", "--quiet", "platform-keycloak-rehearsal-recovery.timer"]).returncode:
         raise ValueError("the independent cleanup timer is inactive")
-    staged = WORK / "credentials.json"
-    if not staged.is_file() or time.time() - staged.stat().st_mtime >= STAGED_TTL:
-        raise ValueError("stage a fresh rehearsal branch login first")
     pending = WORK / "preparing"
     if pending.exists():
         shutil.rmtree(pending)
@@ -85,18 +84,37 @@ def begin(journal, sha, active):
     source.mkdir()
     checkout(sha, source)
     lease = pending / "lease.json"
-    lease.write_text(json.dumps({"id": secrets.token_hex(6), "source": sha, "journal": journal}))
+    lease.write_text(json.dumps({"id": secrets.token_hex(6), "source": sha, "journal": journal,
+                                 "review_deadline": time.time() + 3600}))
     sync(lease)
     # systemd owns the operation after launch. The durable directory is
     # promoted before the first possible cloud write, including a partial apply.
-    staged.replace(pending / "credentials.json")
     pending.rename(active)
     sync(active)
     sync(WORK)
+    return launch("plan", active, "5min")
+
+
+def launch(action, active, runtime):
     command = ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--service-type=exec",
-               "--unit=platform-keycloak-rehearsal-active", "--property=RuntimeMaxSec=45min",
-               "--property=TimeoutStopSec=25s", *task("run", active)]
+               "--unit=platform-keycloak-rehearsal-active", f"--property=RuntimeMaxSec={runtime}",
+               "--property=TimeoutStopSec=25s", *task(action, active)]
     return subprocess.run(command).returncode
+
+
+def approved(journal, sha, ident, active):
+    if not active.is_dir() or (active / "write-attempted").exists():
+        raise ValueError("there is no unconsumed saved plan")
+    lease = json.loads((active / "lease.json").read_text())
+    counted = json.loads((active / "plan-receipt.json").read_text())
+    if ((journal, sha, ident) != (lease["journal"], lease["source"], counted["plan_id"])
+            or time.time() >= lease["review_deadline"]):
+        raise ValueError("the lease and exact reviewed plan have expired or do not match")
+    staged = WORK / "credentials.json"
+    if not staged.is_file() or time.time() - staged.stat().st_mtime >= STAGED_TTL:
+        raise ValueError("stage a fresh rehearsal branch login first")
+    staged.replace(active / "credentials.json")
+    return launch("run", active, "45min")
 
 
 def recover(active):
@@ -106,16 +124,25 @@ def recover(active):
                              "platform-keycloak-rehearsal-active.service"], capture_output=True, text=True)
     if status.returncode or status.stdout.strip() not in ("inactive", "failed"):
         return 0
+    if not (active / "write-attempted").exists() and (active / "plan-receipt.json").is_file():
+        lease = json.loads((active / "lease.json").read_text())
+        if time.time() < lease["review_deadline"]:
+            return 0
     return subprocess.run(task("clean", active), timeout=240).returncode
 
 
 def main(args):
     if os.geteuid() != 0:
         raise ValueError("the rehearsal job requires the gateway's root wrapper")
+    if socket.gethostname() != "prod-forge-gateway":
+        raise ValueError("the rehearsal job belongs to prod-forge-gateway")
     action = args[0] if args else ""
     # The recovery unit needs no operator. Operators may queue an exact source
     # only through Samuel's existing ordinary hardware-authenticated account.
-    if action != "recover" and os.environ.get("SUDO_USER") != "samuel":
+    operator = os.environ.get("SUDO_USER")
+    if action == "recover" and operator is not None:
+        raise ValueError("recovery belongs to the gateway's systemd unit")
+    if action != "recover" and operator != "samuel":
         raise ValueError("use Samuel's hardware-authenticated gateway session")
     os.umask(0o077)
     WORK.mkdir(mode=0o700, exist_ok=True)
@@ -129,26 +156,35 @@ def main(args):
             staged = WORK / "credentials.json"
             if staged.is_file() and time.time() - staged.stat().st_mtime >= STAGED_TTL:
                 staged.unlink()
+            stranded = WORK / "preparing" / "credentials.json"
+            stranded.unlink(missing_ok=True)
             return recover(active)
     if action == "stage" and args == ["stage"]:
         with (WORK / "launch.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if active.exists():
+            if (active / "write-attempted").exists():
                 raise ValueError("an earlier lease still requires cleanup")
             stage()
         return 0
-    if action == "run" and len(args) == 3 and JOURNAL.fullmatch(args[1]) and SHA.fullmatch(args[2]):
+    if action == "plan" and len(args) == 3 and JOURNAL.fullmatch(args[1]) and SHA.fullmatch(args[2]):
         with (WORK / "launch.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return begin(args[1], args[2], active)
+            return plan(args[1], args[2], active)
+    if action == "run" and len(args) == 4 and JOURNAL.fullmatch(args[1]) and SHA.fullmatch(args[2]) and PLAN_ID.fullmatch(args[3]):
+        with (WORK / "launch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return approved(args[1], args[2], args[3], active)
     if action == "status" and args == ["status"]:
         if active.is_dir():
             print("A lease is active or cleanup is pending.")
+            preview = active / "plan-receipt.json"
+            if preview.is_file():
+                print(preview.read_text())
         last = WORK / "last-receipt.json"
         if last.is_file():
             print(last.read_text())
         return 0
-    raise ValueError("expected stage, run JOURNAL FULL_MAIN_SHA, or status")
+    raise ValueError("expected stage, plan JOURNAL FULL_MAIN_SHA, run JOURNAL FULL_MAIN_SHA PLAN_ID, or status")
 
 
 if __name__ == "__main__":

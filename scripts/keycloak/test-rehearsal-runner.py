@@ -1,5 +1,8 @@
 import importlib.util
+import base64
 import io
+import subprocess
+import tempfile
 import time
 import unittest
 from email.message import Message
@@ -24,7 +27,9 @@ class LeaseTest(unittest.TestCase):
         seed = {"price": {"hourly": 0.036}, "region_prices": []}
         self.assertEqual(str(runner.check_cost(seed)), "0.036")
         seed["region_prices"].append({"id": "ap-southeast", "hourly": 0.045})
-        with self.assertRaisesRegex(ValueError, "US\\$2"):
+        self.assertEqual(str(runner.check_cost(seed)), "0.045")
+        seed["region_prices"][0]["hourly"] = 0
+        with self.assertRaisesRegex(ValueError, "Sydney compute rate"):
             runner.check_cost(seed)
 
     def test_saved_plan_requires_exact_creation_and_disallows_other_deletes(self):
@@ -40,6 +45,14 @@ class LeaseTest(unittest.TestCase):
             runner.check_plan(plan(["linode_instance.production"], "delete"), "delete")
         with self.assertRaises(ValueError):
             runner.check_plan(plan(runner.CREATE_ADDRESSES, "update"), "create")
+
+    def test_saved_delete_refuses_foreign_lease_ownership(self):
+        change = {"mode": "managed", "type": "linode_instance", "address": 'linode_instance.node["a"]',
+                  "change": {"actions": ["delete"], "before": {"tags": ["another-lease"]}}}
+        with self.assertRaisesRegex(ValueError, "another lease"):
+            runner.check_plan({"resource_changes": [change]}, "delete", "fixture-lease")
+        change["change"]["before"]["tags"] = ["fixture-lease"]
+        self.assertTrue(runner.check_plan({"resource_changes": [change]}, "delete", "fixture-lease"))
 
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
@@ -67,8 +80,41 @@ class LeaseTest(unittest.TestCase):
         lease.linode.return_value = None
         lease.clean_linodes()
 
+    def test_linode_error_cannot_skip_public_route_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lease = runner.Lease.__new__(runner.Lease)
+            lease.root = Path(directory)
+            (lease.root / "write-attempted").touch()
+            lease.clean_linodes = Mock(side_effect=RuntimeError("temporary Linode error"), __name__="linodes")
+            lease.clean_cloudflare = Mock(__name__="cloudflare")
+            lease.clean_firewall = Mock(__name__="firewall")
+            with self.assertRaisesRegex(RuntimeError, "linodes"):
+                lease.clean()
+            lease.clean_cloudflare.assert_called_once_with()
+
 
 class ProbeTest(unittest.TestCase):
+    def test_id_token_signature_is_bound_to_the_received_claims(self):
+        def encoded(value):
+            return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+        def openssl(*args, data=None):
+            return subprocess.run(["/usr/bin/openssl", *args], input=data, capture_output=True, check=True).stdout
+
+        with tempfile.TemporaryDirectory() as directory:
+            private = str(Path(directory) / "fixture.pem")
+            openssl("genrsa", "-quiet", "-out", private, "2048")
+            modulus = openssl("rsa", "-in", private, "-noout", "-modulus").split(b"=", 1)[1].strip()
+            keys = [{"kid": "fixture", "kty": "RSA", "n": encoded(bytes.fromhex(modulus.decode())), "e": "AQAB"}]
+            header = encoded(b'{"alg":"RS256","kid":"fixture"}')
+            body = encoded(b'{"sub":"fixture-subject"}')
+            signed = f"{header}.{body}"
+            signature = encoded(openssl("dgst", "-sha256", "-sign", private, data=signed.encode()))
+            self.assertEqual(oidc.claims(f"{signed}.{signature}", keys), {"sub": "fixture-subject"})
+            substitute = encoded(b'{"sub":"different-subject"}')
+            with self.assertRaisesRegex(oidc.CheckFailed, "signature"):
+                oidc.claims(f"{header}.{substitute}.{signature}", keys)
+
     def test_redirect_allows_only_the_synthetic_realm_and_intercepts_callback(self):
         probe = oidc.Probe(runner.ISSUER)
         handler = oidc.SameIssuerRedirect(probe.issuer, probe.callback)
