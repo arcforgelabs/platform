@@ -174,13 +174,13 @@ YubiKey).
 
 Use this when the Staff device sign-in succeeds but OpenBao cannot admit the dedicated gateway approval. Verify Staff Keycloak's client first. Use the fixed action in the approved journal and activate its exact reviewed main source on the gateway before starting the ceremony.
 
-In the enrolled workstation terminal run:
+Use a shell with the enrolled `gateway-samuel` SSH profile. Verify the resolved host, user, port and hardware key before using it. On Windows use the enrolled native SSH client and recovery-kit tools. Default WSL does not inherit that SSH profile. From a verified Bash setup run:
 
 ```bash
 scripts/openbao/staff-ceremony.sh --gateway-role-only FULL_REVIEWED_MAIN_SHA
 ```
 
-The terminal shows the target and full commit before the two hardware prompts. The existing recovery-key ceremony opens the kit and signs in to the pinned gateway with the enrolled YubiKey. The gateway runs the installed dispatcher with the recovery key on stdin and uses the existing OpenBao lock. A temporary root token is revoked on success or failure.
+The terminal shows the target and full commit before the two hardware prompts. The existing recovery-key ceremony opens the kit and signs in to the pinned gateway with the enrolled YubiKey. The gateway runs the installed dispatcher with the recovery key on stdin and uses the existing OpenBao lock. A successful run verifies revocation of the temporary root token. On failure the ceremony attempts to revoke its token or cancel its pending generation. Reconcile an unclear result before retrying.
 
 The command reads the dedicated mount and refuses a different plugin type or a second role on that mount. It writes only the JWT config, the `gateway-role` rule, and the `gateway-role-auth` self-revoke policy. Check the rule readback and token revocation in the terminal. Verify the dedicated device sign-in before starting a separately approved gateway role run.
 
