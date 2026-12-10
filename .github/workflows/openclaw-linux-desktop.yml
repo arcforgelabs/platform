@@ -40,6 +40,7 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
       - name: Build and exercise the Linux installer
+        id: package
         run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop"
       - name: Stage the exact package for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -58,7 +59,7 @@ jobs:
           path: ${{ runner.temp }}/arcforge-linux-desktop/proof
           if-no-files-found: ignore
       - name: Keep an unqualified package for failure investigation
-        if: failure()
+        if: ${{ failure() && steps.package.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arcforge-linux-desktop-unqualified
