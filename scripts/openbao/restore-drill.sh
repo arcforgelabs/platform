@@ -21,16 +21,26 @@ OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
 
 # Refuse before reading an R2 credential or opening a production snapshot.
 [ -s "$DRILL_KNOWN_HOSTS" ] || die "reviewed drill SSH pin missing; no snapshot fetched"
+mapfile -t pin_lines <"$DRILL_KNOWN_HOSTS"
+[ "${#pin_lines[@]}" = 1 ] || die "expected one reviewed drill SSH pin; no snapshot fetched"
+read -r pin_host pin_type pin_key pin_device extra <<<"${pin_lines[0]}"
+[[ "$pin_host" == "$DRILL" && "$pin_type" == ssh-ed25519 && -n "$pin_key" && -n "$pin_device" && -z "$extra" ]] ||
+  die "the drill SSH pin needs its recorded Tailnet device ID; no snapshot fetched"
 BAO_ADDR="$(bao_addr "$DRILL")"
 export BAO_ADDR
+gateway_peers="$(tailscale status --json)" || die "cannot read the gateway peer map; no snapshot fetched"
+jq -e --arg id "$pin_device" --arg dns "${BAO_ADDR#https://}" '
+  ($dns | sub(":8200$"; ".")) as $name |
+  [.Peer[] | select(.ID == $id and .DNSName == $name and .Tags == ["tag:openbao-drill"])] | length == 1
+' <<<"$gateway_peers" >/dev/null || die "the recorded drill device is absent from the gateway peer map; no snapshot fetched"
 drill_ssh=(ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o BatchMode=yes
   -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
   -o UserKnownHostsFile="$DRILL_KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no
   -o ControlMaster=no -o ControlPath=none -o UpdateHostKeys=no
   -o StrictHostKeyChecking=yes "root@$DRILL")
 identity="$("${drill_ssh[@]}" tailscale status --json)" || die "cannot verify drill identity; no snapshot fetched"
-jq -e --arg host "$DRILL" --arg dns "${BAO_ADDR#https://}" '
-  .Self.HostName == $host and .Self.Tags == ["tag:openbao-drill"] and
+jq -e --arg host "$DRILL" --arg id "$pin_device" --arg dns "${BAO_ADDR#https://}" '
+  .Self.HostName == $host and .Self.ID == $id and .Self.Tags == ["tag:openbao-drill"] and
   .Self.DNSName == ($dns | sub(":8200$"; "."))
 ' <<<"$identity" >/dev/null || die "unsafe drill identity; no snapshot fetched"
 unseal_ipv4="$(jq -er --arg dns "${BAO_ADDR#https://}" '

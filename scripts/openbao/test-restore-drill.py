@@ -16,8 +16,9 @@ SOURCE = Path(__file__).resolve().parent
 DRILL = "prod-forge-openbao-drill"
 ADDRESS = f"{DRILL}.example.invalid"
 UNSEAL_IP = "100.64.23.7"
+DEVICE_ID = "ndSyntheticDrill"
 IDENTITY = {
-    "Self": {"HostName": DRILL, "DNSName": f"{ADDRESS}.", "Tags": ["tag:openbao-drill"]},
+    "Self": {"HostName": DRILL, "ID": DEVICE_ID, "DNSName": f"{ADDRESS}.", "Tags": ["tag:openbao-drill"]},
     "Peer": {"node": {"DNSName": "prod-forge-openbao-unseal.example.invalid.",
                       "Tags": ["tag:openbao-unseal"], "TailscaleIPs": [UNSEAL_IP]}},
 }
@@ -67,7 +68,7 @@ def effect(name):
 if tool == "id":
     print(0)
 elif tool == "tailscale":
-    print('{"MagicDNSSuffix":"example.invalid"}')
+    print(json.dumps({"MagicDNSSuffix": "example.invalid", "Peer": case["gateway_peers"]}))
 elif tool == "ssh":
     assert "StrictHostKeyChecking=yes" in args and "root@prod-forge-openbao-drill" in args
     assert "ControlPath=none" in args and "ControlMaster=no" in args
@@ -165,7 +166,8 @@ class RestoreDrillTest(unittest.TestCase):
             backup_time = datetime.now(timezone.utc) - timedelta(minutes=age_mins)
             key = f"prod-forge-openbao/{backup_time:%Y/%m/%d}/{backup_time:%Y%m%dT%H%M%SZ}.snap"
             case = {
-                "identity": IDENTITY, "ssh_rc": 0, "uid": 123, "guard": GUARD,
+                "identity": IDENTITY, "gateway_peers": {"device": IDENTITY["Self"]},
+                "ssh_rc": 0, "uid": 123, "guard": GUARD,
                 "status": {"type": "transit", "initialized": False, "sealed": True},
                 "status_rc": 2, "key": key,
                 "objects": f"<ListBucketResult><Key>{key}</Key></ListBucketResult>", "list_rc": 0,
@@ -181,7 +183,7 @@ class RestoreDrillTest(unittest.TestCase):
                 'DRILL_KNOWN_HOSTS="$FIXTURE/drill.known_hosts"'))
             pin = root / "drill.known_hosts"
             if case.get("has_pin", True):
-                pin.write_text("synthetic reviewed SSH pin\n")
+                pin.write_text(f"{DRILL} ssh-ed25519 synthetic {DEVICE_ID}\n")
             (root / "lib.sh").write_text((SOURCE / "lib.sh").read_text())
             (root / "r2-reader.env").write_text(
                 "R2_ACCOUNT_ID=synthetic-account\nR2_ACCESS_KEY_ID=synthetic-access-id\n"
@@ -217,6 +219,8 @@ class RestoreDrillTest(unittest.TestCase):
     def test_unsafe_targets_never_read_the_backup(self):
         for args in (
             {"has_pin": False},
+            {"gateway_peers": {}},
+            {"gateway_peers": {"device": {**IDENTITY["Self"], "ID": "ndNewDevice"}}},
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao-drill", "tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "DNSName": "prod-forge-openbao.example.invalid."}}},

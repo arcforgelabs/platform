@@ -138,11 +138,13 @@ node, or mismatched host key stops the run.
 
 1. Use the fixed `drill-host-up` operation for the disposable host. Use the
    provider console for that exact instance to read its public Ed25519 host
-   key and fingerprint. Match the instance ID to the Deploy record. Review
-   one `prod-forge-openbao-drill ssh-ed25519 ...` entry in
+   key and fingerprint. Record its `.Self.ID` from `tailscale status --json`.
+   Match the instance ID to the Deploy record. Review
+   one `prod-forge-openbao-drill ssh-ed25519 <public-key> <Tailnet-device-ID>` entry in
    `ansible/inventory/openbao-drill.known_hosts` and merge that public pin
    before the first SSH connection. The role and restore use the same reviewed
-   pin in their job checkout.
+   pin in their job checkout. The restore also checks that the recorded device
+   ID still exists in the gateway's Tailnet view before it opens a connection.
 2. Reconcile the separate drill transit credential. Use the fixed mint ceremony
    above only when an authorized owner confirms the prior credential is absent
    or revoked. The mint needs the YubiKey for the unseal recovery kit. The
