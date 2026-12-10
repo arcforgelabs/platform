@@ -14,10 +14,10 @@ path "secret/*" {
 
 # Vendor parent keys: a mint job reads one only after a
 # person in staff-approve approves it with a YubiKey sign-in. The approval
-# lasts 5 minutes. OpenBao 2.7.1 does not spend the wrapping token of an
-# approved request, so the mint job revokes it and its own token right after
-# its one unwrap (scripts/cloudflare/mint-token --master openbao,
-# platform#221). No other identity can read with it.
+# lasts 5 minutes. OpenBao 2.7.3 enforces a single use of the approved wrapping
+# token. The mint job still revokes its own token and attempts to revoke the
+# wrapping token on exit (scripts/cloudflare/mint-token --master openbao,
+# platform#221).
 path "kv-admin/data/*" {
   capabilities = ["read"]
   control_group = {

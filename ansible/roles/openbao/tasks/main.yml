@@ -18,6 +18,27 @@
       - ansible_architecture == 'x86_64'
     quiet: true
 
+- name: Check for an installed OpenBao binary before a single-voter role run
+  ansible.builtin.stat:
+    path: /usr/bin/bao
+    get_checksum: false
+  register: openbao_existing_binary
+  when: openbao_raft_peers | length > 0 and not openbao_raft_rollout
+
+- name: Read the installed version before a single-voter role run
+  ansible.builtin.command: /usr/bin/bao version
+  register: openbao_existing_version
+  changed_when: false
+  check_mode: false
+  when: openbao_existing_binary.stat.exists | default(false)
+
+- name: Require the Raft rollout for a production voter version change
+  ansible.builtin.assert:
+    that: "('v' ~ openbao_version ~ ' ') in openbao_existing_version.stdout"
+    quiet: true
+    fail_msg: "Use the Raft rollout to change a production voter's version."
+  when: openbao_existing_binary.stat.exists | default(false)
+
 # Reads of state that no earlier task changes run in check mode too, so a dry run gets real values
 # (openbao-playbook-check, #1206 check 3).
 - name: Read this host's tailnet name
@@ -141,6 +162,18 @@
 - name: Install the OpenBao package
   ansible.builtin.apt:
     deb: "/var/cache/openbao/openbao_{{ openbao_version }}_linux_amd64.deb"
+    allow_change_held_packages: true
+    policy_rc_d: 101
+  notify: Restart OpenBao
+
+- name: Restart to finish an interrupted Raft version change
+  ansible.builtin.debug:
+    msg: "The running OpenBao process still uses the previous version."
+  changed_when: true
+  notify: Restart OpenBao
+  when:
+    - openbao_before_rollout.json.version is defined
+    - openbao_before_rollout.json.version != openbao_version
 
 - name: Hold the OpenBao package at this version
   ansible.builtin.dpkg_selections:

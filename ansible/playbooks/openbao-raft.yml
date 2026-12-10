@@ -5,6 +5,8 @@
   hosts: localhost
   any_errors_fatal: true
   gather_facts: false
+  vars_files:
+    - ../roles/openbao/defaults/main.yml
   tasks:
     - name: Read main OpenBao seal status over verified tailnet TLS
       ansible.builtin.uri:
@@ -27,13 +29,72 @@
       changed_when: false
       check_mode: false
 
+    - name: Read the health and version of each inventoried voter
+      ansible.builtin.uri:
+        url: "https://{{ item }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      loop: "{{ groups['openbao'] }}"
+      register: openbao_voter_health
+      failed_when: false
+      check_mode: false
+
+    - name: Find the serving voters and their active node
+      ansible.builtin.set_fact:
+        openbao_serving: "{{ openbao_voter_health.results | selectattr('status', 'defined') | selectattr('status', 'equalto', 200) | list }}"
+
+    - name: Identify the current leader and any pending package upgrade
+      ansible.builtin.set_fact:
+        openbao_active: "{{ openbao_serving | rejectattr('json.standby') | map(attribute='item') | list }}"
+        openbao_upgrade_pending: "{{ openbao_serving | rejectattr('json.version', 'equalto', openbao_version) | list | length > 0 }}"
+
+    - name: Refuse an upgrade without all voters and exactly one active node
+      ansible.builtin.assert:
+        that:
+          - openbao_active | length == 1
+          - not openbao_upgrade_pending or (openbao_serving | length == groups['openbao'] | length)
+        quiet: true
+
+    - name: Verify the complete Raft voter list before upgrading
+      ansible.builtin.command:
+        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh"]
+      changed_when: false
+      check_mode: false
+      when: openbao_upgrade_pending
+
+    - name: Queue the standbys before the active node
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: openbao_rollout
+      loop: "{{ (groups['openbao'] | difference(openbao_active) | sort) + openbao_active }}"
+      changed_when: false
+
 - name: Configure production Raft voters one at a time
-  hosts: openbao
+  hosts: openbao_rollout
+  order: inventory
   serial: 1
   any_errors_fatal: true
   gather_facts: true
   vars:
     openbao_seal: transit
+    openbao_raft_rollout: true
+  pre_tasks:
+    - name: Recheck the voter before a version change
+      ansible.builtin.uri:
+        url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      register: openbao_before_rollout
+      delegate_to: localhost
+      check_mode: false
+      when: hostvars['localhost'].openbao_upgrade_pending
+
+    - name: Stop if an earlier voter has become active
+      ansible.builtin.assert:
+        that:
+          - openbao_before_rollout.json.standby or inventory_hostname in hostvars['localhost'].openbao_active
+        quiet: true
+        fail_msg: "Raft leadership changed during the upgrade. Recheck the cluster before resuming."
+      when: hostvars['localhost'].openbao_upgrade_pending
+
   roles:
     - openbao
 
@@ -51,5 +112,7 @@
         openbao_join_status.json is defined
         and not openbao_join_status.json.sealed
         and openbao_join_status.json.type == 'transit'
+        and openbao_join_status.json.version == openbao_version
       retries: 60
       delay: 2
+      when: not ansible_check_mode

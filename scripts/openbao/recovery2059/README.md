@@ -3,7 +3,7 @@
 ## Result: installable hardware-entry source; recovery stays held
 
 - This source supplies public request checks, local custody and an inert requester policy.
-- Native OpenBao 2.7.1 tests qualify signing, token limits and external-group approval primitives.
+- Native OpenBao 2.7.3 tests qualify signing, token limits and external-group approval primitives.
 - The [fixed certificate owner](SIGNER.md) supplies source-only signing and exact certificate withdrawal.
 - Requester enrollment, token cleanup and independent approval are **not implemented**.
 - The existing OpenBao role now installs a fixed non-root hardware login on MAIN only.
@@ -275,14 +275,10 @@ These gaps are test results, not waived requirements:
 2. Certificate expiry and role removal stop login, but do not revoke issued tokens.
 3. One exact read path permits multiple pending control-group requests.
 4. Any current staff-approve member can approve; the group rule does not pin Samuel.
-5. An approved control-group wrapper can repeat the deferred read before explicit revocation.
 
-The fifth result differs from ordinary single-use response wrapping.
-The native [guarded unwrap dispatch](https://github.com/openbao/openbao/blob/v2.7.1/internal/vault/request_handling.go#L925-L961)
-returns through the deferred original request. The fixture observes two successful reads from one approved wrapper.
-It then revokes that wrapper accessor and proves reuse fails.
-Do not infer one-use behavior from the wrapping token's num_uses metadata.
-A client-side “unwrap then revoke” sequence alone cannot exclude parallel or lost-response reads.
+The fixture also verifies the [OpenBao 2.7.3 fix](https://github.com/openbao/openbao/releases/tag/v2.7.3)
+for single-use control-group wrapping. One approved request can release the marker once.
+The fixture rejects a second unwrap before any explicit revocation.
 The fixture also qualifies a smaller native candidate: token_num_uses=2.
 The guarded request consumes one use. Its deferred read consumes the second use.
 Exactly one of two racing unwraps returns the fake marker; later unwrap and direct read fail.
@@ -353,6 +349,6 @@ Run from the repository root with already installed tools:
 - git diff --check
 
 Public tests use real OpenSSL and reject damaged CSR signatures even if OpenSSL exits zero.
-Native tests start one disposable TLS loopback OpenBao 2.7.1 server and stop it in finally.
+Native tests start one disposable TLS loopback OpenBao 2.7.3 server and stop it in finally.
 The native suite is positive primitive proof plus explicit gap reproductions, not an activation test.
 Required CI and independent review remain pending. No commit, publication, live operation or hardware prompt occurred.
