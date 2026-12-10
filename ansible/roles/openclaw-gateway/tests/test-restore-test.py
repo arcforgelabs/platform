@@ -296,10 +296,9 @@ class ArchiveCaptureAndStageTests(Fixture):
         worktrees_patch = mock.patch.object(rt, "WORKTREES", self.worktrees)
         worktrees_patch.start()
         self.addCleanup(worktrees_patch.stop)
-        mount_patch = mock.patch.object(rt.Path, "is_mount", autospec=True,
-                                       side_effect=lambda path: path == self.worktrees)
-        mount_patch.start()
-        self.addCleanup(mount_patch.stop)
+        self.mount_probe = mock.patch.object(rt, "worktree_mount_verified", return_value=True)
+        self.mount_verified = self.mount_probe.start()
+        self.addCleanup(self.mount_probe.stop)
         self.service_patch = mock.patch.object(rt, "gateway_service", side_effect=self.service)
         self.service_patch.start()
         self.addCleanup(self.service_patch.stop)
@@ -352,11 +351,30 @@ class ArchiveCaptureAndStageTests(Fixture):
             rt.capture_archive(self.NAMESPACE, rt.CLI)
 
     def test_an_empty_but_unmounted_worktree_directory_cannot_pass_archive(self):
-        with mock.patch.object(rt.Path, "is_mount", return_value=False):
-            with self.assertRaisesRegex(rt.Failed, "mount and verify"):
-                rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.mount_verified.return_value = False
+        with self.assertRaisesRegex(rt.Failed, "mount and verify"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
         self.assertEqual(self.service_calls, [])
+
+    def test_only_the_configured_loop_image_counts_as_the_mounted_worktree_filesystem(self):
+        self.mount_probe.stop()
+        fstab = self.worktrees.parent / "fstab"
+        fstab.write_text(f"{rt.WORKTREE_IMAGE} {self.worktrees} btrfs loop,noatime 0 0\n")
+        devices = self.worktrees.parent / "block"
+        backing = devices / "loop7" / "loop" / "backing_file"
+        backing.parent.mkdir(parents=True)
+        mount = {"source": "/dev/loop7", "fstype": "btrfs", "fsroot": "/", "uuid": "disk-id"}
+        probe = mock.Mock(returncode=0, stdout=json.dumps({"filesystems": [mount]}))
+        with mock.patch.object(rt, "FSTAB", fstab), mock.patch.object(rt, "BLOCK_DEVICES", devices):
+            with mock.patch.object(rt.subprocess, "run", return_value=probe):
+                backing.write_text("/var/lib/a-different-disk.img\n")
+                self.assertFalse(rt.worktree_mount_verified())
+                backing.write_text(rt.WORKTREE_IMAGE + "\n")
+                self.assertTrue(rt.worktree_mount_verified())
+                mount["fsroot"] = "/empty-snapshot"
+                probe.stdout = json.dumps({"filesystems": [mount]})
+                self.assertFalse(rt.worktree_mount_verified())
 
     def test_bad_knowledge_snapshot_recovers_service_and_writes_no_receipt(self):
         os.environ["FAKE_KNOWLEDGE"] = "different-publication"
