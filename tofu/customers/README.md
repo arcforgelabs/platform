@@ -288,6 +288,14 @@ when needed. An unchanged run skips the reload. A failure leaves no receipt
 and retries on the next run. Confirm native reload notification on both a
 stock and an existing pilot image, then verify actual admission through the
 running listener.
+For the first Reef shared plan, preview the fixed four additions with
+`sudo -n platform-tofu plan tofu/customers --reef-support-only` from the
+reviewed checkout. It uses read-only credentials. It keeps the pending
+c0test bucket move out of its temporary copy and checks for any extra
+changes before printing a receipt. Normal plans still include the move.
+The receipt is for review of the preview. Use the approved gateway route
+for a separately reviewed, saved Reef plan before changing live resources.
+
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot

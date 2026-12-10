@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Scope and sandbox checks for the first shared Reef plan."""
+
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+
+FILES = Path(__file__).resolve().parents[1] / "files"
+ROOT = FILES.parents[3]
+MOVE = ROOT / "tofu/customers/retired-c0test-move.tf"
+GUARD = FILES / "platform-reef-plan-check"
+HOST = "support-ssh-auth.arcforge.space"
+WORKER = "arcforge-customer-support-ssh"
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+
+
+def plan():
+    resources = {
+        'random_bytes.support_ssh_lookup["cw42km"]': {"length": 32},
+        "cloudflare_zero_trust_access_group.ssh_support[0]": {
+            "account_id": ACCOUNT, "name": "Arc Forge staff SSH support",
+        },
+        "cloudflare_workers_script.support_ssh[0]": {
+            "account_id": ACCOUNT, "script_name": WORKER,
+            "content_sha256": "c045d9688aef2511cd0336f86ae650d693441fcb3569f6d52af3ebc5457528be",
+            "main_module": "support-ssh.mjs", "compatibility_date": "2026-10-01",
+        },
+        "cloudflare_workers_custom_domain.support_ssh[0]": {
+            "account_id": ACCOUNT, "hostname": HOST, "service": WORKER,
+            "zone_id": "12fe42498f29eb06c3eefc6a147e5625",
+        },
+    }
+    return {
+        "format_version": "1.2", "errored": False,
+        "resource_changes": [
+            {"address": address, "mode": "managed", "change": {
+                "actions": ["create"], "before": None, "after": after,
+            }} for address, after in resources.items()
+        ],
+        "output_changes": {"support_ssh_lookup": {
+            "actions": ["create"], "before": None, "after_sensitive": True,
+            "after": {"cw42km": {"hostname": HOST}},
+            "after_unknown": {"cw42km": {"token": True}},
+        }},
+    }
+
+
+def check(value):
+    return subprocess.run(
+        [sys.executable, "-I", GUARD], input=json.dumps(value), text=True, capture_output=True,
+    )
+
+
+class ReefPlan(unittest.TestCase):
+    def test_reports_only_reef_additions(self):
+        result = check(plan())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(len(receipt["create"]), 4)
+        self.assertEqual(receipt["update"], 0)
+        self.assertEqual(receipt["delete"], 0)
+        self.assertFalse(receipt["applied"])
+
+    def test_refuses_a_move_even_with_no_op_actions(self):
+        value = plan()
+        value["resource_changes"].append({
+            "address": "cloudflare_r2_bucket.retired_c0test[0]",
+            "previous_address": "old.bucket", "mode": "managed",
+            "change": {"actions": ["no-op"]},
+        })
+        self.assertNotEqual(check(value).returncode, 0)
+
+    def test_refuses_delete_wrong_credential_and_unrelated_output(self):
+        for case in ("delete", "wrong_box", "unrelated_output", "partial", "drift", "wrong_worker"):
+            with self.subTest(case=case):
+                value = plan()
+                if case == "delete":
+                    value["resource_changes"][0]["change"]["actions"] = ["delete"]
+                elif case == "wrong_box":
+                    value["output_changes"]["support_ssh_lookup"]["after"]["b2ka0z"] = {}
+                elif case == "unrelated_output":
+                    value["output_changes"]["gateways"] = {"actions": ["update"]}
+                elif case == "partial":
+                    value["resource_changes"].pop()
+                elif case == "drift":
+                    value["resource_drift"] = [{"address": "other.resource"}]
+                else:
+                    value["resource_changes"][2]["change"]["after"]["content_sha256"] = "changed"
+                result = check(value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
+    def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            credentials = base / "credentials"
+            credentials.mkdir()
+            (credentials / "provider").write_text("")
+            (credentials / "state-passphrase").write_text("not-a-secret")
+            (base / GUARD.name).write_bytes(GUARD.read_bytes())
+            script = base / "sandbox"
+            script.write_text((FILES / "platform-tofu-sandbox").read_text().replace(
+                "export PATH=/opt/platform-tools/bin:/usr/bin:/bin", f'export PATH="{base}:/usr/bin:/bin"',
+            ))
+            tofu = base / "tofu"
+            tofu.write_text(
+                "#!/usr/bin/python3\n"
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "with open(os.environ['COMMANDS'], 'a') as out: out.write(json.dumps(args) + '\\n')\n"
+                "assert not Path('retired-c0test-move.tf').exists()\n"
+                "assert Path('retired-c0test.tf').is_file()\n"
+                "assert args[0] in {'init', 'plan', 'show'}\n"
+                "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
+            )
+            tofu.chmod(0o755)
+            fixture = base / "fixture.json"
+            fixture.write_text(json.dumps(plan()))
+            commands = base / "commands.jsonl"
+            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands), FIXTURE=str(fixture))
+            for tamper in (False, True):
+                archive = io.BytesIO()
+                with tarfile.open(fileobj=archive, mode="w") as writer:
+                    for path in (MOVE, MOVE.with_name("retired-c0test.tf")):
+                        data = path.read_bytes()
+                        if tamper and path == MOVE:
+                            data += b"# unexpected edit\n"
+                        entry = tarfile.TarInfo(f"tofu/customers/{path.name}")
+                        entry.size = len(data)
+                        writer.addfile(entry, io.BytesIO(data))
+                result = subprocess.run(
+                    ["bash", script, "reef-support-plan", "tofu/customers"],
+                    input=archive.getvalue(), capture_output=True, env=env,
+                )
+                if tamper:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"directive has changed", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(json.loads(result.stdout)["applied"])
+            calls = [json.loads(line) for line in commands.read_text().splitlines()]
+            self.assertEqual([args[0] for args in calls], ["init", "plan", "show"])
+            self.assertIn("-lock=false", calls[1])
+            self.assertEqual(
+                {arg.removeprefix("-target=") for arg in calls[1] if arg.startswith("-target=")},
+                {row["address"] for row in plan()["resource_changes"]},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

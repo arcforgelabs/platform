@@ -20,13 +20,17 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
 if [ "$mode" = warp-profile-plan ] && { [ "$stack" != tofu/customers ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
   echo 'profile plan: invalid arguments' >&2
+  exit 2
+fi
+if [ "$mode" = reef-support-plan ] && { [ "$stack" != tofu/customers ] || [ "$#" -ne 2 ]; }; then
+  echo 'Reef plan: expected the shared customers state' >&2
   exit 2
 fi
 if [ "$mode" = retire-state ] && { [ "$stack" != tofu/retire ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
@@ -125,6 +129,31 @@ except Exception:
     sys.exit(1)
 RETIRE_STATE
   exit
+fi
+if [ "$mode" = reef-support-plan ]; then
+  [ "${PLAN_REFRESH:-}" != false ] || { echo 'Reef plan needs live refresh' >&2; exit 1; }
+  move=retired-c0test-move.tf
+  # Normal plans still see the retirement move. Exclude the reviewed directive
+  # in this temporary, read-only checkout so it cannot enter the Reef plan.
+  if [ ! -f "$move" ] || [ -L "$move" ] ||
+    ! printf '%s  %s\n' dfcfc95e2ae7def4f8b265ae76e9cf9eef4b16a18502bb59f7d0edd170ca200b "$move" |
+      sha256sum --check --status; then
+    echo 'Reef plan: the reviewed c0test directive has changed' >&2
+    exit 1
+  fi
+  mv -- "$move" "$top/c0test-move.tf"
+  if ! tofu init -input=false -lockfile=readonly -no-color >"$top/reef.log" 2>&1 ||
+    ! tofu plan -input=false -lock=false -no-color -out="$top/reef.tfplan" \
+      '-target=cloudflare_zero_trust_access_group.ssh_support[0]' \
+      '-target=cloudflare_workers_script.support_ssh[0]' \
+      '-target=cloudflare_workers_custom_domain.support_ssh[0]' \
+      '-target=random_bytes.support_ssh_lookup["cw42km"]' >>"$top/reef.log" 2>&1 ||
+    ! tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>>"$top/reef.log"; then
+    echo 'Reef plan: OpenTofu could not produce the selected plan' >&2
+    exit 1
+  fi
+  guard="$(dirname -- "$(readlink -f -- "$0")")/platform-reef-plan-check"
+  exec python3 -I "$guard" <"$top/reef.json"
 fi
 if [ "$mode" = outputs ]; then
   # Only the outputs go to stdout.
