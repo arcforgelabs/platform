@@ -828,6 +828,8 @@ class MintTokenTest(unittest.TestCase):
 
     def configure_zone_rotation(self):
         self.rotation_setup()
+        with open(self.console, "w") as f:
+            f.write("CLOUDFLARE_API_TOKEN=" + "C" * 40 + "\n")
         zone_id = "a" * 32
         with open(self.plan, "a") as f:
             f.write('[add_zone_perms_file]\n'
@@ -903,6 +905,14 @@ class MintTokenTest(unittest.TestCase):
         self.assertIsNone(out)
         self.assertIn("--only-file names a token that the plan skips", err)
         self.assertEqual(self.deleted(), [])
+
+    def test_full_rotation_does_not_add_zone_permissions_even_when_the_token_is_due(self):
+        self.configure_zone_rotation()
+        out, _ = self.run_rotate(["--dry-run", "--due-days", "150"])
+        report = json.loads(out)
+        row = next(row for row in report["rotated"] if row["old"] == "platform-console-plan-20261027")
+        self.assertEqual(row["added"], [])
+        self.assertEqual(report["problems"], [])
 
     def test_rotate_only_file_and_only_select_together(self):
         self.rotation_setup()

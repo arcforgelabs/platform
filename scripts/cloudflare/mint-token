@@ -117,7 +117,9 @@ token(s) to change" on stderr; a stop with no such line changed nothing.
 [add_zone_perms_file] gives an env file's dedicated Cloudflare token extra
 groups on one zone it already covers. Each entry names the exact zone ID
 and permission groups. [add_dedicated_perms_file] adds account groups
-under the same single-file rule. Older tools ignore both tables.
+under the same rule. These tables only act with explicit --only-file
+selection. They require one HTTP credential with no derived storage key.
+Older tools ignore both tables.
 
 rotate --preflight runs the checks that need no master and changes nothing:
 the plan, --ttl, the --only-file names, every env file under env_dir (one
@@ -2247,21 +2249,25 @@ def load_rotation_plan(path: str, stdin) -> dict:
     for table in ("add_perms_file", "add_dedicated_perms_file"):
         rows = plan.setdefault(table, {})
         if not isinstance(rows, dict):
-            die(f"{table} needs a table of env files")
+            die(f"{table} needs a table of env files; nothing changed")
         for file, perms in rows.items():
             if not ENV_FILE.fullmatch(file):
+                if table == "add_dedicated_perms_file":
+                    die("add_dedicated_perms_file needs a valid env file path; nothing changed")
                 die(f"bad {table} name {file!r}: an env file under env_dir, as plan/<stack>.env")
             if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
+                if table == "add_dedicated_perms_file":
+                    die("add_dedicated_perms_file needs a list of account permission group names; nothing changed")
                 die(f"{table} {file!r} needs a list of permission group names")
     zone_rows = plan.setdefault("add_zone_perms_file", {})
     if not isinstance(zone_rows, dict):
-        die("add_zone_perms_file needs a table of env files")
+        die("add_zone_perms_file needs a table of env files; nothing changed")
     for file, row in zone_rows.items():
         if (not ENV_FILE.fullmatch(file) or not isinstance(row, dict) or set(row) != {"zone", "permissions"}
                 or not isinstance(row["zone"], str) or not re.fullmatch(r"[0-9a-f]{32}", row["zone"])
                 or not isinstance(row["permissions"], list) or not row["permissions"]
                 or not all(isinstance(perm, str) and perm for perm in row["permissions"])):
-            die("add_zone_perms_file needs an env file, an exact zone ID and a list of zone permission group names")
+            die("add_zone_perms_file needs an env file, an exact zone ID and a list of zone permission group names; nothing changed")
     plan["dedicated_files"] = plan["add_dedicated_perms_file"].keys() | zone_rows.keys()
     return plan
 
@@ -2362,13 +2368,12 @@ def verify_value(curl: str, account: str, value: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> None:
+def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, plan: dict) -> None:
     """rotate's checks that need no master, for a job to run before it asks a
     person: the plan, the --only-file names, every env file under env_dir,
     and that each CLOUDFLARE_API_TOKEN line is a live token. The token list
     and the permission group names need the master: only the real run checks
     that a live token is a platform- token and that each group is there."""
-    plan = load_rotation_plan(a.plan, stdin)
     parse_ttl(a.ttl, now)
     for file in a.only_file:
         if not ENV_FILE.fullmatch(file):
@@ -2409,11 +2414,12 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
                              "problem": "--only-file names a file with no live CLOUDFLARE_API_TOKEN line"})
     for file in sorted(dedicated_files & live.keys()):
         token_id = live[file]
-        if any(path != file and (live.get(path) == token_id or token_id in ids) for path, ids in paired_ids.items()):
+        if any((path != file and live.get(path) == token_id) or token_id in ids for path, ids in paired_ids.items()):
             problems.append({"env_file": file, "problem": "needs its own Cloudflare token"})
     if problems:
         die("; ".join(f"{p['env_file']}: {p['problem']}" for p in problems) + "; nothing changed")
-    print(json.dumps({"preflight": "ok", "env_files": files, "live_token_lines": len(live)}))
+    if a.preflight:
+        print(json.dumps({"preflight": "ok", "env_files": files, "live_token_lines": len(live)}))
 
 
 def is_due(token: dict, now: datetime, due_days: int) -> bool:
@@ -2446,8 +2452,7 @@ def swap_lines(lines: list[str], new: dict[str, str]) -> str:
     return "".join(f"{line}\n" for line in out)
 
 
-def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
-    plan = load_rotation_plan(a.plan, stdin)
+def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> None:
     if set(plan["openbao_stacks"]) != switched_stacks():
         # One list too short rotates a key file that nothing reads; one too
         # long leaves a stack on a key that rotation never changes.
@@ -2464,7 +2469,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     cf_at = {os.path.relpath(path, plan["env_dir"]): token_id for token_id, files in homes.items()
              for path, keys in files.items() if "cf" in keys.values()}
     adds, adds_at = {}, {}
-    if any(plan[table] for table in ("add_perms", "add_perms_file", "add_dedicated_perms_file", "add_zone_perms_file")):
+    selected_dedicated = set(a.only_file) & plan["dedicated_files"]
+    if plan["add_perms"] or plan["add_perms_file"] or selected_dedicated:
         groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
         by_name = {g["name"]: g for g in groups}
 
@@ -2487,7 +2493,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             if file in cf_at:  # one token behind two files gets the groups of both rows
                 adds_at.setdefault(cf_at[file], []).extend(found)
     only_ids = {cf_at[file] for file in a.only_file if file in cf_at}
-    dedicated_at = {cf_at[file]: file for file in sorted(plan["dedicated_files"]) if file in cf_at}
+    dedicated_at = {cf_at[file]: file for file in sorted(selected_dedicated) if file in cf_at}
     selected = a.only or a.only_file
     jobs = []
     report = {"dry_run": a.dry_run, "rotated": [], "not_due": [], "failed": [], "skipped": [],
@@ -2502,7 +2508,9 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             if t["id"] in only_ids:
                 problems.append({"name": t["name"], "problem": "--only-file names a token that the plan skips"})
             continue
-        if (file := dedicated_at.get(t["id"])) and set(homes[t["id"]]) != {os.path.join(plan["env_dir"], file)}:
+        if (file := dedicated_at.get(t["id"])) and homes[t["id"]] != {
+            os.path.join(plan["env_dir"], file): {"CLOUDFLARE_API_TOKEN": "cf"}
+        }:
             problems.append({"name": t["name"], "problem": file + " needs its own Cloudflare token"})
             continue
         if file and unmatched.get(t["id"]):
@@ -2781,11 +2789,15 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
     if checked and a.preflight:
         print(json.dumps({"preflight": "ok", "name": a.name}))
         return
-    if a.cmd == "rotate" and a.preflight:
-        if a.dry_run:
+    rotation_plan = None
+    if a.cmd == "rotate" and (a.preflight or a.plan != "-" or a.master == "openbao"):
+        rotation_plan = load_rotation_plan(a.plan, stdin)
+        if a.preflight and a.dry_run:
             die("--dry-run and --preflight do not go together")
-        rotate_preflight(a, curl, now, stdin)
-        return
+        if a.preflight or (not a.dry_run and set(a.only_file) & rotation_plan["dedicated_files"]):
+            rotate_preflight(a, curl, now, rotation_plan)
+        if a.preflight:
+            return
     if a.cmd == "backup-key-rebind":
         if a.job_approval or a.master != "openbao":
             die("backup-key-rebind uses only the standing minter; no master or approval override")
@@ -2857,7 +2869,7 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         elif a.cmd == "revoke":
             cmd_revoke(api, a)
         elif a.cmd == "rotate":
-            cmd_rotate(api, a, now, stdin)
+            cmd_rotate(api, a, now, rotation_plan if rotation_plan is not None else load_rotation_plan(a.plan, stdin))
         else:
             cmd_list(api, a)
     finally:

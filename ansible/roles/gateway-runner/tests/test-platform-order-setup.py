@@ -1793,6 +1793,8 @@ class CustomersKeyScopes(KeyScopes):
         for kind, path in list(self.files.items()):
             self.files[kind] = path.with_name("customers.env")
             path.rename(self.files[kind])
+            env = self.files[kind].read_text().replace(f"AWS_ACCESS_KEY_ID=tok-{kind}\n", f"AWS_ACCESS_KEY_ID=tok-state-{kind}\n")
+            self.files[kind].write_text(env)
         for token in self.tokens[:2]:
             token["name"] = token["name"].replace("console-plan", "customers-plan-cf").replace("console-apply", "customers-apply-cf")
         apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")
@@ -1800,6 +1802,11 @@ class CustomersKeyScopes(KeyScopes):
         apply_token["policies"] = [*apply_token["policies"], {
             "effect": "allow", "resources": {self.apply_zone: "*"}, "permission_groups": [{"id": "g-dns-write"}]
         }]
+        for kind in ("plan", "apply"):
+            self.tokens.append({
+                "id": f"tok-state-{kind}", "name": f"platform-customers-state-{kind}", "policies": self.tokens[0]["policies"],
+                "expires_on": "2099-01-01T00:00:00Z",
+            })
         (self.state / "existing.json").write_text(json.dumps(self.tokens))
 
     def write_plan(self, rows, skip=("platform-master",), env_dir=None, stems=None):
@@ -1891,6 +1898,20 @@ class CustomersKeyScopes(KeyScopes):
             self.job()
         self.assertEqual((self.reads(), self.deleted()), (1, []))
         self.assertFalse((self.state / "post.json").exists())
+
+    def test_reused_storage_token_in_the_same_file_stops_before_approval(self):
+        path = self.files["apply"]
+        path.write_text(path.read_text().replace("AWS_ACCESS_KEY_ID=tok-state-apply", "AWS_ACCESS_KEY_ID=tok-apply"))
+        with self.assertRaisesRegex(m.Refused, r"apply/customers\.env: needs its own Cloudflare token"):
+            self.job()
+        self.assertEqual((self.reads(), self.deleted()), (0, []))
+
+    def test_a_bad_zone_row_reports_the_reason_before_approval(self):
+        self.zone_rows["apply/customers.env"]["zone"] = "*"
+        self.write_plan(self.rows)
+        with self.assertRaisesRegex(m.Refused, r"add_zone_perms_file needs an env file, an exact zone ID"):
+            self.job()
+        self.assertEqual((self.reads(), self.deleted()), (0, []))
 
     def test_a_missing_file_or_row_stops_before_any_approval(self):
         def missing():
