@@ -10,11 +10,15 @@ table inet openbao_guard {
     iifname != { "lo", "tailscale0" } tcp dport { 22, 8200, 8201 } drop
   }
 {% if inventory_hostname == 'prod-forge-openbao-drill' %}
-  # Keep OpenBao and its plugins off public networks after restore. Tailnet
-  # policy limits the drill's connections on tailscale0 to the unseal API.
+  # Independent of Tailnet ACLs, OpenBao can reply to clients and initiate
+  # only loopback traffic or TCP to the one admitted unseal address.
   chain drill_egress {
     type filter hook output priority filter; policy accept;
-    meta skuid "openbao" oifname != { "lo", "tailscale0" } reject
+    meta skuid != "openbao" return
+    oifname "lo" return
+    oifname "tailscale0" ct direction reply return
+    oifname "tailscale0" ip daddr {{ openbao_drill_unseal_ipv4 | first }} tcp dport 8200 return
+    reject
   }
 {% endif %}
 }

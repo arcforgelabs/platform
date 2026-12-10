@@ -91,11 +91,17 @@ class RaftTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             guard[1]["loop"] = [str(root / p.lstrip("/")) for p in guard[1]["loop"]]
+            consumed_check = next(task for task in guard if task.get("register") == "openbao_drill_consumed")
+            consumed = root / "restore-drill.consumed"
+            consumed_check["ansible.builtin.stat"]["path"] = str(consumed)
             sops = root / "sops"
             sops.write_text(f"#!/bin/sh\ntouch '{root / 'ran-sops'}'\nexit 88\n")
             sops.chmod(0o755)
             identity = {"MagicDNSSuffix": "example.ts.net", "Self": {
-                "HostName": drill, "Tags": ["tag:openbao-drill"], "DNSName": drill + ".example.ts.net."}}
+                "HostName": drill, "Tags": ["tag:openbao-drill"], "DNSName": drill + ".example.ts.net."},
+                "Peer": {"node": {"DNSName": "prod-forge-openbao-unseal.example.ts.net.",
+                                  "Tags": ["tag:openbao-unseal"], "TailscaleIPs": ["100.64.23.7"]}},
+            }
             playbook = root / "proof.yml"
             command = ["ansible-playbook", "-i", f"{drill},", "-c", "local", "--check", str(playbook)]
             environment = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}
@@ -103,6 +109,7 @@ class RaftTest(unittest.TestCase):
             def run():
                 playbook.write_text(yaml.safe_dump([{"hosts": "all", "gather_facts": False,
                     "vars": {"openbao_seal": "transit", "openbao_fqdn": drill + ".example.ts.net",
+                             "openbao_unseal_host": "prod-forge-openbao-unseal",
                              "openbao_tailscale_status": {"stdout": json.dumps(identity)}},
                     "tasks": [*guard, *backup_tasks]}]))
                 result = subprocess.run(command, cwd=root, env=environment, text=True, capture_output=True, timeout=30)
@@ -114,18 +121,28 @@ class RaftTest(unittest.TestCase):
             identity["Self"]["Tags"].append("tag:openbao")
             self.assertIn("needs its own Tailnet identity", run().stdout)
             identity["Self"]["Tags"].pop()
+            peer = identity["Peer"]["node"]
+            peer["Tags"] = ["tag:openbao"]
+            self.assertIn("Apply and verify the drill network policy", run().stdout)
+            peer["Tags"] = ["tag:openbao-unseal"]
             material = root / "etc/openbao/client"
             material.parent.mkdir(parents=True)
             material.symlink_to("missing")
             self.assertIn("contains backup material", run().stdout)
             self.assertTrue(material.is_symlink())
+            material.unlink()
+            consumed.touch()
+            self.assertIn("The drill has been used", run().stdout)
 
     def test_drill_only_adds_openbao_egress_restriction(self):
         guard = ENV.from_string((ROLE / "templates/openbao-guard.nft.j2").read_text())
         production = guard.render(inventory_hostname="prod-forge-openbao")
-        drill = guard.render(inventory_hostname="prod-forge-openbao-drill")
+        drill = guard.render(inventory_hostname="prod-forge-openbao-drill",
+                             openbao_drill_unseal_ipv4=["100.64.23.7"])
         self.assertNotIn("hook output", production)
-        self.assertIn('meta skuid "openbao" oifname != { "lo", "tailscale0" } reject', drill)
+        self.assertIn('oifname "tailscale0" ct direction reply return', drill)
+        self.assertIn('oifname "tailscale0" ip daddr 100.64.23.7 tcp dport 8200 return', drill)
+        self.assertIn("    reject\n", drill)
 
     def test_snapshot_only_leader_uploads_and_unknown_state_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

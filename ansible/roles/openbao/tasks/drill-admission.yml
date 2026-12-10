@@ -39,3 +39,34 @@
   loop: "{{ openbao_drill_backup_paths.results }}"
   loop_control:
     label: "{{ item.item }}"
+
+- name: Find the tagged unseal service in the drill's Tailnet map
+  vars:
+    peers: "{{ (openbao_tailscale_status.stdout | from_json).Peer | default({}) }}"
+    unseal_dns: "{{ openbao_unseal_host ~ '.' ~ openbao_fqdn.split('.', 1)[1] ~ '.' }}"
+    unseal_ipv4: '^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$'
+  ansible.builtin.set_fact:
+    openbao_drill_unseal_ipv4: >-
+      {{ peers.values() | selectattr('DNSName', 'equalto', unseal_dns) |
+         selectattr('Tags', 'defined') | selectattr('Tags', 'equalto', ['tag:openbao-unseal']) |
+         map(attribute='TailscaleIPs') | flatten |
+         select('match', unseal_ipv4) | list }}
+
+- name: Require one unseal address before configuring the drill
+  ansible.builtin.assert:
+    that: openbao_drill_unseal_ipv4 | length == 1
+    quiet: true
+    fail_msg: Apply and verify the drill network policy before configuring the restore host.
+
+- name: Check whether the drill had a restore attempt
+  ansible.builtin.stat:
+    path: /etc/openbao/restore-drill.consumed
+    follow: false
+    get_checksum: false
+  register: openbao_drill_consumed
+
+- name: Refuse to reconfigure a used drill
+  ansible.builtin.assert:
+    that: not openbao_drill_consumed.stat.exists
+    quiet: true
+    fail_msg: The drill has been used. Reconcile its teardown before building a replacement.

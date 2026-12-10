@@ -9,7 +9,10 @@ need_root
 need_tools bao jq tailscale curl ssh sha256sum
 [ "$#" = 0 ] || die "the restore drill only accepts an existing R2 backup"
 # Every OpenBao request stays bound to the drill's verified HTTPS endpoint.
-unset BAO_TOKEN
+unset BAO_TOKEN VAULT_TOKEN
+unset BAO_AGENT_ADDR VAULT_AGENT_ADDR BAO_PROXY_ADDR VAULT_PROXY_ADDR
+unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+unset BAO_SKIP_VERIFY VAULT_SKIP_VERIFY BAO_TLS_SERVER_NAME VAULT_TLS_SERVER_NAME
 export BAO_DISABLE_REDIRECTS=true
 DRILL=prod-forge-openbao-drill
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
@@ -26,30 +29,36 @@ jq -e --arg host "$DRILL" --arg dns "${BAO_ADDR#https://}" '
   .Self.HostName == $host and .Self.Tags == ["tag:openbao-drill"] and
   .Self.DNSName == ($dns | sub(":8200$"; "."))
 ' <<<"$identity" >/dev/null || die "unsafe drill identity; no snapshot fetched"
+unseal_ipv4="$(jq -er --arg dns "${BAO_ADDR#https://}" '
+  ($dns | sub("^prod-forge-openbao-drill"; "prod-forge-openbao-unseal") | sub(":8200$"; ".")) as $unseal_dns |
+  [.Peer[] | select(.DNSName == $unseal_dns and .Tags == ["tag:openbao-unseal"]) |
+    .TailscaleIPs[] | select(test("^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]{1,3}\\.[0-9]{1,3}$"))] |
+  select(length == 1) | first
+' <<<"$identity")" || die "cannot verify the unseal peer; no snapshot fetched"
 
 egress="$("${drill_ssh[@]}" 'id -u openbao && /usr/sbin/nft -jnn list chain inet openbao_guard drill_egress')" ||
   die "cannot verify drill egress guard; no snapshot fetched"
 uid="${egress%%$'\n'*}"
 [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "invalid drill service identity; no snapshot fetched"
-jq -e --argjson uid "$uid" '
+jq -e --argjson uid "$uid" --arg unseal "$unseal_ipv4" '
+  def match($op; $left; $right): {match: {op: $op, left: $left, right: $right}};
+  def interface($name): match("=="; {meta: {key: "oifname"}}; $name);
+  def returned: {return: null};
   [.nftables[] | .chain? // empty] as $chain |
   [.nftables[] | .rule? // empty] as $rule |
-  ($chain | length) == 1 and ($rule | length) == 1 and
-  ($chain[0] | .family == "inet" and .table == "openbao_guard" and .name == "drill_egress" and .hook == "output") and
-  ($rule[0] | .family == "inet" and .table == "openbao_guard" and .chain == "drill_egress" and
-    (.expr | length) == 3 and
-    .expr[0].match == {op:"==", left:{meta:{key:"skuid"}}, right:$uid} and
-    .expr[1].match.op == "!=" and .expr[1].match.left == {meta:{key:"oifname"}} and
-    (.expr[1].match.right.set | sort) == ["lo", "tailscale0"] and
-    (.expr[2] | has("reject")))
+  ($chain | length) == 1 and
+  ($chain[0] | .family == "inet" and .table == "openbao_guard" and .name == "drill_egress" and
+    .type == "filter" and .hook == "output" and .prio == 0 and .policy == "accept") and
+  ($rule | all(.family == "inet" and .table == "openbao_guard" and .chain == "drill_egress")) and
+  ($rule | map(.expr)) == [
+    [match("!="; {meta: {key: "skuid"}}; $uid), returned],
+    [interface("lo"), returned],
+    [interface("tailscale0"), match("=="; {ct: {key: "direction"}}; 1), returned],
+    [interface("tailscale0"), match("=="; {payload: {protocol: "ip", field: "daddr"}}; $unseal),
+      match("=="; {payload: {protocol: "tcp", field: "dport"}}; 8200), returned],
+    [{reject: {type: "icmpx", expr: 1}}]
+  ]
 ' <<<"${egress#*$'\n'}" >/dev/null || die "unsafe drill egress guard; no snapshot fetched"
-
-status_rc=0
-status="$(bao status -format=json)" || status_rc=$?
-if { [ "$status_rc" != 0 ] && [ "$status_rc" != 2 ]; } ||
-   ! jq -e '.type == "transit" and .initialized == false and .sealed == true' <<<"$status" >/dev/null; then
-  die "the drill needs a fresh transit instance; no snapshot fetched"
-fi
 
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
 started=false
@@ -59,13 +68,15 @@ cleanup() {
     say "could not revoke a drill login token; reconcile the isolated drill before reuse" >&2
     [ "$rc" != 0 ] || rc=1
   fi
-  if "$started" && ! "${drill_ssh[@]}" systemctl stop openbao.service; then
-    say "could not stop the isolated drill; resolve its custody before leaving the job" >&2
+  if "$started" && ! "${drill_ssh[@]}" 'systemctl disable --now openbao.service &&
+    test "$(systemctl is-enabled openbao.service)" = disabled &&
+    test "$(systemctl is-active openbao.service)" = inactive'; then
+    say "could not keep the isolated drill stopped; resolve its custody before leaving the job" >&2
     [ "$rc" != 0 ] || rc=1
   fi
   rm -rf -- "$work"
   if [ "$rc" = 0 ]; then
-    say "restore check passed on $DRILL: one voter, gateway sign-in and check marker verified; drill stopped"
+    say "restore check passed on $DRILL: one voter, gateway sign-in and check marker verified; drill stopped and disabled"
     say "finish the named drill teardown and revoke its own transit token"
   fi
   exit "$rc"
@@ -73,6 +84,21 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# The gateway's CLI may have a saved login or a custom token helper. The
+# drill uses an empty config and private home for every OpenBao CLI request.
+: >"$work/bao.hcl"
+bao() {
+  HOME="$work" BAO_CONFIG_PATH="$work/bao.hcl" command bao "$@"
+}
+
+status_rc=0
+status="$(bao status -format=json)" || status_rc=$?
+if { [ "$status_rc" != 0 ] && [ "$status_rc" != 2 ]; } ||
+   ! jq -e '.type == "transit" and .initialized == false and .sealed == true' <<<"$status" >/dev/null; then
+  die "the drill needs a fresh transit instance; no snapshot fetched"
+fi
+
 READER="$work/r2-reader.curlrc"
 
 # Newest snapshot key under one day's prefix (one day is at most 24 keys,
@@ -119,6 +145,9 @@ say "snapshot $latest, SHA-256 ${digest%% *}"
 
 # Only the throwaway root token is used. Normal restore verifies the seal.
 started=true
+"${drill_ssh[@]}" 'test ! -e /etc/openbao/restore-drill.consumed &&
+  install -m 0600 /dev/null /etc/openbao/restore-drill.consumed' ||
+  die "cannot reserve this one-use drill target"
 BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -er '.root_token | select(type == "string" and length > 0)')"
 export BAO_TOKEN
 wait_active || die "$DRILL did not become active after the throwaway init"

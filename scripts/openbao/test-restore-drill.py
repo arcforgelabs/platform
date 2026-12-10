@@ -15,15 +15,36 @@ import unittest
 SOURCE = Path(__file__).resolve().parent
 DRILL = "prod-forge-openbao-drill"
 ADDRESS = f"{DRILL}.example.invalid"
-IDENTITY = {"Self": {"HostName": DRILL, "DNSName": f"{ADDRESS}.", "Tags": ["tag:openbao-drill"]}}
+UNSEAL_IP = "100.64.23.7"
+IDENTITY = {
+    "Self": {"HostName": DRILL, "DNSName": f"{ADDRESS}.", "Tags": ["tag:openbao-drill"]},
+    "Peer": {"node": {"DNSName": "prod-forge-openbao-unseal.example.invalid.",
+                      "Tags": ["tag:openbao-unseal"], "TailscaleIPs": [UNSEAL_IP]}},
+}
 PEER = {"node_id": DRILL, "address": f"{ADDRESS}:8201", "leader": True, "voter": True}
+CHAIN = {"family": "inet", "table": "openbao_guard", "name": "drill_egress",
+         "type": "filter", "hook": "output", "prio": 0, "policy": "accept"}
+RULE = {"family": "inet", "table": "openbao_guard", "chain": "drill_egress"}
+
+
+def match(op, left, right):
+    return {"match": {"op": op, "left": left, "right": right}}
+
+
+def interface(name):
+    return match("==", {"meta": {"key": "oifname"}}, name)
+
+
+RETURN = {"return": None}
 GUARD = {"nftables": [
-    {"chain": {"family": "inet", "table": "openbao_guard", "name": "drill_egress", "hook": "output"}},
-    {"rule": {"family": "inet", "table": "openbao_guard", "chain": "drill_egress", "expr": [
-        {"match": {"op": "==", "left": {"meta": {"key": "skuid"}}, "right": 123}},
-        {"match": {"op": "!=", "left": {"meta": {"key": "oifname"}}, "right": {"set": ["lo", "tailscale0"]}}},
-        {"reject": {"type": "icmpx", "expr": 1}},
-    ]}},
+    {"chain": CHAIN},
+    {"rule": {**RULE, "expr": [match("!=", {"meta": {"key": "skuid"}}, 123), RETURN]}},
+    {"rule": {**RULE, "expr": [interface("lo"), RETURN]}},
+    {"rule": {**RULE, "expr": [interface("tailscale0"), match("==", {"ct": {"key": "direction"}}, 1), RETURN]}},
+    {"rule": {**RULE, "expr": [interface("tailscale0"), match("==", {"payload": {
+        "protocol": "ip", "field": "daddr"}}, UNSEAL_IP),
+        match("==", {"payload": {"protocol": "tcp", "field": "dport"}}, 8200), RETURN]}},
+    {"rule": {**RULE, "expr": [{"reject": {"type": "icmpx", "expr": 1}}]}},
 ]}
 
 COMMAND_FIXTURE = '''#!/usr/bin/env python3
@@ -47,7 +68,11 @@ elif tool == "ssh":
     if args[-1] == "--json":
         print(json.dumps(case["identity"]))
         sys.exit(case["ssh_rc"])
-    if args[-3:] == ["systemctl", "stop", "openbao.service"]:
+    if args[-1].startswith("test ! -e /etc/openbao/restore-drill.consumed"):
+        assert "install -m 0600 /dev/null /etc/openbao/restore-drill.consumed" in args[-1]
+        sys.exit(0)
+    if args[-1].startswith("systemctl disable --now openbao.service"):
+        assert "is-enabled openbao.service" in args[-1] and "is-active openbao.service" in args[-1]
         effect("stop-drill")
         sys.exit(case["stop_rc"])
     assert "nft -jnn list chain inet openbao_guard drill_egress" in args[-1]
@@ -77,6 +102,11 @@ elif tool == "curl":
 elif tool == "bao":
     assert os.environ["BAO_ADDR"] == "https://prod-forge-openbao-drill.example.invalid:8200"
     assert os.environ["BAO_DISABLE_REDIRECTS"] == "true"
+    assert pathlib.Path.home() == root / "scratch"
+    assert pathlib.Path(os.environ["BAO_CONFIG_PATH"]).read_text() == ""
+    assert not (pathlib.Path.home() / ".vault-token").exists()
+    assert "VAULT_TOKEN" not in os.environ
+    assert "BAO_AGENT_ADDR" not in os.environ
     if args[0] == "status":
         assert "BAO_TOKEN" not in os.environ
         print(json.dumps(case["status"]))
@@ -142,6 +172,7 @@ class RestoreDrillTest(unittest.TestCase):
             (root / "r2-reader.env").write_text(
                 "R2_ACCOUNT_ID=synthetic-account\nR2_ACCESS_KEY_ID=synthetic-access-id\n"
                 "R2_SECRET_ACCESS_KEY=synthetic-r2-secret\n")
+            (root / ".vault-token").write_text("synthetic-cached-login")
             with tarfile.open(root / "synthetic.snap", "w:gz") as archive:
                 for name in ("meta.json", "state.bin", "SHA256SUMS"):
                     data = b"synthetic content"
@@ -156,7 +187,9 @@ class RestoreDrillTest(unittest.TestCase):
             result = subprocess.run(
                 ["bash", str(script), *args],
                 env={"PATH": f"{root}:{os.environ['PATH']}", "FIXTURE": temp,
-                     "HOME": temp, "BAO_TOKEN": "synthetic-caller-token"},
+                     "HOME": temp, "BAO_TOKEN": "synthetic-caller-token",
+                     "VAULT_TOKEN": "synthetic-legacy-token", "BAO_CONFIG_PATH": str(root / ".vault"),
+                     "BAO_AGENT_ADDR": "https://synthetic-wrong-endpoint.invalid"},
                 text=True, capture_output=True, timeout=15,
             )
             effects = root / "effects"
@@ -170,7 +203,11 @@ class RestoreDrillTest(unittest.TestCase):
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao-drill", "tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "DNSName": "prod-forge-openbao.example.invalid."}}},
+            {"identity": {**IDENTITY, "Peer": {}}},
+            {"identity": {**IDENTITY, "Peer": {
+                "node": {**IDENTITY["Peer"]["node"], "TailscaleIPs": ["100.64.23.8"]}}}},
             {"ssh_rc": 255}, {"guard": {"nftables": []}}, {"uid": 124},
+            {"guard": {"nftables": GUARD["nftables"][:-1]}},
             {"status": {"type": "static", "initialized": False, "sealed": True}},
             {"status": {"type": "transit", "initialized": True, "sealed": False}},
             {"status_rc": 1}, {"args": ("--live",)},

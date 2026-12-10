@@ -171,6 +171,16 @@
     home: /var/lib/openbao
     create_home: false
 
+- name: Resolve the drill's unseal name locally with its admitted address
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} OPENBAO DRILL UNSEAL ADDRESS"
+    block: "{{ openbao_drill_unseal_ipv4 | first }} {{ openbao_unseal_host }}.{{ openbao_fqdn.split('.', 1)[1] }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: inventory_hostname == 'prod-forge-openbao-drill'
+
 - name: Guard the OpenBao ports on every interface except the tailnet
   ansible.builtin.template:
     src: openbao-guard.nft.j2
@@ -465,7 +475,7 @@
 - name: Start OpenBao and TLS renewal
   ansible.builtin.systemd_service:
     name: "{{ item }}"
-    enabled: true
+    enabled: "{{ inventory_hostname != 'prod-forge-openbao-drill' or item != 'openbao.service' }}"
     state: started
     daemon_reload: true
   loop:

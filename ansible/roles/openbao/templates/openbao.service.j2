@@ -1,5 +1,8 @@
 # {{ ansible_managed }}
 [Unit]
+{% if inventory_hostname == 'prod-forge-openbao-drill' %}
+ConditionPathExists=!/etc/openbao/restore-drill.consumed
+{% endif %}
 Description=OpenBao
 Documentation=https://openbao.org/docs/
 # OpenBao never runs without the nftables port guard.

@@ -121,15 +121,20 @@ The owner proof is `python3 -I scripts/openbao/test-drill-token.py`.
 It uses the pinned OpenBao and SOPS binaries with synthetic loopback data.
 SSH identity and routing remain fixtures.
 The proof covers root generation, encrypted handover, exact revocation, failure cleanup and refusal of duplicate tokens.
+It also refuses a main accessor and preserves another open recovery flow.
+Its native cryptographic lifecycle takes about 13 seconds.
+A cheaper mock cannot prove actual token rejection or SOPS custody.
+This is a new operation, not a reproduced stock defect.
 
 ## Restore a production backup on the isolated drill (#778)
 
 Use a named Deploy record and an exclusive gateway slot. Review the current
-Tailnet plan and the `drill` workspace plan. The Tailnet policy allows the
-gateway to reach the drill's SSH and OpenBao API, and the drill to reach only
-the unseal API. Confirm the device has only `tag:openbao-drill`. A legacy tag,
-unexpected node, or mismatched host key stops the run. The drill's OpenBao
-process has a host firewall rule that denies public network egress.
+Tailnet plan and the `drill` workspace plan. Verify the applied Tailnet
+policy and its route tests before allowing the backup read. The gateway can
+reach the drill's SSH and OpenBao API. The drill's OpenBao process can reply
+to clients and start a connection only to loopback or the named unseal API.
+Confirm the device has only `tag:openbao-drill`. A legacy tag, unexpected
+node, or mismatched host key stops the run.
 
 1. Use the fixed `drill-host-up` operation for the disposable host. Check its
    SSH fingerprint against the approved host record before the first role run.
@@ -146,19 +151,16 @@ process has a host firewall rule that denies public network egress.
    with seal verification, and a local one-voter membership check. The final
    read verifies an existing `gate/audit-*` check marker from the restored copy.
    The receipt contains the object ID and digest, plus pass or fail.
-5. The restore command stops the drill service after an attempted restore. End
-   the drill and revoke its own transit credential with the fixed revoke
-   ceremony. Confirm the revoked access and the named resource cleanup in the
-   Deploy record. The revoke needs the YubiKey. Keep the encrypted accessor
-   until revocation is confirmed. A failed or uncertain restore consumes the
-   target. Reconcile it before another attempt.
+5. An attempted restore marks the drill as used, blocks future service starts
+   and ends with the service stopped and disabled. Delete the named drill
+   resources and revoke its own transit credential with the fixed revoke
+   ceremony. Retire that device's Tailnet registration and its recorded gateway
+   SSH pin. Record each cleanup step and verify the next host's fingerprint
+   before trusting its key. The revoke needs the YubiKey. Keep the encrypted
+   accessor until revocation is confirmed.
 
 Successful source tests qualify the command and role boundaries. A live record
 must show the isolation checks, the stored-backup readback and cleanup.
-It also refuses a main accessor and preserves another open recovery flow.
-Its native cryptographic lifecycle takes about 13 seconds.
-A cheaper mock cannot prove actual token rejection or SOPS custody.
-This is a new operation, not a reproduced stock defect.
 
 ## Three-voter production rollout (#743)
 
