@@ -114,7 +114,9 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
 }')
 install -Dm755 "$component/openclaw-arcforge-wsl" target/arcforge/openclaw-arcforge-wsl
 install -Dm644 "$component/openclaw.desktop" target/arcforge/openclaw.desktop
-# Keep Tauri's product-name entry hidden. WSLg looks up the running window by its app ID.
+# Keep Tauri's product-name entry hidden. WSLg looks up the running window by its app ID
+# and names the Windows shortcut from Name. Use a different Name from the old entry
+# so WSLg can remove that shortcut without deleting the new one on upgrade.
 cp target/arcforge/openclaw.desktop target/arcforge/openclaw-hidden.desktop
 printf 'NoDisplay=true\n' >> target/arcforge/openclaw-hidden.desktop
 pnpm --store-dir "$work/pnpm-store" dlx @tauri-apps/cli@2.11.4 build --bundles deb --config "$config"
@@ -138,6 +140,7 @@ cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge
 cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
 openclaw-arcforge-wsl --help >/dev/null
 cmp "$component/openclaw.desktop" "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
+grep -Fx 'Name=Arc Forge OpenClaw Desktop' "$work/package/usr/share/applications/openclaw-arcforge-desktop.desktop"
 grep -Fx 'NoDisplay=true' "$work/package/usr/share/applications/Arc Forge OpenClaw.desktop"
 test -s "$work/package/usr/share/icons/hicolor/32x32/apps/openclaw-arcforge-desktop.png"
 /usr/bin/python3 "$component/test-wsl-launcher.py" /usr/bin/openclaw-arcforge-wsl
