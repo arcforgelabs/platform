@@ -246,3 +246,16 @@
       delay: 5
       delegate_to: localhost
       when: hostvars['localhost'].openbao_full_cluster and not ansible_check_mode
+
+    - name: Record the Raft configuration after the restarted voter is ready
+      ansible.builtin.copy:
+        content: "{{ openbao_restart_inputs.stdout | hash('sha256') }}\n"
+        dest: /etc/openbao/.applied-raft-inputs
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      when:
+        - not ansible_check_mode
+        - openbao_restart_result is defined and openbao_restart_result is changed

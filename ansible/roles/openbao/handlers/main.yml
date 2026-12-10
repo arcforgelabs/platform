@@ -34,6 +34,7 @@
     name: openbao.service
     state: restarted
     daemon_reload: true
+  register: openbao_restart_result
   listen: Restart OpenBao
 
 - name: Reload sshd
