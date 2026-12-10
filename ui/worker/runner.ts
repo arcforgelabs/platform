@@ -431,7 +431,8 @@ async function queuedArchives(db: ConsoleDb) {
     .prepare(
       `
     SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
-           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by, a.retry_by, a.cancel_by,
+           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by,
+           a.retry_at, a.retry_by, a.cancel_by,
            EXISTS (SELECT 1 FROM box_removals d WHERE d.box_id = a.box_id) AS removal,
            EXISTS (SELECT 1 FROM box_resizes z WHERE z.box_id = a.box_id AND z.state <> 'resized') AS resize
       FROM box_archives a
@@ -475,11 +476,18 @@ async function reportArchive(
   const now = Date.now()
   let write
   if (value.effect === 'blocked') {
+    const revision = value.retry_at ?? null
+    if (
+      revision !== null &&
+      (typeof revision !== 'number' || !Number.isSafeInteger(revision))
+    )
+      throw new BadRequest('The archive request revision is invalid')
     write = db
       .prepare(
-        'UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3'
+        `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
+          AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
       )
-      .bind(now, id, row.state)
+      .bind(now, id, row.state, revision)
   } else if (
     value.effect === 'cancelled' &&
     row.cancel_by &&

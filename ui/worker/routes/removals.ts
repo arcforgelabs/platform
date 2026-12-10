@@ -79,8 +79,6 @@ export const handleRemovals: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   // Closed until the order runner takes delete asks (tofu/console
   // box_removals): then no ask waits with nothing to take it.
-  if (!ctx.removalsOpen && (path !== READY || !ctx.archiveBoxes?.size))
-    return null
   if (path === READY) {
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
     const to = ctx.url.searchParams.get('to') ?? ''
@@ -94,6 +92,7 @@ export const handleRemovals: Route = async (request, ctx) => {
       headers: { location, 'cache-control': 'no-store' },
     })
   }
+  if (!ctx.removalsOpen) return null
   const read = STATE.exec(path)
   const ask = ASK.exec(path)
   if (!read && !ask) return null

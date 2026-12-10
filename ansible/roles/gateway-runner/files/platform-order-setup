@@ -793,6 +793,8 @@ def backup_key(dest, box, replacement=False):
     if os.path.exists(BACKUP_MINTER_ENABLED):
         # The same token as below, from the standing minter (mint-token backup-key fixes the rest).
         standing("backup-key", box, *generation, *allow)
+        if replacement and (os.path.islink(target) or not os.path.isfile(target)):
+            raise Refused("the standing minter did not place the replacement's backup key")
         print(f"platform-order-setup: the backup key of {box} is in its file (standing minter)", flush=True)
         return
     # The same line as the order runner's stage 7 ask (mint_ask). mint-token

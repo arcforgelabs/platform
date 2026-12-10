@@ -2099,7 +2099,7 @@ def main(argv: list[str]) -> int:
 # source drift checks are in the openclaw area), runs the whole playbook.
 # Users runs instead select a dedicated access-data-only playbook.
 MODE_TAGS = {"support": "support", "archive-capture": "preflight,archive-capture",
-             "archive-cancel": "preflight,archive-cancel",
+             "archive-cancel": "archive-cancel",
              "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
@@ -2463,10 +2463,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
-            if login == "arcforge" and mode != "support":
+            if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
             secrets = {}
-            if mode not in ("support", "users"):
+            if mode not in ("support", "users", "archive-cancel"):
                 keys = (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
                         if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
@@ -2587,8 +2587,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         if mode == "support":
             # Base has always-tagged service-user mutations, not needed by SSH.
             cmd += ["--skip-tags", "base"]
-        status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
-        if status == 0 and mode == "archive-capture" and not os.path.exists(archive_hold):
+        if mode == "archive-capture" and not os.path.exists(archive_hold):
             with tempfile.NamedTemporaryFile(mode="w", dir=target_work, delete=False) as stream:
                 pending = stream.name
                 stream.write(point + "\n")
@@ -2599,6 +2598,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             finally:
                 if os.path.exists(pending):
                     os.unlink(pending)
+        status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
         if status == 0 and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
             os.unlink(archive_hold)
         return status

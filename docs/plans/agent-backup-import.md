@@ -78,11 +78,15 @@ compute removal. A failed check leaves the host allocated. Nonempty worktrees on
 the separate host filesystem require a verified additional backup before this
 pilot can archive that server.
 
-The existing operator apply prompt shows the exact one-host Archive plan.
-Approving it hands the saved plan to the runner. The runner checks the source
-identity and reopens and fingerprints the saved recovery point before applying
-that approved plan. An ordinary apply or targeted destroy cannot substitute for
-the Archive request.
+The operator apply prompt shows the one-host Archive plan. Approval records
+its fingerprint. The runner builds a matching plan in its own provider job,
+checks the source identity, and restores the pinned backup in scratch to
+compare its contents with the stopped agent again. Provider removal requires
+both the plan approval and that recovery check.
+
+Cancel Archive closes any pending customer-file change and verifies the
+original server before resuming it. Cloudflare and the archive object stay
+available throughout.
 
 Unarchive creates compute in the same box state and issues an IP-scoped storage
 key for the new provider ID. It stages the pinned object and rechecks its

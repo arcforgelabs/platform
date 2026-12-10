@@ -433,6 +433,9 @@ describe('archive and unarchive', () => {
     const { id } = (await read())!
     expect((await archiveAsk('cancel-archive')).status).toBe(202)
     expect(
+      (await runnerArchive(id, { from: 'requested', effect: 'blocked' })).status
+    ).toBe(409)
+    expect(
       (await runnerArchive(id, { from: 'requested', effect: 'cancelled' }))
         .status
     ).toBe(200)

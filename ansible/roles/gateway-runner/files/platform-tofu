@@ -2094,11 +2094,29 @@ LEAK_GUARD_APPLY_RECEIPT
   fi
 }
 
+customer_archive_configured() {
+  local hold
+  if [ -n "$workspace" ]; then
+    hold="/var/lib/platform-customer-gateway/${workspace#box-}/archive-hold"
+    [ -e "$hold" ] || [ -L "$hold" ] && return 0
+  fi
+  # Reviewed customer forms use unquoted block-map keys.
+  grep -qsE '^[[:space:]]+archive:' ../../customers/*.yaml
+}
+
 archive_plan_gate() {
-  local action="$1" planfile="$2"
+  local action="$1" planfile="$2" affected
+  tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
+  affected="$(
+    python3 -I -c '
+import json, sys
+print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["change"]["actions"]
+          for row in json.load(sys.stdin).get("resource_changes", [])))
+' <"$tmp/archive-plan.json"
+  )" || die "cannot read the customer plan"
+  [ "$affected" = True ] || return 0
   trusted "$LIBEXEC/platform-order-runner"
-  tofu show -json "$planfile" |
-    "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile"
+  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
 }
 
 apply() {
@@ -2126,7 +2144,7 @@ apply() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
-  if [ "$name" = customers ]; then
+  if [ "$name" = customers ] && customer_archive_configured; then
     archive="$(archive_plan_gate preview "$tmp/tfplan")" || die "the archive plan was refused"
   fi
   if [ "$check" = check_leak_guard_plan ]; then
@@ -2180,7 +2198,7 @@ destroy_target() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
-  if [ "$name" = customers ]; then
+  if [ "$name" = customers ] && customer_archive_configured; then
     archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
   fi
   tofu show -json "$tmp/tfplan" | python3 -I -c '
@@ -2241,7 +2259,7 @@ raw() {
   fi
   cd "$stack"
   if [ "$1" != init ] && [ "$1" != workspace ]; then box_state; fi
-  if [ "$name" = customers ] && [ "$1" = apply ]; then
+  if [ "$name" = customers ] && [ "$1" = apply ] && customer_archive_configured; then
     local action=reject
     if [ "$order_runner_ok" = 1 ]; then action=check; fi
     archive_plan_gate "$action" "${@: -1}" || die "the saved customer plan was refused"

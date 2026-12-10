@@ -2888,11 +2888,9 @@ def archive_apply(deps, dest, row, label, operation, original, *, before_apply=N
     if needs_apply:
         if operation == "delete":
             approval = archive_approval_path(deps["state"], row["id"])
-            if not os.path.isfile(approval):
+            current_plan = json.loads(deps["tofu"](dest, stack, "show", "-json", planfile, out=True))
+            if not archive_plan_approved(approval, current_plan):
                 raise Wait("the Archive compute plan awaits approval on the provisioning gateway")
-            planfile = approval
-            approved_plan = json.loads(deps["tofu"](dest, stack, "show", "-json", planfile, out=True))
-            archive_host_plan(approved_plan, row["box_id"], row["account_id"], label, operation, original)
         if before_apply:
             before_apply()
         deps["tofu"](dest, stack, "apply", "-input=false", "-no-color", planfile)
@@ -2904,7 +2902,28 @@ def archive_apply(deps, dest, row, label, operation, original, *, before_apply=N
 
 
 def archive_approval_path(state, archive_id):
-    return os.path.join(state, f"archive-{archive_id}-approved.tfplan")
+    return os.path.join(state, f"archive-{archive_id}-approval.json")
+
+
+def archive_plan_digest(plan):
+    # The provider child can only apply a file from its own live job. Match
+    # the full shown plan content across jobs, omitting the generation time.
+    import hashlib
+
+    selected = {name: value for name, value in plan.items() if name != "timestamp"}
+    return hashlib.sha256(json.dumps(selected, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def archive_plan_approved(path, plan):
+    if os.path.islink(path):
+        raise Refused("the Archive plan approval has unsafe custody")
+    try:
+        with open(path) as stream:
+            approval = json.load(stream)
+    except FileNotFoundError:
+        return False
+    return (approval.get("sha256") == archive_plan_digest(plan)
+            and type(approval.get("at")) is int and 0 <= time.time() - approval["at"] < 2 * 3600)
 
 
 def archive_deletions(plan):
@@ -2958,18 +2977,17 @@ def archive_plan_gate(argv):
         raise Refused("the operator plan names a different recovery point")
     approval = archive_approval_path(STATE, ident)
     if action == "check":
-        if planfile != approval or os.path.islink(approval) or not os.path.isfile(approval):
+        if (planfile != os.path.join(STATE, f"archive-{ident}-delete.tfplan")
+                or not archive_plan_approved(approval, plan)):
             raise Refused("the runner is not applying the exact operator-approved archive plan")
     elif action == "preview":
         print(f"Archive {box}: remove {label} after rechecking recovery point {point[0]}.")
     elif action == "approve":
-        import shutil
         import tempfile
 
-        with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as pending:
+        with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as pending:
             try:
-                with open(planfile, "rb") as source:
-                    shutil.copyfileobj(source, pending)
+                json.dump({"sha256": archive_plan_digest(plan), "at": int(time.time())}, pending)
                 pending.flush()
                 os.fsync(pending.fileno())
                 os.replace(pending.name, approval)
@@ -3015,6 +3033,23 @@ def archive_journal(gh, row):
     return made["number"]
 
 
+def close_pending_archive_pr(gh, archive_id):
+    branch = f'{DATA.split("/")[0]}:{BRANCH_PREFIX}archive-{archive_id}'
+    pulls = gh("GET", f"/repos/{DATA}/pulls?state=open&head={branch}&per_page=10")
+    if not isinstance(pulls, list) or len(pulls) > 1:
+        raise Refused("the pending Archive customer-file change could not be identified")
+    if pulls:
+        number = pulls[0]["number"]
+        try:
+            gh("PATCH", f"/repos/{DATA}/pulls/{number}", {"state": "closed"})
+        except HTTPError as error:
+            if error.status not in (409, 422):
+                raise
+        current = gh("GET", f"/repos/{DATA}/pulls/{number}")
+        if not isinstance(current, dict) or current.get("state") != "closed":
+            raise Refused("the Archive customer-file change is still open")
+
+
 def archive_step(row, deps, main_sha):
     state = row["state"]
     archive_id, account, box = row["id"], row["account_id"], row["box_id"]
@@ -3038,6 +3073,9 @@ def archive_step(row, deps, main_sha):
     code = deps["cut"]()
     namespace = "archive-" + archive_id
     journal = archive_journal(deps["gh"], row)
+    if cancelling:
+        close_pending_archive_pr(deps["gh"], archive_id)
+        main_sha = deps["main"]()
     path = f"{CUSTOMERS}/{account}.yaml"
     existing = blob_at(deps["gh"], path, main_sha).decode()
     with deps["checkout"](main_sha) as dest:
@@ -3045,18 +3083,17 @@ def archive_step(row, deps, main_sha):
         rendered, profile = archive_customer(existing, forms, row, archive=not (restoring or cancelling), cancel=cancelling)
         label = f'prod-gw-{box}-{profile.get("instance", "01")}'
         if cancelling:
-            operation = "capture" if rendered == existing else "delete"
-            _, _, current, pending = archive_cut_plan(deps, dest, row, label, operation, server)
-            if operation == "delete" and not pending:
+            current = deps["archive_server"](dest, row, label)
+            if current is None and server and rendered != existing:
                 report(archive_id, state, "archived", point=point)
                 return
-            if server and current != server:
+            if not current or server and current != server:
                 raise Refused("the original server cannot be proved before cancelling Archive")
             server = current
         elif state == "requested":
             if rendered == existing:
                 raise Refused("archive source changed before verification")
-            deps["archive_ready"]()
+            deps["archive_ready"](box)
             _, _, server, _ = archive_cut_plan(deps, dest, row, label, "capture")
             deps["archive_gateway"]("archive-capture", box, code, main_sha, namespace)
             point, digest = read_archive_receipt(box, namespace, server)
@@ -3077,8 +3114,7 @@ def archive_step(row, deps, main_sha):
 
     if cancelling:
         with deps["checkout"](data_sha) as dest:
-            _, _, current, _ = archive_cut_plan(deps, dest, row, label, "capture")
-            if current != server:
+            if deps["archive_server"](dest, row, label) != server:
                 raise Refused("the archive cancellation would not resume the original host")
         deps["archive_gateway"]("archive-cancel", box, code, data_sha, f"{namespace}:{server}")
         report(archive_id, state, "cancelled", point=point)
@@ -3088,6 +3124,7 @@ def archive_step(row, deps, main_sha):
     operation = "create" if restoring else "delete"
 
     def reconfirm():
+        deps["archive_ready"](box)
         deps["archive_gateway"]("archive-capture", box, code, data_sha, namespace)
         if read_archive_receipt(box, namespace, server) != (point, digest):
             raise Refused("the final recovery point changed while compute removal was pending")
@@ -3128,7 +3165,7 @@ def archive_tick(deps, main_sha):
             message = str(error) if isinstance(error, Refused) else type(error).__name__
             print(f'platform-order-runner: archive {row["id"]} stopped: {message}', file=sys.stderr)
             try:
-                api.report_archive(row["id"], row["state"], "blocked")
+                api.report_archive(row["id"], row["state"], "blocked", retry_at=row.get("retry_at"))
             except HTTPError as report_error:
                 if report_error.status != 409:
                     raise
@@ -3697,12 +3734,35 @@ def run_once(grant_request=None) -> int:
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             return gateway_run([GATEWAY_JOB, mode, box, code, point, "--data", data], env, mode)
 
-        def archive_ready():
+        def archive_server(dest, row, label):
+            box, account = row["box_id"], row["account_id"]
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            output = jobs[dest].run(
+                [TOFU, "output", box_state(box)], cwd=dest, env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if output.returncode:
+                raise Refused("the archive could not read the box's applied state")
+            hosts = json.loads(output.stdout)["gateways"]["value"]
+            host = hosts.get(box)
+            if set(hosts) != {box} or not host or host.get("account") != account or host.get("host") != label:
+                raise Refused("the archive state does not describe this box's host")
+            server = host.get("server_id")
+            if server is not None and (not isinstance(server, str) or not SERVER_ID.fullmatch(server)):
+                raise Refused("the archive state has an invalid bare-metal server ID")
+            return server
+
+        def archive_ready(box):
             if not os.path.exists(BACKUP_MINTER_ENABLED):
                 raise Refused("replacement backup credentials cannot be issued by the standing minter")
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            probe = [f"{TOOLS}/sbin/mint-token", "backup-key", box,
+                     "--server-id", "00000000-0000-4000-8000-000000000000",
+                     "--allow-ip", "192.0.2.1/32", "--dry-run"]
+            if subprocess.run(probe, env=env, stdin=subprocess.DEVNULL, capture_output=True).returncode:
+                raise Refused("the standing minter could not preview a replacement backup key")
 
         def archive_key(box, code):
-            archive_ready()
+            archive_ready(box)
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             if subprocess.run([ORDER_SETUP, "archive-backup-key", box, code], env=env,
                               stdin=subprocess.DEVNULL).returncode:
@@ -3757,6 +3817,7 @@ def run_once(grant_request=None) -> int:
             "checkout": checkout, "tofu": tofu_runner(job_run=lambda argv, *, cwd, **kw: jobs[cwd].run(argv, cwd=cwd, **kw)), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "archive_gateway": archive_gateway, "archive_key": archive_key, "archive_ready": archive_ready,
+            "archive_server": archive_server,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
             "cut": approved_cut, "console_applied": lambda: read_commit(CONSOLE_APPLIED),
             "grafana_applied": lambda: read_commit(GRAFANA_APPLIED), "grafana_lock": grafana_lock,

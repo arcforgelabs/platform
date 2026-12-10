@@ -367,6 +367,12 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertIn(("enable", "--now"), self.service_calls)
         self.assertEqual(rt.resume_after_archive(self.NAMESPACE)["result"], "ok")
 
+    def test_missing_ordinary_agent_state_blocks_capture(self):
+        (self.source / "ordinary.md").write_text("workspace data omitted from the backup")
+        with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped workspace"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertIn(("enable", "--now"), self.service_calls)
+
     def test_stage_binds_the_replacement_to_one_point_and_never_starts_it(self):
         shutil.rmtree(self.source)
         storage = os.path.join(self.home, "source-storage.json")

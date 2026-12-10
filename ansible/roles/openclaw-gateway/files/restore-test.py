@@ -210,7 +210,16 @@ def database_assets(path: Path) -> list:
                     if (sidecar := path.with_name(path.name + suffix)).exists())]
 
 
-def fingerprint(root: Path, assets: list, *, allow_links: bool = True) -> str:
+def regenerable(relative: Path) -> bool:
+    parts = relative.parts
+    return (bool(parts) and parts[0] in {"npm", "npm-runtime", "plugin-runtime-deps", "plugin-skills", "tmp"}
+            or len(parts) > 2 and parts[0] == "extensions" and "node_modules" in parts[2:]
+            or parts[:2] == ("sandbox", "skills-workspaces")
+            or len(parts) >= 4 and parts[0] == "browser" and parts[2] == "user-data"
+            and parts[3] in {"SingletonCookie", "SingletonLock", "SingletonSocket"})
+
+
+def fingerprint(root: Path, assets: list, *, allow_links: bool = True, durable_only: bool = False) -> str:
     def raise_walk_error(error):
         raise error
 
@@ -218,7 +227,11 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True) -> str:
     for directory in assets:
         if directory.is_dir() and not directory.is_symlink():
             for parent, folders, files in os.walk(directory, onerror=raise_walk_error, followlinks=False):
-                paths.update(Path(parent) / name for name in (*folders, *files))
+                parent = Path(parent)
+                if durable_only:
+                    folders[:] = [name for name in folders if not regenerable((parent / name).relative_to(root))]
+                    files = [name for name in files if not regenerable((parent / name).relative_to(root))]
+                paths.update(parent / name for name in (*folders, *files))
     digest = hashlib.sha256()
     for path in sorted(paths):
         if path.name.endswith("-shm"):
@@ -227,6 +240,8 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True) -> str:
         if path.is_symlink():
             if not allow_links:
                 raise Failed("a required recovery folder has a symbolic link")
+            if durable_only and not path.resolve().is_relative_to(root):
+                raise Failed("a recoverable agent path uses a link outside its archived state")
             kind, value = "link", os.readlink(path)
         elif path.is_dir():
             kind, value = "directory", None
@@ -262,6 +277,8 @@ def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) 
         recovery_components(live, live, source_assets)
         if fingerprint(root, restored_assets, allow_links=False) != fingerprint(live, source_assets, allow_links=False):
             raise Failed("the backup omits or changes stopped Knowledge or Lossless data")
+        if fingerprint(root, [root], durable_only=True) != fingerprint(live, [live], durable_only=True):
+            raise Failed("the backup omits or changes stopped workspace or other agent state")
     if portable:
         evidence["sha256"] = fingerprint(root, [root])
     return root, evidence

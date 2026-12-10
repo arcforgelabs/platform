@@ -2652,22 +2652,27 @@ class ArchiveLifecycle(unittest.TestCase):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         before = mock.Mock(side_effect=Refused("the recovery point differs"))
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
-              mock.patch.object(r, "archive_host_plan"),
-              mock.patch.object(r.os.path, "isfile", return_value=True)):
+              mock.patch.object(r, "archive_plan_approved", return_value=True)):
             with self.assertRaisesRegex(Refused, "recovery point"):
                 r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", row, self.LABEL,
                                 "delete", self.OLD, before_apply=before)
-        tofu.assert_called_once_with("checkout", "stack", "show", "-json",
-                                    f"/state/archive-{ORDER_B}-approved.tfplan", out=True)
+        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
 
     def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
-        tofu = mock.Mock()
+        tofu = mock.Mock(return_value='{"resource_changes": []}')
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
-              mock.patch.object(r.os.path, "isfile", return_value=False)):
+              mock.patch.object(r, "archive_plan_approved", return_value=False)):
             with self.assertRaisesRegex(r.Wait, "awaits approval"):
                 r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", self.row("verified"),
                                 self.LABEL, "delete", self.OLD)
-        tofu.assert_not_called()
+        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+
+    def test_approval_matches_plan_content_across_two_live_jobs(self):
+        change = self.host_change("delete")
+        plan = {"resource_changes": [change], "timestamp": "morning"}
+        digest = r.archive_plan_digest(plan)
+        self.assertEqual(r.archive_plan_digest({**plan, "timestamp": "afternoon"}), digest)
+        self.assertNotEqual(r.archive_plan_digest({**plan, "resource_changes": []}), digest)
 
     def test_ordinary_apply_cannot_remove_archive_compute(self):
         host = self.host_change("delete")
