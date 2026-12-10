@@ -89,8 +89,9 @@ box. Set `box_archive_ids` to admit new Archive requests for those boxes.
 Removing a box from the list leaves Cancel Archive and Unarchive available.
 For the initial production pilot, the gateway's `place-key` accepts
 `TF_VAR_box_archive_ids` in `apply/console.env` as `["c235hc"]` to open the
-pilot or `[]` to close it. Load migration 0027 and the gateway's checked
-archive plan guard before applying the Console with the pilot open.
+pilot or `[]` to close it. Apply migration 0027 before the first deployment
+of the Archive-capable Worker, including with the pilot closed. Install the
+gateway's archive plan guard before opening the pilot.
 
 Error reports (optional):
 

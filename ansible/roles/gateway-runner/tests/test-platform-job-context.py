@@ -2482,7 +2482,11 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 path = Path(f"/proc/{provider}/stat")
-                if not path.exists() or path.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                try:
+                    state = path.read_text().rsplit(")", 1)[1].split()[0]
+                except (FileNotFoundError, ProcessLookupError):
+                    break
+                if state == "Z":
                     break
                 time.sleep(0.02)
             else:
