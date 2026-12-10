@@ -19,6 +19,10 @@ PINS = {
     "box-user-sync": Path("/etc/arcforge/platform/box-users-sync.ref"),
 }
 LIMIT = 10
+CUSTOMER_WORK = "/var/lib/platform-customer-gateway"
+CUSTOMER_DATA = ("backups", "imports", "devices", "device-refused")
+CUSTOMER_JOB_DIR = re.compile(r"[bc][a-z0-9]{5}")
+CUSTOMER_CHECKOUT = re.compile(r"[0-9a-f]{40}(?:\.(read|data)-[a-z0-9_]+)?")
 
 # Keep paths in the job receipt limited to shared system locations. The totals
 # include private subtrees without exposing their directory names.
@@ -26,7 +30,7 @@ ROOT_BUCKETS = frozenset({
     "/", "/boot", "/etc", "/home", "/opt", "/opt/platform-tools",
     "/opt/platform-tools/releases", "/opt/platform-tools/sources", "/root", "/srv", "/tmp", "/usr", "/var",
     "/var/cache", "/var/cache/apt", "/var/lib", "/var/lib/arcforge", "/var/lib/containerd", "/var/lib/docker",
-    "/var/lib/platform-box-users-sync", "/var/lib/platform-clawrouter", "/var/lib/platform-customer-gateway",
+    "/var/lib/platform-box-users-sync", "/var/lib/platform-clawrouter", CUSTOMER_WORK,
     "/var/lib/platform-island", "/var/lib/platform-keycloak", "/var/lib/platform-openbao",
     "/var/lib/platform-operator-journal", "/var/lib/platform-order-runner", "/var/lib/platform-public-guard",
     "/var/lib/platform-role", "/var/lib/platform-runner", "/var/lib/platform-staff-keycloak",
@@ -93,12 +97,39 @@ def sizes():
     return rows
 
 
+def customer_workspace_usage(rows, total):
+    """Summarize service storage without reporting customer or checkout names."""
+    data = dict.fromkeys(CUSTOMER_DATA, 0)
+    jobs = 0
+    checkouts = dict.fromkeys(("source", "read", "data"), 0)
+    for relative, allocated in rows:
+        parent, _, child = relative.partition("/")
+        if not child:
+            if parent in data:
+                data[parent] += allocated
+            elif CUSTOMER_JOB_DIR.fullmatch(parent):
+                jobs += allocated
+        elif CUSTOMER_JOB_DIR.fullmatch(parent):
+            checkout = CUSTOMER_CHECKOUT.fullmatch(child)
+            if checkout:
+                checkouts[checkout.group(1) or "source"] += allocated
+    return {
+        "allocated_bytes": total,
+        "service_data_allocated_bytes": data,
+        "job_directories_allocated_bytes": jobs,
+        "checkout_allocated_bytes_by_kind": checkouts,
+        "other_customer_work_allocated_bytes": total - jobs - sum(data.values()),
+        "other_job_allocated_bytes": jobs - sum(checkouts.values()),
+    }
+
+
 def root_usage(filesystem):
     """Measure the root filesystem once, returning only known directory names."""
     buckets = {}
+    customer_rows = []
     try:
         output = subprocess.run(
-            ["/usr/bin/nice", "-n", "19", "/usr/bin/du", "-x", "-B1", "-d3",
+            ["/usr/bin/nice", "-n", "19", "/usr/bin/du", "-x", "-B1", "-d5",
              "--threshold=16777216", "--null", "--", "/"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -116,19 +147,24 @@ def root_usage(filesystem):
         path = os.fsdecode(raw_path)
         if path in ROOT_BUCKETS:
             buckets[path] = int(allocated)
+        elif path.startswith(CUSTOMER_WORK + "/"):
+            customer_rows.append((path[len(CUSTOMER_WORK) + 1:], int(allocated)))
     used = (filesystem.f_blocks - filesystem.f_bfree) * filesystem.f_frsize
     complete = not partial and "/" in buckets
     var_lib_unlisted = None
     if complete and "/var/lib" in buckets:
         listed_children = sum(size for path, size in buckets.items() if path.rpartition("/")[0] == "/var/lib")
         var_lib_unlisted = buckets["/var/lib"] - listed_children
-    return {
+    report = {
         "status": "complete" if complete else "partial",
         "root_used_bytes": used,
         "allocated_bytes_by_path": dict(sorted(buckets.items())),
         "var_lib_unlisted_allocated_bytes": var_lib_unlisted,
         "used_minus_scanned_bytes": used - buckets["/"] if "/" in buckets else None,
     }
+    if complete and CUSTOMER_WORK in buckets:
+        report["customer_gateway_workspace"] = customer_workspace_usage(customer_rows, buckets[CUSTOMER_WORK])
+    return report
 
 
 def inventory(current_source):

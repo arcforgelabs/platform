@@ -652,6 +652,12 @@ totals. The difference between filesystem usage and the scan is a diagnostic
 signal. It can include filesystem metadata, deleted files held open, files
 hidden by other mounts, and changes during the scan. A timed-out or partial scan
 is reported separately from the role copy inventory.
+On a complete root scan, the customer gateway workspace totals break down
+backups, imports, device data, and job directories. The job totals distinguish
+source checkouts from temporary read and data checkouts. The report keeps
+customer IDs and checkout paths private. Smaller directories and other files
+are included in the remaining allocated bytes.
+
 The report is a point-in-time inventory. An unreadable pin or absent process
 reference does not establish that a copy can be removed. The inventory adds
 no deletion step. For a read-only inventory, invoke the wrapper at most once
