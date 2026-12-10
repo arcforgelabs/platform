@@ -30,6 +30,7 @@ REGION = "ap-southeast"
 PLAN = "g6-standard-2"
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 SCHEMA = "keycloak_ha_rehearsal"
+SHARED_FIREWALL = "linode_firewall.rehearsal[0].id"
 KEY_HOLDER = Path("/etc/arcforge/secrets/platform")
 STATE_KEY = "/etc/arcforge/platform/tofu-state/keycloak-rehearsal.sops.yaml"
 AGE_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
@@ -161,13 +162,28 @@ def check_plan(plan, direction, lease_tag=None):
     return bool(changes)
 
 
+def has_unknown(value):
+    if isinstance(value, dict):
+        return any(has_unknown(child) for child in value.values())
+    if isinstance(value, list):
+        return any(has_unknown(child) for child in value)
+    return value is True
+
+
+def source_firewall_binding(main):
+    # The plan reference list alone cannot distinguish a direct assignment
+    # from an expression that computes another value from the same ID.
+    node = re.search(r'^resource "linode_instance" "node" \{\n(.*?)^}', main, re.M | re.S)
+    if not node or re.findall(r"^[ \t]*firewall_id[ \t]*=[ \t]*(.*)$", node[1], re.M) != [SHARED_FIREWALL]:
+        raise ValueError("the reviewed source must directly assign the shared firewall to both nodes")
+
+
 def plan_settings(plan, tag, gateway):
     settings = {"nodes": []}
-    shared_firewall = "linode_firewall.rehearsal[0].id"
     configured = plan.get("configuration", {}).get("root_module", {}).get("resources", [])
     node_firewall = [row.get("expressions", {}).get("firewall_id", {}).get("references", [])
                      for row in configured if row.get("address") == "linode_instance.node"]
-    expected_refs = {shared_firewall, "linode_firewall.rehearsal[0]", "linode_firewall.rehearsal"}
+    expected_refs = {SHARED_FIREWALL, "linode_firewall.rehearsal[0]", "linode_firewall.rehearsal"}
     firewall = next((resource["change"] for resource in plan["resource_changes"] if resource["type"] == "linode_firewall"), {})
     for resource in plan["resource_changes"]:
         after = resource["change"]["after"]
@@ -177,7 +193,7 @@ def plan_settings(plan, tag, gateway):
             if (after.get("region") != REGION or after.get("type") != PLAN or after.get("backups_enabled")
                     or after.get("image") != "linode/ubuntu26.04" or tag not in after.get("tags", [])):
                 raise ValueError("saved Linode plan differs from the approved rehearsal shape")
-            if len(node_firewall) != 1 or shared_firewall not in node_firewall[0] or set(node_firewall[0]) - expected_refs:
+            if len(node_firewall) != 1 or SHARED_FIREWALL not in node_firewall[0] or set(node_firewall[0]) - expected_refs:
                 raise ValueError("both Linodes must attach to the reviewed gateway-only firewall")
             firewall_id = firewall.get("after", {}).get("id")
             if unknown.get("firewall_id"):
@@ -187,14 +203,14 @@ def plan_settings(plan, tag, gateway):
             if not attached:
                 raise ValueError("a planned Linode does not attach to the reviewed firewall")
             fields = {key: after[key] for key in ("label", "region", "type", "image", "backups_enabled")}
-            settings["nodes"].append({**fields, "firewall": shared_firewall})
+            settings["nodes"].append({**fields, "firewall": SHARED_FIREWALL, "firewall_id_pending": unknown.get("firewall_id") is True})
         elif kind == "linode_firewall":
             fields = ("action", "protocol", "ports", "ipv4")
             ingress = [{**{key: rule.get(key) for key in fields}, "ipv6": rule.get("ipv6") or []}
                        for rule in after["inbound"]]
             expected = {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": [f"{gateway}/32"], "ipv6": []}
-            unresolved = unknown.get("inbound", [])
-            if unresolved is True or any(any(rule.get(field) for field in (*fields, "ipv6")) for rule in unresolved):
+            unresolved = unknown.get("inbound") or []
+            if not isinstance(unresolved, list) or any(has_unknown(rule.get(field)) for rule in unresolved for field in (*fields, "ipv6")):
                 raise ValueError("the saved firewall leaves gateway-only ingress unresolved")
             if after.get("inbound_policy") != "DROP" or ingress != [expected] or after.get("outbound_policy") != "ACCEPT":
                 raise ValueError("saved firewall plan differs from the gateway-only SSH rule")
@@ -322,6 +338,7 @@ class Lease:
         activation = {"gateway_ipv4": str(ip), "gateway_ssh_public_key": (self.root / "ssh.pub").read_text().strip(),
                       "run_id": self.record["id"], "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")}
         (self.stack / "rehearsal.tfvars.json").write_text(json.dumps({"keycloak_rehearsal": activation}))
+        source_firewall_binding((self.stack / "main.tf").read_text())
         plan, _ = self.saved_plan("create")
         view = {"plan_id": self.plan_id(), "source": self.record["source"], "journal": self.record["journal"],
                 **plan_settings(plan, self.tag, str(ip)), "managed_creates": sorted(CREATE_ADDRESSES),

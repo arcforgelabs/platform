@@ -69,7 +69,10 @@ class LeaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gateway-only"):
             runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
         firewall["inbound"][0]["ipv6"] = []
-        plan["resource_changes"][0]["change"]["after_unknown"] = {"inbound": [{"ipv6": True}]}
+        change = plan["resource_changes"][0]["change"]
+        change["after_unknown"] = {"inbound": [{"ipv4": [False], "ipv6": []}]}
+        self.assertEqual(runner.plan_settings(plan, "fixture-lease", "192.0.2.8")["firewall"], firewall)
+        change["after_unknown"] = {"inbound": [{"ipv6": True}]}
         with self.assertRaisesRegex(ValueError, "unresolved"):
             runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
 
@@ -97,6 +100,12 @@ class LeaseTest(unittest.TestCase):
         plan["resource_changes"][0]["change"]["after_unknown"] = {"firewall_id": True}
         plan["resource_changes"][1]["change"]["after_unknown"] = {"id": True}
         self.assertEqual(runner.plan_settings(plan, "fixture-lease", "192.0.2.8")["nodes"][0]["firewall"], address)
+
+    def test_source_firewall_binding_is_a_direct_assignment(self):
+        resource = 'resource "linode_instance" "node" {\n  firewall_id = linode_firewall.rehearsal[0].id\n}\n'
+        runner.source_firewall_binding(resource)
+        with self.assertRaisesRegex(ValueError, "directly assign"):
+            runner.source_firewall_binding(resource.replace(".id", ".id + 1"))
 
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
