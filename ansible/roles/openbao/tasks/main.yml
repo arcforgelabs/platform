@@ -51,6 +51,24 @@
   ansible.builtin.set_fact:
     openbao_fqdn: "{{ (openbao_tailscale_status.stdout | from_json).Self.DNSName | regex_replace('\\.$', '') }}"
 
+- name: Read the serving version before a standalone OpenBao role run
+  ansible.builtin.uri:
+    url: "https://{{ openbao_fqdn }}:{{ openbao_port }}/v1/sys/seal-status"
+    return_content: true
+  register: openbao_before_standalone
+  failed_when: false
+  check_mode: false
+  when: not openbao_raft_rollout
+
+- name: Reject an unfinished Raft upgrade in a standalone role run
+  ansible.builtin.assert:
+    that: openbao_before_standalone.json.version == openbao_version
+    quiet: true
+    fail_msg: "Use the Raft rollout to restart a voter with an old running version."
+  when:
+    - openbao_raft_peers | length > 0
+    - openbao_before_standalone.json.version is defined
+
 - name: Install base packages
   ansible.builtin.apt:
     name: [ca-certificates, curl, jq, nftables, openssl, unattended-upgrades]
@@ -166,14 +184,14 @@
     policy_rc_d: 101
   notify: Restart OpenBao
 
-- name: Restart to finish an interrupted Raft version change
+- name: Restart to finish an interrupted version change
   ansible.builtin.debug:
     msg: "The running OpenBao process still uses the previous version."
   changed_when: true
   notify: Restart OpenBao
-  when:
-    - openbao_before_rollout.json.version is defined
-    - openbao_before_rollout.json.version != openbao_version
+  when: >-
+    (openbao_before_rollout.json.version | default(openbao_version)) != openbao_version or
+    (openbao_before_standalone.json.version | default(openbao_version)) != openbao_version
 
 - name: Hold the OpenBao package at this version
   ansible.builtin.dpkg_selections:

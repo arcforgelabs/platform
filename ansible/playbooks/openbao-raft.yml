@@ -23,9 +23,10 @@
     # A voter restart can move leadership. While any voter is listed at a
     # loopback address, a leader move stops the vault (#1216, 14 Nov 2026).
     # raft-recover is the repair; this run refuses until then.
-    - name: Refuse while any Raft voter is listed at a loopback address
+    - name: Read the Raft members and verify their addresses
       ansible.builtin.command:
-        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh", "--addresses"]
+        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh", "--members"]
+      register: openbao_registered_voters
       changed_when: false
       check_mode: false
 
@@ -51,6 +52,7 @@
       ansible.builtin.assert:
         that:
           - openbao_active | length == 1
+          - openbao_registered_voters.stdout_lines | difference(openbao_serving | map(attribute='item') | list) | length == 0
           - not openbao_upgrade_pending or (openbao_serving | length == groups['openbao'] | length)
         quiet: true
 
@@ -78,6 +80,13 @@
     openbao_seal: transit
     openbao_raft_rollout: true
   pre_tasks:
+    - name: Require all voters in the effective play for a version change
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | sort == groups['openbao'] | sort
+        quiet: true
+        fail_msg: "Upgrade the full Raft cluster so the active voter runs last."
+      when: hostvars['localhost'].openbao_upgrade_pending
+
     - name: Recheck the voter before a version change
       ansible.builtin.uri:
         url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"

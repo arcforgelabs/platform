@@ -14,7 +14,8 @@ mode=full
 case "$*" in
   "") ;;
   --addresses) mode=addresses ;;
-  *) die "raft-check takes no arguments, or only --addresses" ;;
+  --members) mode=members ;;
+  *) die "raft-check takes no arguments, --addresses, or --members" ;;
 esac
 BAO_ADDR="$(bao_addr prod-forge-openbao)"
 export BAO_ADDR
@@ -29,7 +30,7 @@ peers="$(bao operator raft list-peers -format=json)"
 # The expected voters are OPENBAO_NODES (lib.sh), the one list every client uses.
 expected="$(printf '%s
 ' $OPENBAO_NODES | jq -R . | jq -s 'sort')"
-[ "$mode" = addresses ] || jq -e --argjson expected "$expected" '
+[ "$mode" != full ] || jq -e --argjson expected "$expected" '
   .data.config.servers as $s |
   ([$s[].node_id] | sort) == $expected and
   all($s[]; .voter == true) and
@@ -41,9 +42,13 @@ if ! jq -e --arg suffix "$suffix" '
   jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers" >&2
   die "a voter is not listed at its own tailnet name on 8201 (#1168); failover is not safe; nothing changed"
 fi
-if [ "$mode" = addresses ]; then
+if [ "$mode" != full ]; then
   jq -e '.data.config.servers | length > 0' <<<"$peers" >/dev/null || die "no Raft voter listed; nothing changed"
-  echo "every listed voter is at its own tailnet name"
+  if [ "$mode" = members ]; then
+    jq -r '.data.config.servers[].node_id' <<<"$peers"
+  else
+    echo "every listed voter is at its own tailnet name"
+  fi
   exit 0
 fi
 printf 'Node\tAddress\tLeader\tVoter\n'
