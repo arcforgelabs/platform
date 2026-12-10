@@ -18,7 +18,7 @@ Use `platform-stack-setup state-key keycloak-rehearsal FULL_MAIN_SHA` to make
 the encrypted passphrase and follow the review and install path in Bootstrap.
 Use `platform-stack-setup keys keycloak-rehearsal FULL_MAIN_SHA` for the R2,
 DNS, and tunnel credentials. Add a read-only Linode child for planning and one
-with `linodes:read_write` and `firewall:read_write` for apply and cleanup via
+with `linodes:read_write`, `firewall:read_write`, and `events:read_only` for apply and cleanup via
 `linode-mint-token`. Revoke the temporary credentials after verification.
 Apply the reviewed `tofu/tailscale` policy before provisioning. Use a temporary
 Tailscale OAuth client restricted to `tag:keycloak-rehearsal` and Auth Keys.
@@ -51,10 +51,13 @@ The probe signs in through node A, verifies both connectors carry traffic,
 waits for Linode's API to show node A offline, then checks the issuer, signing
 keys, existing refresh token, existing browser cookie and a fresh PKCE sign-in
 through B. The receipt includes the Linode IDs and elapsed times. A verified
-cleanup receipt means the two Linodes, their firewalls, both ephemeral
-Tailscale devices, the tunnel, and the DNS entry are gone and the stack is
-reconciled. Drop the dedicated rehearsal schema and revoke
-its PlanetScale login after the run.
+cloud cleanup receipt means the two Linodes, their firewalls, the tunnel,
+and the DNS entry are gone and the stack is reconciled. Check the two exact
+`tailnet_devices_to_verify` names in the [Tailscale Machines console](https://console.tailscale.com/admin/machines)
+after the Linodes are gone. Record when both ephemeral devices have disappeared
+in the deployment journal. The gateway's local peer list can be stale, so
+the runner leaves device verification to the operator. Drop the dedicated
+rehearsal schema and revoke its PlanetScale login after the run.
 
 Run the focused tests without provider credentials from the repository root.
 

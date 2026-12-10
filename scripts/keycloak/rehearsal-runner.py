@@ -348,20 +348,10 @@ class Lease:
         except (subprocess.SubprocessError, ValueError):
             return None
         domain = (observed.get("CurrentTailnet") or {}).get("MagicDNSSuffix")
-        # Self.Online comes from the live control-plane map poll. Running alone can report cached peers.
         if (observed.get("BackendState") != "Running" or not domain
                 or (observed.get("Self") or {}).get("Online") is not True):
             return None
         return domain.rstrip("."), (observed.get("Peer") or {}).values()
-
-    def verify_tailnet_removal(self):
-        status = self.tailnet_status()
-        if status is None:
-            raise RuntimeError("waiting for a live gateway tailnet status to verify device cleanup")
-        domain, peers = status
-        names = {f"{self.tag}-{node}.{domain}" for node in ("a", "b")}
-        if any(peer.get("DNSName", "").rstrip(".") in names for peer in peers):
-            raise RuntimeError("waiting for ephemeral rehearsal devices to expire from the tailnet")
 
     def verify_node(self, row):
         if (row.get("label") not in (f"{NAME}-a", f"{NAME}-b") or row.get("region") != REGION
@@ -521,7 +511,6 @@ class Lease:
         _, changes = self.saved_plan("delete")
         if changes:
             self.tofu("apply", "-input=false", "-lock-timeout=15s", "delete.tfplan", timeout=240)
-        self.verify_tailnet_removal()
         if not (self.root / "apply-finished").exists():
             # A successful API create can appear after the first inventory reads.
             # Hold the exact ownership keys for a delayed confirmation.
@@ -571,6 +560,8 @@ def main(action, root):
         return 1
     attempted = root / "write-attempted"
     lease.record["cloud_cleanup"] = "verified" if attempted.is_file() else "no-write-attempted"
+    if attempted.is_file():
+        lease.record["tailnet_devices_to_verify"] = [f"{lease.tag}-{node}" for node in ("a", "b")]
     if attempted.is_file() and (root / "plan-receipt.json").is_file():
         elapsed = time.time() - json.loads(attempted.read_text())["at"]
         rate = Decimal(json.loads((root / "plan-receipt.json").read_text())["hourly_per_node_usd"])

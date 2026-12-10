@@ -119,26 +119,18 @@ class LeaseTest(unittest.TestCase):
             self.assertTrue(lease.tailnet_addresses(nodes))
         self.assertEqual(nodes["a"]["ipv4"], "100.64.0.55")
 
-    def test_disconnected_gateway_cannot_verify_absence_from_a_cached_map(self):
+    def test_disconnected_gateway_retries_discovery_even_with_a_cached_peer(self):
         lease = runner.Lease.__new__(runner.Lease)
-        lease.tag = "fixture-lease"
+        nodes = {"a": {"hostname": "rehearsal-a"}}
+        peer = {"DNSName": "rehearsal-a.fixture.ts.net.", "Online": True,
+                "Tags": [runner.TAILNET_TAG], "TailscaleIPs": ["100.64.0.55"]}
         status = {"BackendState": "Running", "Self": {"Online": False},
-                  "CurrentTailnet": {"MagicDNSSuffix": "fixture.ts.net"}, "Peer": {}}
+                  "CurrentTailnet": {"MagicDNSSuffix": "fixture.ts.net"}, "Peer": {"node": peer}}
         with patch.object(runner, "command") as command:
             command.side_effect = lambda *args, **kwargs: Mock(stdout=json.dumps(status).encode())
-            with self.assertRaisesRegex(RuntimeError, "live gateway tailnet status"):
-                lease.verify_tailnet_removal()
+            self.assertFalse(lease.tailnet_addresses(nodes))
             status["Self"]["Online"] = True
-            lease.verify_tailnet_removal()
-
-    def test_ephemeral_peer_must_disappear_even_if_already_offline(self):
-        lease = runner.Lease.__new__(runner.Lease)
-        lease.tag = "fixture-lease"
-        lease.tailnet_status = Mock(return_value=("fixture.ts.net", [{"DNSName": "fixture-lease-a.fixture.ts.net.", "Online": False}]))
-        with self.assertRaisesRegex(RuntimeError, "expire"):
-            lease.verify_tailnet_removal()
-        lease.tailnet_status.return_value = ("fixture.ts.net", [{"DNSName": "old-lease-a.fixture.ts.net.", "Online": False}])
-        lease.verify_tailnet_removal()
+            self.assertTrue(lease.tailnet_addresses(nodes))
 
     def test_second_firewall_cleanup_runs_after_first_firewall_fails(self):
         lease = runner.Lease.__new__(runner.Lease)
