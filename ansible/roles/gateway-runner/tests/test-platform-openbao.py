@@ -61,7 +61,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
             with self.assertRaises(SystemExit):po.parse([step,"main"])
 
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "gateway-role", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))

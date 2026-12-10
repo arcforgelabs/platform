@@ -39,6 +39,8 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in.
                Reads the recovery key on stdin, from
                 scripts/openbao/staff-ceremony.sh on a YubiKey workstation
+    gateway-role  staff-setup.sh --gateway-role-only, with the recovery key
+                  on stdin through staff-ceremony.sh --gateway-role-only
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
                 Agent on each machine that signs in with a certificate
     arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
@@ -137,6 +139,7 @@ STEPS = {
     "raft-recover": ("", ["scripts/openbao/raft-recover.sh"]),
     "revoke-stray-root": ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "gateway-role": ("", ["scripts/openbao/staff-setup.sh", "--gateway-role-only"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
     "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
@@ -209,7 +212,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 def parse(argv: list[str]) -> tuple[str, str]:
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
-            or (argv[0] in ("publish", *CLIENT_STEPS) and argv[1] == "main"):
+            or (argv[0] in ("publish", "gateway-role", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -270,12 +273,13 @@ def main(argv: list[str]) -> int:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if step in CLIENT_STEPS
+        strict_main = step in CLIENT_STEPS or step == "gateway-role"
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
-        if staff_write:
-            # Old staff scripts could recreate the machine role and signer.
+        if staff_write or step == "gateway-role":
+            # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, "src", sha)

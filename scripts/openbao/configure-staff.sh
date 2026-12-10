@@ -4,7 +4,7 @@
 # CA pki-machines/ with its cert roles, and of the policies.
 #
 #   scripts/openbao/configure-staff.sh --check   pins only, offline
-#   BAO_TOKEN=<root> scripts/openbao/configure-staff.sh
+#   BAO_TOKEN=<root> scripts/openbao/configure-staff.sh [--gateway-role-only]
 #
 # Only a root token can change sign-in (platform-gateway.hcl denies it), so
 # staff-setup.sh runs this with a root token it makes and revokes. Safe to run
@@ -16,14 +16,17 @@
 . "$(dirname "$0")/lib.sh"
 
 need_tools jq openssl
-[ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --check ]; } || die "use configure-staff.sh [--check]"
+case "$#:${1:-}" in
+  0:|1:--check|1:--gateway-role-only) ;;
+  *) die "use configure-staff.sh [--check|--gateway-role-only]" ;;
+esac
 
 roboforge_state="$REPO/scripts/openbao/roboforge-withdrawn"
 roboforge_enrollment="$REPO/hosts/prod-gw-c235hc-01/operator-enrollment.json"
 if [ "${1:-}" != --check ]; then
   need_tools bao
   [ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
-  if [ -e "$roboforge_state" ]; then
+  if [ "$#" = 0 ] && [ -e "$roboforge_state" ]; then
     [ "$(cat "$roboforge_state")" = prod-gw-c235hc-01 ] || die "invalid RoboForge withdrawal marker"
     bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cutoff
     if ! bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cleanup; then
@@ -48,6 +51,64 @@ while IFS= read -r key; do
 done < <(jq -c '.jwt_validation_pubkeys[]' <<<"$config")
 if [ "${1:-}" = --check ]; then
   say "pins: $(jq '.public_keys | length' "$pins") ES256 key(s) for $(jq -r .bound_issuer "$pins")"
+  exit 0
+fi
+
+configure_gateway_role() {
+  # The direct gateway role client has no aliases into staff or mint policies.
+  local mounts mount_type
+  mounts="$(bao auth list -format=json)"
+  mount_type="$(jq -er '
+    if type != "object" then error("invalid auth mount reply")
+    elif has("jwt-gateway-role/") then
+      if ."jwt-gateway-role/".type == "jwt" then "jwt" else error("wrong approval mount type") end
+    else "absent"
+    end' <<<"$mounts")" || die "cannot verify the dedicated approval mount"
+  if [ "${1:-}" = --gateway-role-only ]; then
+    local roles status=0
+    if [ "$mount_type" = jwt ]; then
+      roles="$(bao list -format=json auth/jwt-gateway-role/role)" || status=$?
+      case "$status" in
+        0) jq -e 'type == "array" and all(.[]; . == "gateway-role")' <<<"$roles" >/dev/null ||
+             die "dedicated approval mount has another role" ;;
+        2) jq -e 'type == "object" and length == 0' <<<"$roles" >/dev/null ||
+             die "cannot verify the empty approval role list" ;;
+        *) die "cannot inspect the dedicated approval role list" ;;
+      esac
+    fi
+    bao policy write gateway-role-auth "$REPO/scripts/openbao/policies/gateway-role-auth.hcl" >/dev/null
+  fi
+  if [ "$mount_type" = absent ]; then
+    bao auth enable -path=jwt-gateway-role jwt >/dev/null
+  fi
+  printf '%s' "$config" | bao write auth/jwt-gateway-role/config - >/dev/null
+  jq -n '{role_type: "jwt", bound_audiences: ["openbao-gateway-role"], user_claim: "sub",
+    bound_claims: {azp: "openbao-gateway-role", gateway_role_action: "prod-forge-gateway/role-run"},
+    claim_mappings: {sub: "private_subject", gateway_role_holder: "configured_holder", gateway_role_action: "action"},
+    token_policies: ["gateway-role-auth"], token_no_default_policy: true,
+    token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
+  }' | bao write auth/jwt-gateway-role/role/gateway-role - >/dev/null
+}
+
+if [ "${1:-}" = --gateway-role-only ]; then
+  configure_gateway_role --gateway-role-only
+  bao read -format=json auth/jwt-gateway-role/config | jq -e --argjson expected "$config" '
+    def normalized: map(gsub("\\s"; "")) | sort;
+    .data | .bound_issuer == $expected.bound_issuer and .jwt_supported_algs == $expected.jwt_supported_algs
+    and (.jwt_validation_pubkeys | normalized) == ($expected.jwt_validation_pubkeys | normalized)
+    and .default_role == "" and .jwks_url == "" and .oidc_discovery_url == ""
+  ' >/dev/null || die "dedicated approval issuer failed readback"
+  bao read -format=json auth/jwt-gateway-role/role/gateway-role | jq -e '
+    .data | .role_type == "jwt" and .user_claim == "sub" and .bound_audiences == ["openbao-gateway-role"]
+    and .claim_mappings == {sub: "private_subject", gateway_role_holder: "configured_holder", gateway_role_action: "action"}
+    and .bound_claims == {azp: "openbao-gateway-role", gateway_role_action: "prod-forge-gateway/role-run"}
+    and .token_policies == ["gateway-role-auth"] and .token_no_default_policy
+    and .token_ttl == 300 and .token_max_ttl == 300 and .token_explicit_max_ttl == 300
+  ' >/dev/null || die "dedicated approval rule failed readback"
+  if [ "$(bao policy read gateway-role-auth)" != "$(cat "$REPO/scripts/openbao/policies/gateway-role-auth.hcl")" ]; then
+    die "dedicated approval policy failed readback"
+  fi
+  say "dedicated gateway approval rule configured and verified"
   exit 0
 fi
 
@@ -143,17 +204,7 @@ jq -n '{role_type: "jwt", bound_audiences: ["openbao-git-repair"], user_claim: "
   token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
 }' | bao write auth/jwt-git-repair/role/c235hc-git-repair - >/dev/null
 
-# The direct gateway role client has no aliases into staff or mint policies.
-if ! bao auth list -format=json | jq -e 'has("jwt-gateway-role/")' >/dev/null; then
-  bao auth enable -path=jwt-gateway-role jwt >/dev/null
-fi
-printf '%s' "$config" | bao write auth/jwt-gateway-role/config - >/dev/null
-jq -n '{role_type: "jwt", bound_audiences: ["openbao-gateway-role"], user_claim: "sub",
-  bound_claims: {azp: "openbao-gateway-role", gateway_role_action: "prod-forge-gateway/role-run"},
-  claim_mappings: {sub: "private_subject", gateway_role_holder: "configured_holder", gateway_role_action: "action"},
-  token_policies: ["gateway-role-auth"], token_no_default_policy: true,
-  token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m"
-}' | bao write auth/jwt-gateway-role/role/gateway-role - >/dev/null
+configure_gateway_role
 
 # Machine sign-in (Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
