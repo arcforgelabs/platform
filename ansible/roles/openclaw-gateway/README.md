@@ -69,7 +69,10 @@ change a safe default and takes that risk.
 
 Every box, customer and internal, gets the same memory setup (Samuel, 17
 November 2026, V1). `plugins.yml` installs the reviewed Lossless package with
-the stock `openclaw plugins install` and refuses version drift. The
+the stock `openclaw plugins install` and refuses unreviewed versions. The
+box-specific ClawHub map selects the publisher’s catalog release for a fresh
+install. A mapped box also accepts the default release during rollout and
+rollback. The role preserves an existing reviewed installation. The
 recommended setup gives the stock slots `memory: knowledge` (bundled
 Knowledge, its maintenance on the box's time zone) and
 `contextEngine: lossless-claw`, turns `memory-core` off and keeps memory

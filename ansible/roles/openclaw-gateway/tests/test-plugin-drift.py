@@ -12,16 +12,28 @@ ROLE = Path(__file__).resolve().parents[1]
 
 
 class PluginDrift(unittest.TestCase):
-    def test_reports_drift_and_leaves_existing_packages_unchanged(self):
-        for installed in ("1.3.0", "1.2.0"):
-            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as tmp:
+    def test_scopes_catalog_release_to_migration_box(self):
+        for box, installed, source, selector, refusal in (
+            ("c235hc", "1.3.0", None, None, "reviewed=1.2.0"),
+            ("c235hc", "1.2.0", None, None, None),
+            ("c235hc", None, None, "npm:@martian-engineering/lossless-claw@1.2.0", None),
+            ("b2ka0z", "1.3.0", "clawhub", None, None),
+            ("b2ka0z", "1.3.0", "npm", None, "ClawHub provenance does not match"),
+            ("b2ka0z", "1.2.0", None, None, None),
+            ("b2ka0z", None, None, "clawhub:@martian-engineering/lossless-claw@1.3.0", None),
+        ):
+            with self.subTest(box=box, installed=installed, source=source), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 calls = root / "calls.jsonl"
                 cli = root / "cli.py"
+                plugins = [] if installed is None else [
+                    {"id": "lossless-claw", "version": installed, "source": "SYNTHETIC-PRIVATE-PATH"}
+                ]
+                catalog = {"source": source, "version": installed, "clawhubPackage": "@martian-engineering/lossless-claw"}
                 cli.write_text(
                     "import json,sys\n"
                     f"with open({str(calls)!r}, 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-                    f"print(json.dumps({{'plugins': [{{'id': 'lossless-claw', 'version': {installed!r}, 'source': 'SYNTHETIC-PRIVATE-PATH'}}]}}))\n"
+                    f"print(json.dumps({{'install': {catalog!r}}} if sys.argv[2]=='inspect' else {{'plugins': {plugins!r}}}))\n"
                 )
                 play = root / "play.json"
                 play.write_text(json.dumps([{
@@ -31,6 +43,7 @@ class PluginDrift(unittest.TestCase):
                         "openclaw_gateway_user": os.environ["USER"],
                         "openclaw_gateway_env": {}, "ansible_become": False,
                         "openclaw_gateway_lossless_version": "1.2.0",
+                        "openclaw_gateway_customer": {"id": box},
                         "openclaw_gateway_box_stats": False,
                     },
                     "tasks": [{"ansible.builtin.include_role": {
@@ -42,14 +55,20 @@ class PluginDrift(unittest.TestCase):
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
                     env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)),
                 )
-                self.assertEqual(calls.read_text().splitlines(), [json.dumps(["plugins", "list", "--json"])])
+                expected_calls = [["plugins", "list", "--json"]]
+                if source:
+                    expected_calls.append(["plugins", "inspect", "lossless-claw", "--json"])
+                if selector:
+                    expected_calls.append([
+                        "plugins", "install", selector, "--force", "--pin", "--no-enable", "--accept-capabilities"
+                    ])
+                self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], expected_calls)
                 self.assertNotIn("SYNTHETIC-PRIVATE-PATH", result.stdout)
-                if installed == "1.2.0":
-                    self.assertEqual(result.returncode, 0, result.stdout)
-                else:
+                if refusal:
                     self.assertEqual(result.returncode, 2, result.stdout)
-                    self.assertIn("installed=1.3.0", result.stdout)
-                    self.assertIn("reviewed=1.2.0", result.stdout)
+                    self.assertIn(refusal, result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":
