@@ -46,23 +46,31 @@ def live_references(device):
         if not process.name.isdecimal():
             continue
         try:
-            with (process / "maps").open(errors="surrogateescape") as mappings:
-                for mapping in mappings:
-                    fields = mapping.rstrip("\n").split(maxsplit=5)
-                    if len(fields) == 6:
-                        protect(fields[5])
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        except OSError:
-            unreadable_references += 1
-
-        try:
             threads = list((process / "task").iterdir())
         except (FileNotFoundError, ProcessLookupError):
+            # A thread-group leader can exit before the rest of its group.
+            # Missing task entries then do not prove the process is gone.
+            unreadable_references += int(process.exists())
             continue
         except OSError:
             unreadable_references += 1
             continue
+        if not threads:
+            unreadable_references += int(process.exists())
+            continue
+        for thread in threads:
+            try:
+                with (thread / "maps").open(errors="surrogateescape") as mappings:
+                    for mapping in mappings:
+                        fields = mapping.rstrip("\n").split(maxsplit=5)
+                        if len(fields) == 6:
+                            protect(fields[5])
+            except OSError:
+                continue
+            break
+        else:
+            unreadable_references += int(process.exists())
+
         links = [(process / "exe", True)]
         for thread in threads:
             # Threads in a group share mappings but may unshare their
@@ -71,7 +79,7 @@ def live_references(device):
             try:
                 links.extend((link, True) for link in (thread / "fd").iterdir())
             except (FileNotFoundError, ProcessLookupError):
-                continue
+                unreadable_references += int(thread.exists())
             except OSError:
                 unreadable_references += 1
                 unreadable_sizes += 1

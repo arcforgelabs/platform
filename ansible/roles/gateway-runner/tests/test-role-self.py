@@ -196,12 +196,21 @@ class RoleCheckCleanupTests(unittest.TestCase):
             thread_fds = process / "task" / "102" / "fd"
             thread_fds.mkdir(parents=True)
             (thread_fds / "5").symlink_to(payload)
-            (process / "maps").touch()
+            for thread in (process / "task").iterdir():
+                (thread / "maps").touch()
             with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
                  mock.patch.object(role_cleanup, "PROC_ROOT", processes):
                 protected, sizes = role_cleanup.live_references(root.stat().st_dev)
             self.assertEqual(protected, {name})
             self.assertEqual(sizes["allocated_bytes"], 0)
+
+    def test_visible_process_without_a_task_directory_refuses_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            processes = Path(directory)
+            (processes / "101").mkdir()
+            with mock.patch.object(role_cleanup, "PROC_ROOT", processes):
+                with self.assertRaisesRegex(ValueError, "incomplete process references"):
+                    role_cleanup.live_references(processes.stat().st_dev)
 
     def test_failure_to_read_a_pin_leaves_every_copy_and_no_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
