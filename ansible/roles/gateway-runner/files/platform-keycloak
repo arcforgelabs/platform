@@ -138,6 +138,8 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step in EMERGENCY_ADMIN_STEPS and (os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty()):
+        raise SystemExit("emergency admin enrollment requires Samuel's attended hardware operator session")
     # The normal playbook can restart the original connector. Serialize it
     # with connector installation and the one-at-a-time stop test.
     serialized = step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS)
