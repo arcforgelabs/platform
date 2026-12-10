@@ -194,13 +194,24 @@ stored hashed by Keycloak.
   If the bootstrap credential was retired, use private host recovery.
   Verify the private console reaches the sign-in page, the public host
   blocks master, and the public arcforge issuer and sign-in still work.
-- **Later, step 6.2 (phase 6):** paper break-glass, the same
-  as for staff systems, once an offsite place exists. One change here adds
-  `CONFIGURE_RECOVERY_AUTHN_CODES` in the master realm and one human admin
-  who sets a password, a one-time code and recovery codes at first sign-in on
-  the tailnet admin console, and prints them in that same sitting (they are
-  shown once). No reinstall, and no secret passes through OpenTofu state.
-  This admin runs the box; it is not a way into a customer's people.
+- **Named emergency admin (step 6.2):** Use the admitted hardware operator
+  on the gateway with a Deploy record and the exact installed main SHA.
+  Run `sudo -n platform-keycloak master-admin-enroll <main SHA>` in the
+  operator's terminal. Enter the approved Arc Forge email and a unique setup password.
+  The tool prepares the named account in the private master realm with
+  no admin role. It enables passkeys in the existing Keycloak browser flow.
+  An existing account without the unprivileged enrollment group needs review.
+  Sign in at the private `/realms/master/account/` page and register a
+  YubiKey. Keep a separately stored spare key for emergency recovery.
+  Once enrollment is verified, run
+  `sudo -n platform-keycloak master-admin-activate <same SHA>`. This checks
+  for a passkey, removes the setup password, ends any setup sessions and
+  grants the master `admin` role. Enter the same approved email when asked.
+  Test the private admin console from a
+  fresh session with a YubiKey. Check public master denial and the public
+  customer issuer. After enrollment, each browser login works directly over
+  Tailscale. It requires neither the gateway nor Google or OpenBao sign-in.
+  Preserve the private host recovery path as a separate way in.
 
 ## Credentials
 

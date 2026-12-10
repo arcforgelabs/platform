@@ -14,6 +14,8 @@
 # Private credential stdin is never a sudo I/O recording. Command audit remains.
 Defaults!/usr/local/sbin/platform-fergus-release-token !log_input, !log_output
 Defaults!/usr/local/sbin/platform-org-actions-pin !use_pty, !log_input, !log_output
+Cmnd_Alias KEYCLOAK_EMERGENCY_ADMIN = /usr/local/sbin/platform-keycloak ^master-admin-(enroll|activate) [0-9a-f]{40}$
+Defaults!KEYCLOAK_EMERGENCY_ADMIN !log_input, !log_output
 {% for op in platform_operators %}
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
