@@ -27485,6 +27485,72 @@ ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
 `
+  },
+  {
+    version: 3,
+    d1: ["0027"],
+    sql: `
+CREATE TABLE box_archives (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders(id),
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested'
+    CHECK (state IN ('requested', 'verified', 'archived', 'restoring', 'restored', 'cancelled')),
+  backup_key TEXT,
+  backup_sha256 TEXT,
+  source_server_id TEXT,
+  restore_requested_by TEXT,
+  restore_requested_at BIGINT,
+  retry_at BIGINT,
+  retry_by TEXT,
+  cancel_by TEXT,
+  blocked_at BIGINT,
+  CHECK ((state IN ('requested', 'cancelled') AND backup_key IS NULL AND backup_sha256 IS NULL AND source_server_id IS NULL)
+      OR (state <> 'requested' AND backup_key IS NOT NULL AND backup_sha256 IS NOT NULL AND source_server_id IS NOT NULL)),
+  CHECK ((restore_requested_by IS NULL) = (restore_requested_at IS NULL)),
+  CHECK ((retry_by IS NULL) = (retry_at IS NULL)),
+  CHECK (state NOT IN ('restoring', 'restored') OR restore_requested_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX box_archives_open ON box_archives (box_id) WHERE state NOT IN ('restored', 'cancelled');
+CREATE INDEX box_archives_queue ON box_archives (state, requested_at);
+-- The three account routes must serialize even when two tabs submit at once.
+CREATE FUNCTION lock_box_lifecycle() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.box_id, 0));
+  IF TG_TABLE_NAME = 'box_archives' THEN
+    IF NEW.state NOT IN ('restored', 'cancelled') AND (
+      EXISTS (SELECT 1 FROM box_removals WHERE box_id = NEW.box_id) OR
+      EXISTS (SELECT 1 FROM box_resizes WHERE box_id = NEW.box_id AND state <> 'resized')
+    ) THEN
+      RAISE EXCEPTION 'box lifecycle conflict';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM box_archives WHERE box_id = NEW.box_id AND state NOT IN ('restored', 'cancelled')) THEN
+    RAISE EXCEPTION 'box lifecycle conflict';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER archive_blocks_removal BEFORE INSERT ON box_removals
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER archive_blocks_resize BEFORE INSERT ON box_resizes
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER lifecycle_blocks_archive BEFORE INSERT ON box_archives
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+ALTER TABLE box_archives ENABLE ROW LEVEL SECURITY;
+ALTER TABLE box_archives FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON box_archives TO console_system USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_read ON box_archives FOR SELECT TO console_app USING (account_id = app_account());
+CREATE POLICY account_ask ON box_archives FOR INSERT TO console_app
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
+CREATE POLICY account_followup ON box_archives FOR UPDATE TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'))
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'));
+GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
+GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
+  UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
+`
   }
 ];
 
@@ -28831,24 +28897,159 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ mascot });
 }, "handleAppearance");
 
+// worker/routes/archives.ts
+var BOX2 = "[bc][0-9a-hjkmnp-tv-z]{5}";
+var ASK = new RegExp(
+  `^/api/high/claws/(${BOX2})/(archive|unarchive|cancel-archive)$`
+);
+function archiveBoxes(value) {
+  const valid = new RegExp(`^${BOX2}$`);
+  return new Set((value ?? "").split(",").filter((box3) => valid.test(box3)));
+}
+__name(archiveBoxes, "archiveBoxes");
+function archiveStatus(row) {
+  const blocked = row.blocked_at != null && (row.retry_at ?? 0) <= row.blocked_at;
+  if (row.state === "restoring" || row.restore_requested_at != null)
+    return blocked ? "restore-blocked" : "unarchiving";
+  if (row.state === "archived") return "archived";
+  if (row.cancel_by)
+    return blocked ? "archive-cancel-blocked" : "archive-cancelling";
+  return blocked ? "archive-blocked" : "archiving";
+}
+__name(archiveStatus, "archiveStatus");
+async function openArchives(db) {
+  const { results } = await db.prepare(
+    `SELECT id, box_id, state, restore_requested_at, retry_at, blocked_at, cancel_by
+                FROM box_archives WHERE state NOT IN ('restored', 'cancelled')`
+  ).all();
+  return new Map(results.map((row) => [row.box_id, row]));
+}
+__name(openArchives, "openArchives");
+async function archiveConflict(db, box3) {
+  return Boolean(
+    await db.prepare(
+      "SELECT id FROM box_archives WHERE box_id = ? AND state NOT IN ('restored', 'cancelled')"
+    ).bind(box3).first()
+  );
+}
+__name(archiveConflict, "archiveConflict");
+var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
+  const action2 = ASK.exec(ctx.url.pathname);
+  if (!action2) return null;
+  const [, box3, verb] = action2;
+  if (!ctx.data || !ctx.dir) return json({ error: "not found" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === box3 && r.account
+  );
+  if (!record?.account) throw new HttpError(404, "not found");
+  await authorizeBox(ctx.dir, ctx.identity, record.account, box3, "boxes.remove");
+  if (!ctx.identity.fresh)
+    return json({ error: "Sign in again to continue.", reason: "fresh" }, 401);
+  const content = await request.json().catch(() => null);
+  if (content?.confirm !== box3)
+    return json({ error: `Type the agent ID ${box3} to continue.` }, 400);
+  const db = await ctx.data.forAccount(record.account);
+  const current2 = (await openArchives(db)).get(box3);
+  const status2 = current2 ? archiveStatus(current2) : null;
+  const now = Date.now();
+  if (current2) {
+    if (verb === "cancel-archive" && (status2 === "archiving" || status2 === "archive-blocked" || status2 === "archive-cancel-blocked")) {
+      const cancellation = await db.prepare(
+        `UPDATE box_archives SET cancel_by = ?1, retry_by = ?1, retry_at = ?2
+          WHERE id = ?3 AND state IN ('requested', 'verified')
+            AND (blocked_at = ?4 OR (blocked_at IS NULL AND ?4 IS NULL))`
+      ).bind(
+        ctx.identity.uid,
+        Math.max(now, (current2.blocked_at ?? 0) + 1),
+        current2.id,
+        current2.blocked_at
+      ).run();
+      if (!cancellation.meta.changes)
+        return json(
+          { error: "The archive state changed. Refresh and try again." },
+          409
+        );
+    } else if (status2 === "archive-blocked" && verb === "archive" || status2 === "restore-blocked" && verb === "unarchive") {
+      await db.prepare(
+        `UPDATE box_archives SET retry_at = ?1, retry_by = ?4
+                          WHERE id = ?2 AND state NOT IN ('restored', 'cancelled') AND blocked_at = ?3`
+      ).bind(
+        Math.max(now, (current2.blocked_at ?? 0) + 1),
+        current2.id,
+        current2.blocked_at,
+        ctx.identity.uid
+      ).run();
+    } else if (status2 === "archived" && verb === "unarchive") {
+      await db.prepare(
+        `UPDATE box_archives SET restore_requested_at = ?1, restore_requested_by = ?2,
+                                 retry_at = NULL, retry_by = NULL
+                          WHERE id = ?3 AND state = 'archived' AND restore_requested_at IS NULL`
+      ).bind(now, ctx.identity.uid, current2.id).run();
+    } else {
+      return json(
+        { error: "An archive or unarchive request already exists.", status: status2 },
+        409
+      );
+    }
+  } else {
+    if (verb !== "archive")
+      return json({ error: "This agent has no archive." }, 409);
+    if (!ctx.archiveBoxes?.has(box3)) return json({ error: "not found" }, 404);
+    try {
+      const queued = await db.prepare(
+        `
+      INSERT INTO box_archives (id, account_id, box_id, order_id, requested_by, requested_at)
+      SELECT ?1, o.account_id, r.box_id, o.id, ?2, ?3
+        FROM runner_orders r JOIN checkout_orders o ON o.id = r.order_id
+       WHERE r.box_id = ?4 AND o.account_id = ?5 AND r.state = 'built'
+         AND o.paid_at IS NOT NULL AND o.sku = 'team-server'
+         AND NOT EXISTS (SELECT 1 FROM box_removals WHERE box_id = r.box_id)
+         AND NOT EXISTS (SELECT 1 FROM box_resizes WHERE box_id = r.box_id AND state <> 'resized')
+      ON CONFLICT DO NOTHING
+    `
+      ).bind(crypto.randomUUID(), ctx.identity.uid, now, box3, record.account).run();
+      if (!queued.meta.changes)
+        return json(
+          {
+            error: "This agent cannot be archived while another change is pending."
+          },
+          409
+        );
+    } catch (error) {
+      if (String(error).includes("box lifecycle conflict"))
+        return json({ error: "This agent has another change pending." }, 409);
+      throw error;
+    }
+  }
+  await audit(ctx, record.account, `box.${verb}`, box3);
+  return json(
+    {
+      status: verb === "cancel-archive" ? "archive-cancelling" : verb === "archive" ? "archiving" : "unarchiving"
+    },
+    202
+  );
+}, "handleArchives");
+
 // worker/routes/backups.ts
-var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST2 = /^\/api\/backups$/;
-var SCHEDULE = new RegExp(`^/api/backups/${BOX2}$`);
-var NOW2 = new RegExp(`^/api/backups/${BOX2}/now$`);
-var RESTORE = new RegExp(`^/api/backups/${BOX2}/restore$`);
-var ONE = new RegExp(`^/api/backups/${BOX2}/${POINT}$`);
-var EXPORT = new RegExp(`^/api/claws/${BOX2}/export$`);
-var DOWNLOAD = new RegExp(`^/api/claws/${BOX2}/export/${UUID2}$`);
-var UPDATE = new RegExp(`^/api/claws/${BOX2}/update$`);
-var IMPORT = new RegExp(`^/api/claws/${BOX2}/import$`);
+var SCHEDULE = new RegExp(`^/api/backups/${BOX3}$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX3}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX3}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX3}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX3}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX3}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX3}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX3}/import$`);
 var IMPORT_PART = new RegExp(
-  `^/api/claws/${BOX2}/import/${UUID2}/(\\d{1,5})$`
+  `^/api/claws/${BOX3}/import/${UUID2}/(\\d{1,5})$`
 );
-var IMPORT_DONE = new RegExp(`^/api/claws/${BOX2}/import/${UUID2}/done$`);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX3}/import/${UUID2}/done$`);
 var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
 var IMPORT_PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
@@ -29394,12 +29595,12 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   return json(display(row), inserted.meta.changes ? 201 : 200);
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var BOX3 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX4 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
 async function reportStaffBoxBuild(db, id, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
   const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
-  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX3.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
+  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX4.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
     return json({ error: "invalid build report" }, 400);
   if (status2 === "building") {
     await db.prepare(
@@ -29423,11 +29624,11 @@ __name(reportStaffBoxBuild, "reportStaffBoxBuild");
 
 // worker/routes/boxes.ts
 var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID3 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
 var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
 var USER = new RegExp(
-  `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/(users|blocked)/${UID3}$`
+  `^/api/accounts/${ACCOUNT3}/boxes/${BOX5}/(users|blocked)/${UID3}$`
 );
 var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -29570,8 +29771,8 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/connector.ts
 var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX5 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX5}/connector$`);
+var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX6}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -29767,10 +29968,10 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 
 // worker/routes/devices.ts
 var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX6}/devices`;
+var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX7}/devices`;
 var LIST4 = new RegExp(`${BASE}$`);
 var CHECK = new RegExp(`${BASE}/check$`);
 var CONNECT = new RegExp(`${BASE}/connect$`);
@@ -30938,9 +31139,9 @@ function freshSignIn(identity, now = Date.now()) {
   return age >= -SKEW_SECONDS2 && age <= FRESH_SECONDS2;
 }
 __name(freshSignIn, "freshSignIn");
-var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var STATE = new RegExp(`^/api/claws/${BOX7}/removal$`);
-var ASK = new RegExp(`^/api/high/claws/${BOX7}/removal$`);
+var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var STATE = new RegExp(`^/api/claws/${BOX8}/removal$`);
+var ASK2 = new RegExp(`^/api/high/claws/${BOX8}/removal$`);
 var READY = "/api/high/ready";
 var BACK2 = /^\/[a-z0-9/-]{0,80}$/;
 async function boxRecord(ctx, box3) {
@@ -30960,7 +31161,6 @@ async function latest(db, box3) {
 __name(latest, "latest");
 var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  if (!ctx.removalsOpen) return null;
   if (path === READY) {
     if (request.method !== "GET") return json({ error: "not found" }, 404);
     const to2 = ctx.url.searchParams.get("to") ?? "";
@@ -30971,8 +31171,9 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       headers: { location, "cache-control": "no-store" }
     });
   }
+  if (!ctx.removalsOpen) return null;
   const read2 = STATE.exec(path);
-  const ask3 = ASK.exec(path);
+  const ask3 = ASK2.exec(path);
   if (!read2 && !ask3) return null;
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const data = ctx.data;
@@ -31033,6 +31234,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       },
       409
     );
+  if (ctx.archiveBoxes?.has(record.name) && await archiveConflict(db, record.name))
+    return json({ error: "Unarchive this agent before deleting it." }, 409);
   const open3 = await latest(db, record.name);
   if (open3)
     return json(
@@ -31051,6 +31254,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
     ).bind(id, record.account, record.name, order.id, ctx.identity.uid, now).run();
   } catch (e) {
+    if (String(e).includes("box lifecycle conflict"))
+      return json({ error: "Unarchive this agent before deleting it." }, 409);
     if (/UNIQUE/i.test(String(e)))
       return json({ error: "This box is already being deleted." }, 409);
     throw e;
@@ -31077,8 +31282,8 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleRemovals");
 
 // worker/routes/resizes.ts
-var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH7 = new RegExp(`^/api/claws/${BOX8}/resize$`);
+var BOX9 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH7 = new RegExp(`^/api/claws/${BOX9}/resize$`);
 var SKU2 = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function boxSizes(raw) {
   try {
@@ -31182,6 +31387,8 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ error: "Choose one of the bigger sizes of this box." }, 400);
   const removal = await db.prepare("SELECT 1 AS n FROM box_removals WHERE box_id = ?").bind(record.name).first();
   if (removal) return json({ error: "This box is being deleted." }, 409);
+  if (ctx.archiveBoxes?.has(record.name) && await archiveConflict(db, record.name))
+    return json({ error: "Unarchive this agent before resizing it." }, 409);
   const open3 = await latest2(db, record.name);
   if (open3 && open3.state !== "resized")
     return json(
@@ -31206,6 +31413,8 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       at2
     ).run();
   } catch (e) {
+    if (String(e).includes("box lifecycle conflict"))
+      return json({ error: "Unarchive this agent before resizing it." }, 409);
     if (/UNIQUE/i.test(String(e)))
       return json({ error: "This box is already being resized." }, 409);
     throw e;
@@ -31538,7 +31747,7 @@ var MAX_MS = {
 };
 var ROLES2 = ["support", "support-deep"];
 var ACCOUNT6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX9 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX10 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
@@ -31576,7 +31785,7 @@ function checkGrant(g, now = Date.now()) {
   if (g.scope?.kind !== level3.scope)
     fail(`the level needs ${level3.scope} scope`);
   if (!text5(g.scope.account, ACCOUNT6)) fail("invalid account id");
-  if (g.scope.kind === "box" && !text5(g.scope.box, BOX9)) fail("invalid box id");
+  if (g.scope.kind === "box" && !text5(g.scope.box, BOX10)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`);
   if (!ROLES2.includes(g.role)) fail("unknown role");
@@ -32283,6 +32492,7 @@ var REMOVAL_MOVES = {
   halted: ["removing", "halted"],
   removed: []
 };
+var ARCHIVE = new RegExp(`^/api/runner/archives/${UUID4}$`);
 var RESIZE = new RegExp(`^/api/runner/resizes/${UUID4}$`);
 var RESIZE_MOVES = {
   requested: ["resizing", "halted"],
@@ -32439,6 +32649,14 @@ async function handleRunner(request, env, deps = {}) {
         return json({ error: "method not allowed" }, 405);
       return await setHalt(db, path.endsWith("/clear"), await body7(request));
     }
+    const archive = ARCHIVE.exec(path);
+    if (path === "/api/runner/archives" || archive) {
+      if (archive && request.method === "POST")
+        return await reportArchive(db, archive[1], await body7(request));
+      if (!archive && request.method === "GET")
+        return json({ archives: await queuedArchives(db) });
+      return json({ error: "method not allowed" }, 405);
+    }
     if (path === "/api/runner/removals") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
@@ -32561,6 +32779,74 @@ async function openOrders(db) {
   }));
 }
 __name(openOrders, "openOrders");
+async function queuedArchives(db) {
+  const { results } = await db.prepare(
+    `
+    SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
+           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by,
+           a.retry_at, a.retry_by, a.cancel_by,
+           EXISTS (SELECT 1 FROM box_removals d WHERE d.box_id = a.box_id) AS removal,
+           EXISTS (SELECT 1 FROM box_resizes z WHERE z.box_id = a.box_id AND z.state <> 'resized') AS resize
+      FROM box_archives a
+     WHERE (a.state IN ('requested', 'verified', 'restoring')
+            OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
+       AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
+     ORDER BY a.requested_at ASC, a.id ASC
+  `
+  ).all();
+  return results;
+}
+__name(queuedArchives, "queuedArchives");
+async function reportArchive(db, id, value) {
+  const row = await db.prepare(
+    `
+    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
+  `
+  ).bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
+    return json({ error: "This archive has already advanced." }, 409);
+  const now = Date.now();
+  let write2;
+  if (value.effect === "blocked") {
+    const revision = value.retry_at ?? null;
+    if (revision !== null && (typeof revision !== "number" || !Number.isSafeInteger(revision)))
+      throw new BadRequest5("The archive request revision is invalid");
+    write2 = db.prepare(
+      `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
+          AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
+    ).bind(now, id, row.state, revision);
+  } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
+    write2 = db.prepare(
+      "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
+    ).bind(id, row.state);
+  } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
+    if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
+      value.source_server_id
+    ))
+      throw new BadRequest5(
+        "The verified backup and its original server are required"
+      );
+    write2 = db.prepare(
+      `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
+                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
+    ).bind(value.point, value.sha256, value.source_server_id, id);
+  } else {
+    const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
+    if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
+      return json(
+        { error: "The transition requires the original verified backup." },
+        409
+      );
+    write2 = db.prepare(
+      `UPDATE box_archives SET state = ?1, blocked_at = NULL
+                          WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
+    ).bind(next, id, row.state, row.backup_key);
+  }
+  const result = await write2.run();
+  return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
+}
+__name(reportArchive, "reportArchive");
 async function openRemovals(db) {
   const rows2 = await db.prepare(
     `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
@@ -33151,6 +33437,7 @@ var routes = [
   handleAppearance,
   handleAccountName,
   handleRemovals,
+  handleArchives,
   handleResizes
 ];
 var MAX_BODY3 = 8 * 1024;
@@ -33301,6 +33588,7 @@ async function routeApi(request, env, url, identity, deps) {
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
+    archiveBoxes: archiveBoxes(signInOn(env) ? env.BOX_ARCHIVE_IDS : void 0),
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
@@ -33375,6 +33663,15 @@ async function builtIn(url, env, ctx) {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
       const claws = clawsFor(identity.email, records, on);
+      if (ctx.data && claws.some((claw) => claw.account)) {
+        const archived = await openArchives(ctx.data.system());
+        for (const claw of claws) {
+          if (!claw.account) continue;
+          const row = archived.get(claw.name);
+          if (row || ctx.archiveBoxes?.has(claw.name))
+            claw.archive = row ? archiveStatus(row) : "available";
+        }
+      }
       const live = await boxStatuses(
         env,
         claws.map((c) => c.name)

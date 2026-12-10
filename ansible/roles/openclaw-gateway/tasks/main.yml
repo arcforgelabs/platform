@@ -21,6 +21,16 @@
   when: openclaw_gateway_backup_job | length > 0
   tags: [backup-jobs, never]
 
+- name: Capture a final verified archive before compute removal
+  ansible.builtin.import_tasks: archive-capture.yml
+  when: openclaw_gateway_archive_action | default('') == 'archive-capture'
+  tags: [archive-capture, never]
+
+- name: Resume an agent whose archive was cancelled before compute removal
+  ansible.builtin.import_tasks: archive-cancel.yml
+  when: openclaw_gateway_archive_action | default('') == 'archive-cancel'
+  tags: [archive-cancel, never]
+
 # A device job (platform-customer-gateway device-list, device-approve,
 # device-reject, device-remove): stock pairing calls only. Only those modes
 # give this tag.

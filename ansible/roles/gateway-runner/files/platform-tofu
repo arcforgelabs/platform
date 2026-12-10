@@ -2094,6 +2094,21 @@ LEAK_GUARD_APPLY_RECEIPT
   fi
 }
 
+archive_plan_gate() {
+  local action="$1" planfile="$2" affected
+  tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
+  affected="$(
+    python3 -I -c '
+import json, sys
+print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["change"]["actions"]
+          for row in json.load(sys.stdin).get("resource_changes", [])))
+' <"$tmp/archive-plan.json"
+  )" || die "cannot read the customer plan"
+  [ "$affected" = True ] || return 0
+  trusted "$LIBEXEC/platform-order-runner"
+  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
+}
+
 apply() {
   local target=() check= preflight=
   if [ $# -ne 2 ]; then
@@ -2108,7 +2123,7 @@ apply() {
       *) usage ;;
     esac
   fi
-  local stack="$1" sha="$2" name answer
+  local stack="$1" sha="$2" name answer archive=
   name="$(stack_name "$stack")"
   main_commit "$sha"
   root_only
@@ -2119,11 +2134,22 @@ apply() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
+  if [ "$name" = customers ]; then
+    archive="$(archive_plan_gate preview "$tmp/tfplan")" || die "the archive plan was refused"
+  fi
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   elif [ -n "$check" ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  fi
+  if [ -n "$archive" ]; then
+    printf '%s\n' "$archive"
+    read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
+    [ "$answer" = yes ] || die "archive plan not approved"
+    archive_plan_gate approve "$tmp/tfplan" || die "the archive plan was refused"
+    printf '%s\n' "Platform will recheck the backup and apply this plan."
+    return
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
@@ -2162,6 +2188,9 @@ destroy_target() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
+  if [ "$name" = customers ]; then
+    archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
+  fi
   tofu show -json "$tmp/tfplan" | python3 -I -c '
 import json, sys
 plan = json.load(sys.stdin)
@@ -2220,6 +2249,11 @@ raw() {
   fi
   cd "$stack"
   if [ "$1" != init ] && [ "$1" != workspace ]; then box_state; fi
+  if [ "$name" = customers ] && [ "$1" = apply ]; then
+    local action=reject
+    if [ "$order_runner_ok" = 1 ]; then action=check; fi
+    archive_plan_gate "$action" "${@: -1}" || die "the saved customer plan was refused"
+  fi
   tofu "$@"
 }
 

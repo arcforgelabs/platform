@@ -1,0 +1,37 @@
+---
+- name: Verify the source server identity before touching the service
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/roboforge-instance-check.yml"
+
+- name: Install the archive recovery checker
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stop the Gateway and verify the final offsite recovery point
+  ansible.builtin.command:
+    argv: [/usr/local/bin/openclaw-restore-test, --capture-archive,
+           --namespace, "{{ openclaw_gateway_archive_namespace }}",
+           --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: archive_capture
+  failed_when: false
+  changed_when: archive_capture.rc == 0
+
+- name: Require the verified archive receipt
+  vars:
+    receipt: "{{ archive_capture.stdout | from_json }}"
+  ansible.builtin.assert:
+    that: archive_capture.rc == 0 and receipt.result == 'ok'
+    fail_msg: "{{ receipt.reason | default('The final archive could not be verified.') }}"
+
+- name: Retain the verified receipt on the provisioning gateway
+  ansible.builtin.copy:
+    content: "{{ (archive_capture.stdout | from_json) | combine({'source_server_id': roboforge_instance.stdout}) | to_json }}"
+    dest: "{{ openclaw_gateway_archive_receipt }}"
+    mode: "0600"
+  delegate_to: localhost

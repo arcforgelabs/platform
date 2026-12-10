@@ -10,7 +10,7 @@ output "widget_hostname" {
 
 output "host" {
   description = "Vultr label and OS host name. The host is not on the tailnet."
-  value       = vultr_bare_metal_server.gateway.label
+  value       = local.host
 }
 
 output "ssh_hostname" {
@@ -25,12 +25,12 @@ output "linode_id" {
 
 output "server_id" {
   description = "The Vultr bare metal server id."
-  value       = vultr_bare_metal_server.gateway.id
+  value       = one(vultr_bare_metal_server.gateway[*].id)
 }
 
 output "public_ips" {
   description = "The host's public IPv4 (IPv6 is off). Its backup key works only from here."
-  value       = [vultr_bare_metal_server.gateway.main_ip]
+  value       = vultr_bare_metal_server.gateway[*].main_ip
 }
 
 output "tunnel_id" {

@@ -47,6 +47,54 @@ role copies an old file once and removes it after the new config is valid.
 Archives made before the change still hold the old file, locked in storage.
 None was downloaded, because Download and Export are not live.
 
+## Archive and unarchive
+
+Archive retains the agent in the account and removes its compute after a final
+recovery point has passed verification. Keep the box ID, owners, build inputs,
+Cloudflare edge, R2 objects and decryption custody so Unarchive can rebuild
+the host and restore that same recovery point. The archive record needs the
+exact object key and namespace. The normal backup schedule and retention must
+never replace or prune that pinned copy while the agent is archived.
+
+The first check is a read-only restore of a named offsite point with
+`restore-test.py --inspect-only`. It checks the Knowledge registry and each
+vault/database publication pair, then checks the Lossless database and files
+it references. It reports counts and never starts a Gateway. A complete drill
+also checks Knowledge search, evidence retrieval and access boundaries, plus
+historical Lossless recall, on an isolated copy.
+
+The first rollout is for paid Vultr bare-metal team servers. The console allowlist,
+`box_archive_ids`, is empty by default. Apply the worker migration, advance
+the trusted customer-file checker, and install and promote the reviewed worker
+and gateway code before enabling a named box. In a production archive test,
+confirm that the Platform action pins a verified recovery point, removes
+only the named compute, and leaves the edge and the backup accessible.
+Archive leaves subscription billing to the existing account flows.
+
+For a named archive, the runner stops and disables the source Gateway, captures
+without applying retention in a dedicated namespace, and inspects that same
+object. It records the backup key and the source provider ID before planning
+compute removal. A failed check leaves the host allocated. Nonempty worktrees on
+the separate host filesystem require a verified additional backup before this
+pilot can archive that server.
+
+The operator apply prompt shows the one-host Archive plan. Approval records
+its fingerprint. The runner builds a matching plan in its own provider job,
+checks the source identity, and restores the pinned backup in scratch to
+compare its contents with the stopped agent again. Provider removal requires
+both the plan approval and that recovery check.
+
+Cancel Archive closes any pending customer-file change and verifies the
+original server before resuming it. Cloudflare and the archive object stay
+available throughout.
+
+Unarchive creates compute in the same box state and issues an IP-scoped storage
+key for the new provider ID. It stages the pinned object and rechecks its
+Knowledge and Lossless stores before starting OpenClaw. A failed restoration
+keeps the archive and its original key available for retry. A restored generation
+uses a separate SSH host pin. Machine operator enrollment and other host-local
+credentials have their own recovery procedures.
+
 ## Import paths
 
 | Source | Console button | Keys |

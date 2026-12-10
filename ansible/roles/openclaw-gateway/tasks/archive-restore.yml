@@ -1,0 +1,53 @@
+---
+- name: Verify the replacement identity before staging the archive
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/roboforge-instance-check.yml"
+
+- name: Place the replacement's storage credentials
+  ansible.builtin.import_tasks: secrets.yml
+
+- name: Install the archive recovery checker
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Restore the exact recovery point before activating the service
+  vars:
+    seed: "{{ lookup('ansible.builtin.template', 'recommended-setup.json.j2') | from_json }}"
+  block:
+    - name: Make a private temporary storage config
+      ansible.builtin.tempfile:
+        state: file
+        prefix: archive-storage-
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      register: archive_storage_config
+
+    - name: Render storage settings for this server
+      ansible.builtin.copy:
+        content: "{{ {'storage': seed.storage, 'secrets': seed.secrets} | to_json }}"
+        dest: "{{ archive_storage_config.path }}"
+        mode: "0600"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+
+    - name: Stage and verify the named archive
+      ansible.builtin.command:
+        argv: [/usr/local/bin/openclaw-restore-test, --stage-archive, "{{ archive_storage_config.path }}",
+               --namespace, "{{ openclaw_gateway_archive_namespace }}",
+               --point, "{{ openclaw_gateway_archive_point }}",
+               --sha256, "{{ openclaw_gateway_archive_sha256 }}",
+               --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      register: archive_staged
+      changed_when: archive_staged.rc == 0 and (archive_staged.stdout | from_json).staged
+  always:
+    - name: Clear the temporary storage config
+      ansible.builtin.file:
+        path: "{{ archive_storage_config.path }}"
+        state: absent
+      when: archive_storage_config.path is defined

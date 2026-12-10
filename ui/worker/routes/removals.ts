@@ -23,6 +23,7 @@ import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import type { ConsoleDb } from '../db'
 import { SIGN_IN } from '../signin'
+import { archiveConflict } from './archives'
 import { json, type Route, type RouteContext } from './context'
 
 // The path prefix of the customer fresh sign-in.
@@ -78,7 +79,6 @@ export const handleRemovals: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   // Closed until the order runner takes delete asks (tofu/console
   // box_removals): then no ask waits with nothing to take it.
-  if (!ctx.removalsOpen) return null
   if (path === READY) {
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
     const to = ctx.url.searchParams.get('to') ?? ''
@@ -92,6 +92,7 @@ export const handleRemovals: Route = async (request, ctx) => {
       headers: { location, 'cache-control': 'no-store' },
     })
   }
+  if (!ctx.removalsOpen) return null
   const read = STATE.exec(path)
   const ask = ASK.exec(path)
   if (!read && !ask) return null
@@ -168,6 +169,11 @@ export const handleRemovals: Route = async (request, ctx) => {
       },
       409
     )
+  if (
+    ctx.archiveBoxes?.has(record.name) &&
+    (await archiveConflict(db, record.name))
+  )
+    return json({ error: 'Unarchive this agent before deleting it.' }, 409)
   const open = await latest(db, record.name)
   if (open)
     return json(
@@ -193,6 +199,8 @@ export const handleRemovals: Route = async (request, ctx) => {
       .run()
   } catch (e) {
     // Two asks at the same moment: the box index keeps one.
+    if (String(e).includes('box lifecycle conflict'))
+      return json({ error: 'Unarchive this agent before deleting it.' }, 409)
     if (/UNIQUE/i.test(String(e)))
       return json({ error: 'This box is already being deleted.' }, 409)
     throw e

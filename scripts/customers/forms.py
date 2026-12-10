@@ -61,7 +61,7 @@ BOX = r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}"
 EMAIL = r"[a-z0-9][a-z0-9._+-]*@[a-z0-9]+(?:[.-][a-z0-9]+)*[.][a-z]{2,}"
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 FLAGS = set("desktop google_ipv4 meeting_capture deploy_lane box_status box_stats hubspot bitwarden hooks_host console_listed".split())
-BOX_FIELDS = FLAGS | set("agent_name instance backup_prefix support_access model_default build plan wallpaper access order grant phone".split())
+BOX_FIELDS = FLAGS | set("agent_name instance backup_prefix support_access model_default build plan wallpaper access order grant phone archive restore_generation".split())
 ACCOUNT_FIELDS = set("form id display_name legal_name login staff support_email boxes removed".split())
 BUILDS = ("standard", "team-server", "team-cloud")
 PLANS = ("vx1-g-2c-8g-120s", "vx1-m-2c-16g-120s",
@@ -250,7 +250,7 @@ def box_fields(data, path):
         elif key == "backup_prefix":
             # A single object-store folder, not an absolute/relative host path.
             pattern(value, r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", p)
-        elif key in ("order", "grant"):
+        elif key in ("order", "grant", "archive", "restore_generation"):
             pattern(value, UUID, p)
         elif key == "support_access":
             mapping(value, {"until", "granted_by", "record"}, {"until", "granted_by", "record"}, p)
@@ -277,6 +277,9 @@ def box_fields(data, path):
             plain_string(value, p)
     if "plan" in data and data.get("build", "standard") != "team-cloud":
         refuse(path + ".plan", "only a team-cloud box has a plan")
+    if ({"archive", "restore_generation"} & set(data)
+            and (data.get("build") != "team-server" or "order" not in data)):
+        refuse(path + ".archive", "requires a paid team-server box")
     if "order" in data and "grant" in data:
         refuse(path, "order and grant are mutually exclusive")
 

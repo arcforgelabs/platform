@@ -1839,6 +1839,7 @@ sys.exit(0)
         loader = importlib.machinery.SourceFileLoader("profile_fixtures", str(FILES.parent / "tests/test-platform-warp-profile.py"))
         fixture = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(fixture)
         sequence = [fixture.plan(fixture.profile(), fixture.deferred()), fixture.plan(fixture.profile()),
+                    fixture.plan(fixture.profile()),
                     fixture.plan(fixture.profile(True)), fixture.plan(fixture.profile(True), fixture.deferred())]
         plans = self.base / "profile-plans.json"; plans.write_text(json.dumps(sequence))
         provider = self.base / "bin/tofu"; code = provider.read_text()
@@ -1877,9 +1878,9 @@ for name, installed in (("platform-reviewed-apply", __file__), ("platform-tofu",
         run = self.actual_owner_main("platform-reviewed-apply", ["warp-profile", SHA], extra=extra)
         self.assertEqual(run.returncode, 0, run.stderr)
         rows = self.rows()
-        self.assertEqual([r["argv"][0] for r in rows], ["init", "plan", "show", "plan", "show", "apply", "plan", "show", "plan", "show"])
+        self.assertEqual([r["argv"][0] for r in rows], ["init", "plan", "show", "plan", "show", "show", "apply", "plan", "show", "plan", "show"])
         self.assertIn("-target=" + fixture.ra.PROFILE, rows[3]["argv"])
-        self.assertEqual(rows[5]["argv"], ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+        self.assertEqual(rows[6]["argv"], ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
         self.assertEqual(json.loads(plans.read_text()), [])
 
     def test_environment_actual_main_registered_plan_apply_and_reconcile(self):
@@ -2098,8 +2099,8 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
     assert r.returncode != 0
 ''', args=["run"])
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "apply"])
-        self.assertEqual([row["workspace"] for row in self.rows()], [None, "box-c235hc", "box-c235hc", "box-c235hc"])
+        self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "show", "apply"])
+        self.assertEqual([row["workspace"] for row in self.rows()], [None, "box-c235hc", "box-c235hc", "box-c235hc", "box-c235hc"])
 
     def test_console_composition_real_job_and_child_boundaries(self):
         # Same installed fixture and real /proc/socket/shell boundary as the

@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import textwrap
@@ -25,13 +26,27 @@ rt = importlib.util.module_from_spec(importlib.util.spec_from_loader("restore_te
 loader.exec_module(rt)
 
 FAKE = textwrap.dedent("""\
-    import json, os, sys, time
+    from contextlib import closing
+    import json, os, sqlite3, sys, time
     home, seen = os.environ["FAKE_HOME"], os.environ["FAKE_SEEN"]
     a = sys.argv[1:]
     def log(*x):
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
     if a[:2] == ["backup", "create"]:
-        log(*a); sys.exit(0)
+        log(*a)
+        if "--json" in a:
+            print(json.dumps({"verified": True, "location": {
+                "namespace": a[a.index("--namespace") + 1], "name": "offsite",
+                "key": "20261117T060000Z-a1b2c3d4.tar.gz", "storedBytes": 500,
+            }}))
+        sys.exit(0)
+    if a[:2] == ["backup", "list"]:
+        log(*a)
+        print(json.dumps({"namespace": a[a.index("--namespace") + 1], "backups": [] if
+                          os.environ.get("FAKE_ARCHIVE_MISSING") else [
+                              {"key": "20261117T060000Z-a1b2c3d4.tar.gz", "storedBytes": 500}
+                          ]}))
+        sys.exit(0)
     if a[:2] == ["backup", "verify"]:
         log(*a); sys.exit(int(os.environ.get("FAKE_VERIFY_RC", "0")))
     if a[:2] == ["backup", "restore"]:
@@ -51,6 +66,52 @@ FAKE = textwrap.dedent("""\
             cfg["plugins"] = {"entries": {"voice-call": {"config": {"apiKey": "sk-not-shown"}}}}
             cfg["channels"] = {"telegram": {"botToken": "123:not-shown"}}
             del cfg["mcp"]
+        fixture = os.environ.get("FAKE_KNOWLEDGE")
+        if fixture:
+            state_dir = os.path.join(target, state)
+            vault_id = "11111111-1111-4111-8111-111111111111"
+            store = f"knowledge/stores/{vault_id}"
+            vault = f"{store}/vault"
+            os.makedirs(os.path.join(state_dir, vault, "private"))
+            with open(os.path.join(state_dir, "knowledge/registry.id"), "w") as f:
+                f.write("registry-id")
+            with closing(sqlite3.connect(os.path.join(state_dir, "knowledge/registry.sqlite"))) as db, db:
+                db.executescript('''
+                    CREATE TABLE meta(key, value);
+                    INSERT INTO meta VALUES ('registry_id', 'registry-id');
+                    CREATE TABLE stores(vault_id, root, state_path, state);
+                ''')
+                db.execute("INSERT INTO stores VALUES (?, ?, ?, 'ready')",
+                           (vault_id, f"{source}/{vault}", f"{source}/{store}/state.sqlite"))
+            manifest = {"format": "knowledge-vault-v2", "vaultId": vault_id,
+                        "generation": 1, "publicationId": "22222222-2222-4222-8222-222222222222"}
+            with open(os.path.join(state_dir, vault, "vault.json"), "w") as f:
+                json.dump(manifest, f)
+            if fixture == "different-publication":
+                manifest["generation"] = 0
+            with closing(sqlite3.connect(os.path.join(state_dir, store, "state.sqlite"))) as db, db:
+                db.executescript("CREATE TABLE identities(agent_key, manifest); CREATE TABLE mutations(state);")
+                db.execute("INSERT INTO identities VALUES (?, ?)", (f"store:{vault_id}", json.dumps(manifest)))
+            cfg["plugins"] = {"entries": {"lossless-claw": {"config": {"dbPath": f"{source}/history.db"}}}}
+            files_dir = os.path.join(state_dir, "lcm-files")
+            os.makedirs(files_dir)
+            if fixture == "linked-file":
+                os.symlink(os.path.join(home, ".openclaw", "openclaw.json"),
+                           os.path.join(files_dir, "1.txt"))
+            elif fixture != "missing-file":
+                with open(os.path.join(files_dir, "1.txt"), "wb") as f:
+                    f.write(b"synthetic")
+            with closing(sqlite3.connect(os.path.join(state_dir, "history.db"))) as db, db:
+                db.executescript('''
+                    CREATE TABLE conversations(id);
+                    CREATE TABLE messages(id);
+                    CREATE TABLE summaries(id);
+                    CREATE TABLE large_files(storage_uri, byte_size);
+                    INSERT INTO conversations VALUES (1);
+                    INSERT INTO messages VALUES (1);
+                    INSERT INTO summaries VALUES (1);
+                ''')
+                db.execute("INSERT INTO large_files VALUES (?, 9)", (f"{source}/lcm-files/1.txt",))
         open(os.path.join(target, state, "openclaw.json"), "w").write(json.dumps(cfg))
         open(os.path.join(target, state, "secrets.json"), "w").write("{}")
         assets = [{"kind": "state", "sourcePath": source, "archivePath": state},
@@ -175,6 +236,195 @@ class RestoreGateTests(Fixture):
         self.assertEqual(self.leftovers(), [])
         with open(os.path.join(self.seen, "gateway.json")) as f:
             os.kill(json.load(f)["pid"], 9)
+
+
+class RecoveryInspectionTests(Fixture):
+    POINT = "20261117T060000Z-a1b2c3d4.tar.gz"
+
+    def inspect(self, point=POINT, extra=()):
+        out = []
+        with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
+            rc = rt.main(["--namespace", "prod-gw-c0test-01", "--point", point, "--inspect-only", *extra])
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "gateway.json")))
+        self.assertFalse(any(d.startswith(".openclaw-inspect-") for d in os.listdir(self.home)))
+        return rc, out[-1]
+
+    def test_restores_one_exact_point_and_checks_both_plugins(self):
+        os.environ["FAKE_KNOWLEDGE"] = "complete"
+        other_restore = os.path.join(self.home, ".openclaw-restore-in-progress")
+        os.mkdir(other_restore)
+        rc, result = self.inspect()
+        self.assertEqual((rc, result["result"], result["point"]), (0, "ok", self.POINT))
+        self.assertEqual(result["inspection"], "storage")
+        self.assertEqual(result["knowledge_stores"], 1)
+        self.assertEqual(result["lossless"], {"conversations": 1, "messages": 1, "summaries": 1, "files": 1})
+        self.assertEqual(self.calls(), [f"backup restore --from offsite --namespace prod-gw-c0test-01 {self.POINT}"])
+        self.assertTrue(os.path.isdir(other_restore))
+
+    def test_refuses_a_mismatched_knowledge_publication(self):
+        os.environ["FAKE_KNOWLEDGE"] = "different-publication"
+        rc, result = self.inspect()
+        self.assertEqual(rc, 1)
+        self.assertIn("publication do not match", result["reason"])
+
+    def test_refuses_missing_or_linked_lossless_files(self):
+        for fixture in ("missing-file", "linked-file"):
+            with self.subTest(fixture=fixture), mock.patch.dict(os.environ, FAKE_KNOWLEDGE=fixture):
+                rc, result = self.inspect()
+                self.assertEqual((rc, result["result"]), (1, "failed"))
+
+    def test_refuses_an_unpinned_point_or_switch_before_restore(self):
+        for point, flags in (("latest", ()), ("../backup.tar.gz", ()), (self.POINT, ("--switch",))):
+            with self.subTest(point=point, flags=flags):
+                rc, result = self.inspect(point, flags)
+                self.assertEqual((rc, result["result"]), (1, "failed"))
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+
+class ArchiveCaptureAndStageTests(Fixture):
+    NAMESPACE = "archive-11111111-1111-4111-8111-111111111111"
+    POINT = RecoveryInspectionTests.POINT
+
+    def setUp(self):
+        super().setUp()
+        os.mkdir(os.path.join(self.home, ".arcforge"))
+        os.environ["FAKE_KNOWLEDGE"] = "complete"
+        self.service_calls = []
+        self.epoch = "123"
+        self.worktrees = rt.Path(self.home) / "worktrees"
+        self.worktrees.mkdir()
+        worktrees_patch = mock.patch.object(rt, "WORKTREES", self.worktrees)
+        worktrees_patch.start()
+        self.addCleanup(worktrees_patch.stop)
+        self.service_patch = mock.patch.object(rt, "gateway_service", side_effect=self.service)
+        self.service_patch.start()
+        self.addCleanup(self.service_patch.stop)
+        with tempfile.TemporaryDirectory(dir=self.home) as target:
+            rt.fetch_point(self.NAMESPACE, self.POINT, rt.CLI, target)
+            state, _, _ = rt.state_asset(target)
+            self.digest = rt.fingerprint(rt.Path(state), [rt.Path(state)])
+            self.source = rt.Path(self.home) / ".openclaw"
+            shutil.copytree(state, self.source, dirs_exist_ok=True)
+        os.unlink(os.path.join(self.seen, "calls"))
+
+    def service(self, *args):
+        self.service_calls.append(args)
+        response = {"is-enabled": "enabled", "is-active": "active"}.get(args[0], "")
+        if args[0] == "show":
+            response = f"ActiveState=inactive\nUnitFileState=disabled\nActiveEnterTimestampMonotonic={self.epoch}"
+        return mock.Mock(returncode=0, stdout=response)
+
+    def test_capture_stops_then_verifies_one_exact_backup_and_reuses_it_on_retry(self):
+        result = rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertEqual((result["namespace"], result["point"]), (self.NAMESPACE, self.POINT))
+        self.assertIn(("disable", "--now"), self.service_calls)
+        self.assertEqual(self.calls(), [
+            f"backup create --to offsite --namespace {self.NAMESPACE} --verify --json",
+            f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
+        ])
+        self.assertEqual(rt.capture_archive(self.NAMESPACE, rt.CLI), result)
+        self.assertEqual(self.calls()[-2:], [
+            f"backup list --from offsite --namespace {self.NAMESPACE} --json",
+            f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}",
+        ])
+        with mock.patch.dict(os.environ, FAKE_ARCHIVE_MISSING="1"):
+            with self.assertRaisesRegex(rt.Failed, "archive is missing"):
+                rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.epoch = "124"
+        with self.assertRaisesRegex(rt.Failed, "reconciliation"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertEqual(len(self.calls()), 5)
+
+    def test_worktree_data_blocks_capture_and_reconfirmation(self):
+        worktree = self.worktrees / "unarchived-worktree"
+        worktree.mkdir()
+        with self.assertRaisesRegex(rt.Failed, "separate worktree filesystem"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertEqual(self.service_calls, [])
+        worktree.rmdir()
+        rt.capture_archive(self.NAMESPACE, rt.CLI)
+        worktree.mkdir()
+        with self.assertRaisesRegex(rt.Failed, "separate worktree filesystem"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+
+    def test_bad_knowledge_snapshot_recovers_service_and_writes_no_receipt(self):
+        os.environ["FAKE_KNOWLEDGE"] = "different-publication"
+        with self.assertRaisesRegex(rt.Failed, "publication do not match"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertIn(("enable", "--now"), self.service_calls)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".arcforge", self.NAMESPACE + ".json")))
+
+    def test_missing_knowledge_document_blocks_capture_even_with_matching_manifests(self):
+        private, = self.source.glob("knowledge/stores/*/vault/private")
+        (private / "latest.md").write_text("missing from the restored copy")
+        with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped Knowledge"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertIn(("enable", "--now"), self.service_calls)
+
+    def test_cancel_resumes_the_original_service_when_the_backup_is_missing(self):
+        rt.capture_archive(self.NAMESPACE, rt.CLI)
+        with mock.patch.dict(os.environ, FAKE_ARCHIVE_MISSING="1"):
+            self.assertEqual(rt.resume_after_archive(self.NAMESPACE)["result"], "ok")
+        self.assertIn(("enable", "--now"), self.service_calls)
+        self.assertEqual(rt.resume_after_archive(self.NAMESPACE)["result"], "ok")
+
+    def test_missing_ordinary_agent_state_blocks_capture(self):
+        (self.source / "ordinary.md").write_text("workspace data omitted from the backup")
+        with self.assertRaisesRegex(rt.Failed, "backup omits or changes stopped workspace"):
+            rt.capture_archive(self.NAMESPACE, rt.CLI)
+        self.assertIn(("enable", "--now"), self.service_calls)
+
+    def test_sqlite_snapshot_compaction_preserves_the_durable_comparison(self):
+        path = self.source / "history.db"
+        before = path.read_bytes()
+        db = sqlite3.connect(path)
+        try:
+            db.executescript("CREATE TABLE scratch (value); DROP TABLE scratch; VACUUM;")
+        finally:
+            db.close()
+        self.assertNotEqual(path.read_bytes(), before)
+        self.assertEqual(rt.capture_archive(self.NAMESPACE, rt.CLI)["result"], "ok")
+
+    def test_configured_workspace_is_not_treated_as_runtime_scratch(self):
+        config = self.source / "openclaw.json"
+        content = json.loads(config.read_text())
+        workspace = self.source / "tmp" / "custom-workspace"
+        content["agents"]["defaults"] = {"workspace": str(workspace)}
+        config.write_text(json.dumps(content))
+        paths = rt.workspace_paths(self.source)
+        before = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
+        workspace.mkdir(parents=True)
+        (workspace / "notes-shm").write_text("durable work")
+        after = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
+        self.assertNotEqual(before, after)
+
+    def test_recovery_comparison_reads_sqlite_text_past_a_nul(self):
+        path = self.source / "history.db"
+        db = sqlite3.connect(path)
+        try:
+            db.execute("INSERT INTO messages VALUES (?)", ("prefix\x00before",))
+            db.commit()
+            before = rt.sqlite_contents(path)
+            db.execute("UPDATE messages SET id = ? WHERE typeof(id) = 'text'", ("prefix\x00after",))
+            db.commit()
+            self.assertNotEqual(rt.sqlite_contents(path), before)
+        finally:
+            db.close()
+
+    def test_stage_binds_the_replacement_to_one_point_and_never_starts_it(self):
+        shutil.rmtree(self.source)
+        storage = os.path.join(self.home, "source-storage.json")
+        with open(storage, "w") as stream:
+            stream.write("{}")
+        with self.assertRaisesRegex(rt.Failed, "differs from the verified archive"):
+            rt.stage_archive(self.NAMESPACE, self.POINT, "a" * 64, rt.CLI, storage)
+        evidence = rt.stage_archive(self.NAMESPACE, self.POINT, self.digest, rt.CLI, storage)
+        self.assertTrue(evidence["staged"])
+        self.assertEqual(self.calls(), [f"backup restore --from offsite --namespace {self.NAMESPACE} {self.POINT}"] * 2)
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "gateway.json")))
+        self.assertFalse(rt.stage_archive(self.NAMESPACE, self.POINT, self.digest, rt.CLI, storage)["staged"])
+        with self.assertRaisesRegex(rt.Failed, "different agent state"):
+            rt.stage_archive(self.NAMESPACE, "20261117T060001Z-a1b2c3d4.tar.gz", self.digest, rt.CLI, storage)
 
 
 class RestoreSwitchTests(Fixture):

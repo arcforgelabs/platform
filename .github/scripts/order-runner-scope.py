@@ -16,7 +16,7 @@ PREFIX = "order-runner/"
 # order-runner/<order id>, or order-runner/removal-<id> for an Owner's box
 # delete (platform#819) and order-runner/resize-<id> for an Owner's box
 # resize (platform#814): the same one changed customer file.
-BRANCH = re.compile(r"order-runner/(removal-|resize-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+BRANCH = re.compile(r"order-runner/(removal-|resize-|archive-|unarchive-|abort-archive-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CUSTOMER_FILE = re.compile(r"customers/c[0-9a-hjkmnp-tv-z]{5}\.yaml")
 
 

@@ -1,9 +1,8 @@
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
-import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Identity } from '../access'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
+import { migratedD1 } from '../pg/d1-migrated'
 import { handleRunner } from '../runner'
 import { freshSignIn } from './removals'
 
@@ -27,50 +26,22 @@ const records = [
   },
 ]
 
-let mf: Miniflare
-let db: D1Database
+let fixture: Awaited<ReturnType<typeof migratedD1>>
+let db: D1Database & { resetTestData?: () => Promise<void> }
 
 beforeAll(async () => {
-  mf = new Miniflare(
-    convertV4MiniflareOptions({
-      workers: [
-        {
-          name: 'removals-d1',
-          modules: true,
-          compatibilityDate: '2026-10-01',
-          script: 'export default { fetch() { return new Response("") } }',
-          d1Databases: { CHECKOUT_DB: 'removals' },
-        },
-      ],
-    })
-  )
-  db = (await mf.getD1Database(
-    'CHECKOUT_DB',
-    'removals-d1'
-  )) as unknown as D1Database
-  for (const file of [
-    '0001_checkout.sql',
-    '0002_order_account.sql',
-    '0003_account_audit.sql',
-    '0005_order_runner.sql',
-    '0024_box_removals.sql',
-  ]) {
-    const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
-      /^--.*$/gm,
-      ''
-    )
-    await db.batch(
-      sql
-        .split(';')
-        .filter((s) => s.trim())
-        .map((s) => db.prepare(s))
-    )
-  }
+  fixture = await migratedD1('removals-d1')
+  db = fixture.d1
 }, 60000)
 afterAll(async () => {
-  await mf?.dispose()
+  await fixture?.dispose()
 })
 beforeEach(async () => {
+  if (db.resetTestData) {
+    await db.resetTestData()
+  } else {
+    await db.prepare('DELETE FROM box_archives').run()
+  }
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM box_removals'),
@@ -366,5 +337,108 @@ describe('runner removals API', () => {
         }
       ).removals
     ).toEqual([])
+  })
+})
+
+describe('archive and unarchive', () => {
+  beforeEach(async () => {
+    await db.prepare("UPDATE checkout_orders SET sku = 'team-server'").run()
+  })
+  const archiveEnv = () => ({ ...env(), BOX_ARCHIVE_IDS: 'cqrs00' })
+  const archiveAsk = (verb: string, who = person(OWNER), confirm = 'cqrs00') =>
+    call(
+      'POST',
+      `/api/high/claws/cqrs00/${verb}`,
+      who,
+      { confirm },
+      archiveEnv()
+    )
+  const read = () =>
+    db
+      .prepare(
+        'SELECT id, state, backup_key FROM box_archives WHERE box_id = ?'
+      )
+      .bind('cqrs00')
+      .first<{ id: string; state: string; backup_key: string | null }>()
+  const runnerArchive = (id: string, body: unknown) => {
+    const text = JSON.stringify(body)
+    return handleRunner(
+      new Request(`${ORIGIN}/api/runner/archives/${id}`, {
+        method: 'POST',
+        body: text,
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(text.length),
+        },
+      }),
+      archiveEnv(),
+      { verify: async () => undefined as never }
+    )
+  }
+  const point = '20261117T060000Z-a1b2c3d4.tar.gz'
+  const server = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const sha256 = 'a'.repeat(64)
+
+  it('requires the owner, a fresh sign-in and the exact agent ID', async () => {
+    expect((await archiveAsk('archive', person(ADMIN))).status).toBe(403)
+    expect((await archiveAsk('archive', person(OWNER, 610))).status).toBe(401)
+    expect((await archiveAsk('archive', person(OWNER), 'another')).status).toBe(
+      400
+    )
+    expect(await read()).toBeNull()
+    expect((await archiveAsk('archive')).status).toBe(202)
+    expect((await archiveAsk('archive')).status).toBe(409)
+    // A separate delete request cannot race past a queued archive.
+    expect((await ask(person(OWNER))).status).toBe(409)
+  })
+
+  it('keeps one pinned backup through every provider transition and a restore retry', async () => {
+    expect((await archiveAsk('archive')).status).toBe(202)
+    const { id } = (await read())!
+    const report = (from: string, effect: string, other = {}) =>
+      runnerArchive(id, { from, effect, ...other })
+    expect((await report('requested', 'archived', { point })).status).toBe(409)
+    expect(
+      (
+        await report('requested', 'verified', {
+          point: 'latest',
+          source_server_id: server,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await report('requested', 'verified', {
+          point,
+          sha256,
+          source_server_id: server,
+        })
+      ).status
+    ).toBe(200)
+    expect((await report('verified', 'archived', { point })).status).toBe(200)
+    expect((await report('archived', 'restoring', { point })).status).toBe(409)
+    expect((await archiveAsk('unarchive')).status).toBe(202)
+    expect((await report('archived', 'restoring', { point })).status).toBe(200)
+    expect((await report('restoring', 'blocked')).status).toBe(200)
+    expect((await archiveAsk('unarchive')).status).toBe(202)
+    expect(
+      (await report('restoring', 'restored', { point: 'latest' })).status
+    ).toBe(409)
+    expect((await report('restoring', 'restored', { point })).status).toBe(200)
+    expect(await read()).toEqual({ id, state: 'restored', backup_key: point })
+  })
+
+  it('lets the Owner cancel before compute removal and archive again', async () => {
+    expect((await archiveAsk('archive')).status).toBe(202)
+    const { id } = (await read())!
+    expect((await archiveAsk('cancel-archive')).status).toBe(202)
+    expect(
+      (await runnerArchive(id, { from: 'requested', effect: 'blocked' })).status
+    ).toBe(409)
+    expect(
+      (await runnerArchive(id, { from: 'requested', effect: 'cancelled' }))
+        .status
+    ).toBe(200)
+    expect((await archiveAsk('archive')).status).toBe(202)
   })
 })

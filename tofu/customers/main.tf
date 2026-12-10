@@ -92,6 +92,10 @@ data "cloudflare_zone" "space" {
       condition     = local.shared || !contains(var.shared_state_boxes, coalesce(local.own_box, "-"))
       error_message = "This box is in the shared state (shared_state_boxes). It has no own state."
     }
+    precondition {
+      condition     = !local.shared || alltrue([for b in values(local.state_boxes) : try(b.archive, null) == null])
+      error_message = "An archived team server must have its own state."
+    }
   }
 }
 
@@ -231,6 +235,8 @@ module "gateway" {
 module "team_server" {
   source   = "../modules/team-server"
   for_each = local.team_boxes
+
+  archived = try(each.value.archive, null) != null
 
   client_id          = each.value.account
   box_id             = each.key == each.value.account ? null : each.key

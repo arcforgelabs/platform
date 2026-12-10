@@ -2534,14 +2534,17 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
         raise Refused(f"RoboForge output plan refused: {'; '.join(failed)}")
 
     host = "prod-gw-c235hc-01"
-    address = 'module.team_server["c235hc"].vultr_bare_metal_server.gateway'
+    legacy = 'module.team_server["c235hc"].vultr_bare_metal_server.gateway'
+    addresses = {legacy, legacy + "[0]"}
     instance_ids = []
     for row in plan["resource_changes"]:
         change = row["change"]
-        if (change["actions"] != ["no-op"] or row.get("previous_address") or row.get("deposed")
+        old = row.get("previous_address")
+        known_move = old == legacy and row["address"] == legacy + "[0]" and row.get("mode") == "managed"
+        if (change["actions"] != ["no-op"] or old and not known_move or row.get("deposed")
                 or change.get("importing") is not None):
             raise Refused("RoboForge output plan changes a resource")
-        if row["address"] == address and row.get("mode") == "managed":
+        if row["address"] in addresses and row.get("mode") == "managed":
             before, after = change["before"], change["after"]
             server_id = before.get("id")
             if (not isinstance(server_id, str)

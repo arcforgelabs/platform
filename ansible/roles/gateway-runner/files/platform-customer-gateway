@@ -187,6 +187,13 @@ DEVICE_REQUEST = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 DEVICE_ID = re.compile(r"[0-9a-f]{32,128}")
 # A stock offsite backup key (docs/cli/backup.md).
 POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
+ARCHIVE_MODES = ("archive-capture", "archive-restore", "archive-cancel")
+ARCHIVE_NAMESPACE = r"archive-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+ARCHIVE_INPUTS = {
+    "archive-capture": re.compile(ARCHIVE_NAMESPACE),
+    "archive-cancel": re.compile(ARCHIVE_NAMESPACE + r":[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
+    "archive-restore": re.compile(ARCHIVE_NAMESPACE + ":" + POINT.pattern + r":[0-9a-f]{64}"),
+}
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
@@ -622,6 +629,9 @@ def parse(argv: list[str]) -> tuple[str, str, str, str]:
             and (argv[0] == "git-check" and len(argv) == 3
                  or argv[0] == "git-repair" and len(argv) == 4 and re.fullmatch(r"[0-9a-f]{64}", argv[3]))):
         return argv[0], argv[1], argv[2], argv[3] if len(argv) == 4 else ""
+    if (len(argv) == 4 and argv[0] in ARCHIVE_MODES and BOX_ID.fullmatch(argv[1])
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) and ARCHIVE_INPUTS[argv[0]].fullmatch(argv[3])):
+        return tuple(argv)
     with_id = ("restore", "device-approve", "device-reject", "device-remove")
     if len(argv) == 3 and argv[0] in MODES and argv[0] not in with_id and BOX_ID.fullmatch(argv[1]) \
             and REF.fullmatch(argv[2]):
@@ -1427,8 +1437,16 @@ def ssh_env(outputs: dict, env: dict) -> dict:
     return {**env, "TUNNEL_SERVICE_TOKEN_ID": pair[0], "TUNNEL_SERVICE_TOKEN_SECRET": pair[1]}
 
 
-def backup_keys(client: str) -> dict:
+def backup_keys(client: str, *, server=None, required_generation=False) -> dict:
     path = os.path.join(SECRETS, f"{client}-backup.env")
+    if isinstance(server, str) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server):
+        candidate = path.removesuffix(".env") + f"-{server}.env"
+        if os.path.lexists(candidate) or required_generation:
+            if os.path.islink(candidate):
+                raise ValueError("the replacement backup key is a symbolic link")
+            path = candidate
+    elif required_generation:
+        raise ValueError("the replacement bare-metal server has no provider identity")
     keys = {}
     try:
         with open(path) as f:
@@ -2040,15 +2058,16 @@ def team_layout(dest: str, env: dict) -> int:
 # The order runner's stage 8 (docs/releasing.md, Order builds): the code of
 # the promoted cut with the customer files of the order's merge commit (the
 # data commit, docs/code-data-contract.md). Root only, two modes, full commits.
-DATA_MODES = ("apply", "restore-test", "users")
+DATA_MODES = ("apply", "restore-test", "users", *ARCHIVE_MODES)
 
 
 def split_data(argv: list[str]) -> tuple[list[str], str]:
-    if len(argv) == 5 and argv[3] == "--data":
+    if len(argv) in (5, 6) and argv[-2] == "--data":
         if (argv[0] not in DATA_MODES or not BOX_ID.fullmatch(argv[1])
-                or not re.fullmatch(r"[0-9a-f]{40}", argv[2]) or not re.fullmatch(r"[0-9a-f]{40}", argv[4])):
+                or (len(argv) == 6) != (argv[0] in ARCHIVE_MODES)
+                or not re.fullmatch(r"[0-9a-f]{40}", argv[2]) or not re.fullmatch(r"[0-9a-f]{40}", argv[-1])):
             raise SystemExit(__doc__.split("\n\n")[1])
-        return argv[:3], argv[4]
+        return argv[:-2], argv[-1]
     return argv, ""
 
 
@@ -2079,7 +2098,9 @@ def main(argv: list[str]) -> int:
 # backup. Every other writing mode, and every team or maintenance run (their release and
 # source drift checks are in the openclaw area), runs the whole playbook.
 # Users runs instead select a dedicated access-data-only playbook.
-MODE_TAGS = {"support": "support", "backup-now": "preflight,config,backups,checks",
+MODE_TAGS = {"support": "support", "archive-capture": "preflight,archive-capture",
+             "archive-cancel": "archive-cancel",
+             "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
              "restore": "preflight,backup-jobs,config,checks",
@@ -2143,7 +2164,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                        and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     # restore takes a backup key; the device modes take the id that parse() checked.
-    with_point = ("git-repair", "restore", "device-approve", "device-reject", "device-remove")
+    archive_job = mode in ARCHIVE_MODES
+    if archive_job and (maintenance or team or not data or not ARCHIVE_INPUTS[mode].fullmatch(point)):
+        raise SystemExit("invalid archive Gateway deployment request")
+    with_point = ("git-repair", "restore", "device-approve", "device-reject", "device-remove", *ARCHIVE_MODES)
     if mode == "restore" and not POINT.fullmatch(point) or mode not in with_point and point:
         raise SystemExit("invalid Gateway deployment request")
     git_job = mode in ("git-check", "git-repair") and not (maintenance or team) and client == "c235hc" and sha != "main"
@@ -2159,7 +2183,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
         raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job or profile_job or git_job))):
+            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job or groups_job or profile_job or git_job or archive_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -2173,7 +2197,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         approved.snapshot(sha)
         tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"
         args = [mode, sha] if maintenance or team else [mode, client, sha]
-        if git_job and point:
+        if (git_job or archive_job) and point:
             args.append(point)
         # A role run alone; one writing run per box, read-only runs together.
         target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
@@ -2203,6 +2227,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         # A maintenance run cannot remove a customer's concurrent checkout.
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
+        archive_hold = os.path.join(target_work, "archive-hold")
+        if os.path.lexists(archive_hold):
+            if os.path.islink(archive_hold) or not os.path.isfile(archive_hold):
+                raise ValueError("the archive hold is unsafe")
+            with open(archive_hold) as stream:
+                held_namespace = stream.read(64).strip()
+            if (not re.fullmatch(ARCHIVE_NAMESPACE, held_namespace)
+                    or mode not in READ_MODES and
+                    (not archive_job or held_namespace != point.partition(":")[0])):
+                raise ValueError("the box is held for its confirmed archive operation")
         if mode in READ_MODES:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
@@ -2429,11 +2463,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
-            if login == "arcforge" and mode != "support":
+            if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
-            secrets = {} if mode in ("support", "users") else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
-                       **customer_backup(client, initialize=mode != "check"), **router_key(client),
-                       **twilio_box(client)}
+            secrets = {}
+            if mode not in ("support", "users", "archive-cancel"):
+                keys = (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
+                        if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
+                secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
+                           **customer_backup(client, initialize=mode != "check" and not archive_job),
+                           **router_key(client), **twilio_box(client)}
             if mode != "users" and account == "c235hc" and client == "b2ka0z":
                 host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
                 named_ssh_email = host.get("ssh_support_email")
@@ -2491,6 +2529,23 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 extra["openclaw_gateway_support_expiry"] = expiry
                 if group_support:
                     extra["openclaw_gateway_support_ssh_enrolled"] = True
+        if archive_job:
+            namespace, _, key = point.partition(":")
+            key, _, digest = key.partition(":")
+            server = built.get("server_id")
+            if not isinstance(server, str) or not re.fullmatch(
+                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server):
+                raise ValueError("the archive operation needs a provisioned bare-metal server ID")
+            if mode == "archive-cancel" and key != server:
+                raise ValueError("the archive cancellation no longer names the original server")
+            out = os.path.join(target_work, "archive-receipts")
+            os.makedirs(out, mode=0o700, exist_ok=True)
+            extra.update(openclaw_gateway_archive_action=mode,
+                         openclaw_gateway_archive_namespace=namespace,
+                         openclaw_gateway_archive_point=key,
+                         openclaw_gateway_archive_sha256=digest,
+                         roboforge_server_id=server,
+                         openclaw_gateway_archive_receipt=os.path.join(out, namespace + ".json"))
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "backup-now":
@@ -2529,10 +2584,24 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             cmd += ["--check", "--diff"]
         if mode in MODE_TAGS and not (maintenance or team):
             cmd += ["--tags", MODE_TAGS[mode]]
-        if mode == "support":
+        if mode in ("support", "archive-cancel"):
             # Base has always-tagged service-user mutations, not needed by SSH.
             cmd += ["--skip-tags", "base"]
-        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
+        if mode == "archive-capture" and not os.path.exists(archive_hold):
+            with tempfile.NamedTemporaryFile(mode="w", dir=target_work, delete=False) as stream:
+                pending = stream.name
+                stream.write(point + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.replace(pending, archive_hold)
+            finally:
+                if os.path.exists(pending):
+                    os.unlink(pending)
+        status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
+        if status == 0 and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
+            os.unlink(archive_hold)
+        return status
     finally:
         os.unlink(secrets_file)
         if box_users is not None and os.path.exists(os.path.join(dest, "box-users.json")):

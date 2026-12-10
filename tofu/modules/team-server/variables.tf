@@ -1,5 +1,11 @@
 # The same inputs as modules/customer-gateway, with a bare metal host in place
 # of the Linode host. Keep the two files in step.
+variable "archived" {
+  type        = bool
+  description = "Keep the team server edge and recovery bucket while compute is archived."
+  default     = false
+}
+
 variable "client_id" {
   type        = string
   description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new. It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."

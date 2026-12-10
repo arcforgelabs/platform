@@ -55,4 +55,70 @@ CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH C
 GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
 `,
   },
+  {
+    version: 3,
+    d1: ['0027'],
+    sql: `
+CREATE TABLE box_archives (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders(id),
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested'
+    CHECK (state IN ('requested', 'verified', 'archived', 'restoring', 'restored', 'cancelled')),
+  backup_key TEXT,
+  backup_sha256 TEXT,
+  source_server_id TEXT,
+  restore_requested_by TEXT,
+  restore_requested_at BIGINT,
+  retry_at BIGINT,
+  retry_by TEXT,
+  cancel_by TEXT,
+  blocked_at BIGINT,
+  CHECK ((state IN ('requested', 'cancelled') AND backup_key IS NULL AND backup_sha256 IS NULL AND source_server_id IS NULL)
+      OR (state <> 'requested' AND backup_key IS NOT NULL AND backup_sha256 IS NOT NULL AND source_server_id IS NOT NULL)),
+  CHECK ((restore_requested_by IS NULL) = (restore_requested_at IS NULL)),
+  CHECK ((retry_by IS NULL) = (retry_at IS NULL)),
+  CHECK (state NOT IN ('restoring', 'restored') OR restore_requested_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX box_archives_open ON box_archives (box_id) WHERE state NOT IN ('restored', 'cancelled');
+CREATE INDEX box_archives_queue ON box_archives (state, requested_at);
+-- The three account routes must serialize even when two tabs submit at once.
+CREATE FUNCTION lock_box_lifecycle() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.box_id, 0));
+  IF TG_TABLE_NAME = 'box_archives' THEN
+    IF NEW.state NOT IN ('restored', 'cancelled') AND (
+      EXISTS (SELECT 1 FROM box_removals WHERE box_id = NEW.box_id) OR
+      EXISTS (SELECT 1 FROM box_resizes WHERE box_id = NEW.box_id AND state <> 'resized')
+    ) THEN
+      RAISE EXCEPTION 'box lifecycle conflict';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM box_archives WHERE box_id = NEW.box_id AND state NOT IN ('restored', 'cancelled')) THEN
+    RAISE EXCEPTION 'box lifecycle conflict';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER archive_blocks_removal BEFORE INSERT ON box_removals
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER archive_blocks_resize BEFORE INSERT ON box_resizes
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER lifecycle_blocks_archive BEFORE INSERT ON box_archives
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+ALTER TABLE box_archives ENABLE ROW LEVEL SECURITY;
+ALTER TABLE box_archives FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON box_archives TO console_system USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_read ON box_archives FOR SELECT TO console_app USING (account_id = app_account());
+CREATE POLICY account_ask ON box_archives FOR INSERT TO console_app
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
+CREATE POLICY account_followup ON box_archives FOR UPDATE TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'))
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'));
+GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
+GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
+  UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
+`,
+  },
 ]

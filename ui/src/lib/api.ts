@@ -29,6 +29,15 @@ export type Me = {
 }
 
 export type Claw = {
+  archive?:
+    | 'available'
+    | 'archiving'
+    | 'archived'
+    | 'unarchiving'
+    | 'archive-blocked'
+    | 'archive-cancelling'
+    | 'archive-cancel-blocked'
+    | 'restore-blocked'
   appearance?: {
     style: 'lobster' | 'pixel'
     palette: string
@@ -171,7 +180,17 @@ export function useClaws() {
       demo
         ? (client.getQueryData<Claw[]>(['claws']) ?? demoClaws).map(demoCheck)
         : (await getJson<{ claws: Claw[] }>('/api/me/claws')).claws,
-    refetchInterval: demo ? 3000 : undefined,
+    refetchInterval: (query) =>
+      demo
+        ? 3000
+        : query.state.data?.some(
+              ({ archive }) =>
+                archive === 'archiving' ||
+                archive === 'unarchiving' ||
+                archive === 'archive-cancelling'
+            )
+          ? 5000
+          : false,
   })
 }
 

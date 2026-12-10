@@ -2603,6 +2603,112 @@ class RemovedBoxesInTheFile(unittest.TestCase):
             r.render_removal(text, "c7k2mq", "c7k2mq", ORDER_A, "77777777-7777-4777-8777-777777777777")
 
 
+class ArchiveLifecycle(unittest.TestCase):
+    ACCOUNT = "c7k2mq"
+    BOX = ACCOUNT
+    LABEL = "prod-gw-c7k2mq-01"
+    OLD = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    NEW = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    POINT = "20261117T060000Z-a1b2c3d4.tar.gz"
+    DIGEST = "a" * 64
+
+    def row(self, state):
+        return {"id": ORDER_B, "order_id": ORDER_A, "account_id": self.ACCOUNT, "box_id": self.BOX,
+                "requested_by": BUYER, "restore_requested_by": BUYER, "state": state,
+                "backup_key": self.POINT, "backup_sha256": self.DIGEST, "source_server_id": self.OLD}
+
+    def host_change(self, op):
+        instance = {"id": self.OLD, "label": self.LABEL, "hostname": self.LABEL}
+        return {**change(f'module.team_server["{self.BOX}"].vultr_bare_metal_server.gateway[0]', [op],
+                         "vultr_bare_metal_server", instance if op == "delete" else {},
+                         instance if op == "create" else None), "mode": "managed"}
+
+    def test_only_the_original_server_can_be_deleted(self):
+        row = self.host_change("delete")
+        plan = {"resource_changes": [row]}
+        self.assertEqual(r.archive_host_plan(plan, self.BOX, self.ACCOUNT, self.LABEL, "delete", self.OLD),
+                         (self.OLD, True))
+        for forbidden in (
+            {"resource_changes": [row, change("module.edge.backups", ["delete"])]},
+            {"resource_changes": [{**row, "address": 'module.team_server["b12345"].vultr_bare_metal_server.gateway[0]'}]},
+            {"resource_changes": [row], "resource_drift": [{"address": row["address"]}]},
+        ):
+            with self.subTest(forbidden=forbidden), self.assertRaises(Refused):
+                r.archive_host_plan(forbidden, self.BOX, self.ACCOUNT, self.LABEL, "delete", self.OLD)
+        with self.assertRaises(Refused):
+            r.archive_host_plan(plan, self.BOX, self.ACCOUNT, self.LABEL, "delete", self.NEW)
+
+    def test_archive_round_trip_keeps_other_settings_in_the_customer_file(self):
+        forms = load("archive_fixture_forms", REPO / r.FORMS)
+        existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n    # retained\n    bitwarden: true\n'
+        archived, _ = r.archive_customer(existing, forms, self.row("verified"), archive=True)
+        self.assertIn('    # retained\n    bitwarden: true\n', archived)
+        restored, _ = r.archive_customer(archived, forms, self.row("restoring"), archive=False)
+        self.assertEqual(restored, existing + f'    restore_generation: "{ORDER_B}"\n')
+        self.assertEqual(r.archive_customer(restored, forms, self.row("restoring"), archive=False)[0], restored)
+
+    def test_a_rejected_receipt_never_reaches_compute_apply(self):
+        row = self.row("verified")
+        tofu = mock.Mock(return_value='{"resource_changes": []}')
+        before = mock.Mock(side_effect=Refused("the recovery point differs"))
+        with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
+              mock.patch.object(r, "archive_plan_approved", return_value=True)):
+            with self.assertRaisesRegex(Refused, "recovery point"):
+                r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", row, self.LABEL,
+                                "delete", self.OLD, before_apply=before)
+        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+
+    def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
+        tofu = mock.Mock(return_value='{"resource_changes": []}')
+        with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
+              mock.patch.object(r, "archive_plan_approved", return_value=False)):
+            with self.assertRaisesRegex(r.Wait, "awaits approval"):
+                r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", self.row("verified"),
+                                self.LABEL, "delete", self.OLD)
+        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+
+    def test_approval_matches_plan_content_across_two_live_jobs(self):
+        change = self.host_change("delete")
+        plan = {"resource_changes": [change], "timestamp": "morning"}
+        digest = r.archive_plan_digest(plan)
+        self.assertEqual(r.archive_plan_digest({**plan, "timestamp": "afternoon"}), digest)
+        self.assertNotEqual(r.archive_plan_digest({**plan, "resource_changes": []}), digest)
+
+    def test_replacement_minter_probe_satisfies_the_installed_address_contract(self):
+        minter = load("archive_fixture_minter", REPO / "scripts/cloudflare/mint-token")
+        self.assertEqual(minter.host_addresses([r.ARCHIVE_PROBE_ADDRESS], 2), [r.ARCHIVE_PROBE_ADDRESS])
+
+    def test_ordinary_apply_cannot_remove_archive_compute(self):
+        host = self.host_change("delete")
+        plan = {"resource_changes": [host], "planned_values": {
+            "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
+        with mock.patch.object(r.json, "load", return_value=plan):
+            with self.assertRaisesRegex(Refused, "approved Platform archive"):
+                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan"])
+
+    def test_rebuild_activates_the_archive_point_from_the_record(self):
+        row = self.row("restoring")
+        existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n    archive: "{ORDER_B}"\n'
+        checkout = mock.MagicMock()
+        checkout.return_value.__enter__.return_value = str(REPO)
+        gateway, key, report = mock.Mock(), mock.Mock(), mock.Mock()
+        deps = {"api": mock.Mock(report_archive=report), "owner": mock.Mock(return_value=True),
+                "cut": mock.Mock(return_value=INSTALLED_SHA), "checkout": checkout, "gh": mock.Mock(),
+                "archive_gateway": gateway, "archive_key": key}
+        main, data = "a" * 40, "b" * 40
+        with (mock.patch.object(r, "blob_at", return_value=existing.encode()),
+              mock.patch.object(r, "approved_form_path", return_value=str(REPO / r.FORMS)),
+              mock.patch.object(r, "pull_request", return_value=data),
+              mock.patch.object(r, "archive_apply", return_value=self.NEW),
+              mock.patch.object(r, "archive_journal", return_value=123, create=True),
+              mock.patch.object(r, "comment")):
+            r.archive_step(row, deps, main)
+        key.assert_called_once_with(self.BOX, INSTALLED_SHA)
+        gateway.assert_called_once_with("archive-restore", self.BOX, INSTALLED_SHA, data,
+                                        f"archive-{ORDER_B}:{self.POINT}:{self.DIGEST}")
+        report.assert_called_once_with(ORDER_B, "restoring", "restored", point=self.POINT)
+
+
 class RemovalPlans(unittest.TestCase):
     def test_a_delete_of_the_box_only(self):
         gone = r.check_removal_plan(delete_plan(bucket=False), "c7k2mq", "team-cloud")

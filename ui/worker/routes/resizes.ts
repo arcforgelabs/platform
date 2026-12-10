@@ -21,6 +21,7 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import type { ConsoleDb } from '../db'
+import { archiveConflict } from './archives'
 import { json, type Route, type RouteContext } from './context'
 
 const BOX = '([bc][0-9a-hjkmnp-tv-z]{5})'
@@ -179,6 +180,11 @@ export const handleResizes: Route = async (request, ctx) => {
     .bind(record.name)
     .first()
   if (removal) return json({ error: 'This box is being deleted.' }, 409)
+  if (
+    ctx.archiveBoxes?.has(record.name) &&
+    (await archiveConflict(db, record.name))
+  )
+    return json({ error: 'Unarchive this agent before resizing it.' }, 409)
   const open = await latest(db, record.name)
   if (open && open.state !== 'resized')
     return json(
@@ -207,6 +213,8 @@ export const handleResizes: Route = async (request, ctx) => {
       .run()
   } catch (e) {
     // Two asks at the same moment: the open index keeps one.
+    if (String(e).includes('box lifecycle conflict'))
+      return json({ error: 'Unarchive this agent before resizing it.' }, 409)
     if (/UNIQUE/i.test(String(e)))
       return json({ error: 'This box is already being resized.' }, 409)
     throw e

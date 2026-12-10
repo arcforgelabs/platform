@@ -306,6 +306,15 @@
   when: not ansible_check_mode
 
 # Not a handler: the Gateway must be up before the checks later in this run.
+- name: Install the user service for a restored agent
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'install'] }}"
+    creates: "{{ openclaw_gateway_home }}/.config/systemd/user/openclaw-gateway.service"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when: openclaw_gateway_archive_action | default('') == 'archive-restore'
+
 - name: Start the Gateway # noqa: no-handler
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'start'] }}"
@@ -317,4 +326,5 @@
   when: >-
     openclaw_gateway_config_write is changed
     or (openclaw_gateway_workshop_repair | default(false) | bool and not ansible_check_mode)
+    or openclaw_gateway_archive_action | default('') == 'archive-restore'
   changed_when: true

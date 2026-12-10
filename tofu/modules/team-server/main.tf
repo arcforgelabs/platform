@@ -59,7 +59,14 @@ module "edge" {
 # loads nftables (seconds; only stock sshd with key-only sign-in is up).
 # mdisk_mode mirrors the two NVMe disks (RAID 1). The provider default is
 # "none": one disk fault would then lose the team's state.
+moved {
+  from = vultr_bare_metal_server.gateway
+  to   = vultr_bare_metal_server.gateway[0]
+}
+
 resource "vultr_bare_metal_server" "gateway" {
+  count = var.archived ? 0 : 1
+
   label    = local.host
   hostname = local.host
   region   = var.region
