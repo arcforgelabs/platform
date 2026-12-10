@@ -880,7 +880,8 @@ class MintTokenTest(unittest.TestCase):
                 self.existing(tokens)
                 out, err = self.run_rotate(["--only-file", "plan/console.env"])
                 self.assertIsNone(out)
-                self.assertIn("needs a dedicated token that already covers the exact zone", err)
+                cause = "needs its own Cloudflare token" if shared else "needs a Cloudflare token that already covers the exact zone"
+                self.assertIn(cause, err)
                 self.assertNotIn("checks passed", err)
                 self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
                 self.assertEqual(self.deleted(), [])

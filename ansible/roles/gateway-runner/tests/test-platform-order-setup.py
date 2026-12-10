@@ -1779,6 +1779,7 @@ class CustomersKeyScopes(KeyScopes):
         plan = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())
         self.stems = plan["add_perms"]
         self.zone_rows = plan["add_zone_perms_file"]
+        self.dedicated_files = plan["dedicated_files"]
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         have = {g["name"] for g in groups}
@@ -1803,7 +1804,8 @@ class CustomersKeyScopes(KeyScopes):
 
     def write_plan(self, rows, skip=("platform-master",), env_dir=None, stems=None):
         stems = getattr(self, "stems", {}) if stems is None else stems
-        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms]\n'
+        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n'
+        text += f'dedicated_files = {json.dumps(getattr(self, "dedicated_files", []))}\n[add_perms]\n'
         text += "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items())
         for file, row in getattr(self, "zone_rows", {}).items():
             text += f'\n[add_zone_perms_file.{json.dumps(file)}]\nzone = {json.dumps(row["zone"])}\n'
@@ -1835,6 +1837,7 @@ class CustomersKeyScopes(KeyScopes):
         self.assertIn("Zero Trust Write", self.stems["platform-customers-apply-cf"])
         self.assertIn("Workers Scripts Read", self.stems["platform-customers-plan-cf"])
         self.assertIn("Workers Scripts Write", self.stems["platform-customers-apply-cf"])
+        self.assertCountEqual(self.dedicated_files, m.CUSTOMERS_KEY_FILES)
         self.assertEqual(self.zone_rows, {
             "apply/customers.env": {"zone": "12fe42498f29eb06c3eefc6a147e5625", "permissions": ["Workers Routes Write"]}
         })
@@ -1851,6 +1854,29 @@ class CustomersKeyScopes(KeyScopes):
             "effect": "allow", "resources": {self.apply_zone: "*"}, "permission_groups": [{"id": "g-workers-routes-write"}]
         })
         self.assertFalse(any(self.apply_zone in policy["resources"] for policy in plan["policies"]))
+
+    def test_shared_customer_credentials_stop_before_approval(self):
+        for kind in ("plan", "apply"):
+            with self.subTest(kind=kind):
+                unrelated = self.files[kind].with_name("unrelated.env")
+                unrelated.write_text(self.files[kind].read_text())
+                unrelated.chmod(0o600)
+                try:
+                    with self.assertRaisesRegex(m.Refused, rf"{kind}/customers\.env: needs its own Cloudflare token"):
+                        self.job()
+                    self.assertEqual((self.reads(), self.deleted()), (0, []))
+                finally:
+                    unrelated.unlink()
+
+    def test_missing_zone_policy_reports_the_reason_and_changes_nothing(self):
+        apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")
+        apply_token["policies"].pop()
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+
+        with self.assertRaisesRegex(m.Refused, r"apply/customers\.env needs a Cloudflare token that already covers the exact zone"):
+            self.job()
+        self.assertEqual((self.reads(), self.deleted()), (1, []))
+        self.assertFalse((self.state / "post.json").exists())
 
     def test_a_missing_file_or_row_stops_before_any_approval(self):
         def missing():
