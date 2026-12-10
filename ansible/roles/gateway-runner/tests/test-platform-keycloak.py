@@ -41,7 +41,7 @@ class PlatformKeycloakTests(unittest.TestCase):
     def test_root_only(self):
         with mock.patch.object(pk.os, "geteuid", return_value=1000), \
                 mock.patch.object(pk.subprocess, "run") as run:
-            for step in pk.STEPS:
+            for step in pk.STEPS + pk.CONNECTOR_STEPS:
                 with self.assertRaises(SystemExit):
                     pk.main([step, SHA])
         run.assert_not_called()
@@ -53,7 +53,7 @@ class PlatformKeycloakTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_each_step_runs_the_one_script_from_the_commit(self):
-        for step in pk.STEPS:
+        for step in pk.STEPS + pk.CONNECTOR_STEPS:
             rs, work = self.fake_role_self()
             with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
                 run.return_value.returncode = 3
@@ -73,6 +73,14 @@ class PlatformKeycloakTests(unittest.TestCase):
             run.return_value.returncode = 0
             pk.main(["realm", SHA])
         self.assertEqual(os.stat(os.path.join(work, SHA)).st_mode & 0o777, 0o700)
+
+    def test_busy_playbook_refuses_connector_job_before_loading_source(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), open(pk.PLAYBOOK_LOCK, "a") as existing:
+            pk.fcntl.flock(existing, pk.fcntl.LOCK_EX | pk.fcntl.LOCK_NB)
+            with mock.patch.object(pk, "run_step") as run:
+                self.assertEqual(pk.main(["connector-failover", SHA]), 1)
+            run.assert_not_called()
 
     # Helpers
 
@@ -111,6 +119,7 @@ class PlatformKeycloakTests(unittest.TestCase):
     def patched(self, rs, work):
         with mock.patch.object(pk, "load_role_self", return_value=rs), \
                 mock.patch.object(pk, "WORK", work), \
+                mock.patch.object(pk, "PLAYBOOK_LOCK", os.path.join(work, "playbook.lock")), \
                 mock.patch.object(pk.os, "geteuid", return_value=0), \
                 mock.patch.dict(os.environ, {"BAO_TOKEN": "caller-token"}):
             yield

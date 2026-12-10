@@ -38,6 +38,7 @@ CALLER = r"[a-z0-9][a-z0-9._-]{0,39}"  # A name the caller gives itself: a label
 READ_LIMIT = 65536
 KEEP_SECONDS = 7 * 86400
 MAX_JOBS = 500
+KEYCLOAK_CONNECTOR_STEPS = ("connector-install", "connector-failover")
 JOB_OUTPUT_LIMIT = 8 * 1048576     # One job's kept output; the rest is drained, not kept.
 ALL_OUTPUT_LIMIT = 64 * 1048576    # All kept jobs of one account; /run also holds the locks.
 HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
@@ -385,6 +386,9 @@ def route(original):
     playbook = re.fullmatch(r"keycloak-playbook ([0-9a-f]{40})", original)
     if playbook:
         return [("/usr/local/sbin/platform-keycloak", "playbook", playbook[1])]
+    connector = re.fullmatch(r"keycloak-(connector-install|connector-failover) ([0-9a-f]{40})", original)
+    if connector:
+        return [("/usr/local/sbin/platform-keycloak", *connector.groups())]
     # #1166: read-only state of the managed application staff in realm arcforge.
     staff_status = re.fullmatch(r"keycloak-staff-status ([0-9a-f]{40})", original)
     if staff_status:
@@ -810,6 +814,8 @@ def started_by(directory):
 
 def start_job(inner, account, caller=None, journal=None):
     rows = commands(inner)
+    if rows[0][1] in KEYCLOAK_CONNECTOR_STEPS and journal is None:
+        raise ValueError("Keycloak connector work requires a detached job in an open journal")
     if rows[0][1] == "git-repair" and journal is None:
         raise ValueError("fixed Git repair requires a detached job in an open journal")
     if rows[0][1] == "roboforge-client-refresh" and journal is None:
@@ -998,6 +1004,9 @@ def main():
         return 2
     if rows[0][1] == "roboforge-client-refresh":
         print("client refresh requires a detached journal job", file=sys.stderr)
+        return 2
+    if rows[0][1] in KEYCLOAK_CONNECTOR_STEPS:
+        print("Keycloak connector work requires a detached journal job", file=sys.stderr)
         return 2
     return run_rows(rows, claim=gate(original, rows))
 

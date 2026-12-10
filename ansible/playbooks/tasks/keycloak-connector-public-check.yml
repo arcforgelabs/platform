@@ -1,0 +1,16 @@
+---
+- name: Read Keycloak discovery over the public tunnel
+  ansible.builtin.uri:
+    url: "{{ connector_issuer }}/.well-known/openid-configuration"
+    headers:
+      Cache-Control: no-cache
+    status_code: 200
+    timeout: 5
+  delegate_to: localhost
+  become: false
+  register: connector_discovery
+
+- name: Match the public issuer from the connector
+  ansible.builtin.assert:
+    that: connector_discovery.json.issuer == connector_issuer
+    quiet: true

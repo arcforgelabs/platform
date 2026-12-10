@@ -93,6 +93,18 @@ why = "read-only: GETs only the managed application staff subjects in realm arcf
 owner = "Samuel"
 control = "GET requests only; prints status fields, no secret"
 
+[job."keycloak.connector-install"]
+lane = "yubikey"
+why = "starts a second connector for the live customer sign-in tunnel"
+owner = "Samuel"
+control = "one exact main commit, fixed Keycloak host and existing token file"
+
+[job."keycloak.connector-failover"]
+lane = "yubikey"
+why = "briefly stops each live tunnel connector, one at a time"
+owner = "Samuel"
+control = "one exact main commit, fixed units and public discovery check, restore and verify both connectors"
+
 [job."keycloak.staff-invite"]
 lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
