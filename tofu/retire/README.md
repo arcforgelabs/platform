@@ -60,8 +60,9 @@ and the shared identity provider are outside this cut.
 3. Run the existing `platform-tofu destroy-target` command for the two
    `cloudflare_dns_record.haven` entries keyed by hostname. Verify that the
    old hostnames no longer resolve before removing Access. Then destroy the two
-   `cloudflare_zero_trust_access_application.haven` entries keyed by host and
-   path. Retire the managed A2A app through its own state as described below.
+   `cloudflare_zero_trust_access_application.haven` entries keyed by
+   `team` and `hooks`. Retire the managed A2A app through its own state as
+   described below.
    After confirming the old tunnel still has no connectors or remaining routes
    in use, destroy only `cloudflare_zero_trust_tunnel_cloudflared.haven` keyed
    by the old tunnel UUID. Each saved plan must contain exactly its named

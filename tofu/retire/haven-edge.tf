@@ -18,8 +18,14 @@ locals {
   haven_edge_enabled = var.haven_edge_zone_id != ""
   haven_edge_names   = toset(["team.arcforge.au", "widgets.arcforge.au"])
   haven_edge_apps = {
-    "team.arcforge.au"             = "fff724bc-6c51-4de4-be7b-abf05afa2a69"
-    "team.arcforge.au/hooks/agent" = "ddfe33a9-9694-447e-a8c4-425c96007c64"
+    team = {
+      domain = "team.arcforge.au"
+      id     = "fff724bc-6c51-4de4-be7b-abf05afa2a69"
+    }
+    hooks = {
+      domain = "team.arcforge.au/hooks/agent"
+      id     = "ddfe33a9-9694-447e-a8c4-425c96007c64"
+    }
   }
   haven_edge_dns = {
     for record in try(data.cloudflare_dns_records.haven[0].result, []) :
@@ -62,13 +68,13 @@ resource "cloudflare_dns_record" "haven" {
 import {
   for_each = local.haven_edge_enabled ? local.haven_edge_apps : {}
   to       = cloudflare_zero_trust_access_application.haven[each.key]
-  id       = "accounts/${local.haven_edge_account}/${each.value}"
+  id       = "accounts/${local.haven_edge_account}/${each.value.id}"
 }
 
 resource "cloudflare_zero_trust_access_application" "haven" {
   for_each   = local.haven_edge_enabled ? local.haven_edge_apps : {}
   account_id = local.haven_edge_account
-  domain     = each.key
+  domain     = each.value.domain
   type       = "self_hosted"
   name       = each.key
 
@@ -77,9 +83,9 @@ resource "cloudflare_zero_trust_access_application" "haven" {
 
     postcondition {
       condition = (
-        self.id == each.value && self.type == "self_hosted" && self.domain == each.key &&
-        alltrue([for destination in coalesce(self.destinations, []) : destination.type == "public" && destination.uri == each.key]) &&
-        alltrue([for domain in coalesce(self.self_hosted_domains, []) : domain == each.key])
+        self.id == each.value.id && self.type == "self_hosted" && self.domain == each.value.domain &&
+        alltrue([for destination in coalesce(self.destinations, []) : destination.type == "public" && destination.uri == each.value.domain]) &&
+        alltrue([for domain in coalesce(self.self_hosted_domains, []) : domain == each.value.domain])
       )
       error_message = "The imported Access app does not cover only the expected old Haven hostname and path."
     }
