@@ -184,6 +184,16 @@ stored hashed by Keycloak.
   the journal listener, admin details and 90-day retention. The policy persists
   after the temporary client is disabled; future master-policy changes use the
   private recovery procedure, never wider application-client roles.
+- Master browser sign-in uses the realm's Frontend URL. Keycloak's
+  `KC_HOSTNAME_ADMIN` points the console and admin API at the private host,
+  and the console still takes its OIDC URLs from the realm's frontend.
+  With a working private bootstrap credential, apply
+  `sudo -n platform-keycloak master-frontend <main SHA>` from the gateway
+  with a Deploy record. This sets only the master's `frontendUrl` to
+  `https://prod-keycloak.tail652898.ts.net` and checks master discovery.
+  If the bootstrap credential was retired, use private host recovery.
+  Verify the private console reaches the sign-in page, the public host
+  blocks master, and the public arcforge issuer and sign-in still work.
 - **Later, step 6.2 (phase 6):** paper break-glass, the same
   as for staff systems, once an offsite place exists. One change here adds
   `CONFIGURE_RECOVERY_AUTHN_CODES` in the master realm and one human admin

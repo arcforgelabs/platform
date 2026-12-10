@@ -16,6 +16,7 @@
 #                                from state outputs into OpenBao (#1212)
 #   migrate-management/check-management/retire-bootstrap: explicit cutover
 #   master-events: master audit policy during bootstrap/private recovery
+#   master-frontend: private browser sign-in origin for master
 #
 # The keys live in OpenBao at secret/keycloak-customer/{tunnel,admin-client,
 # r2-backup,management-client} (kv-v2). The gateway reads them at deploy; the box never calls
@@ -41,10 +42,10 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -495,6 +496,28 @@ master_events() {
   say "master audit policy applied by platform-keycloak; recovery credential retained"
 }
 
+master_frontend() {
+  local origin=https://prod-keycloak.tail652898.ts.net
+  bootstrap_env
+  admin_session
+  admin_get master | jq -e 'select(.realm == "master") | (.attributes // {})' \
+    >"$run/master-attributes.json" || die "could not read master realm attributes"
+
+  if ! jq -e --arg origin "$origin" '.frontendUrl == $origin' "$run/master-attributes.json" >/dev/null; then
+    jq --arg origin "$origin" '{attributes: (. + {frontendUrl: $origin})}' "$run/master-attributes.json" \
+      >"$run/master-frontend.json"
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+      --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
+      --data-binary "@$run/master-frontend.json" "$origin/admin/realms/master" >/dev/null
+  fi
+
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    "$origin/realms/master/.well-known/openid-configuration" |
+    jq -e --arg issuer "$origin/realms/master" '.issuer == $issuer' >/dev/null ||
+    die "private master discovery did not report the expected issuer"
+  say "master sign-in origin verified at $origin"
+}
+
 retire_bootstrap() {
   check_management
   local answer client status
@@ -535,6 +558,7 @@ case "$step" in
   management-handoff) management_handoff ;;
   console-handoff) console_handoff ;;
   master-events) master_events ;;
+  master-frontend) master_frontend ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;
   *) "$step" ;;

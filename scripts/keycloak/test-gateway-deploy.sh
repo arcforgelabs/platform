@@ -79,10 +79,30 @@ echo "$*" >>"$LOG/fetch.argv"
 [ -f "$LOG/fail-fetch" ] && exit 1
 (umask 077; echo jar >"$2")
 F
-# Transport failure only: this is not a fake Keycloak HTTP model.
+# HTTP fixtures at the gateway script's curl boundary.
 cat >"$work/bin/curl" <<'C'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$LOG/curl.argv"
+if [ -f "$LOG/master-realm.json" ]; then
+  origin=https://prod-keycloak.tail652898.ts.net
+  case "${*: -1}" in
+    "$origin/realms/master/protocol/openid-connect/token")
+      echo '{"access_token":"TOKEN-SECRET"}'; exit 0 ;;
+    "$origin/admin/realms/master")
+      if [[ " $* " == *" --request PUT "* ]]; then
+        for arg in "$@"; do
+          case "$arg" in
+            @*/master-frontend.json) jq '. + {realm:"master"}' "${arg#@}" >"$LOG/master-realm.json" ;;
+          esac
+        done
+      else
+        cat "$LOG/master-realm.json"
+      fi
+      exit 0 ;;
+    "$origin/realms/master/.well-known/openid-configuration")
+      jq '{issuer: (.attributes.frontendUrl + "/realms/master")}' "$LOG/master-realm.json"; exit 0 ;;
+  esac
+fi
 # With curl-ok: the durable client gets a token, reads arcforge, and master says 403.
 if [ -f "$LOG/curl-ok" ]; then
   case "$*" in
@@ -146,6 +166,15 @@ if out="$(run migrate-management)"; then bad "migration accepted failed validati
 [ "$(jq -r .secret "$work/kv/keycloak-customer_admin-client")" = "$adm" ] && ok "bootstrap recovery custody preserved" || bad "bootstrap custody changed"
 if out="$(run retire-bootstrap </dev/null)"; then bad "retirement accepted failed validation"; else ok "retirement refuses failed durable validation"; fi
 grep -q -- '--request PUT' "$work/log/curl.argv" && bad "retirement wrote before validation" || ok "no remote write after failed validation"
+echo '{"realm":"master","attributes":{"frontendUrl":"https://accounts.arcforge.au","unrelated":"keep"}}' >"$work/log/master-realm.json"
+: >"$work/log/curl.argv"
+out="$(run master-frontend)" && ok "master frontend operation verifies the new issuer" || bad "master frontend failed: $out"
+jq -e '.realm == "master" and .attributes == {
+    frontendUrl:"https://prod-keycloak.tail652898.ts.net", unrelated:"keep"
+  }' "$work/log/master-realm.json" >/dev/null && ok "master frontend preserves other attributes" || bad "master realm attributes changed unexpectedly"
+out="$(run master-frontend)" && ok "master frontend can be verified again" || bad "repeated master frontend failed: $out"
+[ "$(grep -c -- '--request PUT' "$work/log/curl.argv")" = 1 ] && ok "master frontend writes only on change" || bad "expected exactly one master PUT"
+rm "$work/log/master-realm.json"
 rm "$work/kv/keycloak-customer_mail" "$work/log/realm-secret"
 # realm: stops without the mail token; then the client secret and the
 # mail token go in the environment, not argv.
