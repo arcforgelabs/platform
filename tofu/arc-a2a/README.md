@@ -1,5 +1,9 @@
 # Arc A2A stack
 
+The new source retires the Access applications on the old Haven hostname.
+Use the [Haven edge cleanup](../retire/README.md#old-haven-edge) for any live
+operation. The setup notes below preserve the original integration history.
+
 One narrow door from Claude threads to Arc, the OpenClaw agent on Haven.
 Samuel chose this path on 2 November 2026: stock OpenClaw
 configuration and our standard tooling only.
