@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 DAEMON = "/usr/bin/gnome-keyring-daemon"
 APP = "/usr/bin/openclaw-arcforge-desktop"
@@ -100,9 +100,9 @@ def fixture_item(create):
                               Gio.DBusCallFlags.NONE, 3000, None).unpack()
 
     service = "org.freedesktop.Secret.Service"
+    _, session_path = call(SERVICE, service, "OpenSession", "(sv)",
+                           ("plain", GLib.Variant("s", "")))
     if create:
-        _, session_path = call(SERVICE, service, "OpenSession", "(sv)",
-                               ("plain", GLib.Variant("s", "")))
         props = {
             "org.freedesktop.Secret.Item.Label": GLib.Variant("s", "Synthetic test item"),
             "org.freedesktop.Secret.Item.Attributes": GLib.Variant("a{ss}", attributes),
@@ -115,6 +115,10 @@ def fixture_item(create):
     unlocked, locked = call(SERVICE, service, "SearchItems", "(a{ss})", (attributes,))
     if len(unlocked) != 1 or locked or not unlocked[0].startswith(LOGIN + "/"):
         raise RuntimeError("Fixture item was not found unlocked")
+    (secret,) = call(unlocked[0], "org.freedesktop.Secret.Item", "GetSecret",
+                     "(o)", (session_path,))
+    if bytes(secret[2]) != b"*":
+        raise RuntimeError("The keyring fixture item did not retain its original value")
 
 
 def session(root, action):
@@ -192,6 +196,27 @@ def isolated_run(root, action):
              "/usr/bin/python3", "-I", SELF, "--private-session", str(root), action], env=env)
 
 
+def gateway_endpoint(value):
+    try:
+        url = urlsplit(value)
+        port = url.port
+        if (url.scheme in ("wss", "https") and url.hostname and
+                url.username is None and url.password is None and
+                url.path in ("", "/") and port != 0 and
+                not any(character.isspace() for character in value) and
+                not any(character in value for character in "?#\\")):
+            host = url.hostname
+            authority = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
+            if port not in (None, 443):
+                authority += f":{port}"
+            return urlunsplit(("wss", authority, "", "", ""))
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(
+        "Use an HTTPS or WSS Gateway address with a valid port and no credentials or path."
+    )
+
+
 def main():
     os.umask(0o077)
     if len(sys.argv) == 4 and sys.argv[1] == "--private-session":
@@ -202,7 +227,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--self-test", action="store_true")
-    choice.add_argument("--gateway", help="Approved non-secret WSS Gateway URL")
+    choice.add_argument("--gateway", type=gateway_endpoint, help="Gateway address from Platform")
     args = parser.parse_args()
     if args.self_test:
         with tempfile.TemporaryDirectory(prefix="oc-keyring-fixture-") as tmp:
@@ -224,11 +249,6 @@ def main():
         return 0
     if os.getuid() == 0:
         raise RuntimeError("Use a regular Ubuntu user for this new Desktop profile")
-    url = urlsplit(args.gateway)
-    if (url.scheme != "wss" or not url.hostname or url.username is not None
-            or url.password is not None or url.path not in ("", "/")
-            or "?" in args.gateway or "#" in args.gateway):
-        raise RuntimeError("Use a WSS Gateway URL without credentials, path, query or fragment")
     home = Path.home()
     root = private_dir(home / ".openclaw-wsl-desktop")
     fd = os.open(root / "launch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -243,7 +263,12 @@ def main():
             if state.is_symlink():
                 raise RuntimeError("Refusing a linked Desktop config")
             gateway = json.loads(state.read_text(encoding="utf-8")).get("gateway", {})
-            if gateway.get("mode") != "remote" or gateway.get("remote", {}).get("url") != args.gateway:
+            saved = gateway.get("remote", {}).get("url")
+            try:
+                matches = isinstance(saved, str) and gateway_endpoint(saved) == args.gateway
+            except argparse.ArgumentTypeError:
+                matches = False
+            if gateway.get("mode") != "remote" or not matches:
                 raise RuntimeError("The saved profile does not match the requested remote Gateway")
         return isolated_run(root, "app")
     finally:

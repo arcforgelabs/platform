@@ -3,6 +3,9 @@ set -euo pipefail
 
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 platform=$(git -C "$component" rev-parse --show-toplevel)
+platform_commit=$(git -C "$platform" rev-parse HEAD)
+git -C "$platform" diff --quiet "$platform_commit" -- components/openclaw-linux-desktop .github/workflows/openclaw-linux-desktop.yml ||
+  { echo "Commit the desktop build inputs before making a release candidate." >&2; exit 1; }
 version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+-arcforge\\.[1-9][0-9]*$"))' "$component/release.json")
 tag=$(jq -er '.upstreamTag | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$component/release.json")
 upstream=$(jq -er '.upstreamCommit | select(test("^[a-f0-9]{40}$"))' "$component/release.json")
@@ -18,6 +21,7 @@ git -C "$source" -c protocol.version=2 fetch --depth=1 --no-tags https://github.
 git -C "$source" -c advice.detachedHead=false checkout --quiet --detach "$upstream"
 git -C "$source" apply --check "$component/webkit.patch"
 git -C "$source" apply "$component/webkit.patch"
+git -C "$source" apply "$component/webkit-input-admission.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -100,18 +104,23 @@ launcher="$work/package/usr/bin/openclaw-arcforge-wsl"
 test -x "$work/package/usr/bin/openclaw-arcforge-desktop"
 test -x "$launcher"
 cmp "$component/openclaw-arcforge-wsl" "$launcher"
-sudo apt-get install -y -- "$package"
+sudo apt-get install -y --reinstall -- "$package"
+cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge-desktop
+cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
 openclaw-arcforge-wsl --help >/dev/null
 
 mkdir -p "$out/proof"
 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- \
   /usr/bin/python3 ../tests/first_run.py /usr/bin/openclaw-arcforge-desktop --inline-browser \
   --artifacts-dir "$out/proof" 2>&1 | tee "$out/proof/native-browser.log"
+xvfb-run -a -s '-screen 0 1440x1080x24' dbus-run-session -- \
+  /usr/bin/python3 ../tests/first_run.py /usr/bin/openclaw-arcforge-desktop --gateway-switch \
+  --artifacts-dir "$out/proof" 2>&1 | tee "$out/proof/gateway-switch.log"
 
 cd -- "$out"
 sha256sum -- "${package##*/}" > SHA256SUMS
 jq -n --arg version "$version" --arg tag "$tag" --arg upstream "$upstream" \
-  --arg platform "$(git -C "$platform" rev-parse HEAD)" \
+  --arg platform "$platform_commit" \
   --arg package "${package##*/}" --arg sha256 "$(cut -d ' ' -f1 SHA256SUMS)" \
   '{version:$version, upstreamTag:$tag, upstreamCommit:$upstream, platformCommit:$platform,
     package:$package, sha256:$sha256}' > build.json

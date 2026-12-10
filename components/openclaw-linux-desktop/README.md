@@ -9,14 +9,14 @@ This package adds the Linux WebKit bridge that the plugin talks to.
 [OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
 builds a candidate for a pull request that changes this component. Run it
 manually from merged `main` to stage a release. It checks that the upstream tag
-still points to the commit in `release.json`, applies `webkit.patch`, and uses
+still points to the commit in `release.json`, applies the WebKit patches, and uses
 OpenClaw's Tauri build to produce an Ubuntu x64 `.deb`. It installs that package
 on the runner and runs OpenClaw's native inline browser test on the installed app.
 The Actions artifact contains the installer, its SHA-256 checksum, and a receipt
 with the upstream and Platform source commits.
 
-For a new upstream release, replay the WebKit changes on its tag and refresh
-`webkit.patch`. Update the tag and full commit in `release.json`. For an
+For a new upstream release, replay the WebKit patches on its tag and refresh
+them. Update the tag and full commit in `release.json`. For an
 Arc Forge-only fix, update the patch and increment the Arc Forge revision.
 Keep a previous release available for recovery.
 
@@ -49,7 +49,7 @@ Connection Settings.
 
 On Windows, download the same file and install it from the Ubuntu WSL terminal
 with `sudo apt install /mnt/c/Users/<you>/Downloads/<filename>.deb`. Start the
-remote profile with `openclaw-arcforge-wsl --gateway wss://<gateway-host>`.
+remote profile with `openclaw-arcforge-wsl --gateway <address-from-platform>`.
 Use the same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.
