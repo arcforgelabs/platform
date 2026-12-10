@@ -125,10 +125,10 @@ index 000000000..642569f9b
 +}
 diff --git a/apps/linux/src-tauri/src/wsl_attachments.rs b/apps/linux/src-tauri/src/wsl_attachments.rs
 new file mode 100644
-index 000000000..26c06d77d
+index 000000000..c298e67b7
 --- /dev/null
 +++ b/apps/linux/src-tauri/src/wsl_attachments.rs
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,380 @@
 +use base64::{engine::general_purpose::STANDARD, Engine as _};
 +use gtk::{
 +    gdk::{keys::constants, ModifierType},
@@ -138,10 +138,17 @@ index 000000000..26c06d77d
 +use javascriptcore::ValueExt;
 +use serde_json::json;
 +use std::{
-+    cell::Cell,
++    cell::{Cell, RefCell},
++    io::Read,
 +    path::Path,
 +    process::{Command, Stdio},
 +    rc::Rc,
++    sync::{
++        atomic::{AtomicBool, Ordering},
++        Arc,
++    },
++    thread,
++    time::Duration,
 +};
 +use tauri::Webview;
 +use webkit2gtk::{
@@ -156,12 +163,22 @@ index 000000000..26c06d77d
 +const PASTE_SCRIPT: &str = include_str!("../../ui/wsl-attachment-paste.js");
 +const PASTE_WORLD: &str = "openclaw-wsl-paste";
 +const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
++const MAX_CHOOSER_BYTES: u64 = 8 * 1024 * 1024;
 +
 +#[derive(Default)]
 +struct PendingAttachments {
 +    navigation: Cell<u64>,
 +    paste: Cell<bool>,
-+    chooser: Cell<bool>,
++    chooser: RefCell<Option<Arc<AtomicBool>>>,
++}
++
++impl PendingAttachments {
++    fn invalidate_document(&self) {
++        self.navigation.set(self.navigation.get().wrapping_add(1));
++        if let Some(cancelled) = self.chooser.borrow().as_ref() {
++            cancelled.store(true, Ordering::Relaxed);
++        }
++    }
 +}
 +
 +pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
@@ -189,11 +206,13 @@ index 000000000..26c06d77d
 +        let navigation = pending.clone();
 +        browser.connect_load_changed(move |_, event| {
 +            if event == LoadEvent::Started {
-+                navigation
-+                    .navigation
-+                    .set(navigation.navigation.get().wrapping_add(1));
++                navigation.invalidate_document();
 +            }
 +        });
++        let navigation = pending.clone();
++        browser.connect_uri_notify(move |_| navigation.invalidate_document());
++        let closing = pending.clone();
++        browser.connect_destroy(move |_| closing.invalidate_document());
 +        let paste_pending = pending.clone();
 +        let paste_dashboard = dashboard.clone();
 +        let paste_registration = registration.clone();
@@ -210,6 +229,7 @@ index 000000000..26c06d77d
 +                )
 +                || browser.is_loading()
 +                || !paste_registration.attachment_document_is_current(&paste_dashboard)
++                || has_plain_clipboard_text(browser)
 +            {
 +                return glib::Propagation::Proceed;
 +            }
@@ -231,10 +251,12 @@ index 000000000..26c06d77d
 +            {
 +                return false;
 +            }
-+            if pending.chooser.replace(true) {
++            if pending.chooser.borrow().is_some() {
 +                request.cancel();
 +                return true;
 +            }
++            let cancelled = Arc::new(AtomicBool::new(false));
++            pending.chooser.replace(Some(cancelled.clone()));
 +            let request = request.clone();
 +            let multiple = request.selects_multiple();
 +            let browser = browser.downgrade();
@@ -244,8 +266,9 @@ index 000000000..26c06d77d
 +            let registration = registration.clone();
 +            glib::MainContext::default().spawn_local(async move {
 +                let result =
-+                    tauri::async_runtime::spawn_blocking(move || pick_files(multiple)).await;
-+                pending.chooser.set(false);
++                    tauri::async_runtime::spawn_blocking(move || pick_files(multiple, &cancelled))
++                        .await;
++                pending.chooser.borrow_mut().take();
 +                if let Ok(Some(paths)) = result {
 +                    if !paths.is_empty()
 +                        && same_document(&browser, &dashboard, &registration, &pending, navigation)
@@ -260,6 +283,23 @@ index 000000000..26c06d77d
 +            true
 +        });
 +    });
++}
++
++fn has_plain_clipboard_text(browser: &GtkWebView) -> bool {
++    // Ordinary text can stay on WebKit's synchronous key-event path. Check
++    // formats only so the Linux host never reads or copies the user's text.
++    let clipboard = gtk::Clipboard::for_display(&browser.display(), &gtk::gdk::SELECTION_CLIPBOARD);
++    clipboard.wait_for_targets().is_some_and(|targets| {
++        gtk::targets_include_text(&targets)
++            && !gtk::targets_include_image(&targets, false)
++            && !gtk::targets_include_uri(&targets)
++            && !targets.iter().any(|target| {
++                matches!(
++                    target.name().as_str(),
++                    "x-special/gnome-copied-files" | "application/x-kde-cutselection"
++                )
++            })
++    })
 +}
 +
 +fn same_document(
@@ -348,7 +388,7 @@ index 000000000..26c06d77d
 +    );
 +}
 +
-+fn windows_helper(call: &str, clipboard: bool) -> Option<Vec<u8>> {
++fn windows_command(call: &str, clipboard: bool) -> Command {
 +    // The call is one of the fixed operations below. Page strings never reach PowerShell.
 +    let program = format!("{WINDOWS_HELPER}\ntry {{ {call} }} catch {{ exit 1 }}");
 +    let command = STANDARD.encode(
@@ -364,7 +404,7 @@ index 000000000..26c06d77d
 +    } else {
 +        Command::new(POWERSHELL)
 +    };
-+    let output = process
++    process
 +        .args([
 +            "-NoLogo",
 +            "-NoProfile",
@@ -376,18 +416,21 @@ index 000000000..26c06d77d
 +        ])
 +        .arg(command)
 +        .stdin(Stdio::null())
-+        .stderr(Stdio::null())
-+        .output()
-+        .ok()?;
-+    output.status.success().then_some(output.stdout)
++        .stderr(Stdio::null());
++    process
 +}
 +
 +fn read_image() -> Option<String> {
-+    let base64 = String::from_utf8(windows_helper(
++    let output = windows_command(
 +        "Write-ClipboardPng ([Windows.Forms.Clipboard]::GetDataObject())",
 +        true,
-+    )?)
++    )
++    .output()
 +    .ok()?;
++    if !output.status.success() {
++        return None;
++    }
++    let base64 = String::from_utf8(output.stdout).ok()?;
 +    if base64.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
 +        return None;
 +    }
@@ -395,17 +438,61 @@ index 000000000..26c06d77d
 +    (png.len() <= MAX_IMAGE_BYTES && png.starts_with(b"\x89PNG\r\n\x1a\n")).then_some(base64)
 +}
 +
-+fn pick_files(multiple: bool) -> Option<Vec<String>> {
++fn pick_files(multiple: bool, cancelled: &AtomicBool) -> Option<Vec<String>> {
 +    let call = if multiple {
 +        "Write-FileSelection $true 'All files (*.*)|*.*'"
 +    } else {
 +        "Write-FileSelection $false 'All files (*.*)|*.*'"
 +    };
-+    let paths: Vec<String> = serde_json::from_slice(&windows_helper(call, false)?).ok()?;
++    let output = chooser_output(windows_command(call, false), cancelled)?;
++    let paths: Vec<String> = serde_json::from_slice(&output).ok()?;
 +    if paths.len() > if multiple { 64 } else { 1 } {
 +        return None;
 +    }
-+    paths.iter().map(|path| local_path(path)).collect()
++    paths
++        .iter()
++        .map(|path| {
++            (!cancelled.load(Ordering::Relaxed))
++                .then(|| local_path(path))
++                .flatten()
++        })
++        .collect()
++}
++
++fn chooser_output(mut command: Command, cancelled: &AtomicBool) -> Option<Vec<u8>> {
++    if cancelled.load(Ordering::Relaxed) {
++        return None;
++    }
++    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
++    let stdout = child.stdout.take().expect("chooser stdout is piped");
++    thread::scope(|scope| {
++        let read = scope.spawn(move || {
++            let mut bytes = Vec::new();
++            stdout
++                .take(MAX_CHOOSER_BYTES + 1)
++                .read_to_end(&mut bytes)
++                .ok()?;
++            (bytes.len() as u64 <= MAX_CHOOSER_BYTES).then_some(bytes)
++        });
++        loop {
++            match child.try_wait() {
++                Ok(Some(status)) => {
++                    return status
++                        .success()
++                        .then(|| read.join().ok().flatten())
++                        .flatten()
++                }
++                Ok(None) if !cancelled.load(Ordering::Relaxed) => {
++                    thread::sleep(Duration::from_millis(30))
++                }
++                Ok(None) | Err(_) => {
++                    let _ = child.kill();
++                    let _ = child.wait();
++                    return None;
++                }
++            }
++        }
++    })
 +}
 +
 +fn local_path(windows_path: &str) -> Option<String> {
@@ -424,10 +511,10 @@ index 000000000..26c06d77d
 +}
 diff --git a/apps/linux/ui/wsl-attachment-paste.js b/apps/linux/ui/wsl-attachment-paste.js
 new file mode 100644
-index 000000000..d4bd3aee1
+index 000000000..f475d3a76
 --- /dev/null
 +++ b/apps/linux/ui/wsl-attachment-paste.js
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,62 @@
 +// This probe runs in an isolated WebKit world. Only the native paste gesture
 +// creates a selection. A document or focus change invalidates that selection.
 +({ action, id, image }) => {
@@ -438,17 +525,35 @@ index 000000000..d4bd3aee1
 +    return element.closest(".agent-chat__input, .agent-chat__composer-shell")
 +      ?.querySelector(".agent-chat__file-input:not(:disabled)");
 +  };
++  const caretFor = element => {
++    if (typeof element?.selectionStart === "number") {
++      return [element.selectionStart, element.selectionEnd];
++    }
++    const selection = document.getSelection();
++    return [selection?.anchorNode, selection?.anchorOffset, selection?.focusNode, selection?.focusOffset];
++  };
 +  if (action === "prepare") {
 +    const element = document.activeElement;
 +    globalThis[key]?.observer.abort();
 +    const receipt = {
 +      id, element, fileInput: inputFor(element), url: location.href,
-+      observer: new AbortController(),
++      observer: new AbortController(), caret: caretFor(element), edited: false,
 +    };
 +    globalThis[key] = receipt;
-+    element?.addEventListener("blur", () => {
++    const options = { capture: true, signal: receipt.observer.signal };
++    const invalidate = () => {
++      receipt.observer.abort();
 +      if (globalThis[key] === receipt) delete globalThis[key];
-+    }, { once: true, signal: receipt.observer.signal });
++    };
++    element?.addEventListener("blur", invalidate, options);
++    if (receipt.fileInput) {
++      element.addEventListener("input", () => { receipt.edited = true; }, options);
++      element.addEventListener("keydown", event => {
++        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) invalidate();
++      }, options);
++      const composer = element.closest(".agent-chat__input, .agent-chat__composer-shell");
++      composer.addEventListener("submit", invalidate, options);
++    }
 +    return Boolean(receipt.fileInput);
 +  }
 +  const receipt = globalThis[key];
@@ -457,7 +562,9 @@ index 000000000..d4bd3aee1
 +  receipt.observer.abort();
 +  if (receipt.element !== document.activeElement || receipt.url !== location.href ||
 +      !receipt.element?.isConnected || !document.hasFocus()) return false;
-+  if (action === "verifyFocus") return true;
++  if (action === "verifyFocus") {
++    return !receipt.edited && caretFor(receipt.element).every((part, index) => part === receipt.caret[index]);
++  }
 +  if (!receipt.fileInput || inputFor(receipt.element) !== receipt.fileInput) return false;
 +  const decoded = atob(image);
 +  const bytes = new Uint8Array(decoded.length);
