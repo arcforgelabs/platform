@@ -5,7 +5,18 @@
     state: restarted
     daemon_reload: true
 
-- name: Read standby state immediately before restarting an upgrade voter
+- name: Verify all voters are ready immediately before a full cluster restart step
+  ansible.builtin.command:
+    argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
+  delegate_to: localhost
+  changed_when: false
+  listen: Restart OpenBao
+  when:
+    - not ansible_check_mode
+    - openbao_raft_rollout
+    - hostvars['localhost'].openbao_full_cluster
+
+- name: Read standby state immediately before restarting a full cluster voter
   ansible.builtin.uri:
     url: "https://{{ openbao_fqdn }}:{{ openbao_port }}/v1/sys/health?standbyok=true"
     return_content: true

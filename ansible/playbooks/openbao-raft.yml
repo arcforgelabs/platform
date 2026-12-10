@@ -94,12 +94,12 @@
       check_mode: false
       failed_when: openbao_stopped_version.rc != 0 or ('v' ~ openbao_rollout_version ~ ' ') not in openbao_stopped_version.stdout
 
-    - name: Verify the complete Raft voter list before upgrading
+    - name: Verify the complete Raft voter list before a full cluster run
       ansible.builtin.command:
         argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh"]
       changed_when: false
       check_mode: false
-      when: openbao_upgrade_pending
+      when: openbao_full_cluster
 
     - name: Queue new voters alone or schedule the active node last
       ansible.builtin.add_host:
@@ -154,14 +154,16 @@
   pre_tasks:
     - name: Read the installed package on a voter that has yet to join
       ansible.builtin.command:
-        argv: [dpkg-query, --show, '--showformat=${Version}', openbao]
+        argv: [dpkg-query, --show, '--showformat=${db:Status-Status} ${Version}', openbao]
         expand_argument_vars: false
       register: openbao_join_package
       changed_when: false
       check_mode: false
       failed_when: >-
         openbao_join_package.rc not in [0, 1] or
-        (openbao_join_package.rc == 0 and openbao_join_package.stdout != openbao_version)
+        (openbao_join_package.rc == 0 and
+         openbao_join_package.stdout.split(' ', 1)[0] not in ['not-installed', 'config-files'] and
+         openbao_join_package.stdout != ('installed ' ~ openbao_version))
       when: inventory_hostname in hostvars['localhost'].openbao_unregistered
 
     - name: Require all voters in the effective play for a version change
@@ -183,14 +185,14 @@
       check_mode: false
       when: hostvars['localhost'].openbao_full_cluster
 
-    - name: Recheck the voter before a version change
+    - name: Recheck the voter before a full cluster role run
       ansible.builtin.uri:
         url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
         return_content: true
       register: openbao_before_rollout
       delegate_to: localhost
       check_mode: false
-      when: hostvars['localhost'].openbao_upgrade_pending
+      when: hostvars['localhost'].openbao_full_cluster
 
     - name: Stop if an earlier voter has become active
       ansible.builtin.assert:
@@ -198,7 +200,7 @@
           - openbao_before_rollout.json.standby or inventory_hostname in hostvars['localhost'].openbao_active
         quiet: true
         fail_msg: "Raft leadership changed during the upgrade. Recheck the cluster before resuming."
-      when: hostvars['localhost'].openbao_upgrade_pending
+      when: hostvars['localhost'].openbao_full_cluster
 
   roles:
     - openbao
