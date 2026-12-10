@@ -88,6 +88,14 @@ describe('Connect a computer', () => {
     await expect
       .element(s.getByRole('link', { name: /Download for/ }))
       .toBeVisible()
+    await expect
+      .element(
+        s.getByRole('link', { name: 'Arc Forge Desktop for Ubuntu or WSL' })
+      )
+      .toHaveAttribute(
+        'href',
+        'https://github.com/arcforgelabs/openclaw/releases'
+      )
     // The desktop apps pass Access with the person's WARP sign-in.
     await expect
       .element(s.getByRole('link', { name: 'Get Cloudflare One (WARP)' }))

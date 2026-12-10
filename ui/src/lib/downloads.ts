@@ -20,6 +20,9 @@ export const DOWNLOADS = {
 } as const
 export type System = keyof typeof DOWNLOADS
 
+export const ARCFORGE_LINUX_DESKTOP_RELEASES =
+  'https://github.com/arcforgelabs/openclaw/releases'
+
 export function thisSystem(agent = navigator.userAgent): System {
   if (/Windows/i.test(agent)) return 'windows'
   if (/Mac OS X|Macintosh/i.test(agent)) return 'mac'

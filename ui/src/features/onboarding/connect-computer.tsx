@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
-import { DOWNLOADS, type System, thisSystem, WARP } from '@/lib/downloads'
+import {
+  ARCFORGE_LINUX_DESKTOP_RELEASES,
+  DOWNLOADS,
+  type System,
+  thisSystem,
+  WARP,
+} from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -200,6 +206,15 @@ export function BoxDevices({ box }: { box: Box }) {
             </Step>
             <Step n={2} title='Download the OpenClaw app'>
               <DownloadButton system={thisSystem()} />
+              <Button asChild variant='outline'>
+                <a
+                  href={ARCFORGE_LINUX_DESKTOP_RELEASES}
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  <Download /> Arc Forge Desktop for Ubuntu or WSL
+                </a>
+              </Button>
             </Step>
             <Step n={3} title='Add this agent in the app'>
               <CopyAddress url={d.url} />
