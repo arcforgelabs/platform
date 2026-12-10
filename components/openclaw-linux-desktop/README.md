@@ -56,6 +56,12 @@ Use the same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.
 
+The WSL launcher starts standard Linux accessibility (AT-SPI) before OpenClaw.
+It shares the accessibility socket with assistive tools running as the same
+Ubuntu user through the app's `AT_SPI_BUS_ADDRESS` environment variable.
+The socket sits in a private runtime directory and is removed when OpenClaw
+quits. OpenClaw still opens if accessibility cannot start.
+
 In the WSL desktop chat, **Ctrl+V** can attach a screenshot from the Windows
 clipboard. **Attach → File** opens the Windows file picker. Both use Windows
 interop, which must be enabled for the Ubuntu distribution. Include a fresh

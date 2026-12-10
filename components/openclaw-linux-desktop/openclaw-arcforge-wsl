@@ -2,6 +2,7 @@
 """Open Arc Forge Desktop with a Windows-protected WSL keyring."""
 import argparse
 import base64
+from contextlib import ExitStack, contextmanager
 import fcntl
 import ipaddress
 import json
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 DAEMON = "/usr/bin/gnome-keyring-daemon"
 APP = "/usr/bin/openclaw-arcforge-desktop"
@@ -87,6 +88,55 @@ def bus(path, method, *args):
     return run(["/usr/bin/gdbus", "call", "--session", "--timeout", "3",
                 "--dest", "org.freedesktop.secrets", "--object-path", path,
                 "--method", method, *args]).decode("utf-8")
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@contextmanager
+def accessibility_bus():
+    launcher = "/usr/libexec/at-spi-bus-launcher"
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    if not runtime.is_absolute() or not runtime.is_dir():
+        raise RuntimeError("No private Linux user runtime directory")
+    private_dir(runtime)
+    with tempfile.TemporaryDirectory(prefix="oc-a11y-", dir=runtime) as directory:
+        socket = Path(directory, "at-spi", "bus")
+        address = "unix:path=" + quote(str(socket), safe="/")
+        env = os.environ.copy()
+        # Do not publish the address on the X display or change desktop preferences.
+        env.pop("DISPLAY", None)
+        env.pop("AT_SPI_BUS_ADDRESS", None)
+        env.update(XDG_RUNTIME_DIR=directory, GSETTINGS_BACKEND="memory")
+        daemon = subprocess.Popen(
+            [launcher, "--launch-immediately", "--a11y=1"], env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(60):
+                if socket.is_socket():
+                    break
+                if daemon.poll() is not None:
+                    raise RuntimeError("Accessibility bus stopped before startup")
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("Accessibility bus did not start")
+            private_dir(socket.parent)
+            exported = run(["/usr/bin/gdbus", "call", "--session", "--timeout", "3",
+                            "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                            "--method", "org.a11y.Bus.GetAddress"]).decode("utf-8")
+            if not exported.startswith(f"('{address},guid="):
+                raise RuntimeError("Accessibility bus returned an unexpected address")
+            yield address
+        finally:
+            stop_process(daemon)
 
 
 def fixture_item(create):
@@ -168,15 +218,18 @@ def session(root, action):
                 "OPENCLAW_CONFIG_PATH": str(root / "state" / "openclaw.json"),
                 "GALLIUM_DRIVER": "d3d12",
             })
-            return subprocess.call([APP], env=app_env)
-        finally:
-            if daemon.poll() is None:
-                daemon.terminate()
+            with ExitStack() as stack:
                 try:
-                    daemon.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    daemon.kill()
-                    daemon.wait()
+                    address = stack.enter_context(accessibility_bus())
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    print("OpenClaw could not start Linux accessibility for this launch.",
+                          file=sys.stderr)
+                else:
+                    app_env["AT_SPI_BUS_ADDRESS"] = address
+                    app_env.pop("NO_AT_BRIDGE", None)
+                return subprocess.call([APP], env=app_env)
+        finally:
+            stop_process(daemon)
 
 
 def isolated_run(root, action):

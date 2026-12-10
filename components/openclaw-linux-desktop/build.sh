@@ -100,7 +100,7 @@ config=$(jq -cn --arg version "$version" --arg appId "$app_id" '{
     linux: {
       deb: {
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
-                  "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
+                  "at-spi2-core", "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
         files: {
           "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl",
           "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
