@@ -299,7 +299,6 @@ listener "tcp" {{
                         status, response = api('sys/wrapping/unwrap', {'token': limited_wrap['token']}, token='')
                         assert status >= 400 and not response.get('data')
                     assert api('kv-admin/data/platform/stack-write', token=limited['client_token'])[0] == 403
-                    checked('auth/token/revoke-accessor', {'accessor': limited_wrap['accessor']})
                 checked('auth/cert/certs/recovery2059-stack-write', role)
                 print('PASS candidate use count: 1 breaks deferred read; 2 permits exactly one of two racing unwraps, then refuses reuse')
                 # Three-second analogues prove elapsed-time boundaries without

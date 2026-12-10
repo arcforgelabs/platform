@@ -102,23 +102,18 @@ class RaftHealthTest(unittest.TestCase):
             'vault_raft_storage_follower_applied_index_delta{peer_id="third"} 0\n'
         )
 
-        def response(address, path):
-            if path.startswith("/v1/sys/health?"):
-                return json.dumps({"standby": address != voters["main"]})
-            self.assertEqual(address, voters["main"])
-            self.assertEqual(path, "/v1/sys/metrics?format=prometheus")
-            return metrics
-
-        for metrics, expected in ((healthy, True), (healthy.replace("1400", "10000"), False),
-                                  (healthy.replace(" 3\n", " 1001\n"), False), ("", False)):
-            with self.subTest(metrics=metrics), patch.object(health, "read", side_effect=response):
+        fresh = healthy.replace("300", "301").replace("1400", "1401")
+        leader, standby = (json.dumps({"standby": state}) for state in (False, True))
+        for after, expected in ((fresh, True), (healthy, False), (fresh.replace("1401", "10000"), False),
+                                (fresh.replace(" 3\n", " 1001\n"), False), ("", False)):
+            samples = [leader, standby, standby, healthy, leader, after, leader]
+            with self.subTest(after=after), patch.object(health, "read", side_effect=samples), patch.object(health.time, "sleep"):
                 if expected:
                     health.check(voters)
                 else:
                     with self.assertRaisesRegex(ValueError, "no healthy Raft heartbeat"):
                         health.check(voters)
-        observations = [json.dumps({"standby": standby}) for standby in (False, True, True)]
-        with patch.object(health, "read", side_effect=[*observations, healthy, json.dumps({"standby": True})]):
+        with patch.object(health, "read", side_effect=[leader, standby, standby, healthy, standby]):
             with self.assertRaisesRegex(ValueError, "leadership changed"):
                 health.check(voters)
 

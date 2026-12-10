@@ -4,6 +4,7 @@
 import json
 import re
 import sys
+import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -23,6 +24,19 @@ def read(address, path):
         return response.read().decode()
 
 
+def follower_gauges(leader):
+    text = read(leader, "/v1/sys/metrics?format=prometheus")
+    if json.loads(read(leader, HEALTH_PATH)).get("standby") is not False:
+        raise ValueError("OpenBao leadership changed while reading Raft telemetry")
+    gauges = {}
+    for line in text.splitlines():
+        sample = FOLLOWER_GAUGE.fullmatch(line)
+        if sample:
+            metric, peer, value = sample.groups()
+            gauges[peer, metric] = float(value)
+    return gauges
+
+
 def check(voters):
     active = []
     for name, address in voters.items():
@@ -35,21 +49,18 @@ def check(voters):
         raise ValueError("Expected one active OpenBao voter")
 
     leader = voters[active[0]]
-    text = read(leader, "/v1/sys/metrics?format=prometheus")
-    if json.loads(read(leader, HEALTH_PATH)).get("standby") is not False:
-        raise ValueError("OpenBao leadership changed while reading Raft telemetry")
-    gauges = {}
-    for line in text.splitlines():
-        sample = FOLLOWER_GAUGE.fullmatch(line)
-        if sample:
-            metric, peer, value = sample.groups()
-            gauges[peer, metric] = float(value)
+    before = follower_gauges(leader)
+    # The tracker updates once a second. An unchanged heartbeat age can be a
+    # gauge retained from a prior term, even if this node is active again.
+    time.sleep(2)
+    after = follower_gauges(leader)
 
     # The same defaults as OpenBao Raft Autopilot for heartbeat age and log lag.
     for peer in voters.keys() - set(active):
-        age = gauges.get((peer, "last_heartbeat_ms"), -1)
-        lag = gauges.get((peer, "applied_index_delta"), -1)
-        if not (0 <= age < 10_000 and 0 <= lag <= 1000):
+        heartbeat = (peer, "last_heartbeat_ms")
+        age = after.get(heartbeat, -1)
+        lag = after.get((peer, "applied_index_delta"), -1)
+        if not (0 <= age < 10_000 and 0 <= lag <= 1000 and age != before.get(heartbeat)):
             raise ValueError(f"Active voter has no healthy Raft heartbeat and applied index for {peer}")
 
 
