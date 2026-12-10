@@ -149,5 +149,23 @@
   when: openclaw_gateway_found.rc != 0
   changed_when: true
 
+- name: Stage the pinned archive before starting a replacement Gateway
+  ansible.builtin.import_tasks: archive-restore.yml
+  when: openclaw_gateway_archive_action | default('') == 'archive-restore'
+
+- name: Require the exact recovery generation before booting a replacement
+  when: openclaw_gateway_customer.restore_generation is defined
+  block:
+    - name: Read the staged recovery receipt
+      ansible.builtin.slurp:
+        src: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-unarchive.json"
+      register: archive_generation_receipt
+    - name: Refuse to activate a replacement without its staged archive
+      vars:
+        receipt: "{{ archive_generation_receipt.content | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that: receipt.namespace == 'archive-' ~ openclaw_gateway_customer.restore_generation
+        quiet: true
+
 - name: Check release and activate the installed runtime
   ansible.builtin.import_tasks: activate.yml

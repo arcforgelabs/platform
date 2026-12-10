@@ -1,0 +1,20 @@
+---
+- name: Verify the original server identity before resuming the agent
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/roboforge-instance-check.yml"
+
+- name: Install the archive recovery checker
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Restore the original Gateway service state
+  ansible.builtin.command:
+    argv: [/usr/local/bin/openclaw-restore-test, --resume-archive,
+           --namespace, "{{ openclaw_gateway_archive_namespace }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true

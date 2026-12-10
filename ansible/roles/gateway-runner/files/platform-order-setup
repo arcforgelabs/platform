@@ -751,9 +751,9 @@ def provider_run(argv, **kwargs):
     return _JOB.run(argv, **kwargs) if _JOB is not None else subprocess.run(argv, **kwargs)
 
 
-def backup_key(dest, box):
+def backup_key(dest, box, replacement=False):
     target = BACKUP_ENV.format(box=box)
-    if os.path.lexists(target):
+    if not replacement and os.path.lexists(target):
         raise Refused("the backup key file of this box is there; this job never writes over it")
     # The box's own state names its bucket and its host address.
     out = provider_run([PLATFORM_TOFU, "output", f"tofu/customers@box-{box}"], cwd=dest, env=env(),
@@ -764,6 +764,20 @@ def backup_key(dest, box):
     row = row.get(box) if isinstance(row, dict) and set(row) == {box} else None
     if not isinstance(row, dict) or row.get("backup_bucket") != f"{box}-gw-backups":
         raise Refused("the state of this box does not hold this box and its backup bucket")
+    generation = []
+    if replacement:
+        server = row.get("server_id")
+        if (not isinstance(server, str)
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)):
+            raise Refused("the replacement state has no bare-metal server ID")
+        target = target.removesuffix(".env") + f"-{server}.env"
+        if os.path.lexists(target):
+            if os.path.islink(target) or not os.path.isfile(target):
+                raise Refused("the replacement backup key file is unsafe")
+            return
+        if not os.path.exists(BACKUP_MINTER_ENABLED):
+            raise Refused("the standing R2 backup minter is required for a replacement host")
+        generation = ["--server-id", server]
     addresses = row.get("public_ips")
     if not isinstance(addresses, list) or not 1 <= len(addresses) <= 2:
         raise Refused("the state of this box holds no host address")
@@ -778,7 +792,7 @@ def backup_key(dest, box):
         allow += ["--allow-ip", f"{address}/{address.max_prefixlen}"]
     if os.path.exists(BACKUP_MINTER_ENABLED):
         # The same token as below, from the standing minter (mint-token backup-key fixes the rest).
-        standing("backup-key", box, *allow)
+        standing("backup-key", box, *generation, *allow)
         print(f"platform-order-setup: the backup key of {box} is in its file (standing minter)", flush=True)
         return
     # The same line as the order runner's stage 7 ask (mint_ask). mint-token
@@ -1193,7 +1207,7 @@ def run(mode, box, dest):
     elif mode == "minter-check":
         standing("minter-check", "--allow-ip", GATEWAY_IP, show=True)
     else:
-        backup_key(dest, box)
+        backup_key(dest, box, replacement=mode == "archive-backup-key")
 
 
 def main(argv):
@@ -1204,7 +1218,7 @@ def main(argv):
         mode, box, commit = argv[0], argv[1], None
     elif len(argv) == 2 and argv[0] in MODES and SHA.fullmatch(argv[1]):
         mode, box, commit = argv[0], None, argv[1]
-    elif len(argv) == 3 and argv[0] == "backup-key" and BOX_ID.fullmatch(argv[1]) and SHA.fullmatch(argv[2]):
+    elif len(argv) == 3 and argv[0] in ("backup-key", "archive-backup-key") and BOX_ID.fullmatch(argv[1]) and SHA.fullmatch(argv[2]):
         mode, box, commit = argv
     else:
         raise SystemExit(__doc__)
@@ -1234,7 +1248,7 @@ def main(argv):
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
-    if mode in ("backup-key", "state-buckets", *VULTR_IDENTITIES):
+    if mode in ("backup-key", "archive-backup-key", "state-buckets", *VULTR_IDENTITIES):
         approved = RS.installed_source()
         approved.snapshot(sha)
         context = RS.load("platform_job_context", RS.LIBEXEC + "/platform-job-context")

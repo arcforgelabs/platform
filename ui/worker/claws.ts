@@ -16,6 +16,15 @@ export type ClawRecord = {
 }
 
 export type Claw = {
+  archive?:
+    | 'available'
+    | 'archiving'
+    | 'archived'
+    | 'unarchiving'
+    | 'archive-blocked'
+    | 'archive-cancelling'
+    | 'archive-cancel-blocked'
+    | 'restore-blocked'
   appearance?: {
     style: 'lobster' | 'pixel'
     palette: string

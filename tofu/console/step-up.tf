@@ -76,10 +76,26 @@ variable "box_removals" {
   }
 }
 
+variable "box_archive_ids" {
+  type        = set(string)
+  description = "Boxes enabled for the Archive and Unarchive pilot."
+  default     = []
+
+  validation {
+    condition = length(var.box_archive_ids) == 0 || (
+      var.console_signin && var.order_db_bound &&
+      alltrue([for id in var.box_archive_ids : can(regex("^[bc][0-9a-hjkmnp-tv-z]{5}$", id))])
+    )
+    error_message = "Archive needs a valid list of box IDs, console_signin and order_db_bound."
+  }
+}
+
 locals {
   step_up_bindings = concat(var.staff_step_up ? [
     { type = "plain_text", name = "STEP_UP_AUD", text = cloudflare_zero_trust_access_application.step_up[0].aud },
     ] : [], var.box_removals ? [
     { type = "plain_text", name = "BOX_REMOVALS", text = "on" },
+    ] : [], length(var.box_archive_ids) > 0 ? [
+    { type = "plain_text", name = "BOX_ARCHIVE_IDS", text = join(",", sort(tolist(var.box_archive_ids))) },
   ] : [])
 }

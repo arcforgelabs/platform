@@ -215,7 +215,7 @@ BUILDS = {
     "team-server": {
         "module": "team_server",
         "types": (BOX_TYPES - {"linode_firewall", "linode_instance"}) | {"vultr_bare_metal_server"},
-        "host": ".vultr_bare_metal_server.gateway",
+        "host": ".vultr_bare_metal_server.gateway[0]",
     },
     # Plan Team (catalogue team): one Vultr cloud instance, its firewall
     # group and its worktree block volume (tofu/modules/team-cloud).
@@ -477,6 +477,9 @@ def emit(account: str, boxes: dict, form: int = FORM, removed: dict | None = Non
         # default plan has no plan line, so its file never changes form.
         if "plan" in boxes[box]:
             lines.append(f"    plan: {q(boxes[box]['plan'])}")
+        for field in ("archive", "restore_generation"):
+            if field in boxes[box]:
+                lines.append(f"    {field}: {q(boxes[box][field])}")
     if removed:
         lines.append("removed:")
         for box in sorted(removed, key=lambda b: (b != account, b)):
@@ -559,6 +562,13 @@ def parse_full(text: str, account: str) -> tuple[dict, dict]:
             boxes[box]["build"] = m_build.group(1)
         if m_plan:
             boxes[box]["plan"] = m_plan.group(1)
+        for field in ("archive", "restore_generation"):
+            match = re.fullmatch(rf'    {field}: "([^"]*)"', live[i]) if i < len(live) else None
+            if match:
+                if source != "order" or boxes[box].get("build") != "team-server" or not UUID.fullmatch(match[1]):
+                    raise Refused("invalid team-server archive field")
+                boxes[box][field] = match[1]
+                i += 1
     i = 0
     while i < len(gone):
         if i + 3 > len(gone):
@@ -827,7 +837,9 @@ def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
             other.append((address, actions))
     if other:
         raise Refused(f"the plan changes more than the new box: {len(other)} other changes")
-    if not any(a.endswith(host) for a in made):
+    # A team-server cut from before archive support has the old host address.
+    hosts = (host, host.removesuffix("[0]")) if build == "team-server" else (host,)
+    if not any(a.endswith(hosts) for a in made):
         raise Refused("the plan does not make the box's host")
     return sorted(made)
 
@@ -1055,6 +1067,17 @@ class RunnerAPI:
             raise Refused("an invalid box delete report to the runner API")
         self.call("POST", f"{self.base}/api/runner/removals/{removal_id}", self.headers,
                   {"state": state, "stage": stage})
+
+    def archives(self) -> list:
+        answer = self.call("GET", self.base + "/api/runner/archives", self.headers)
+        rows = answer.get("archives") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of archives")
+        return rows
+
+    def report_archive(self, archive_id: str, before: str, effect: str, **evidence) -> None:
+        self.call("POST", f"{self.base}/api/runner/archives/{archive_id}", self.headers,
+                  {"from": before, "effect": effect, **evidence})
 
     def resizes(self) -> list:
         """The console's box resize asks not yet done (routes/resizes.ts)."""
@@ -2567,6 +2590,8 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner) -> dic
         raise Refused("the account has no customer file on main")
     boxes, removed = parse_full(existing, account)
     if box in boxes and boxes[box].get("order") == order_id:
+        if boxes[box].get("archive"):
+            raise Refused("unarchive this agent before deleting the box")
         build, moved = boxes[box].get("build", STANDARD), False
     elif box in removed and removed[box].get("removal") == rid and removed[box].get("order") == order_id:
         build, moved = removed[box].get("build", STANDARD), True
@@ -2745,6 +2770,372 @@ def removal_tick(deps: dict, main_sha: str) -> int:
 #   6. Close the journal; report resized.
 
 RESIZE_STATES = ("resizing", "resized", "halted")
+
+
+# Archive keeps the existing box record and edge. Only its dedicated compute
+# resource is eligible for either provider operation.
+ARCHIVE_KEY = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
+ARCHIVE_DIGEST = re.compile(r"[0-9a-f]{64}")
+SERVER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ARCHIVE_RECEIPTS = "/var/lib/platform-customer-gateway/{box}/archive-receipts/{namespace}.json"
+
+
+def archive_customer(existing, forms, row, *, archive, cancel=False):
+    forms.check(existing)
+    data = forms.parse(existing)
+    box = row["box_id"]
+    entry = data.get("boxes", {}).get(box)
+    if (data["id"] != row["account_id"] or data["login"] != "arcforge" or not entry
+            or entry.get("order") != row["order_id"] or entry.get("build") != "team-server"):
+        raise Refused("Archive requires this account's paid team-server in the customer file")
+    current = entry.get("archive")
+    if current is not None and current != row["id"]:
+        raise Refused("the customer file names a different recovery point")
+    if cancel and current is None:
+        return existing, entry
+    if archive and current == row["id"] or not archive and entry.get("restore_generation") == row["id"] and current is None:
+        return existing, entry
+    if not archive and current != row["id"]:
+        raise Refused("the archive marked in the customer file is missing")
+    lines = existing.splitlines(keepends=True)
+    heading = [i for i, line in enumerate(lines) if line.split("#", 1)[0].rstrip() == f"  {box}:"]
+    if len(heading) != 1:
+        raise Refused("the customer file does not contain exactly one box heading")
+    start = heading[0] + 1
+    end = next((i for i in range(start, len(lines))
+                if lines[i].strip() and not lines[i].lstrip().startswith("#") and not lines[i].startswith("    ")),
+               len(lines))
+    update = "archive" if archive else None if cancel else "restore_generation"
+    obsolete = {"archive"} if cancel else set() if archive else {"archive", "restore_generation"}
+    patch = [line for line in lines[start:end]
+             if not any(line.startswith(f"    {field}:") for field in obsolete)]
+    insert = len(patch)
+    while insert and (not patch[insert - 1].strip() or
+                      patch[insert - 1].lstrip().startswith("#") and not patch[insert - 1].startswith("    ")):
+        insert -= 1
+    if archive:
+        insert = next((i for i, line in enumerate(patch) if line.startswith("    restore_generation:")), insert)
+    if update is not None:
+        patch.insert(insert, f'    {update}: "{row["id"]}"\n')
+    lines[start:end] = patch
+    for field in obsolete:
+        entry.pop(field, None)
+    if update is not None:
+        entry[update] = row["id"]
+    rendered = "".join(lines)
+    forms.check(rendered)
+    if forms.parse(rendered) != data:
+        raise Refused("the archive would change another customer setting")
+    return rendered, entry
+
+
+def archive_host_plan(plan, box, account, label, operation, original=None):
+    """Return the provider ID at this phase and whether the one allowed change remains."""
+    if (not isinstance(plan.get("resource_changes"), list) or plan.get("errored")
+            or plan.get("complete") is False or plan.get("resource_drift")
+            or plan.get("deferred_changes") or plan.get("action_invocations")
+            or any(check.get("status") != "pass" for check in plan.get("checks") or [])):
+        raise Refused("the archive plan has drift, unresolved checks or deferred changes")
+    address = f'module.team_server["{box}"].vultr_bare_metal_server.gateway[0]'
+    old_address = address.removesuffix("[0]")
+    changed = changes(plan)
+    if operation == "capture" and changed:
+        raise Refused("the source server has pending infrastructure changes")
+    if changed:
+        if len(changed) != 1:
+            raise Refused("the archive plan changes more than the box's compute")
+        row, = changed
+        change = row["change"]
+        side = change["before"] if operation == "delete" else change["after"]
+        if (row.get("address") != address or row.get("type") != "vultr_bare_metal_server"
+                or row.get("mode") != "managed" or row.get("deposed") or change.get("importing")
+                or row.get("previous_address") not in (None, old_address)
+                or change["actions"] != [operation] or not isinstance(side, dict)
+                or side.get("label") != label or side.get("hostname") != label
+                or (operation == "delete" and side.get("id") != original)):
+            raise Refused("the archive plan does not name the same box's bare-metal host")
+        return original, True
+
+    outputs = (plan.get("planned_values") or {}).get("outputs") or {}
+    hosts = (outputs.get("gateways") or {}).get("value") or {}
+    host = hosts.get(box)
+    if (set(hosts) != {box} or not isinstance(host, dict) or host.get("account") != account
+            or host.get("host") != label or host.get("backup_bucket") != f"{box}-gw-backups"):
+        raise Refused("the archive plan does not retain the box's edge and backup bucket")
+    server = host.get("server_id")
+    if operation == "delete":
+        if server is not None or host.get("public_ips"):
+            raise Refused("the source server is still present")
+    elif (not isinstance(server, str) or not SERVER_ID.fullmatch(server)
+          or operation == "create" and server == original):
+        raise Refused("the archive plan has no distinct expected bare-metal server")
+    return server, False
+
+
+def archive_cut_plan(deps, dest, row, label, operation, original=None):
+    tofu = deps["tofu"]
+    box = row["box_id"]
+    stack = box_state(box)
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    name = f'archive-{row["id"]}-{operation}'
+    planfile, plan = saved_plan(tofu, dest, stack, name, deps["state"])
+    server, needs_apply = archive_host_plan(plan, box, row["account_id"], label, operation, original)
+    return stack, planfile, server, needs_apply
+
+
+def archive_apply(deps, dest, row, label, operation, original, *, before_apply=None):
+    stack, planfile, server, needs_apply = archive_cut_plan(deps, dest, row, label, operation, original)
+    if needs_apply:
+        if operation == "delete":
+            approval = archive_approval_path(deps["state"], row["id"])
+            if not os.path.isfile(approval):
+                raise Wait("the Archive compute plan awaits approval on the provisioning gateway")
+            planfile = approval
+            approved_plan = json.loads(deps["tofu"](dest, stack, "show", "-json", planfile, out=True))
+            archive_host_plan(approved_plan, row["box_id"], row["account_id"], label, operation, original)
+        if before_apply:
+            before_apply()
+        deps["tofu"](dest, stack, "apply", "-input=false", "-no-color", planfile)
+        _, after = saved_plan(deps["tofu"], dest, stack, f'archive-{row["id"]}-after', deps["state"])
+        server, remains = archive_host_plan(after, row["box_id"], row["account_id"], label, operation, original)
+        if remains:
+            raise Refused("the archive plan did not converge")
+    return server
+
+
+def archive_approval_path(state, archive_id):
+    return os.path.join(state, f"archive-{archive_id}-approved.tfplan")
+
+
+def archive_deletions(plan):
+    """Find any removal of bare-metal compute while the agent is held or retained."""
+    retained = (plan.get("planned_values", {}).get("outputs", {}).get("gateways", {}).get("value") or {})
+    for row in plan.get("resource_changes", []):
+        if (row.get("type") != "vultr_bare_metal_server" or row.get("mode") != "managed"
+                or "delete" not in row["change"]["actions"]):
+            continue
+        match = re.fullmatch(r'module\.team_server\["([bc][0-9a-hjkmnp-tv-z]{5})"\]\.vultr_bare_metal_server\.gateway(?:\[0\])?',
+                             row.get("address", ""))
+        if not match:
+            continue
+        box, = match.groups()
+        hold = f"/var/lib/platform-customer-gateway/{box}/archive-hold"
+        if os.path.lexists(hold) or box in retained and retained[box].get("server_id") is None:
+            yield box, row
+
+
+def archive_plan_gate(argv):
+    """Admit the exact plan an operator saw. The runner does the apply after re-verification."""
+    action, workspace, planfile = argv
+    plan = json.load(sys.stdin)
+    deletions = list(archive_deletions(plan))
+    if not deletions:
+        if action == "approve":
+            raise Refused("the approved plan does not remove archived compute")
+        return
+    if action == "reject" or len(deletions) != 1:
+        raise Refused("archive compute may only be removed by an approved Platform archive")
+    (box, deletion), = deletions
+    if workspace != f"box-{box}":
+        raise Refused("the archive plan must use its box's own state")
+    server = deletion["change"]["before"]["id"]
+    with open(RUNNER_API_TOKEN) as stream:
+        api = RunnerAPI(json.load(stream))
+    records = [row for row in api.archives() if row["state"] == "verified" and not row.get("cancel_by") and row["box_id"] == box
+               and row["source_server_id"] == server]
+    if len(records) != 1:
+        raise Refused("the plan has no pending verified Platform archive")
+    row, = records
+    ident, account = row["id"], row["account_id"]
+    if not isinstance(ident, str) or not UUID.fullmatch(ident) or not ACCOUNT_ID.fullmatch(account):
+        raise Refused("the pending archive has invalid identity")
+    label = deletion["change"]["before"]["label"]
+    if not re.fullmatch(fr"prod-gw-{box}-[0-9]{{2}}", label):
+        raise Refused("the archive plan does not name its own provider host")
+    archive_host_plan(plan, box, account, label, "delete", server)
+    point = read_archive_receipt(box, f"archive-{ident}", server)
+    if point != (row["backup_key"], row["backup_sha256"]):
+        raise Refused("the operator plan names a different recovery point")
+    approval = archive_approval_path(STATE, ident)
+    if action == "check":
+        if planfile != approval or os.path.islink(approval) or not os.path.isfile(approval):
+            raise Refused("the runner is not applying the exact operator-approved archive plan")
+    elif action == "preview":
+        print(f"Archive {box}: remove {label} after rechecking recovery point {point[0]}.")
+    elif action == "approve":
+        import shutil
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as pending:
+            try:
+                with open(planfile, "rb") as source:
+                    shutil.copyfileobj(source, pending)
+                pending.flush()
+                os.fsync(pending.fileno())
+                os.replace(pending.name, approval)
+            finally:
+                if os.path.exists(pending.name):
+                    os.unlink(pending.name)
+
+
+def read_archive_receipt(box, namespace, server):
+    path = ARCHIVE_RECEIPTS.format(box=box, namespace=namespace)
+    with open(path, "rb") as stream:
+        raw = stream.read(4097)
+    evidence = json.loads(raw) if len(raw) <= 4096 else {}
+    point = evidence.get("point")
+    digest = evidence.get("sha256")
+    lossless = evidence.get("lossless")
+    if (evidence.get("result") != "ok" or evidence.get("inspection") != "storage"
+            or evidence.get("namespace") != namespace or evidence.get("source_server_id") != server
+            or not isinstance(point, str) or not ARCHIVE_KEY.fullmatch(point)
+            or not isinstance(digest, str) or not ARCHIVE_DIGEST.fullmatch(digest)
+            or type(evidence.get("knowledge_stores")) is not int or evidence["knowledge_stores"] < 1
+            or not isinstance(lossless, dict)
+            or set(lossless) != {"conversations", "messages", "summaries", "files"}
+            or any(type(count) is not int or count < 0 for count in lossless.values())):
+        raise Refused("the exact archive has no verified Knowledge and Lossless receipt")
+    return point, digest
+
+
+def archive_journal(gh, row):
+    marker = "archive-" + row["id"]
+    number = find_record(gh, marker)
+    if number is not None:
+        return number
+    made = gh("POST", f"/repos/{TRACKER}/issues", {
+        "title": f'Deploy: archive and restore box {row["box_id"]} of account {row["account_id"]}',
+        "body": record_marker(marker) + "\nAn account Owner confirmed the archive in Platform. "
+                "Keep the box, edge, and recovery storage. Remove only its original compute after "
+                "a successful fixed recovery point check. Unarchive requires a separate Owner request.",
+        "labels": LABELS,
+    })
+    if not isinstance(made, dict) or not isinstance(made.get("number"), int):
+        raise Refused("GitHub could not record this archive operation")
+    return made["number"]
+
+
+def archive_step(row, deps, main_sha):
+    state = row["state"]
+    archive_id, account, box = row["id"], row["account_id"], row["box_id"]
+    restoring = state in ("archived", "restoring")
+    cancelling = not restoring and bool(row.get("cancel_by"))
+    owner = row.get("cancel_by") if cancelling else (
+        row.get("retry_by") or row.get("restore_requested_by" if restoring else "requested_by"))
+    if not isinstance(owner, str) or not KEYCLOAK_UID.fullmatch(owner) or deps["owner"](account, owner) is not True:
+        raise Refused("the archive request must come from an account Owner")
+    if row.get("removal") or row.get("resize"):
+        raise Refused("another lifecycle change is pending for this box")
+    if not UUID.fullmatch(row.get("order_id") or ""):
+        raise Refused("the archive does not have a paid order revision")
+    point, digest, server = row.get("backup_key"), row.get("backup_sha256"), row.get("source_server_id")
+    if state != "requested" and not (isinstance(point, str) and ARCHIVE_KEY.fullmatch(point)
+                                     and isinstance(digest, str) and ARCHIVE_DIGEST.fullmatch(digest)
+                                     and isinstance(server, str) and SERVER_ID.fullmatch(server)):
+        raise Refused("the archive has no exact verified backup and source compute ID")
+    api = deps["api"]
+    report = api.report_archive
+    code = deps["cut"]()
+    namespace = "archive-" + archive_id
+    journal = archive_journal(deps["gh"], row)
+    path = f"{CUSTOMERS}/{account}.yaml"
+    existing = blob_at(deps["gh"], path, main_sha).decode()
+    with deps["checkout"](main_sha) as dest:
+        forms = source_module("customer_archive_forms", approved_form_path(dest))
+        rendered, profile = archive_customer(existing, forms, row, archive=not (restoring or cancelling), cancel=cancelling)
+        label = f'prod-gw-{box}-{profile.get("instance", "01")}'
+        if cancelling:
+            operation = "capture" if rendered == existing else "delete"
+            _, _, current, pending = archive_cut_plan(deps, dest, row, label, operation, server)
+            if operation == "delete" and not pending:
+                report(archive_id, state, "archived", point=point)
+                return
+            if server and current != server:
+                raise Refused("the original server cannot be proved before cancelling Archive")
+            server = current
+        elif state == "requested":
+            if rendered == existing:
+                raise Refused("archive source changed before verification")
+            deps["archive_ready"]()
+            _, _, server, _ = archive_cut_plan(deps, dest, row, label, "capture")
+            deps["archive_gateway"]("archive-capture", box, code, main_sha, namespace)
+            point, digest = read_archive_receipt(box, namespace, server)
+            report(archive_id, state, "verified", point=point, sha256=digest, source_server_id=server)
+            comment(deps["gh"], journal, "The final archive passed Knowledge and Lossless storage verification.")
+            return
+
+    if state == "archived":
+        report(archive_id, state, "restoring", point=point)
+        return
+
+    data_sha = main_sha
+    if rendered != existing:
+        verb = "abort-archive" if cancelling else "unarchive" if restoring else "archive"
+        branch = f"{verb}-{archive_id}"
+        data_sha = pull_request(deps["gh"], {"order_id": branch, "account_id": account},
+                                box, path, rendered, main_sha, title=f"feat(customers): {verb} box {box}")
+
+    if cancelling:
+        with deps["checkout"](data_sha) as dest:
+            _, _, current, _ = archive_cut_plan(deps, dest, row, label, "capture")
+            if current != server:
+                raise Refused("the archive cancellation would not resume the original host")
+        deps["archive_gateway"]("archive-cancel", box, code, data_sha, f"{namespace}:{server}")
+        report(archive_id, state, "cancelled", point=point)
+        comment(deps["gh"], journal, "Archive was cancelled while the original host was still present.")
+        return
+
+    operation = "create" if restoring else "delete"
+
+    def reconfirm():
+        deps["archive_gateway"]("archive-capture", box, code, data_sha, namespace)
+        if read_archive_receipt(box, namespace, server) != (point, digest):
+            raise Refused("the final recovery point changed while compute removal was pending")
+
+    with deps["checkout"](data_sha) as dest:
+        archive_apply(deps, dest, row, label, operation, server,
+                      before_apply=None if restoring else reconfirm)
+    if restoring:
+        deps["archive_key"](box, code)
+        deps["archive_gateway"]("archive-restore", box, code, data_sha, f"{namespace}:{point}:{digest}")
+    report(archive_id, state, "restored" if restoring else "archived", point=point)
+    comment(deps["gh"], journal, "The replacement is running from the pinned archive." if restoring
+            else "The original compute is gone. The box's edge and backup bucket remain.")
+
+
+def archive_tick(deps, main_sha):
+    api = deps["api"]
+    try:
+        rows = api.archives()
+    except HTTPError as error:
+        if error.status != 404:
+            raise
+        return 0
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("state") not in ("requested", "verified", "archived", "restoring")
+                or not UUID.fullmatch(row.get("id") or "") or not ACCOUNT_ID.fullmatch(row.get("account_id") or "")
+                or not BOX_ID.fullmatch(row.get("box_id") or "")):
+            continue
+        lock = deps["lease"](f'order-account-{row["account_id"]}')
+        if lock is None:
+            continue
+        try:
+            archive_step(row, deps, main_sha)
+            return 0
+        except Wait:
+            continue
+        except Exception as error:
+            message = str(error) if isinstance(error, Refused) else type(error).__name__
+            print(f'platform-order-runner: archive {row["id"]} stopped: {message}', file=sys.stderr)
+            try:
+                api.report_archive(row["id"], row["state"], "blocked")
+            except HTTPError as report_error:
+                if report_error.status != 409:
+                    raise
+            return 1
+        finally:
+            deps["release"](lock)
+    return 0
 
 
 def resize_marker(resize_id: str) -> str:
@@ -3302,6 +3693,21 @@ def run_once(grant_request=None) -> int:
             more = ["--data", data] if data and data != sha else []
             return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest)
 
+        def archive_gateway(mode, box, code, data, point):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            return gateway_run([GATEWAY_JOB, mode, box, code, point, "--data", data], env, mode)
+
+        def archive_ready():
+            if not os.path.exists(BACKUP_MINTER_ENABLED):
+                raise Refused("replacement backup credentials cannot be issued by the standing minter")
+
+        def archive_key(box, code):
+            archive_ready()
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            if subprocess.run([ORDER_SETUP, "archive-backup-key", box, code], env=env,
+                              stdin=subprocess.DEVNULL).returncode:
+                raise Refused("could not place the replacement's scoped backup key")
+
         def backup_key(box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             standing_backup_key(box, sha, lambda argv: subprocess.run(argv, env=env, stdin=subprocess.DEVNULL).returncode)
@@ -3350,6 +3756,7 @@ def run_once(grant_request=None) -> int:
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(job_run=lambda argv, *, cwd, **kw: jobs[cwd].run(argv, cwd=cwd, **kw)), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
+            "archive_gateway": archive_gateway, "archive_key": archive_key, "archive_ready": archive_ready,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
             "cut": approved_cut, "console_applied": lambda: read_commit(CONSOLE_APPLIED),
             "grafana_applied": lambda: read_commit(GRAFANA_APPLIED), "grafana_lock": grafana_lock,
@@ -3375,7 +3782,10 @@ def run_once(grant_request=None) -> int:
             done = removal_tick(deps, main_sha)
             if done:
                 return done
-            return resize_tick(deps, main_sha, root)
+            done = resize_tick(deps, main_sha, root)
+            if done:
+                return done
+            return archive_tick(deps, main_sha)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
         # the next tick tries again. Type only: errors can carry secrets.
@@ -3416,6 +3826,15 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
+    if (len(argv) == 5 and argv[1] == "archive-plan" and os.geteuid() == 0
+            and argv[2] in ("approve", "preview", "check", "reject")):
+        try:
+            archive_plan_gate(argv[2:])
+        except (Refused, HTTPError, ValueError, TypeError, KeyError, OSError) as error:
+            reason = str(error) if isinstance(error, Refused) else type(error).__name__
+            print(f"platform-order-runner: archive plan refused: {reason}", file=sys.stderr)
+            return 1
+        return 0
     grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
     if not grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt")):

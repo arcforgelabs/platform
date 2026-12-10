@@ -42,7 +42,11 @@ function shim(p: TestPools) {
     },
     // Tests that run a whole migration file with exec().
     exec: async () => ({ count: 0, duration: 0 }),
-  } satisfies ConsoleDb & { exec(): Promise<unknown> }
+    resetTestData: () => p.reset(),
+  } satisfies ConsoleDb & {
+    exec(): Promise<unknown>
+    resetTestData(): Promise<void>
+  }
   pools.set(db, p)
   return db
 }

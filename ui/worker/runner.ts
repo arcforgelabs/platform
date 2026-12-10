@@ -96,6 +96,7 @@ const REMOVAL_MOVES: Record<string, readonly string[]> = {
   halted: ['removing', 'halted'],
   removed: [],
 }
+const ARCHIVE = new RegExp(`^/api/runner/archives/${UUID}$`)
 const RESIZE = new RegExp(`^/api/runner/resizes/${UUID}$`)
 // What the runner may write over each resize state, as for removals.
 const RESIZE_MOVES: Record<string, readonly string[]> = {
@@ -276,6 +277,14 @@ export async function handleRunner(
         return json({ error: 'method not allowed' }, 405)
       return await setHalt(db, path.endsWith('/clear'), await body(request))
     }
+    const archive = ARCHIVE.exec(path)
+    if (path === '/api/runner/archives' || archive) {
+      if (archive && request.method === 'POST')
+        return await reportArchive(db, archive[1], await body(request))
+      if (!archive && request.method === 'GET')
+        return json({ archives: await queuedArchives(db) })
+      return json({ error: 'method not allowed' }, 405)
+    }
     if (path === '/api/runner/removals') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
@@ -416,6 +425,128 @@ async function openOrders(db: ConsoleDb) {
 // last. Each names the box, its account, the Owner who asked and the order
 // that built the box, with that order's subscription, so the runner asks
 // Stripe and Keycloak again itself. Nothing here is the authority.
+
+async function queuedArchives(db: ConsoleDb) {
+  const { results } = await db
+    .prepare(
+      `
+    SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
+           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by, a.retry_by, a.cancel_by,
+           EXISTS (SELECT 1 FROM box_removals d WHERE d.box_id = a.box_id) AS removal,
+           EXISTS (SELECT 1 FROM box_resizes z WHERE z.box_id = a.box_id AND z.state <> 'resized') AS resize
+      FROM box_archives a
+     WHERE (a.state IN ('requested', 'verified', 'restoring')
+            OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
+       AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
+     ORDER BY a.requested_at ASC, a.id ASC
+  `
+    )
+    .all()
+  return results
+}
+
+async function reportArchive(
+  db: ConsoleDb,
+  id: string,
+  value: Record<string, unknown>
+) {
+  const row = await db
+    .prepare(
+      `
+    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
+  `
+    )
+    .bind(id)
+    .first<{
+      box_id: string
+      state: string
+      backup_key: string | null
+      source_server_id: string | null
+      restore_requested_at: number | null
+      cancel_by: string | null
+    }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  if (
+    value.from !== row.state ||
+    row.state === 'restored' ||
+    row.state === 'cancelled'
+  )
+    return json({ error: 'This archive has already advanced.' }, 409)
+  const now = Date.now()
+  let write
+  if (value.effect === 'blocked') {
+    write = db
+      .prepare(
+        'UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3'
+      )
+      .bind(now, id, row.state)
+  } else if (
+    value.effect === 'cancelled' &&
+    row.cancel_by &&
+    (row.state === 'requested' || row.state === 'verified') &&
+    (value.point ?? null) === row.backup_key
+  ) {
+    write = db
+      .prepare(
+        "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
+      )
+      .bind(id, row.state)
+  } else if (
+    value.effect === 'verified' &&
+    row.state === 'requested' &&
+    !row.cancel_by
+  ) {
+    if (
+      typeof value.point !== 'string' ||
+      !POINT_KEY.test(value.point) ||
+      typeof value.sha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(value.sha256) ||
+      typeof value.source_server_id !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
+        value.source_server_id
+      )
+    )
+      throw new BadRequest(
+        'The verified backup and its original server are required'
+      )
+    write = db
+      .prepare(
+        `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
+                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
+      )
+      .bind(value.point, value.sha256, value.source_server_id, id)
+  } else {
+    const next =
+      row.state === 'verified'
+        ? 'archived'
+        : row.state === 'archived' && row.restore_requested_at != null
+          ? 'restoring'
+          : row.state === 'restoring'
+            ? 'restored'
+            : null
+    if (
+      !next ||
+      next !== value.effect ||
+      !row.backup_key ||
+      value.point !== row.backup_key
+    )
+      return json(
+        { error: 'The transition requires the original verified backup.' },
+        409
+      )
+    write = db
+      .prepare(
+        `UPDATE box_archives SET state = ?1, blocked_at = NULL
+                          WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
+      )
+      .bind(next, id, row.state, row.backup_key)
+  }
+  const result = await write.run()
+  return result.meta.changes
+    ? json({ ok: true })
+    : json({ error: 'This archive has already advanced.' }, 409)
+}
+
 async function openRemovals(db: ConsoleDb) {
   const rows = await db
     .prepare(

@@ -3,6 +3,8 @@
 
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
     restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
+    restore-test.py --namespace <host> --point <backup key> --inspect-only
+    restore-test.py --namespace archive-<request id> --capture-archive
 
 1. `openclaw backup create --verify --to offsite --namespace <host>`: a fresh, verified archive in R2.
 2. `openclaw backup restore --from offsite --namespace <host> latest --target <fresh folder>`.
@@ -37,14 +39,22 @@ on the box's port with the box's sign-in; the role's config run then writes the 
 settings on top. The result names the agent and lists the plugin and channel names in the
 archive's config (names only), for the import report.
 
-The restored data never leaves the customer's own host. It prints counts only, as one JSON
+With --inspect-only, restore one existing offsite point into private scratch and read its
+Knowledge and Lossless state. This check never creates a backup or starts a Gateway.
+It reports storage evidence only. Search, retrieval, and access still need a runtime drill.
+
+The restored data never leaves the restore host. It prints counts only, as one JSON
 line; no file content, key or log line.
 """
 import argparse
+from contextlib import closing, contextmanager
+import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import re
@@ -53,9 +63,12 @@ import time
 
 HOME = os.path.expanduser("~")
 LIVE = os.path.join(HOME, ".openclaw")
+WORKTREES = Path("/srv/openclaw-worktrees")
 PREFIX = ".openclaw-restore-"
 # A stock offsite key: UTC time and eight hex characters (docs/cli/backup.md).
 POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
+ARCHIVE_NAMESPACE = re.compile(r"archive-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 CLI = ["bash", "-lc", 'exec openclaw "$@"', "openclaw"]
 # Upstream switches for a Gateway that only answers RPC (docs/gateway/embedding.md, heartbeat.md).
 QUIET = {
@@ -99,6 +112,313 @@ def state_asset(target: str, source: list | None = None) -> tuple:
                if not (os.path.normpath(os.path.join(target, a.get("archivePath", ""))) + os.sep)
                .startswith(path + os.sep)]
     return path, len(assets), len(outside)
+
+
+def restored_path(root: Path, relative: Path, *, directory: bool = False) -> Path:
+    # Read only regular files or real directories inside the extracted state.
+    path = root / relative
+    if relative.is_absolute() or ".." in relative.parts or path.resolve() != path:
+        raise Failed("a recovery path leaves the restored state or uses a symbolic link")
+    if not (path.is_dir() if directory else path.is_file()):
+        raise Failed("a required recovery file or directory is missing")
+    return path
+
+
+def source_relative(value: str, source: Path) -> Path:
+    if not isinstance(value, str):
+        raise Failed("a recovery path is invalid")
+    path = source / value.removeprefix("~/.openclaw/") if value.startswith("~/.openclaw/") else Path(value)
+    if not path.is_absolute() or not path.is_relative_to(source) or ".." in path.parts:
+        raise Failed("a recovery path is outside the archived state")
+    return path.relative_to(source)
+
+
+@contextmanager
+def recovery_db(path: Path, component: str):
+    # Opening a WAL database can use its sidecars. Check their paths before SQLite does.
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = path.with_name(path.name + suffix)
+        if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+            raise Failed(f"{component} has an unsafe SQLite sidecar")
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema = OFF")
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise Failed(f"{component} SQLite integrity check failed")
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise Failed(f"{component} SQLite foreign key check failed")
+            yield db
+    except sqlite3.Error as exc:
+        raise Failed(f"{component} SQLite could not be read using its expected schema") from exc
+
+
+def knowledge_stores(root: Path, source: Path, assets: list) -> int:
+    registry = restored_path(root, Path("knowledge/registry.sqlite"))
+    identity_file = restored_path(root, Path("knowledge/registry.id"))
+    sentinel = identity_file.read_text(encoding="utf-8").strip()
+    assets.extend([identity_file, *database_assets(registry)])
+    with recovery_db(registry, "Knowledge registry") as db:
+        identity = db.execute("SELECT value FROM meta WHERE key = 'registry_id'").fetchone()
+        if not sentinel or identity != (sentinel,):
+            raise Failed("the Knowledge registry and its identity file do not match")
+        stores = db.execute("SELECT vault_id, root, state_path, state FROM stores").fetchall()
+    if not stores:
+        raise Failed("the Knowledge registry contains no stores")
+    for vault_id, vault_path, state_path, status in stores:
+        if status != "ready":
+            raise Failed("a Knowledge store was still being initialized")
+        vault = source_relative(vault_path, source)
+        manifest_path = restored_path(root, vault / "vault.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (not isinstance(manifest, dict) or manifest.get("format") != "knowledge-vault-v2"
+                or manifest.get("vaultId") != vault_id):
+            raise Failed("the Knowledge vault identity does not match the registry")
+        database = restored_path(root, source_relative(state_path, source))
+        assets.extend([manifest_path.parent, *database_assets(database)])
+        with recovery_db(database, "Knowledge store") as db:
+            checkpoint = db.execute("SELECT manifest FROM identities WHERE agent_key = ?",
+                                    (f"store:{vault_id}",)).fetchone()
+            if not checkpoint or json.loads(checkpoint[0]) != manifest:
+                raise Failed("the Knowledge vault and database publication do not match")
+            if db.execute("SELECT 1 FROM mutations WHERE state != 'published' LIMIT 1").fetchone():
+                raise Failed("a Knowledge store has an unfinished publication")
+    return len(stores)
+
+
+def lossless_history(root: Path, source: Path, config: dict, assets: list) -> dict:
+    plugins = config.get("plugins", {}).get("entries", {})
+    settings = plugins.get("lossless-claw", {}).get("config", {})
+    database = settings.get("dbPath") or settings.get("databasePath") or str(source / "lcm.db")
+    database = restored_path(root, source_relative(database, source))
+    assets.extend(database_assets(database))
+    with recovery_db(database, "Lossless") as db:
+        conversations, = db.execute("SELECT count(*) FROM conversations").fetchone()
+        messages, = db.execute("SELECT count(*) FROM messages").fetchone()
+        summaries, = db.execute("SELECT count(*) FROM summaries").fetchone()
+        files = 0
+        for uri, size in db.execute("SELECT storage_uri, byte_size FROM large_files"):
+            artifact = restored_path(root, source_relative(uri, source))
+            if size is not None and artifact.stat().st_size != size:
+                raise Failed("a restored Lossless file has the wrong size")
+            assets.append(artifact)
+            files += 1
+    return {"conversations": conversations, "messages": messages, "summaries": summaries, "files": files}
+
+
+def database_assets(path: Path) -> list:
+    return [path, *(sidecar for suffix in ("-wal", "-journal")
+                    if (sidecar := path.with_name(path.name + suffix)).exists())]
+
+
+def fingerprint(root: Path, assets: list, *, allow_links: bool = True) -> str:
+    def raise_walk_error(error):
+        raise error
+
+    paths = set(assets)
+    for directory in assets:
+        if directory.is_dir() and not directory.is_symlink():
+            for parent, folders, files in os.walk(directory, onerror=raise_walk_error, followlinks=False):
+                paths.update(Path(parent) / name for name in (*folders, *files))
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        if path.name.endswith("-shm"):
+            continue  # SQLite recreates this shared-memory cache.
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            if not allow_links:
+                raise Failed("a required recovery folder has a symbolic link")
+            kind, value = "link", os.readlink(path)
+        elif path.is_dir():
+            kind, value = "directory", None
+        elif path.is_file():
+            with path.open("rb") as stream:
+                kind, value = "file", hashlib.file_digest(stream, "sha256").hexdigest()
+        else:
+            raise Failed("the recovery payload contains an unsupported file type")
+        digest.update(json.dumps([name, kind, value], ensure_ascii=True).encode() + b"\n")
+    return digest.hexdigest()
+
+
+def recovery_components(root: Path, source: Path, assets: list) -> dict:
+    config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
+    return {"knowledge_stores": knowledge_stores(root, source, assets),
+            "lossless": lossless_history(root, source, config, assets)}
+
+
+def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) -> tuple:
+    source_paths = []
+    state, assets, outside = state_asset(target, source_paths)
+    source = source_paths[0]
+    if not isinstance(source, str) or not Path(source).is_absolute() or source == "/":
+        raise Failed("the manifest does not name the source state folder")
+    if portable and (outside or Path(source) != Path(LIVE)):
+        raise Failed("the archive has external state or a different service home")
+    root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
+    restored_assets = []
+    evidence = {"assets": assets, **recovery_components(root, Path(source), restored_assets)}
+    if compare_live:
+        live = Path(LIVE)
+        source_assets = []
+        recovery_components(live, live, source_assets)
+        if fingerprint(root, restored_assets, allow_links=False) != fingerprint(live, source_assets, allow_links=False):
+            raise Failed("the backup omits or changes stopped Knowledge or Lossless data")
+    if portable:
+        evidence["sha256"] = fingerprint(root, [root])
+    return root, evidence
+
+
+def fetch_point(namespace, point, cli, target, env=None):
+    run(["backup", "restore", "--from", "offsite", "--namespace", namespace,
+         point, "--target", target], cli=cli, env=env, timeout=3600)
+
+
+def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = False,
+                  compare_live: bool = False) -> dict:
+    # Use a separate prefix so another restore job cannot remove an active inspection.
+    with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
+        fetch_point(namespace, point, cli, target)
+        _, evidence = inspect_archive(target, portable=portable, compare_live=compare_live)
+        return {"result": "ok", "inspection": "storage", "namespace": namespace, "point": point, **evidence}
+
+
+def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_config: str) -> dict:
+    live = Path(LIVE)
+    marker = Path(".arcforge-unarchive.json")
+    identity = {"namespace": namespace, "point": point, "sha256": digest}
+    if live.is_symlink():
+        raise Failed("the replacement service home is a symbolic link")
+    if live.is_dir() and any(live.iterdir()):
+        current = restored_path(live, marker)
+        if json.loads(current.read_text(encoding="utf-8")) != identity:
+            raise Failed("the replacement already contains different agent state")
+        return {"result": "ok", "staged": False, **identity}
+
+    with tempfile.TemporaryDirectory(prefix=".openclaw-unarchive-", dir=HOME) as scratch:
+        target = os.path.join(scratch, "restored")
+        isolated_cli = {**os.environ, "OPENCLAW_CONFIG_PATH": storage_config,
+                        "OPENCLAW_STATE_DIR": os.path.join(scratch, "cli-state")}
+        fetch_point(namespace, point, cli, target, env=isolated_cli)
+        state, evidence = inspect_archive(target, portable=True)
+        if evidence["sha256"] != digest:
+            raise Failed("the replacement recovery payload differs from the verified archive")
+        receipt = state / marker
+        if receipt.is_symlink():
+            raise Failed("the archive restoration receipt is a symbolic link")
+        receipt.write_text(json.dumps(identity), encoding="utf-8")
+        # State and scratch both live on the replacement's home filesystem.
+        os.replace(state, live)
+    return {"result": "ok", "staged": True, **identity}
+
+
+def gateway_service(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args, "openclaw-gateway.service"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          check=False, timeout=120, text=True)
+
+
+def archive_gateway_epoch() -> str:
+    state = gateway_service("show", "--property=ActiveState,UnitFileState,ActiveEnterTimestampMonotonic")
+    values = dict(line.split("=", 1) for line in state.stdout.splitlines() if "=" in line)
+    if state.returncode or values.get("ActiveState") != "inactive" or values.get("UnitFileState") != "disabled":
+        raise Failed("the Gateway service is not inactive and disabled")
+    epoch = values.get("ActiveEnterTimestampMonotonic", "")
+    if not epoch.isdecimal():
+        raise Failed("the Gateway service activation timestamp is unavailable")
+    return epoch
+
+
+def check_archive_worktrees() -> None:
+    # OpenClaw's state archive does not cover the separate bare-metal filesystem.
+    if WORKTREES.is_dir() and any(WORKTREES.iterdir()):
+        raise Failed("save and verify the separate worktree filesystem before archiving this server")
+
+
+def write_archive_record(path: Path, record: dict) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as pending:
+        try:
+            json.dump(record, pending)
+            pending.flush()
+            os.fsync(pending.fileno())
+            os.replace(pending.name, path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+
+
+def capture_archive(namespace: str, cli: list) -> dict:
+    custody = Path(HOME) / ".arcforge"
+    receipt = custody / f"{namespace}.json"
+    intent = custody / f"{namespace}.pending.json"
+    if receipt.is_file():
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        if (saved.get("namespace") != namespace or saved.get("inspection") != "storage"
+                or not POINT.fullmatch(saved.get("point", "")) or not SHA256.fullmatch(saved.get("sha256", ""))
+                or saved.get("service_epoch") != archive_gateway_epoch()):
+            raise Failed("the previous archive receipt needs reconciliation")
+        check_archive_worktrees()
+        listing = json.loads(run(["backup", "list", "--from", "offsite", "--namespace", namespace, "--json"], cli=cli))
+        if (listing.get("namespace") != namespace or not any(
+                row.get("key") == saved["point"] and row.get("storedBytes") == saved.get("stored_bytes")
+                for row in listing.get("backups", []))):
+            raise Failed("the pinned archive is missing or its stored size changed")
+        check = inspect_point(namespace, saved["point"], cli, portable=True, compare_live=True)
+        if check["sha256"] != saved["sha256"] or saved["service_epoch"] != archive_gateway_epoch():
+            raise Failed("the archive or its source service changed after verification")
+        check_archive_worktrees()
+        return saved
+
+    if intent.exists():
+        resume_after_archive(namespace)
+    check_archive_worktrees()
+    enabled = gateway_service("is-enabled").stdout.strip()
+    if enabled not in ("enabled", "disabled"):
+        raise Failed("the Gateway service is not in a known state")
+    was_active = gateway_service("is-active").stdout.strip() == "active"
+    original = {"namespace": namespace, "was_enabled": enabled == "enabled", "was_active": was_active}
+    write_archive_record(intent, original)
+    try:
+        if gateway_service("disable", "--now").returncode:
+            raise Failed("the Gateway did not stop before archive capture")
+        epoch = archive_gateway_epoch()
+        backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
+                                 "--verify", "--json"], cli=cli, timeout=3600))
+        location = backup.get("location") or {}
+        point = location.get("key")
+        stored = location.get("storedBytes")
+        if (location.get("namespace") != namespace or location.get("name") != "offsite"
+                or type(stored) is not int or stored <= 0
+                or not isinstance(point, str) or not POINT.fullmatch(point) or backup.get("verified") is not True):
+            raise Failed("offsite backup did not report a verified key in the archive namespace")
+        if any(row.get("reason") == "vanished" for row in backup.get("skipped", [])):
+            raise Failed("files disappeared during the final archive capture")
+        result = inspect_point(namespace, point, cli, portable=True, compare_live=True)
+        if epoch != archive_gateway_epoch():
+            raise Failed("the Gateway restarted during archive verification")
+        check_archive_worktrees()
+        result.update(original, service_epoch=epoch, stored_bytes=stored)
+        write_archive_record(receipt, result)
+        return result
+    except BaseException:
+        resume_after_archive(namespace)
+        raise
+
+
+def resume_after_archive(namespace: str) -> dict:
+    custody = Path(HOME) / ".arcforge"
+    receipt = custody / f"{namespace}.json"
+    intent = custody / f"{namespace}.pending.json"
+    record = receipt if receipt.exists() else intent
+    if record.exists():
+        saved = json.loads(record.read_text(encoding="utf-8"))
+        if (saved.get("namespace") != namespace or type(saved.get("was_enabled")) is not bool
+                or type(saved.get("was_active")) is not bool):
+            raise Failed("the archive cannot prove the original service state")
+        args = (["enable", "--now"] if saved["was_active"] else ["enable"]) if saved["was_enabled"] else (
+            ["start"] if saved["was_active"] else [])
+        if args and gateway_service(*args).returncode:
+            raise Failed("the original Gateway service could not be resumed")
+        receipt.unlink(missing_ok=True)
+        intent.unlink(missing_ok=True)
+    return {"result": "ok", "namespace": namespace}
 
 
 def moved(value, state: str, roots: tuple = ()):
@@ -225,14 +545,36 @@ def on_signal(signum, frame):
 def main(argv: list) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--namespace", required=True)
-    p.add_argument("--port", type=int, required=True)
+    p.add_argument("--port", type=int)
     p.add_argument("--cli-json", type=json.loads, default=CLI)
     p.add_argument("--point", default="latest")
+    p.add_argument("--sha256", default="")
     p.add_argument("--switch", action="store_true")
+    p.add_argument("--inspect-only", action="store_true")
+    p.add_argument("--capture-archive", action="store_true")
+    p.add_argument("--resume-archive", action="store_true")
+    p.add_argument("--stage-archive")
     p.add_argument("--archive")
     a = p.parse_args(argv)
     cli = a.cli_json
     archive = a.archive
+    if a.inspect_only and (a.switch or archive is not None or a.port is not None
+                           or not POINT.fullmatch(a.point)):
+        print(json.dumps({"result": "failed", "reason": "inspection needs one listed offsite backup key"}))
+        return 1
+    if (a.capture_archive or a.resume_archive) and (a.inspect_only or a.switch or archive is not None or a.port is not None
+                              or a.point != "latest" or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
+        print(json.dumps({"result": "failed", "reason": "archive capture needs its own namespace"}))
+        return 1
+    if a.stage_archive and (a.inspect_only or a.capture_archive or a.resume_archive or a.switch or archive is not None
+                            or a.port is not None or not POINT.fullmatch(a.point)
+                            or not SHA256.fullmatch(a.sha256)
+                            or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)
+                            or not os.path.isabs(a.stage_archive)):
+        print(json.dumps({"result": "failed", "reason": "archive staging needs the exact recovery point and storage config"}))
+        return 1
+    if not (a.inspect_only or a.capture_archive or a.resume_archive or a.stage_archive) and a.port is None:
+        p.error("--port is required when running a restore Gateway")
     if archive is not None and (not a.switch or not os.path.isabs(archive) or not archive.endswith(".tar.gz")
                                 or not os.path.isfile(archive)):
         print(json.dumps({"result": "failed", "reason": "an import names one uploaded .tar.gz file and switches"}))
@@ -243,6 +585,24 @@ def main(argv: list) -> int:
     # A stopped run still cleans up (the finally below); a killed one is cleaned by the next run.
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, on_signal)
+    if a.inspect_only or a.capture_archive or a.resume_archive or a.stage_archive:
+        try:
+            if a.stage_archive:
+                result = stage_archive(a.namespace, a.point, a.sha256, cli, a.stage_archive)
+            elif a.capture_archive:
+                result = capture_archive(a.namespace, cli)
+            elif a.resume_archive:
+                result = resume_after_archive(a.namespace)
+            else:
+                result = inspect_point(a.namespace, a.point, cli)
+        except Failed as exc:
+            print(json.dumps({"result": "failed", "reason": str(exc)}))
+            return 1
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired):
+            print(json.dumps({"result": "failed", "reason": "the offsite recovery inspection could not finish"}))
+            return 1
+        print(json.dumps(result))
+        return 0
     for old in os.listdir(HOME):
         if old.startswith(PREFIX):
             shutil.rmtree(os.path.join(HOME, old), ignore_errors=True)

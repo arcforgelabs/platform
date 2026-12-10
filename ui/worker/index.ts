@@ -49,6 +49,12 @@ import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleAppearance } from './routes/appearance'
+import {
+  archiveBoxes,
+  archiveStatus,
+  handleArchives,
+  openArchives,
+} from './routes/archives'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { handleBoxBuildRequests } from './routes/box-build-requests'
@@ -144,6 +150,7 @@ export interface Env
   BOX_EXPORTS?: R2Bucket
   // "on": the Owner's box delete is open (tofu/console box_removals).
   BOX_REMOVALS?: string
+  BOX_ARCHIVE_IDS?: string
   // The bigger box sizes on sale, JSON (tofu/console box_resizes).
   BOX_SIZES?: string
 }
@@ -175,6 +182,7 @@ const routes: Route[] = [
   handleAppearance,
   handleAccountName,
   handleRemovals,
+  handleArchives,
   handleResizes,
 ]
 
@@ -380,6 +388,7 @@ async function routeApi(
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
+    archiveBoxes: archiveBoxes(signInOn(env) ? env.BOX_ARCHIVE_IDS : undefined),
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
@@ -481,6 +490,15 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const on =
         dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
       const claws = clawsFor(identity.email, records, on)
+      if (ctx.data && claws.some((claw) => claw.account)) {
+        const archived = await openArchives(ctx.data.system())
+        for (const claw of claws) {
+          if (!claw.account) continue
+          const row = archived.get(claw.name)
+          if (row || ctx.archiveBoxes?.has(claw.name))
+            claw.archive = row ? archiveStatus(row) : 'available'
+        }
+      }
       // The online light from each box's own status series (box-status.ts).
       // No series: the record's status, which the deploy never writes.
       const live = await boxStatuses(

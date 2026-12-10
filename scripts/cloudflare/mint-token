@@ -646,10 +646,19 @@ def backup_key_args(a: argparse.Namespace) -> argparse.Namespace:
     """backup-key as the mint it is: every name, group, bucket and file fixed by the box ID."""
     if not BOX_ID_RE.fullmatch(a.box):
         die(f"backup-key takes a box ID, not {a.box!r}")
-    name = f"{a.box}-gw-backups"
+    bucket = f"{a.box}-gw-backups"
+    name = bucket
+    path = BACKUP_ENV.format(box=a.box)
+    server = getattr(a, "server_id", None)
+    if server is not None:
+        if (os.geteuid() != 0 or os.environ.get("SUDO_USER") or os.environ.get("SUDO_UID")
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)):
+            die("a generation backup key requires the root replacement owner and its provider ID")
+        name += f"-{server}"
+        path = path.removesuffix(".env") + f"-{server}.env"
     return argparse.Namespace(
-        cmd="mint", name=name, perm=[BACKUP_PERM], bucket=[name], zone=[], zone_name=None, account_perm=[],
-        ttl=None, allow_ip=host_addresses(a.allow_ip, 2), any_ip=False, env_file=BACKUP_ENV.format(box=a.box),
+        cmd="mint", name=name, perm=[BACKUP_PERM], bucket=[bucket], zone=[], zone_name=None, account_perm=[],
+        ttl=None, allow_ip=host_addresses(a.allow_ip, 2), any_ip=False, env_file=path,
         openbao_path=None, append=False, fields="s3", s3_names="r2_access_key_id,r2_secret_access_key", set=[],
         dry_run=a.dry_run, preflight=False)
 
@@ -2757,6 +2766,7 @@ def parser() -> argparse.ArgumentParser:
                      help="only the checks that need no master (the plan, the env files, each CLOUDFLARE_API_TOKEN line is live); no change")
     bk = sub.add_parser("backup-key", help="one box's backup key, with the standing backup minter (no approval)")
     bk.add_argument("box")
+    bk.add_argument("--server-id")
     bk.add_argument("--allow-ip", action="append", default=[])
     bk.add_argument("--dry-run", action="store_true")
     rb = sub.add_parser("backup-key-rebind", help="reviewed root c0test rebuild only; preflight does a same-body PUT")

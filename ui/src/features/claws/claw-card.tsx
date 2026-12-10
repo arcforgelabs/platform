@@ -1,5 +1,13 @@
 import { useRef, useState } from 'react'
-import { Ellipsis, LifeBuoy, Maximize2, Smile, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  Ellipsis,
+  LifeBuoy,
+  Maximize2,
+  Smile,
+  Trash2,
+} from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
 import {
   type AgentPicture,
@@ -26,6 +34,7 @@ import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { ContactSupport } from '@/features/support/new-request'
 import { AgentName } from './agent-name'
+import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
 import { MascotPicker } from './mascot-picker'
 import { ResizeBox } from './resize-box'
@@ -37,6 +46,7 @@ import { ResizeBox } from './resize-box'
 // takes the right-hand mark and the older ones step left. An agent with no
 // checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
+  if (claw.archive && claw.archive !== 'available') return null
   const checks: Check[] =
     claw.checks && claw.checks.length > 0
       ? claw.checks.slice(-CHECKS_MAX)
@@ -235,21 +245,23 @@ export function ClawCard({
             {/* Only this button opens the agent; the card does not
                 (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
                 card hover, keyboard focus, or touch it says Open. */}
-            <a
-              href={claw.url}
-              target='_blank'
-              rel='noopener noreferrer'
-              aria-label={`Open ${claw.label}`}
-              className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
-            >
-              <OpenClawMark outline className='size-4 shrink-0' />
-              <span
-                aria-hidden
-                className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
+            {(!claw.archive || claw.archive === 'available') && (
+              <a
+                href={claw.url}
+                target='_blank'
+                rel='noopener noreferrer'
+                aria-label={`Open ${claw.label}`}
+                className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none group-hover/card:border-primary/60 group-hover/card:bg-primary/15 group-hover/card:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
               >
-                Open
-              </span>
-            </a>
+                <OpenClawMark outline className='size-4 shrink-0' />
+                <span
+                  aria-hidden
+                  className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/card:ms-1.5 group-hover/card:me-1 group-hover/card:max-w-16 group-hover/card:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 [@media(hover:none)]:ms-1.5 [@media(hover:none)]:me-1 [@media(hover:none)]:max-w-16 [@media(hover:none)]:opacity-100'
+                >
+                  Open
+                </span>
+              </a>
+            )}
             <AgentName
               claw={claw}
               canRename={managed}
@@ -271,7 +283,10 @@ export function ClawCard({
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
-          {row ? <ClawActions claw={claw} /> : <ClawStatus claw={claw} />}
+          {row && <ClawActions claw={claw} />}
+          {(!row || (claw.archive && claw.archive !== 'available')) && (
+            <ClawStatus claw={claw} />
+          )}
         </div>
       </div>
     </Card>
@@ -280,6 +295,21 @@ export function ClawCard({
 
 // A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
 export function ClawStatus({ claw }: { claw: Claw }) {
+  const archiveLabel = {
+    archiving: 'Archiving',
+    archived: 'Archived',
+    unarchiving: 'Unarchiving',
+    'archive-blocked': 'Archive interrupted',
+    'archive-cancelling': 'Cancelling archive',
+    'archive-cancel-blocked': 'Archive cancellation interrupted',
+    'restore-blocked': 'Unarchive interrupted',
+  } as const
+  if (claw.archive && claw.archive !== 'available')
+    return (
+      <span className='rounded-md border px-2 py-0.5 text-xs'>
+        {archiveLabel[claw.archive]}
+      </span>
+    )
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
@@ -339,7 +369,9 @@ export function ClawActions({
     me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
   // Delete box shows only while the delete is open and the box has no ask.
   const removal = useBoxRemoval(claw.name, Boolean(owner))
-  const canDelete = owner && removal.isSuccess && removal.data === null
+  const active = !claw.archive || claw.archive === 'available'
+  const canDelete =
+    owner && active && removal.isSuccess && removal.data === null
   // Resize box shows only when a bigger size is on sale and no resize or
   // delete of the box is open.
   const resizes = useBoxResizes(claw.name, Boolean(owner))
@@ -351,6 +383,19 @@ export function ClawActions({
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [resizeOpen, setResizeOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [cancelArchiveOpen, setCancelArchiveOpen] = useState(false)
+  const archiveAction =
+    owner &&
+    claw.archive &&
+    !removal.data &&
+    !openResize &&
+    claw.archive !== 'archiving' &&
+    claw.archive !== 'unarchiving' &&
+    claw.archive !== 'archive-cancelling' &&
+    claw.archive !== 'archive-cancel-blocked'
+  const unarchive =
+    claw.archive === 'archived' || claw.archive === 'restore-blocked'
   const menuButton = useRef<HTMLButtonElement>(null)
   const backToMenu = (e: Event) => {
     e.preventDefault()
@@ -374,7 +419,14 @@ export function ClawActions({
           <DropdownMenuContent
             align='end'
             onCloseAutoFocus={(e) => {
-              if (supportOpen || avatarOpen || deleteOpen || resizeOpen)
+              if (
+                supportOpen ||
+                avatarOpen ||
+                deleteOpen ||
+                resizeOpen ||
+                archiveOpen ||
+                cancelArchiveOpen
+              )
                 e.preventDefault()
             }}
           >
@@ -393,6 +445,20 @@ export function ClawActions({
                 <Maximize2 /> Resize box
               </DropdownMenuItem>
             )}
+            {archiveAction && (
+              <DropdownMenuItem onSelect={() => setArchiveOpen(true)}>
+                {unarchive ? <ArchiveRestore /> : <Archive />}
+                {unarchive ? 'Unarchive agent' : 'Archive agent'}
+              </DropdownMenuItem>
+            )}
+            {owner &&
+              (claw.archive === 'archiving' ||
+                claw.archive === 'archive-blocked' ||
+                claw.archive === 'archive-cancel-blocked') && (
+                <DropdownMenuItem onSelect={() => setCancelArchiveOpen(true)}>
+                  Cancel archive
+                </DropdownMenuItem>
+              )}
             {canDelete && (
               <DropdownMenuItem
                 variant='destructive'
@@ -424,6 +490,23 @@ export function ClawActions({
           sizes={sizes}
           open={resizeOpen}
           onOpenChange={setResizeOpen}
+          onCloseAutoFocus={backToMenu}
+        />
+      )}
+      {archiveOpen && (
+        <ArchiveBox
+          claw={claw}
+          open={archiveOpen}
+          onOpenChange={setArchiveOpen}
+          onCloseAutoFocus={backToMenu}
+        />
+      )}
+      {cancelArchiveOpen && (
+        <ArchiveBox
+          claw={claw}
+          cancelling
+          open={cancelArchiveOpen}
+          onOpenChange={setCancelArchiveOpen}
           onCloseAutoFocus={backToMenu}
         />
       )}

@@ -480,6 +480,66 @@ describe('Agents page', () => {
     )
   })
 
+  it.each([
+    { verb: 'Archive', initial: 'available', pending: 'archiving' },
+    { verb: 'Unarchive', initial: 'archived', pending: 'unarchiving' },
+  ] as const)(
+    'lets the Owner confirm $verb for the named agent',
+    async ({ verb, initial, pending }) => {
+      const box: Claw = {
+        ...claws[0],
+        name: 'c7k2mq',
+        account: 'c7k2mq',
+        archive: initial,
+      }
+      const post = vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST')
+          return Response.json({ status: pending }, { status: 202 })
+        if (url.endsWith('/removal')) return Response.json({ removal: null })
+        if (url.endsWith('/resize'))
+          return Response.json({ resize: null, sizes: [] })
+        if (url === '/api/me/claws')
+          return Response.json({ claws: [{ ...box, archive: pending }] })
+        return Response.json([])
+      })
+      vi.stubGlobal('fetch', post)
+      const s = await renderRoute('/agents', {
+        claws: [box],
+        me: {
+          email: 'jordan@acme.example',
+          name: 'Jordan',
+          accountsUrl: null,
+          secondStep: true,
+          accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+        },
+      })
+      if (initial === 'archived') {
+        await expect
+          .element(s.getByText('Archived', { exact: true }))
+          .toBeVisible()
+        await expect
+          .element(s.getByRole('link', { name: 'Open Acme assistant' }))
+          .not.toBeInTheDocument()
+      }
+      await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+      await s.getByRole('menuitem', { name: `${verb} agent` }).click()
+      const confirm = s.getByRole('button', { name: `${verb} agent` })
+      await expect.element(confirm).toBeDisabled()
+      await s.getByLabelText('Type c7k2mq to confirm').fill('c7k2mq')
+      await confirm.click()
+      expect(post).toHaveBeenCalledWith(
+        `/api/high/claws/c7k2mq/${verb.toLowerCase()}`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ confirm: 'c7k2mq' }),
+        })
+      )
+      await expect
+        .element(s.getByText(`${verb.slice(0, -1)}ing`, { exact: true }))
+        .toBeVisible()
+    }
+  )
+
   it('shows no Delete box to an Admin', async () => {
     const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]
     const admin = {

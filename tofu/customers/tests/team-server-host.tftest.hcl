@@ -1,4 +1,4 @@
-# Plans the stack against fake providers: no credential, no network. Run
+# Runs the stack against fake providers: no credential, no network. Run
 # from tofu/customers:
 #   tofu init -backend=false && tofu test
 # It proves the team server module alone (modules/team-server).
@@ -46,7 +46,7 @@ mock_provider "vultr" {
 # The edge is replaced by fixed values: its tunnel token comes from a random
 # secret, so the first-boot data would be unknown in a plan.
 run "team_server_host_first_boot" {
-  command = plan
+  command = apply
 
   override_module {
     target = module.edge
@@ -83,30 +83,30 @@ run "team_server_host_first_boot" {
 
   assert {
     condition = (
-      vultr_bare_metal_server.gateway.label == "prod-gw-b4x9tz-01" &&
-      vultr_bare_metal_server.gateway.plan == "vbm-6c-32gb-amd" &&
-      vultr_bare_metal_server.gateway.region == "syd" &&
-      vultr_bare_metal_server.gateway.mdisk_mode == "raid1" &&
-      vultr_bare_metal_server.gateway.enable_ipv6 == false &&
-      toset(vultr_bare_metal_server.gateway.tags) == toset(["customer", "env:prod", "role:gw", "client:c7k2mq", "box:b4x9tz"])
+      vultr_bare_metal_server.gateway[0].label == "prod-gw-b4x9tz-01" &&
+      vultr_bare_metal_server.gateway[0].plan == "vbm-6c-32gb-amd" &&
+      vultr_bare_metal_server.gateway[0].region == "syd" &&
+      vultr_bare_metal_server.gateway[0].mdisk_mode == "raid1" &&
+      vultr_bare_metal_server.gateway[0].enable_ipv6 == false &&
+      toset(vultr_bare_metal_server.gateway[0].tags) == toset(["customer", "env:prod", "role:gw", "client:c7k2mq", "box:b4x9tz"])
     )
     error_message = "A team server is one fixed bare metal size in Sydney with mirrored disks and the customer tags."
   }
   assert {
     condition = (
-      yamldecode(vultr_bare_metal_server.gateway.user_data).disable_root &&
-      !yamldecode(vultr_bare_metal_server.gateway.user_data).ssh_pwauth &&
-      yamldecode(vultr_bare_metal_server.gateway.user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 AAAATEST gateway"]
+      yamldecode(vultr_bare_metal_server.gateway[0].user_data).disable_root &&
+      !yamldecode(vultr_bare_metal_server.gateway[0].user_data).ssh_pwauth &&
+      yamldecode(vultr_bare_metal_server.gateway[0].user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 AAAATEST gateway"]
     )
     error_message = "Only the gateway's deploy key signs in, as arcforge, with no root and no password."
   }
   assert {
-    condition     = !strcontains(lower(vultr_bare_metal_server.gateway.user_data), "tailscale")
+    condition     = !strcontains(lower(vultr_bare_metal_server.gateway[0].user_data), "tailscale")
     error_message = "A team server never installs Tailscale or joins a tailnet at first boot."
   }
   assert {
     condition = one([
-      for f in yamldecode(vultr_bare_metal_server.gateway.user_data).write_files :
+      for f in yamldecode(vultr_bare_metal_server.gateway[0].user_data).write_files :
       strcontains(f.content, "policy drop;") && !strcontains(f.content, "dport") && !strcontains(f.content, "flush ruleset")
       if f.path == "/etc/nftables.conf"
     ])
@@ -114,7 +114,7 @@ run "team_server_host_first_boot" {
   }
   assert {
     condition = toset([
-      for f in yamldecode(vultr_bare_metal_server.gateway.user_data).write_files : f.path
+      for f in yamldecode(vultr_bare_metal_server.gateway[0].user_data).write_files : f.path
       ]) == toset([
       "/etc/ssh/sshd_config.d/10-arcforge.conf",
       "/etc/systemd/system/ssh.socket.d/10-arcforge.conf",
@@ -129,10 +129,58 @@ run "team_server_host_first_boot" {
   }
   assert {
     condition = one([
-      for f in yamldecode(vultr_bare_metal_server.gateway.user_data).write_files :
+      for f in yamldecode(vultr_bare_metal_server.gateway[0].user_data).write_files :
       f.permissions == "0600" && f.content == "eyJhIjoic3ludGhldGljLXR1bm5lbC10b2tlbiJ9"
       if f.path == "/etc/cloudflared/token"
     ])
     error_message = "The tunnel token is a root-only file."
+  }
+}
+
+run "team_server_archive_keeps_edge" {
+  command = apply
+
+  override_module {
+    target = module.edge
+    outputs = {
+      host_secrets       = { tunnel_token = "eyJhIjoic3ludGhldGljLXR1bm5lbC10b2tlbiJ9" }
+      tunnel_id          = "11111111-2222-3333-4444-555555555555"
+      access_app_id      = "app"
+      access_aud         = "aud-tag-for-test"
+      backup_bucket      = "b4x9tz-gw-backups"
+      ssh_ca_public_key  = "ecdsa-sha2-nistp256 AAAATEST ca"
+      support_open       = false
+      support_ssh_expiry = null
+    }
+  }
+
+  module {
+    source = "../modules/team-server"
+  }
+
+  variables {
+    archived               = true
+    client_id              = "c7k2mq"
+    box_id                 = "b4x9tz"
+    login                  = "arcforge"
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "arcforgelabs"
+    identity_provider_id   = "idp-arcforge"
+    build_service_token_id = "svc-token-build"
+    gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
+  }
+
+  assert {
+    condition     = length(vultr_bare_metal_server.gateway) == 0 && output.server_id == null && length(output.public_ips) == 0
+    error_message = "An archived team server has no billable bare-metal host."
+  }
+
+  assert {
+    condition     = output.host == "prod-gw-b4x9tz-01" && output.backup_bucket == "b4x9tz-gw-backups" && output.tunnel_id == "11111111-2222-3333-4444-555555555555"
+    error_message = "The archived agent keeps its name, Cloudflare tunnel, and backup bucket."
   }
 }
