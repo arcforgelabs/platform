@@ -114,8 +114,8 @@ resource "cloudflare_zero_trust_access_application" "console" {
       error_message = "console_signin needs staff_account_id: the staff Access app lets in only that account's members."
     }
     precondition {
-      condition     = length(var.box_archive_ids) == 0 || !local.accounts_on || trimspace(var.keycloak_issuer) != ""
-      error_message = "Archive needs a Keycloak issuer when the account routes are bound."
+      condition     = length(var.box_archive_ids) == 0 || (local.accounts_on && trimspace(var.keycloak_issuer) != "")
+      error_message = "Archive needs the account routes and a Keycloak issuer."
     }
   }
 }

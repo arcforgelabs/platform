@@ -95,7 +95,7 @@ locals {
     { type = "plain_text", name = "STEP_UP_AUD", text = cloudflare_zero_trust_access_application.step_up[0].aud },
     ] : [], var.box_removals ? [
     { type = "plain_text", name = "BOX_REMOVALS", text = "on" },
-    ] : [], local.accounts_on && length(var.box_archive_ids) > 0 ? [
+    ] : [], length(var.box_archive_ids) > 0 ? [
     { type = "plain_text", name = "BOX_ARCHIVE_IDS", text = join(",", sort(tolist(var.box_archive_ids))) },
   ] : [])
 }

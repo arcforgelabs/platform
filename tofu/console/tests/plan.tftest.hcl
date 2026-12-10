@@ -28,7 +28,6 @@ variables {
   checkout_open    = false
   credits          = false
   box_exports      = false
-  box_archive_ids  = []
   # No Worker and no address, as before the first deployment.
   console_bundle_dir = ""
   serve_hostname     = false

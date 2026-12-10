@@ -65,6 +65,7 @@ run "only_robo_forge_can_start_a_new_archive_with_the_account_bindings" {
   command = plan
 
   variables {
+    box_archive_ids               = ["c235hc"]
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
     keycloak_access_client_id     = "test-id.access"
@@ -75,4 +76,11 @@ run "only_robo_forge_can_start_a_new_archive_with_the_account_bindings" {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c235hc"
     error_message = "The production archive pilot admits only Robo Forge."
   }
+}
+
+run "archive_pilot_refuses_a_deploy_without_account_bindings" {
+  command = plan
+  variables { box_archive_ids = ["c235hc"] }
+
+  expect_failures = [cloudflare_zero_trust_access_application.console]
 }

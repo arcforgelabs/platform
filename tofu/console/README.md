@@ -87,6 +87,10 @@ With Cloudflare Access on the whole console, Archive keeps the existing
 Access session and asks for a fresh Keycloak sign-in for the same person and
 box. Set `box_archive_ids` to admit new Archive requests for those boxes.
 Removing a box from the list leaves Cancel Archive and Unarchive available.
+For the initial production pilot, the gateway's `place-key` accepts
+`TF_VAR_box_archive_ids` in `apply/console.env` as `["c235hc"]` to open the
+pilot or `[]` to close it. Load migration 0027 and the gateway's checked
+archive plan guard before applying the Console with the pilot open.
 
 Error reports (optional):
 
