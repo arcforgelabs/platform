@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the fixed checker with synthetic command-line peers; no root/network."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 
@@ -18,10 +20,16 @@ class RaftCheckTest(unittest.TestCase):
             tools = {
                 "id": '#!/bin/sh\necho 0\n',
                 "tailscale": '#!/bin/sh\necho \'{"MagicDNSSuffix":"example.ts.net"}\'\n',
+                "curl": '''#!/bin/bash
+case "${*: -1}" in
+  https://prod-forge-openbao-2.example.ts.net:8200/v1/sys/health) printf 200 ;;
+  *) printf 000 ;;
+esac
+''',
                 "bao": '''#!/bin/sh
 case "$1" in
  login) echo synthetic-sensitive-token ;;
- operator) cat "$PEERS" ;;
+ operator) printf '%s' "$BAO_ADDR" > "$PEERS.address"; cat "$PEERS" ;;
 esac
 ''',
             }
@@ -65,10 +73,50 @@ esac
                 if reason:
                     self.assertIn(reason, result.stderr)
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
-            result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"], text=True, capture_output=True,
-                                    env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
+            env = {**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)}
+            for group, declared in ((servers[:3], names[:3]), (servers, names), ([], None),
+                                    ([{**servers[0], "address": "127.0.0.1:8201"}], None)):
+                peers.write_text(json.dumps({"data": {"config": {"servers": group}}}))
+                result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--members"],
+                                        text=True, capture_output=True, env=env)
+                self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, declared is not None, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), declared or [])
+                self.assertEqual((root / "peers.json.address").read_text(), "https://prod-forge-openbao-2.example.ts.net:8200")
+            result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"],
+                                    text=True, capture_output=True, env=env)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("only --addresses", result.stderr)
+            self.assertIn("raft-check takes no arguments, --addresses, or --members", result.stderr)
+
+
+class RaftHealthTest(unittest.TestCase):
+    def test_requires_current_heartbeats_and_bounded_log_lag_from_the_leader(self):
+        spec = importlib.util.spec_from_file_location("raft_health", HERE / "raft-health.py")
+        health = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(health)
+        voters = {name: f"https://{name}.example.ts.net:8200" for name in ("main", "second", "third")}
+        healthy = (
+            'vault_raft_storage_follower_last_heartbeat_ms{peer_id="second"} 300\n'
+            'vault_raft_storage_follower_applied_index_delta{peer_id="second"} 3\n'
+            'vault_raft_storage_follower_last_heartbeat_ms{peer_id="third"} 1400\n'
+            'vault_raft_storage_follower_applied_index_delta{peer_id="third"} 0\n'
+        )
+
+        fresh = healthy.replace("300", "200").replace("1400", "400")
+        aging = healthy.replace("300", "1300").replace("1400", "2400")
+        leader, standby = (json.dumps({"standby": state}) for state in (False, True))
+        for after, expected in ((fresh, True), (healthy, False), (aging, False), (fresh.replace('"} 400', '"} 10000'), False),
+                                (fresh.replace(" 3\n", " 1001\n"), False), ("", False)):
+            samples = [leader, standby, standby, healthy, leader] + [after, leader] * 10
+            with self.subTest(after=after), patch.object(health, "read", side_effect=samples), patch.object(health.time, "sleep"):
+                if expected:
+                    health.check(voters)
+                else:
+                    with self.assertRaisesRegex(ValueError, "no fresh, healthy Raft heartbeat"):
+                        health.check(voters)
+        with patch.object(health, "read", side_effect=[leader, standby, standby, healthy, standby]):
+            with self.assertRaisesRegex(ValueError, "leadership changed"):
+                health.check(voters)
 
 
 class CeremonyTest(unittest.TestCase):

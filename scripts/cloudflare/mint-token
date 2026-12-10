@@ -1403,9 +1403,9 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
                   file=sys.stderr, flush=True)
         # Until the approval, unwrap fails and leaves the token as it was.
         # The gateway policy has no sys/control-group/request, so this is the
-        # status check. OpenBao 2.7.1 keeps an approved wrapping token usable
-        # until its ttl: revoke it, and the job's own token (its parent),
-        # right after, so this job reads the key once (test-staff.py).
+        # status check. On exit, try to revoke the wrapping token even if
+        # the read failed. OpenBao 2.7.3 also consumes it on a successful read.
+        # Revoke the job's own gateway token separately.
         deadline = time.monotonic() + wait
         try:
             while (got := bao(["unwrap", "-format=json"], wrap["token"])).returncode != 0:

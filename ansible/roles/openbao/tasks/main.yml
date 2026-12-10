@@ -18,6 +18,27 @@
       - ansible_architecture == 'x86_64'
     quiet: true
 
+- name: Check for an installed OpenBao binary before a single-voter role run
+  ansible.builtin.stat:
+    path: /usr/bin/bao
+    get_checksum: false
+  register: openbao_existing_binary
+  when: openbao_raft_peers | length > 0 and not openbao_raft_rollout
+
+- name: Read the installed version before a single-voter role run
+  ansible.builtin.command: /usr/bin/bao version
+  register: openbao_existing_version
+  changed_when: false
+  check_mode: false
+  when: openbao_existing_binary.stat.exists | default(false)
+
+- name: Require the Raft rollout for a production voter version change
+  ansible.builtin.assert:
+    that: "('v' ~ openbao_version ~ ' ') in openbao_existing_version.stdout"
+    quiet: true
+    fail_msg: "Use the Raft rollout to change a production voter's version."
+  when: openbao_existing_binary.stat.exists | default(false)
+
 # Reads of state that no earlier task changes run in check mode too, so a dry run gets real values
 # (openbao-playbook-check, #1206 check 3).
 - name: Read this host's tailnet name
@@ -29,6 +50,37 @@
 - name: Set the OpenBao address
   ansible.builtin.set_fact:
     openbao_fqdn: "{{ (openbao_tailscale_status.stdout | from_json).Self.DNSName | regex_replace('\\.$', '') }}"
+
+- name: Read the serving version before a standalone OpenBao role run
+  ansible.builtin.uri:
+    url: "https://{{ openbao_fqdn }}:{{ openbao_port }}/v1/sys/seal-status"
+    return_content: true
+  register: openbao_before_standalone
+  failed_when: false
+  check_mode: false
+  when: not openbao_raft_rollout
+
+- name: Check if a voter with no verified serving version is stopped
+  ansible.builtin.command: systemctl show --property=ActiveState --value openbao.service
+  register: openbao_unverified_service
+  changed_when: false
+  check_mode: false
+  when:
+    - not openbao_raft_rollout
+    - openbao_raft_peers | length > 0
+    - openbao_before_standalone.status | default(-1) != 200 or openbao_before_standalone.json.version is undefined
+
+- name: Reject an unfinished Raft upgrade in a standalone role run
+  ansible.builtin.assert:
+    that: >-
+      openbao_unverified_service.stdout | default('') in ['inactive', 'failed'] or
+      (openbao_before_standalone.status | default(-1) == 200 and
+       openbao_before_standalone.json.version | default('') == openbao_version)
+    quiet: true
+    fail_msg: "Use the Raft rollout to restart a voter with an old running version."
+  when:
+    - not openbao_raft_rollout
+    - openbao_raft_peers | length > 0
 
 - name: Install base packages
   ansible.builtin.apt:
@@ -103,7 +155,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload the port guard
 
 - name: Install the port guard unit
   ansible.builtin.copy:
@@ -112,7 +163,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload the port guard
 
 - name: Enable the port guard
   ansible.builtin.systemd_service:
@@ -120,6 +170,13 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# OpenBao requires the guard unit. Replace the rules atomically without stopping
+# that unit. Apply the file on retry even if a previous run already copied it.
+- name: Apply the OpenBao port guard rules without a service restart
+  ansible.builtin.command: /usr/sbin/nft -f /etc/openbao-guard.nft
+  changed_when: false
+  when: not ansible_check_mode
 
 - name: Make the package cache directory
   ansible.builtin.file:
@@ -129,6 +186,12 @@
     group: root
     mode: "0755"
 
+- name: Rehearse the OpenBao server package change
+  ansible.builtin.include_tasks: rehearse-package.yml
+  vars:
+    openbao_package_restart_note: A package version change restarts openbao.service.
+  when: ansible_check_mode
+
 - name: Download the OpenBao package (checked by sha256)
   ansible.builtin.get_url:
     url: "{{ openbao_deb_url }}"
@@ -137,15 +200,30 @@
     owner: root
     group: root
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: Install the OpenBao package
   ansible.builtin.apt:
     deb: "/var/cache/openbao/openbao_{{ openbao_version }}_linux_amd64.deb"
+    allow_change_held_packages: true
+    policy_rc_d: 101
+  notify: Restart OpenBao
+  when: not ansible_check_mode
+
+- name: Restart to finish an interrupted version change
+  ansible.builtin.debug:
+    msg: "The running OpenBao process still uses the previous version."
+  changed_when: true
+  notify: Restart OpenBao
+  when: >-
+    (openbao_before_rollout.json.version | default(openbao_version)) != openbao_version or
+    (openbao_before_standalone.json.version | default(openbao_version)) != openbao_version
 
 - name: Hold the OpenBao package at this version
   ansible.builtin.dpkg_selections:
     name: openbao
     selection: hold
+  when: not ansible_check_mode
 
 - name: Check the installed version
   ansible.builtin.command: /usr/bin/bao version
@@ -311,6 +389,31 @@
     group: root
     mode: "0644"
   notify: Restart OpenBao
+
+# A refused restart leaves files on disk. Compare them with the last applied
+# inputs so the next run still requests the restart even at the same version.
+- name: Fingerprint the Raft service configuration inputs
+  ansible.builtin.command:
+    argv: [sha256sum, /etc/openbao/openbao.hcl, /etc/systemd/system/openbao.service, /etc/openbao/seal/transit.env]
+  register: openbao_restart_inputs
+  changed_when: false
+  check_mode: false
+  failed_when: not ansible_check_mode and openbao_restart_inputs.rc != 0
+  no_log: true
+  when: openbao_raft_rollout
+
+- name: Request a restart for Raft configuration that has yet to take effect
+  ansible.builtin.copy:
+    content: "{{ openbao_restart_inputs.stdout | hash('sha256') }}\n"
+    dest: /etc/openbao/.applied-raft-inputs
+    owner: root
+    group: root
+    mode: "0600"
+  check_mode: true
+  no_log: true
+  diff: false
+  notify: Restart OpenBao
+  when: openbao_raft_rollout and openbao_restart_inputs.rc == 0
 
 - name: Install the snapshot and audit-shipping jobs
   ansible.builtin.template:

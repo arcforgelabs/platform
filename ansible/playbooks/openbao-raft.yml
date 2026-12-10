@@ -5,35 +5,212 @@
   hosts: localhost
   any_errors_fatal: true
   gather_facts: false
+  vars_files:
+    - ../roles/openbao/defaults/main.yml
+  vars:
+    # Let a partially provisioned cluster finish joining on its pinned release
+    # before requiring a healthy, full voter set for the version change.
+    openbao_previous_version: "2.7.1"
+    openbao_previous_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
   tasks:
-    - name: Read main OpenBao seal status over verified tailnet TLS
-      ansible.builtin.uri:
-        url: https://prod-forge-openbao.tail652898.ts.net:8200/v1/sys/seal-status
-        return_content: true
-      register: openbao_main_seal
-    - name: Refuse until the main voter is migrated and unsealed
-      ansible.builtin.assert:
-        that:
-          - openbao_main_seal.json.type == 'transit'
-          - not openbao_main_seal.json.sealed
-          - not (openbao_main_seal.json.migration | default(false))
-        quiet: true
     # A voter restart can move leadership. While any voter is listed at a
     # loopback address, a leader move stops the vault (#1216, 14 Nov 2026).
     # raft-recover is the repair; this run refuses until then.
-    - name: Refuse while any Raft voter is listed at a loopback address
+    - name: Read the Raft members and verify their addresses
       ansible.builtin.command:
-        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh", "--addresses"]
+        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh", "--members"]
+      register: openbao_registered_voters
       changed_when: false
       check_mode: false
 
+    - name: Read the health and version of each inventoried voter
+      ansible.builtin.uri:
+        url: "https://{{ item }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      loop: "{{ groups['openbao'] }}"
+      register: openbao_voter_health
+      failed_when: false
+      check_mode: false
+
+    - name: Find the serving voters and their active node
+      ansible.builtin.set_fact:
+        openbao_serving: "{{ openbao_voter_health.results | selectattr('status', 'defined') | selectattr('status', 'equalto', 200) | list }}"
+        openbao_unregistered: "{{ groups['openbao'] | difference(openbao_registered_voters.stdout_lines) | sort }}"
+
+    - name: Verify the transit seal on each serving voter
+      ansible.builtin.uri:
+        url: "https://{{ item.item }}.tail652898.ts.net:8200/v1/sys/seal-status"
+        return_content: true
+      loop: "{{ openbao_serving }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: openbao_seal_status
+      check_mode: false
+      failed_when: >-
+        openbao_seal_status.status | default(-1) != 200 or
+        openbao_seal_status.json.type | default('') != 'transit' or
+        openbao_seal_status.json.sealed | default(true) or
+        openbao_seal_status.json.migration | default(false)
+
+    - name: Identify the leader, unavailable members, and running versions
+      ansible.builtin.set_fact:
+        openbao_active: "{{ openbao_serving | rejectattr('json.standby') | map(attribute='item') | list }}"
+        openbao_unavailable: "{{ openbao_registered_voters.stdout_lines | difference(openbao_serving | map(attribute='item') | list) | sort }}"
+        openbao_running_versions: "{{ openbao_serving | map(attribute='json.version') | unique | list }}"
+
+    - name: Require one active voter and a known membership and version set
+      ansible.builtin.assert:
+        that:
+          - openbao_active | length == 1
+          - openbao_registered_voters.stdout_lines | difference(groups['openbao']) | length == 0
+          - openbao_unregistered | intersect(openbao_serving | map(attribute='item') | list) | length == 0
+          - openbao_running_versions | difference([openbao_version, openbao_previous_version]) | length == 0
+          - openbao_unregistered | length == 0 or (openbao_unavailable | length == 0 and openbao_running_versions | length == 1)
+        quiet: true
+
+    - name: Select the package and whether this is a full rolling upgrade
+      ansible.builtin.set_fact:
+        openbao_rollout_version: "{{ openbao_running_versions[0] if openbao_unregistered | length > 0 else openbao_version }}"
+        openbao_rollout_checksum: "{{ openbao_previous_deb_sha256 if openbao_unregistered | length > 0 and openbao_running_versions == [openbao_previous_version] else openbao_deb_sha256 }}"
+        openbao_full_cluster: "{{ openbao_unregistered | length == 0 and openbao_unavailable | length == 0 }}"
+        openbao_upgrade_pending: "{{ openbao_unregistered | length == 0 and openbao_unavailable | length == 0 and openbao_previous_version in openbao_running_versions }}"
+        openbao_health_arguments: "{{ groups['openbao'] | map('regex_replace', '^', 'https://') | map('regex_replace', '$', '.tail652898.ts.net:8200') | list }}"
+
+    - name: Confirm the service on each unavailable member is stopped
+      ansible.builtin.command: systemctl show --property=ActiveState --value openbao.service
+      delegate_to: "{{ item }}"
+      loop: "{{ openbao_unavailable }}"
+      register: openbao_stopped_service
+      changed_when: false
+      check_mode: false
+      failed_when: openbao_stopped_service.rc != 0 or openbao_stopped_service.stdout not in ['inactive', 'failed']
+
+    - name: Confirm each stopped member already has the target package
+      ansible.builtin.command:
+        argv: [dpkg-query, --show, '--showformat=${db:Status-Status} ${Version}', openbao]
+        expand_argument_vars: false
+      delegate_to: "{{ item }}"
+      loop: "{{ openbao_unavailable }}"
+      register: openbao_stopped_version
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        openbao_stopped_version.rc != 0 or
+        openbao_stopped_version.stdout != ('installed ' ~ openbao_rollout_version)
+
+    - name: Verify the complete Raft voter list before a full cluster run
+      ansible.builtin.command:
+        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh"]
+      changed_when: false
+      check_mode: false
+      when: openbao_full_cluster
+
+    - name: Queue new voters alone or schedule the active node last
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: openbao_rollout
+      loop: "{{ openbao_unregistered or ((groups['openbao'] | difference(openbao_active) | sort) + openbao_active) }}"
+      changed_when: false
+      when: openbao_unavailable | length == 0
+
+    - name: Queue only the stopped voters when repairing a cluster
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: openbao_raft_repair
+      loop: "{{ openbao_unavailable }}"
+      changed_when: false
+
+- name: Start stopped voters on the target package without changing serving voters
+  hosts: openbao_raft_repair
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: Clear the old Raft configuration receipt before starting this voter
+      ansible.builtin.file:
+        path: /etc/openbao/.applied-raft-inputs
+        state: absent
+
+    - name: Start OpenBao on this stopped voter
+      ansible.builtin.systemd_service:
+        name: openbao.service
+        state: started
+
+    - name: Verify the repaired voter is serving on the target package
+      ansible.builtin.uri:
+        url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      register: openbao_repaired
+      until:
+        - openbao_repaired.status | default(-1) == 200
+        - openbao_repaired.json.version | default('') == hostvars['localhost'].openbao_rollout_version
+      retries: 60
+      delay: 2
+      delegate_to: localhost
+      when: not ansible_check_mode
+
 - name: Configure production Raft voters one at a time
-  hosts: openbao
+  hosts: openbao_rollout
+  order: inventory
   serial: 1
   any_errors_fatal: true
   gather_facts: true
   vars:
     openbao_seal: transit
+    openbao_raft_rollout: true
+    openbao_version: "{{ hostvars['localhost'].openbao_rollout_version }}"
+    openbao_deb_sha256: "{{ hostvars['localhost'].openbao_rollout_checksum }}"
+  pre_tasks:
+    - name: Read the installed package on a voter that has yet to join
+      ansible.builtin.command:
+        argv: [dpkg-query, --show, '--showformat=${db:Status-Status} ${Version}', openbao]
+        expand_argument_vars: false
+      register: openbao_join_package
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        openbao_join_package.rc not in [0, 1] or
+        (openbao_join_package.rc == 0 and
+         openbao_join_package.stdout.split(' ', 1)[0] not in ['not-installed', 'config-files'] and
+         openbao_join_package.stdout != ('installed ' ~ openbao_version))
+      when: inventory_hostname in hostvars['localhost'].openbao_unregistered
+
+    - name: Require all voters in the effective play for a version change
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | sort == groups['openbao'] | sort
+        quiet: true
+        fail_msg: "Upgrade the full Raft cluster so the active voter runs last."
+      when: hostvars['localhost'].openbao_upgrade_pending
+
+    - name: Require all voters to be connected before a full cluster run
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
+      register: openbao_health_before
+      changed_when: false
+      until: openbao_health_before.rc == 0
+      retries: 12
+      delay: 5
+      delegate_to: localhost
+      check_mode: false
+      when: hostvars['localhost'].openbao_full_cluster
+
+    - name: Recheck the voter before a full cluster role run
+      ansible.builtin.uri:
+        url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
+        return_content: true
+      register: openbao_before_rollout
+      delegate_to: localhost
+      check_mode: false
+      when: hostvars['localhost'].openbao_full_cluster
+
+    - name: Stop if an earlier voter has become active
+      ansible.builtin.assert:
+        that:
+          - openbao_before_rollout.json.standby or inventory_hostname in hostvars['localhost'].openbao_active
+        quiet: true
+        fail_msg: "Raft leadership changed during the upgrade. Recheck the cluster before resuming."
+      when: hostvars['localhost'].openbao_full_cluster
+
   roles:
     - openbao
 
@@ -51,5 +228,39 @@
         openbao_join_status.json is defined
         and not openbao_join_status.json.sealed
         and openbao_join_status.json.type == 'transit'
+        and openbao_join_status.json.version == openbao_version
       retries: 60
       delay: 2
+      when: not ansible_check_mode
+
+    # Wait longer than the accepted heartbeat age, so previous-process
+    # samples cannot pass after the restarted service starts listening.
+    - name: Allow pre-restart Raft heartbeat samples to expire
+      ansible.builtin.wait_for:
+        timeout: 12
+      delegate_to: localhost
+      when: hostvars['localhost'].openbao_full_cluster and not ansible_check_mode
+
+    - name: Wait for all voters to reconnect and catch up before continuing
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
+      register: openbao_health_after
+      changed_when: false
+      until: openbao_health_after.rc == 0
+      retries: 12
+      delay: 5
+      delegate_to: localhost
+      when: hostvars['localhost'].openbao_full_cluster and not ansible_check_mode
+
+    - name: Record the Raft configuration after the restarted voter is ready
+      ansible.builtin.copy:
+        content: "{{ openbao_restart_inputs.stdout | hash('sha256') }}\n"
+        dest: /etc/openbao/.applied-raft-inputs
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      when:
+        - not ansible_check_mode
+        - openbao_restart_result is defined and openbao_restart_result is changed

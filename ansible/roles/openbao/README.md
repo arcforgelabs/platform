@@ -9,7 +9,7 @@ Configures the five production Raft voters (three until voters 4 and 5 are built
 
 | Part | How |
 |---|---|
-| OpenBao | 2.7.1 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
+| OpenBao | 2.7.3 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
 | Storage | Integrated Raft at `/var/lib/openbao/raft`, three production voters; standalone unseal/drill |
 | Seal | `shamir` (unseal box): OpenBao's default seal, no seal stanza. Its one share is in `secrets/recovery/openbao-unseal-init-<UTC>.sops.json`, for the YubiKeys only, so after a restart it waits for `scripts/openbao/unseal-ceremony.sh`. `static` (main host, `tasks/static-seal.yml`): the 32-byte key comes from `secrets/openbao/seal-key.sops.yaml`, decrypted on the gateway and passed on stdin to `/etc/openbao/seal/<id>.key` (`root:openbao 0440`). It is never in argv, a log or a diff. The play stops if the host holds a key with another id, or a file whose sha256 differs from the SOPS key. `migrate` (main host): a fresh snapshot first, then the static stanza marked `disabled = "true"` plus `seal "transit"` (the unseal box, key `openbao-autounseal`); OpenBao restarts sealed in migration mode, and `platform-openbao seal-migrate` finishes it with the recovery key. `transit` (main host, after the move): the transit stanza only. Its token comes from `secrets/openbao/transit-token.sops.yaml` to `/etc/openbao/seal/transit.env` (`root 0600`, `BAO_TOKEN`, `tasks/transit-seal.yml`) |
 | TLS | Tailscale HTTPS certificate for the tailnet name, renewed weekly. The private key is made on the host |
@@ -118,7 +118,7 @@ Review the encrypted credential PR before placement.
 Actual SSH custody, YubiKey use, network denial and restored gateway identity remain live acceptance gates.
 
 The owner proof is `python3 -I scripts/openbao/test-drill-token.py`.
-It uses real OpenBao 2.7.1 and checksum-pinned SOPS with synthetic loopback data.
+It uses the pinned OpenBao and SOPS binaries with synthetic loopback data.
 SSH identity and routing remain fixtures.
 The proof covers root generation, encrypted handover, exact revocation, failure cleanup and refusal of duplicate tokens.
 It also refuses a main accessor and preserves another open recovery flow.
@@ -156,9 +156,15 @@ stopped OpenBao on 14 Nov 2026 (#1216); it is retired. The repair is
 copies each Raft folder aside, writes each voter at its tailnet name and
 starts them again. `scripts/openbao/test-raft-recover.py` proves it on a
 real local cluster.
-A voter restart can also move leadership, so `openbao-raft.yml` runs
-`raft-check.sh --addresses` first and refuses while any voter is at a
-loopback address.
+A voter restart can also move leadership, so `openbao-raft.yml` uses
+`raft-check.sh --members` to check the registered voter addresses first.
+If the cluster is still adding voters, only the new voters run, on the
+release the existing voters are serving. For a version change, all voters
+must be registered and serving. The play checks the active voter's existing
+Raft heartbeat and applied-index metrics before moving on, and updates the
+active voter last. If a registered voter is stopped but already has the
+target package, the play can start just the stopped voter. Run the preflight
+again before resuming the rolling upgrade.
 
 Clients use any healthy voter, as the OpenBao docs allow: a standby sends a
 write on to the leader (request forwarding, on by default). `bao_any_addr` in

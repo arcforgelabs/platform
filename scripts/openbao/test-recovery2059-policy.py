@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native 2.7.1 policy/identity experiment with disposable loopback data.
+"""Native policy and identity tests with disposable loopback data.
 
 This qualifies native primitives for the proposed capability/hard-expiry
 contract, NOT a finished host lifecycle owner or admitted recovery route.
@@ -25,7 +25,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 
 def main():
     bao = shutil.which('bao')
-    assert bao, 'Pinned OpenBao 2.7.1 must already be installed'
+    assert bao, 'The pinned OpenBao binary must already be installed'
     with tempfile.TemporaryDirectory(prefix='recovery2059-native-') as directory:
         work = Path(directory)
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(work), 'LANG': 'C', 'NO_PROXY': '*'}
@@ -33,7 +33,7 @@ def main():
             result = subprocess.run(argv, input=data, capture_output=True, env=env, timeout=10)
             assert result.returncode == 0, 'Native fixture command failed; output withheld'
             return result.stdout
-        assert b'v2.7.1 ' in command([bao, 'version']), 'This proof pins native OpenBao 2.7.1'
+        assert b'v2.7.3 ' in command([bao, 'version']), 'This proof pins native OpenBao 2.7.3'
         def port():
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
@@ -263,12 +263,8 @@ listener "tcp" {{
                 got = checked('sys/wrapping/unwrap', {'token': wrap['token']}, token='')
                 assert got['data']['data'] == {'token': 'approved-stack-write'}
                 repeated_status, repeated = api('sys/wrapping/unwrap', {'token': wrap['token']}, token='')
-                # Control-group wrapping is NOT ordinary single-use response
-                # wrapping on this native build: repeated deferred read works.
-                assert repeated_status == 200 and repeated['data']['data'] == {'token': 'approved-stack-write'}
-                checked('auth/token/revoke-accessor', {'accessor': wrap['accessor']})
-                assert api('sys/wrapping/unwrap', {'token': wrap['token']}, token='')[0] >= 400
-                print('GAP reproduced: approved control-group wrapper repeats the read until explicit revocation')
+                assert repeated_status >= 400 and not repeated.get('data')
+                print('PASS an approved control-group wrapper releases the marker once')
                 # Native ACL pins the group, NOT Samuel or one pending read.
                 other_staff = staff('synthetic-other-member')
                 assert other_staff['entity_id'] != samuel
@@ -303,7 +299,6 @@ listener "tcp" {{
                         status, response = api('sys/wrapping/unwrap', {'token': limited_wrap['token']}, token='')
                         assert status >= 400 and not response.get('data')
                     assert api('kv-admin/data/platform/stack-write', token=limited['client_token'])[0] == 403
-                    checked('auth/token/revoke-accessor', {'accessor': limited_wrap['accessor']})
                 checked('auth/cert/certs/recovery2059-stack-write', role)
                 print('PASS candidate use count: 1 breaks deferred read; 2 permits exactly one of two racing unwraps, then refuses reuse')
                 # Three-second analogues prove elapsed-time boundaries without
@@ -312,8 +307,9 @@ listener "tcp" {{
                                      {'csr': csr.decode(), 'common_name': 'recovery2059-stack-write',
                                       'ttl': '3s'})['data']['certificate']
                 (work/'requester.crt').write_text(short_leaf)
-                short_role = dict(role, certificate=short_leaf, token_ttl='15s',
-                                  token_max_ttl='15s', token_explicit_max_ttl='15s')
+                # Keep the ordinary session TTL to isolate leaf expiry from
+                # session expiry. The next login tests a much shorter session.
+                short_role = dict(role, certificate=short_leaf)
                 checked('auth/cert/certs/recovery2059-stack-write', short_role)
                 leaf_session = checked('auth/cert/login', {}, token='', cert='requester')['auth']
                 leaf_wrap = checked('kv-admin/data/platform/stack-write', token=leaf_session['client_token'])['wrap_info']
@@ -334,9 +330,7 @@ listener "tcp" {{
                 assert api('sys/wrapping/unwrap', {'token': expiring_wrap['token']}, token='')[0] >= 400
                 assert checked('sys/wrapping/unwrap', {'token': leaf_wrap['token']}, token='')['data']['data'] == {
                     'token': 'approved-stack-write'}
-                checked('auth/token/revoke-accessor', {'accessor': leaf_session['accessor']})
                 assert api('sys/wrapping/unwrap', {'token': leaf_wrap['token']}, token='')[0] >= 400
-                checked('auth/token/revoke-accessor', {'accessor': leaf_wrap['accessor']})
                 (work/'requester.crt').write_bytes(leaf)
                 checked('auth/cert/certs/recovery2059-stack-write', role)
                 print('PASS elapsed token/wrapper expiry; GAP: expired leaf still permits existing approved deferred read')
@@ -374,7 +368,7 @@ listener "tcp" {{
                     assert api('auth/cert/login', payload, token='', cert='requester')[0] >= 400
                 held_after_cutoff = checked('kv-admin/data/platform/stack-write', token=requester)['wrap_info']
                 listed = checked('auth/token/accessors', method='LIST')['data']
-                assert set(listed) == {'keys'}  # 2.7.1 full list, no pagination contract.
+                assert set(listed) == {'keys'}  # The fixture requires a complete, unpaginated list.
                 found = set()
                 for acc in listed['keys']:
                     info = checked('auth/token/lookup-accessor', {'accessor': acc})['data']

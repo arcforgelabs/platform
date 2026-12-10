@@ -324,7 +324,9 @@ expect.write_text("kv-admin/data/linode/parent\n")
 run, _ = approve_batch(["--expect", str(expect), g_acc, h_acc], "yes\n")
 check(run.returncode != 0 and not unwraps(g_wrap),
       "staff-approve.sh --expect: a read that is not on the record approves nothing, even with a yes")
-old_acc, _ = a_acc, a_wrap
+old_acc, _ = waiting("kv-admin/data/cloudflare/master")
+check(bao(["write", "sys/control-group/authorize", "accessor=" + old_acc], approver).returncode == 0,
+      "the batch guard fixture has an approved request that has not been read")
 fresh_acc, fresh_wrap = waiting("kv-admin/data/cloudflare/master")
 run, _ = approve_batch([old_acc, fresh_acc], "yes\n")
 check(run.returncode != 0 and b"approved already" in run.stderr and not unwraps(fresh_wrap),

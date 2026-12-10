@@ -71,9 +71,9 @@ tools:
   # The OpenBao client for scripts/openbao (init, gate, drill). Keep the same
   # version as openbao_version in ansible/roles/openbao/defaults/main.yml.
   bao:
-    version: 2.7.1
-    url: https://github.com/openbao/openbao/releases/download/v2.7.1/openbao_2.7.1_linux_amd64.tar.gz
-    sha256: 0e2f1ce10d124e03112b50dd2fbec6b78003783253bc3a91587938f39d1e2243
+    version: 2.7.3
+    url: https://github.com/openbao/openbao/releases/download/v2.7.3/openbao_2.7.3_linux_amd64.tar.gz
+    sha256: 131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd
     files: [bao]
   trivy:
     version: 0.75.0

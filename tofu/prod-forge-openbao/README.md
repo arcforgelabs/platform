@@ -140,9 +140,9 @@ each value on the clipboard for one paste, nothing printed). Then
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
-accessor=…`), and the approval lasts 5 minutes. OpenBao 2.7.1 does not spend
-the wrapping token of an approved request, so the mint job revokes it right
-after its one read.
+accessor=…`), and the approval lasts 5 minutes. OpenBao 2.7.3 enforces a single
+use of each approved wrapping token. The mint job still attempts to revoke the
+wrapping token on exit.
 
 The Cloudflare master (#221) lives at `kv-admin/cloudflare/master`, field
 `token`. Samuel makes a new one in the dashboard, copies it and runs
@@ -170,6 +170,15 @@ Staff sign in with `scripts/openbao/staff-login.py` (device sign-in and the
 YubiKey).
 
 ## Gate
+
+Before a production version change, verify the latest Raft backup can be
+restored and review the exact rollout under its own deployment record. The
+Raft playbook verifies the complete voter list and upgrades one voter at a
+time. It takes the current standbys first, stops if one becomes the active
+node before its turn, and checks each voter's running version and seal status
+before continuing. Schedule the transit unseal box as its own job with the
+key holder ready, since its service restart can leave the box sealed. See the
+[OpenBao cluster upgrade guide](https://openbao.org/docs/guides/upgrade/ha/).
 
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`
    writes and reads `secret/gate/audit-<UTC>`, finds the read in

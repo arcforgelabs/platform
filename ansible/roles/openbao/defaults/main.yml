@@ -1,9 +1,10 @@
 ---
 # OpenBao, pinned by version and by the sha256 of the release package. The
-# digest is the one GitHub lists for the v2.7.1 release asset.
-openbao_version: "2.7.1"
+# digest is the one GitHub lists for the pinned release asset.
+openbao_version: "2.7.3"
 openbao_deb_url: "https://github.com/openbao/openbao/releases/download/v{{ openbao_version }}/openbao_{{ openbao_version }}_linux_amd64.deb"
-openbao_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
+openbao_deb_sha256: "0800c71469c1d7a5d5c9fb37ce0e441cad97d9fe122dab70391c8371e290b935"
+openbao_raft_rollout: false
 
 # static: the main host, sealed by the 32-byte key in SOPS.
 # migrate: the main host during the seal move: the static seal
