@@ -326,14 +326,10 @@ class Lease:
                         timeout=timeout, check=check).returncode == 0
 
     def tailnet_addresses(self, nodes):
-        observed = json.loads(command(["/usr/bin/tailscale", "status", "--json"], timeout=8).stdout)
-        peers = observed.get("Peer") or {}
-        domain = (observed.get("CurrentTailnet") or {}).get("MagicDNSSuffix")
-        if not domain:
-            return False
+        domain, peers = self.tailnet_status()
         for name, node in nodes.items():
-            dns_name = f"{node['hostname']}.{domain.rstrip('.')}"
-            matches = [p for p in peers.values() if p.get("DNSName", "").rstrip(".") == dns_name and p.get("Online")
+            dns_name = f"{node['hostname']}.{domain}"
+            matches = [p for p in peers if p.get("DNSName", "").rstrip(".") == dns_name and p.get("Online")
                        and set(p.get("Tags") or []) == {TAILNET_TAG}]
             if len(matches) != 1:
                 return False
@@ -342,6 +338,19 @@ class Lease:
                 raise ValueError(f"node {name} did not have a private tailnet IPv4 address")
             node["ipv4"] = str(v4)
         return True
+
+    def tailnet_status(self):
+        observed = json.loads(command(["/usr/bin/tailscale", "status", "--json"], timeout=8).stdout)
+        domain = (observed.get("CurrentTailnet") or {}).get("MagicDNSSuffix")
+        if observed.get("BackendState") != "Running" or not domain:
+            raise RuntimeError("gateway tailnet status is unavailable")
+        return domain.rstrip("."), (observed.get("Peer") or {}).values()
+
+    def verify_tailnet_removal(self):
+        domain, peers = self.tailnet_status()
+        names = {f"{self.tag}-{node}.{domain}" for node in ("a", "b")}
+        if any(peer.get("DNSName", "").rstrip(".") in names for peer in peers):
+            raise RuntimeError("waiting for ephemeral rehearsal devices to expire from the tailnet")
 
     def verify_node(self, row):
         if (row.get("label") not in (f"{NAME}-a", f"{NAME}-b") or row.get("region") != REGION
@@ -458,13 +467,19 @@ class Lease:
 
     def clean_firewall(self):
         firewall_endpoint = "networking/firewalls"
+        pending = []
         for node in ("a", "b"):
             firewall_label = f"kc-ha-{self.record['id']}-{node}"
-            for row in self.linode_filtered(firewall_endpoint, firewall_label):
-                if self.tag in row.get("tags", []) and type(row.get("id")) is int and row["id"] > 0:
-                    self.linode(f"/{firewall_endpoint}/{row['id']}", "DELETE", True)
-            if any(self.tag in row.get("tags", []) for row in self.linode_filtered(firewall_endpoint, firewall_label)):
-                raise RuntimeError("a rehearsal firewall is still visible after deletion")
+            try:
+                for row in self.linode_filtered(firewall_endpoint, firewall_label):
+                    if self.tag in row.get("tags", []) and type(row.get("id")) is int and row["id"] > 0:
+                        self.linode(f"/{firewall_endpoint}/{row['id']}", "DELETE", True)
+                if any(self.tag in row.get("tags", []) for row in self.linode_filtered(firewall_endpoint, firewall_label)):
+                    pending.append(node)
+            except Exception:
+                pending.append(node)
+        if pending:
+            raise RuntimeError("rehearsal firewall cleanup still pending for " + ", ".join(pending))
 
     def clean_cloudflare(self):
         dns_path, dns = self.dns()
@@ -495,6 +510,7 @@ class Lease:
         _, changes = self.saved_plan("delete")
         if changes:
             self.tofu("apply", "-input=false", "-lock-timeout=15s", "delete.tfplan", timeout=240)
+        self.verify_tailnet_removal()
         if not (self.root / "apply-finished").exists():
             # A successful API create can appear after the first inventory reads.
             # Hold the exact ownership keys for a delayed confirmation.

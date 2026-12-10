@@ -51,8 +51,9 @@ The probe signs in through node A, verifies both connectors carry traffic,
 waits for Linode's API to show node A offline, then checks the issuer, signing
 keys, existing refresh token, existing browser cookie and a fresh PKCE sign-in
 through B. The receipt includes the Linode IDs and elapsed times. A verified
-cleanup receipt means the two Linodes, firewall, tunnel and DNS entry are gone
-and the stack is reconciled. Drop the dedicated rehearsal schema and revoke
+cleanup receipt means the two Linodes, their firewalls, both ephemeral
+Tailscale devices, the tunnel, and the DNS entry are gone and the stack is
+reconciled. Drop the dedicated rehearsal schema and revoke
 its PlanetScale login after the run.
 
 Run the focused tests without provider credentials from the repository root.

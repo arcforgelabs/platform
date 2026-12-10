@@ -109,13 +109,33 @@ class LeaseTest(unittest.TestCase):
         nodes = {"a": {"hostname": "rehearsal-a"}}
         peer = {"DNSName": "rehearsal-a.fixture.ts.net.", "Online": True,
                 "Tags": ["tag:keycloak"], "TailscaleIPs": ["100.64.0.55"]}
-        status = {"CurrentTailnet": {"MagicDNSSuffix": "fixture.ts.net"}, "Peer": {"node": peer}}
+        status = {"BackendState": "Running", "CurrentTailnet": {"MagicDNSSuffix": "fixture.ts.net"}, "Peer": {"node": peer}}
         with patch.object(runner, "command") as command:
             command.side_effect = lambda *args, **kwargs: Mock(stdout=json.dumps(status).encode())
             self.assertFalse(lease.tailnet_addresses(nodes))
             peer["Tags"] = [runner.TAILNET_TAG]
             self.assertTrue(lease.tailnet_addresses(nodes))
         self.assertEqual(nodes["a"]["ipv4"], "100.64.0.55")
+
+    def test_ephemeral_peer_must_disappear_even_if_already_offline(self):
+        lease = runner.Lease.__new__(runner.Lease)
+        lease.tag = "fixture-lease"
+        lease.tailnet_status = Mock(return_value=("fixture.ts.net", [{"DNSName": "fixture-lease-a.fixture.ts.net.", "Online": False}]))
+        with self.assertRaisesRegex(RuntimeError, "expire"):
+            lease.verify_tailnet_removal()
+        lease.tailnet_status.return_value = ("fixture.ts.net", [{"DNSName": "old-lease-a.fixture.ts.net.", "Online": False}])
+        lease.verify_tailnet_removal()
+
+    def test_second_firewall_cleanup_runs_after_first_firewall_fails(self):
+        lease = runner.Lease.__new__(runner.Lease)
+        lease.record = {"id": "abcdef123456"}
+        lease.tag = "fixture-lease"
+        lease.linode_filtered = Mock(side_effect=[RuntimeError("first firewall unavailable"),
+                                                  [{"id": 18, "tags": [lease.tag]}], []])
+        lease.linode = Mock()
+        with self.assertRaisesRegex(RuntimeError, "pending for a"):
+            lease.clean_firewall()
+        lease.linode.assert_called_once_with("/networking/firewalls/18", "DELETE", True)
 
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
