@@ -114,6 +114,11 @@ those names that Cloudflare lists as an account group (it has renamed
 groups). After its checks a real run prints "rotate: checks passed; N
 token(s) to change" on stderr; a stop with no such line changed nothing.
 
+[add_zone_perms_file] gives an env file's dedicated Cloudflare token extra
+groups on one zone it already covers. Each entry names the exact zone ID
+and permission groups. A token shared with another file cannot gain these
+permissions.
+
 rotate --preflight runs the checks that need no master and changes nothing:
 the plan, --ttl, the --only-file names, every env file under env_dir (one
 CLOUDFLARE_API_TOKEN line at most), and that each such line is a live token
@@ -2244,6 +2249,15 @@ def load_rotation_plan(path: str, stdin) -> dict:
             die(f"bad add_perms_file name {file!r}: an env file under env_dir, as plan/<stack>.env")
         if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
             die(f"add_perms_file {file!r} needs a list of permission group names")
+    zone_rows = plan.setdefault("add_zone_perms_file", {})
+    if not isinstance(zone_rows, dict):
+        die("add_zone_perms_file needs a table of env files")
+    for file, row in zone_rows.items():
+        if (not ENV_FILE.fullmatch(file) or not isinstance(row, dict) or set(row) != {"zone", "permissions"}
+                or not isinstance(row["zone"], str) or not re.fullmatch(r"[0-9a-f]{32}", row["zone"])
+                or not isinstance(row["permissions"], list) or not row["permissions"]
+                or not all(isinstance(perm, str) and perm for perm in row["permissions"])):
+            die("add_zone_perms_file needs an env file, an exact zone ID and a list of zone permission group names")
     return plan
 
 
@@ -2379,18 +2393,18 @@ def is_due(token: dict, now: datetime, due_days: int) -> bool:
     return when <= now + timedelta(days=due_days)
 
 
-def copy_body(old: dict, name: str, expires_on: str, add: list[dict] = (), account: str = ACCOUNT_ID) -> dict:
+def copy_body(old: dict, name: str, expires_on: str, additions: dict) -> dict:
     """The POST body for the new token: the live token's policies and condition, a new name and expiry.
-    add: account permission groups to grant as well, in one more account policy."""
+    additions maps each exact resource to the missing permission groups."""
     body = {"name": name, "expires_on": expires_on,
             "policies": [{"effect": p.get("effect", "allow"), "resources": p["resources"],
                           "permission_groups": [{"id": g["id"]} for g in p["permission_groups"]]}
                          for p in old.get("policies") or []]}
     if not body["policies"]:
         die(f"{old.get('name')}: the live token has no policies to copy")
-    if add:
-        body["policies"].append({"effect": "allow", "resources": {f"{ACCOUNT_SCOPE}.{account}": "*"},
-                                 "permission_groups": [{"id": g["id"]} for g in add]})
+    body["policies"].extend({"effect": "allow", "resources": {resource: "*"},
+                             "permission_groups": [{"id": g["id"]} for g in groups]}
+                            for resource, groups in additions.items() if groups)
     if old.get("condition"):
         body["condition"] = old["condition"]
     return body
@@ -2418,20 +2432,21 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     # The token behind each file's CLOUDFLARE_API_TOKEN line, whatever its name.
     cf_at = {os.path.relpath(path, plan["env_dir"]): token_id for token_id, files in homes.items()
              for path, keys in files.items() if "cf" in keys.values()}
-    adds, adds_at = {}, {}
-    if plan["add_perms"] or plan["add_perms_file"]:
+    adds, adds_at, zone_adds = {}, {}, {}
+    if plan["add_perms"] or plan["add_perms_file"] or plan["add_zone_perms_file"]:
         groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
         by_name = {g["name"]: g for g in groups}
 
-        def wanted(owner: str, perms: list[str]) -> list[dict]:
+        def wanted(owner: str, perms: list[str], scope=ACCOUNT_SCOPE, scope_name="account") -> list[dict]:
             found = []
             for perm in perms:
                 # "A|B": the first of these names that is an account group
                 # (Cloudflare has renamed groups; the live list decides).
                 group = next((by_name[n] for n in perm.split("|")
-                              if ACCOUNT_SCOPE in by_name.get(n, {}).get("scopes", [])), None)
+                              if scope in by_name.get(n, {}).get("scopes", [])), None)
                 if group is None:
-                    die(f"add_perms {owner}: {perm!r} is not an account permission group; nothing changed")
+                    article = "an" if scope_name == "account" else "a"
+                    die(f"add_perms {owner}: {perm!r} is not {article} {scope_name} permission group; nothing changed")
                 found.append(group)
             return found
 
@@ -2440,6 +2455,10 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             found = wanted(file, perms)
             if file in cf_at:  # one token behind two files gets the groups of both rows
                 adds_at.setdefault(cf_at[file], []).extend(found)
+        for file, row in plan["add_zone_perms_file"].items():
+            if token_id := cf_at.get(file):
+                zone_adds[token_id] = (file, f"{ZONE_SCOPE}.{row['zone']}",
+                                       wanted(file, row["permissions"], ZONE_SCOPE, "zone"))
     only_ids = {cf_at[file] for file in a.only_file if file in cf_at}
     selected = a.only or a.only_file
     jobs = []
@@ -2447,18 +2466,30 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
               "not_selected": [], "unmapped": [], "problems": problems, "consumer_delivery_required": []}
     for t in sorted(tokens, key=lambda t: t["name"]):
         stem = stem_of(t["name"])
-        have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
-        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], [])}
-        missing = [g for g in want.values() if g["name"] not in have and g["id"] not in have]
         if selected and stem not in a.only and t["id"] not in only_ids:
             report["not_selected"].append(t["name"])
-        elif stem in plan["skip"]:
+            continue
+        have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
+        want = {g["id"]: g for g in adds.get(stem, []) + adds_at.get(t["id"], [])}
+        missing = {f"{ACCOUNT_SCOPE}.{api.account}": [
+            g for g in want.values() if g["name"] not in have and g["id"] not in have
+        ]}
+        if zone_row := zone_adds.get(t["id"]):
+            file, zone, want_zone = zone_row
+            covers_zone = [p for p in t.get("policies") or [] if p.get("effect", "allow") == "allow"
+                           and (p.get("resources") or {}).get(zone) == "*"]
+            if set(homes[t["id"]]) != {os.path.join(plan["env_dir"], file)} or not covers_zone:
+                problems.append({"name": t["name"], "problem": file + " needs a dedicated token that already covers the exact zone"})
+                continue
+            have_zone = {g["id"] for p in covers_zone for g in p.get("permission_groups") or []}
+            missing[zone] = [g for g in {g["id"]: g for g in want_zone}.values() if g["id"] not in have_zone]
+        if stem in plan["skip"]:
             report["skipped"].append(t["name"])
             if t["id"] in only_ids:
                 problems.append({"name": t["name"], "problem": "--only-file names a token that the plan skips"})
         elif t["id"] not in homes:
             report["unmapped"].append(t["name"])
-        elif not missing and not is_due(t, now, a.due_days):
+        elif not any(missing.values()) and not is_due(t, now, a.due_days):
             report["not_due"].append({"name": t["name"], "expires_on": t.get("expires_on")})
         elif any("TF_VAR_push_access_key_id" in fields for fields in homes[t["id"]].values()):
             # Updating KV is not delivery to Logpush/Tailscale. A dedicated
@@ -2481,7 +2512,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                              "problem": "--only-file names a file with no live CLOUDFLARE_API_TOKEN line"})
     if a.dry_run:
         report["rotated"] = [{"old": t["name"], "new": n, "env_files": {p: sorted(k) for p, k in h.items()},
-                              "expires_on": expires_on, "added": [g["name"] for g in m]} for t, n, h, m in jobs]
+                              "expires_on": expires_on, "added": [g["name"] for groups in m.values() for g in groups]}
+                             for t, n, h, m in jobs]
         print(json.dumps(report, indent=2))
         if report["consumer_delivery_required"]:
             sys.exit(3)
@@ -2492,7 +2524,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     print(f"mint-token: rotate: checks passed; {len(jobs)} token(s) to change", file=sys.stderr, flush=True)
     for old, new_name, where, missing in jobs:
         created = api.request("POST", f"accounts/{api.account}/tokens",
-                              copy_body(old, new_name, expires_on, missing, api.account))["result"]
+                              copy_body(old, new_name, expires_on, missing))["result"]
         value = created.get("value")
         installed = []
         try:
@@ -2533,7 +2565,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         api.request("DELETE", f"accounts/{api.account}/tokens/{old['id']}")
         report["rotated"].append({"old": old["name"], "new": new_name, "id": created["id"],
                                   "env_files": sorted(where), "expires_on": expires_on,
-                                  "added": [g["name"] for g in missing]})
+                                  "added": [g["name"] for groups in missing.values() for g in groups]})
     print(json.dumps(report, indent=2))
     if report["failed"]:
         sys.exit(1)

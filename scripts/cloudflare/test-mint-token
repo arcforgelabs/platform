@@ -47,6 +47,7 @@ GROUPS = [
     {"id": "g-r2-write", "name": "Workers R2 Storage Write", "scopes": ["com.cloudflare.api.account"]},
     {"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read", "scopes": ["com.cloudflare.edge.r2.bucket"]},
     {"id": "g-dns-write", "name": "DNS Write", "scopes": ["com.cloudflare.api.account.zone"]},
+    {"id": "g-routes-write", "name": "Workers Routes Write", "scopes": ["com.cloudflare.api.account.zone"]},
     {"id": "g-both", "name": "Account and Zone Read", "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]},
     {"id": "g-svc-write", "name": "Access: Service Tokens Write", "scopes": ["com.cloudflare.api.account"]},
     {"id": "g-item-write", "name": "Workers R2 Storage Bucket Item Write", "scopes": ["com.cloudflare.edge.r2.bucket"]},
@@ -823,6 +824,66 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(dry["problems"], [])
         self.assertEqual({r["new"]: r["added"] for r in dry["rotated"]},
                          {"platform-console-plan-20261015": [], "platform-tailscale-plan-20261015": []})
+
+    def configure_zone_rotation(self):
+        self.rotation_setup()
+        zone_id = "a" * 32
+        with open(self.plan, "a") as f:
+            f.write('[add_zone_perms_file]\n'
+                    f'"plan/console.env" = {{ zone = "{zone_id}", permissions = ["Workers Routes Write"] }}\n')
+        tokens = json.loads(read(os.path.join(self.state, "existing.json")))
+        token = next(t for t in tokens if t["id"] == "tok-cf")
+        token["expires_on"] = "2027-02-01T00:00:00Z"
+        return tokens, token, f"{mt.ZONE_SCOPE}.{zone_id}"
+
+    def test_rotate_adds_zone_permission_only_on_the_named_zone(self):
+        tokens, token, zone = self.configure_zone_rotation()
+        token["policies"].extend([
+            {"effect": "allow", "resources": {zone: "*"}, "permission_groups": [{"id": "g-dns-write"}]},
+            {"effect": "allow", "resources": {f"{mt.ZONE_SCOPE}.{'b' * 32}": "*"},
+             "permission_groups": [{"id": "g-routes-write"}]},
+        ])
+        self.existing(tokens)
+        added = {"effect": "allow", "resources": {zone: "*"}, "permission_groups": [{"id": "g-routes-write"}]}
+
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assert_no_secret_leak(out + err)
+        report = json.loads(out)
+        self.assertEqual([row["added"] for row in report["rotated"]], [["Workers Routes Write"]])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][1:], token["policies"][1:] + [added])
+        self.assertEqual(body["condition"], token["condition"])
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
+    def test_rotate_leaves_a_token_with_the_exact_zone_permission(self):
+        tokens, token, zone = self.configure_zone_rotation()
+        token["policies"].append(
+            {"effect": "allow", "resources": {zone: "*"}, "permission_groups": [{"id": "g-routes-write"}]}
+        )
+        self.existing(tokens)
+
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assertEqual(json.loads(out)["rotated"], [])
+        self.assertIn("checks passed; 0 token(s) to change", err)
+        self.assertEqual(self.deleted(), [])
+
+    def test_rotate_refuses_zone_additions_for_a_new_zone_or_a_shared_token(self):
+        tokens, token, zone = self.configure_zone_rotation()
+        for shared in (False, True):
+            with self.subTest(shared=shared):
+                if shared:
+                    token["policies"].append(
+                        {"effect": "allow", "resources": {zone: "*"}, "permission_groups": [{"id": "g-dns-write"}]}
+                    )
+                    with open(os.open(self.env, os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
+                        f.write(read(self.console))
+                self.existing(tokens)
+                out, err = self.run_rotate(["--only-file", "plan/console.env"])
+                self.assertIsNone(out)
+                self.assertIn("needs a dedicated token that already covers the exact zone", err)
+                self.assertNotIn("checks passed", err)
+                self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+                self.assertEqual(self.deleted(), [])
 
     def test_rotate_only_file_and_only_select_together(self):
         self.rotation_setup()
