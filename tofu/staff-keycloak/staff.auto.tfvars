@@ -24,3 +24,6 @@ openbao_groups = {
   staff-write   = ["samuel"]
   staff-approve = ["samuel"]
 }
+
+# One reviewed full-role operation on prod-forge-gateway, for Samuel.
+gateway_role_approval_enabled = true
