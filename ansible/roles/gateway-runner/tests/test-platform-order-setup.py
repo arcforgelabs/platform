@@ -1771,30 +1771,44 @@ class KeycloakHostKeyScopes(KeyScopes):
 
 class CustomersKeyScopes(KeyScopes):
     """customers-key-scopes (#1842): the same rotate for the two tofu/customers
-    env files, with the plan's [add_perms] stem rows (Zero Trust for WARP)."""
+    env files, with the plan's account and zone scopes."""
 
     def setUp(self):
         super().setUp()
         import tomllib
-        self.stems = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())["add_perms"]
+        plan = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())
+        self.stems = plan["add_perms"]
+        self.zone_rows = plan["add_zone_perms_file"]
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         have = {g["name"] for g in groups}
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
-            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write", "Workers R2 Storage Read")
-            if name not in have]))
+            for name in ("Access: Service Tokens Write", "Zero Trust Read", "Zero Trust Write",
+                         "Workers R2 Storage Read", "Workers Scripts Read", "Workers Scripts Write")
+            if name not in have] + [
+            {"id": "g-workers-routes-write", "name": "Workers Routes Write", "scopes": ["com.cloudflare.api.account.zone"]}
+        ]))
         for kind, path in list(self.files.items()):
             self.files[kind] = path.with_name("customers.env")
             path.rename(self.files[kind])
         for token in self.tokens[:2]:
             token["name"] = token["name"].replace("console-plan", "customers-plan-cf").replace("console-apply", "customers-apply-cf")
+        apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")
+        self.apply_zone = f"com.cloudflare.api.account.zone.{self.zone_rows['apply/customers.env']['zone']}"
+        apply_token["policies"] = [*apply_token["policies"], {
+            "effect": "allow", "resources": {self.apply_zone: "*"}, "permission_groups": [{"id": "g-dns-write"}]
+        }]
         (self.state / "existing.json").write_text(json.dumps(self.tokens))
 
     def write_plan(self, rows, skip=("platform-master",), env_dir=None, stems=None):
         stems = getattr(self, "stems", {}) if stems is None else stems
         text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms]\n'
-        self.plan.write_text(text + "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items()))
+        text += "".join(f"{json.dumps(stem)} = {json.dumps(perms)}\n" for stem, perms in stems.items())
+        for file, row in getattr(self, "zone_rows", {}).items():
+            text += f'\n[add_zone_perms_file.{json.dumps(file)}]\nzone = {json.dumps(row["zone"])}\n'
+            text += f'permissions = {json.dumps(row["permissions"])}\n'
+        self.plan.write_text(text)
 
     def job(self):
         real = subprocess.run
@@ -1815,18 +1829,28 @@ class CustomersKeyScopes(KeyScopes):
                 for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
                     self.assertNotIn(secret, self.out)
 
-    def test_the_plan_of_the_repo_adds_zero_trust_to_both_tokens(self):
+    def test_the_plan_of_the_repo_scopes_plan_and_apply_separately(self):
         self.assertEqual(m.CUSTOMERS_KEY_FILES, ("plan/customers.env", "apply/customers.env"))
         self.assertIn("Zero Trust Read", self.stems["platform-customers-plan-cf"])
         self.assertIn("Zero Trust Write", self.stems["platform-customers-apply-cf"])
+        self.assertIn("Workers Scripts Read", self.stems["platform-customers-plan-cf"])
+        self.assertIn("Workers Scripts Write", self.stems["platform-customers-apply-cf"])
+        self.assertEqual(self.zone_rows, {
+            "apply/customers.env": {"zone": "12fe42498f29eb06c3eefc6a147e5625", "permissions": ["Workers Routes Write"]}
+        })
 
-    def test_one_approval_replaces_both_tokens_and_adds_zero_trust(self):
+    def test_one_approval_replaces_both_tokens_and_adds_only_the_apply_zone_scope(self):
         self.job()
         self.assertEqual(self.reads(), 1)
         self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/customers\.env now holds the token platform-customers-apply-cf-"
                          r"20[0-9]{6} in place of platform-customers-apply-cf-20261104, which is deleted; added: .*Zero Trust Write")
         self.assertTrue(self.out.endswith("platform-order-setup: the customers keys hold their permission groups (2 replaced, 0 left as they are)\n"))
         self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
+        apply, plan = (json.loads(line) for line in (self.state / "post.log").read_text().splitlines())
+        self.assertEqual(apply["policies"][-1], {
+            "effect": "allow", "resources": {self.apply_zone: "*"}, "permission_groups": [{"id": "g-workers-routes-write"}]
+        })
+        self.assertFalse(any(self.apply_zone in policy["resources"] for policy in plan["policies"]))
 
     def test_a_missing_file_or_row_stops_before_any_approval(self):
         def missing():
