@@ -30,6 +30,12 @@ disk_spec = importlib.util.spec_from_file_location(
 disk_inventory = importlib.util.module_from_spec(disk_spec)
 disk_spec.loader.exec_module(disk_inventory)
 
+cleanup_spec = importlib.util.spec_from_file_location(
+    "role_check_cleanup", Path(HERE).parent / "files" / "platform-role-check-copy-cleanup.py"
+)
+role_cleanup = importlib.util.module_from_spec(cleanup_spec)
+cleanup_spec.loader.exec_module(role_cleanup)
+
 SHA = "a" * 40
 TOP = "arcforgelabs-platform-aaaaaaa"
 
@@ -132,6 +138,139 @@ class RoleDiskInventoryTests(unittest.TestCase):
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["allocated_bytes_by_path"], {"/home": 25000000})
         self.assertIsNone(report["used_minus_scanned_bytes"])
+
+
+class RoleCheckCleanupTests(unittest.TestCase):
+    def test_only_old_unreferenced_check_copies_are_removed_once(self):
+        old = "check-" + "a" * 40
+        live = "check-" + "b" * 40
+        pinned = "check-" + "c" * 40
+        mounted = "check-" + "d" * 40
+        newer = "check-" + "e" * 40
+        symlink = "check-" + "f" * 40
+        bare_role = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (old, live, pinned, mounted, newer, bare_role, *role_cleanup.PRESERVE):
+                (root / name).mkdir()
+                (root / name / "payload").write_bytes(b"fixture")
+            (root / symlink).symlink_to(root / bare_role)
+            real_stat = os.stat
+            cutoff = (root / newer).stat().st_ctime_ns + 1
+
+            def staged_stat(path, *args, **kwargs):
+                result = real_stat(root if path == "/" else path, *args, **kwargs)
+                if path == newer:
+                    return SimpleNamespace(st_mode=result.st_mode, st_uid=result.st_uid,
+                                           st_dev=result.st_dev, st_ctime_ns=cutoff)
+                return result
+
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
+                     mock.patch.object(role_cleanup, "INVENTORY_STARTED_NS", cutoff), \
+                     mock.patch.object(role_cleanup, "mount_points", return_value=[str(root / mounted / "nested")]), \
+                     mock.patch.object(role_cleanup, "live_references", return_value=({live}, {})), \
+                     mock.patch.dict(role_cleanup.inventory, read_pin=lambda _: "c" * 40), \
+                     mock.patch.object(role_cleanup.os, "stat", side_effect=staged_stat):
+                    result = role_cleanup.clean(root_fd)
+                    self.assertEqual(result["removed"], [old])
+                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "previous-complete")
+            finally:
+                os.close(root_fd)
+            self.assertFalse((root / old).exists())
+            for name in (live, pinned, mounted, newer, bare_role, *role_cleanup.PRESERVE):
+                self.assertTrue((root / name / "payload").is_file(), name)
+            self.assertTrue((root / symlink).is_symlink())
+            ledger = [json.loads(line) for line in (root / role_cleanup.RECEIPT).read_text().splitlines()]
+            self.assertEqual(ledger[0]["planned"], [old])
+            self.assertEqual(ledger[-1]["status"], "complete")
+
+    def test_staging_restores_every_copy_if_process_visibility_is_incomplete(self):
+        name = "check-" + "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = root / name
+            candidate.mkdir()
+            (candidate / "payload").write_bytes(b"fixture")
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            receipt = root / "fixture-receipt"
+            try:
+                with receipt.open("w") as journal, \
+                     mock.patch.object(role_cleanup, "live_references",
+                                       side_effect=ValueError("incomplete process references")):
+                    with self.assertRaisesRegex(ValueError, "incomplete process references"):
+                        role_cleanup.remove_staged(root_fd, [name], root.stat().st_dev, journal)
+            finally:
+                os.close(root_fd)
+            self.assertTrue((candidate / "payload").is_file())
+            self.assertFalse((root / role_cleanup.QUARANTINE).exists())
+            self.assertEqual(json.loads(receipt.read_text()), {"status": "refused"})
+
+    def test_incomplete_receipt_never_restarts_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / role_cleanup.RECEIPT).write_text('{"status":"started"}\n')
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                self.assertEqual(role_cleanup.previous_attempt(root_fd),
+                                 {"status": "previous-interrupted", "removed": []})
+            finally:
+                os.close(root_fd)
+
+    def test_individual_thread_descriptors_and_mappings_are_protected(self):
+        name = "check-" + "a" * 40
+        mapped = "check-" + "b" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            root = fixture / "role"
+            payload = root / name / "payload"
+            payload.parent.mkdir(parents=True)
+            payload.touch()
+            processes = fixture / "proc"
+            process = processes / "101"
+            (process / "task" / "101" / "fd").mkdir(parents=True)
+            thread_fds = process / "task" / "102" / "fd"
+            thread_fds.mkdir(parents=True)
+            (thread_fds / "5").symlink_to(payload)
+            for thread in (process / "task").iterdir():
+                (thread / "maps").touch()
+            (thread_fds.parent / "maps").write_text(
+                f"1234-5678 r--p 00000000 00:00 1234 {root / mapped / 'payload'}\n"
+            )
+            with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
+                 mock.patch.object(role_cleanup, "PROC_ROOT", processes):
+                protected, sizes = role_cleanup.live_references(root.stat().st_dev)
+            self.assertEqual(protected, {name, mapped})
+            self.assertEqual(sizes["allocated_bytes"], 0)
+
+    def test_visible_process_without_a_task_directory_refuses_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            processes = Path(directory)
+            (processes / "101").mkdir()
+            with mock.patch.object(role_cleanup, "PROC_ROOT", processes):
+                with self.assertRaisesRegex(ValueError, "incomplete process references"):
+                    role_cleanup.live_references(processes.stat().st_dev)
+
+    def test_failure_to_read_a_pin_leaves_every_copy_and_no_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = root / ("check-" + "a" * 40)
+            candidate.mkdir()
+            real_stat = os.stat
+            pin = mock.Mock(side_effect=ValueError("missing pin"))
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with mock.patch.dict(role_cleanup.inventory, read_pin=pin), \
+                     mock.patch.object(role_cleanup.os, "stat", side_effect=lambda path, *args, **kwargs:
+                                       real_stat(root if path == "/" else path, *args, **kwargs)):
+                    with self.assertRaisesRegex(ValueError, "missing pin"):
+                        role_cleanup.clean(root_fd)
+            finally:
+                os.close(root_fd)
+            self.assertTrue(candidate.is_dir())
+            pin.assert_called_once()
+            self.assertFalse((root / role_cleanup.RECEIPT).exists())
 
 
 class RoleSelfTests(unittest.TestCase):
