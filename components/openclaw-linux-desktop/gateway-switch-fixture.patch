@@ -1,3 +1,15 @@
+diff --git a/apps/linux/tests/first_run.py b/apps/linux/tests/first_run.py
+--- a/apps/linux/tests/first_run.py
++++ b/apps/linux/tests/first_run.py
+@@ -422,7 +422,7 @@
+         # Allowlisting drops CLI/config overrides, credentials and existing desktop state.
+         env = {
+             key: os.environ[key]
+-            for key in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY")
++            for key in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "OPENCLAW_TEST_APP_ID")
+             if key in os.environ
+         }
+         env.update(
 diff --git a/apps/linux/tests/gateway_switch.py b/apps/linux/tests/gateway_switch.py
 --- a/apps/linux/tests/gateway_switch.py
 +++ b/apps/linux/tests/gateway_switch.py
