@@ -163,18 +163,26 @@ def check_plan(plan, direction, lease_tag=None):
 
 def plan_settings(plan, tag, gateway):
     settings = {"nodes": []}
+    shared_firewall = "linode_firewall.rehearsal[0].id"
+    configured = plan.get("configuration", {}).get("root_module", {}).get("resources", [])
+    node_firewall = [row.get("expressions", {}).get("firewall_id", {}).get("references", [])
+                     for row in configured if row.get("address") == "linode_instance.node"]
     for resource in plan["resource_changes"]:
         after = resource["change"]["after"]
         kind = resource["type"]
         if kind == "linode_instance":
             if (after.get("region") != REGION or after.get("type") != PLAN or after.get("backups_enabled")
-                    or tag not in after.get("tags", [])):
+                    or after.get("image") != "linode/ubuntu26.04" or tag not in after.get("tags", [])):
                 raise ValueError("saved Linode plan differs from the approved rehearsal shape")
-            settings["nodes"].append({key: after[key] for key in ("label", "region", "type", "image", "backups_enabled")})
+            if len(node_firewall) != 1 or shared_firewall not in node_firewall[0]:
+                raise ValueError("both Linodes must attach to the reviewed gateway-only firewall")
+            fields = {key: after[key] for key in ("label", "region", "type", "image", "backups_enabled")}
+            settings["nodes"].append({**fields, "firewall": shared_firewall})
         elif kind == "linode_firewall":
             fields = ("action", "protocol", "ports", "ipv4")
-            ingress = [{key: rule.get(key) for key in fields} for rule in after["inbound"]]
-            expected = {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": [f"{gateway}/32"]}
+            ingress = [{**{key: rule.get(key) for key in fields}, "ipv6": rule.get("ipv6") or []}
+                       for rule in after["inbound"]]
+            expected = {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": [f"{gateway}/32"], "ipv6": []}
             if after.get("inbound_policy") != "DROP" or ingress != [expected] or after.get("outbound_policy") != "ACCEPT":
                 raise ValueError("saved firewall plan differs from the gateway-only SSH rule")
             settings["firewall"] = {"inbound_policy": after["inbound_policy"], "inbound": ingress,
@@ -335,6 +343,10 @@ class Lease:
         observed_ids = {row["label"][-1]: self.verify_node(row) for row in self.linodes()}
         if observed_ids != {node: int(row["linode_id"]) for node, row in nodes.items()}:
             raise ValueError("Linode provider readback differed from the saved state")
+        for identifier in observed_ids.values():
+            attached = self.linode(f"/linode/instances/{identifier}/firewalls")["data"]
+            if len(attached) != 1 or attached[0].get("label") != f"kc-ha-{self.record['id']}":
+                raise ValueError("the running Linode did not have its reviewed firewall attached")
         (self.root / "known_hosts").write_text("".join(f"{ipaddress.IPv4Address(row['ipv4'])} {row['ssh_host_key']}\n"
                                                       for row in nodes.values()))
         self.record.update({"linodes": observed_ids, "hourly_per_node_usd": str(hourly)})

@@ -56,7 +56,7 @@ class LeaseTest(unittest.TestCase):
 
     def test_public_review_receipt_omits_the_tunnel_secret(self):
         firewall = {"inbound_policy": "DROP", "outbound_policy": "ACCEPT",
-                    "inbound": [{"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": ["192.0.2.8/32"]}]}
+                    "inbound": [{"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": ["192.0.2.8/32"], "ipv6": []}]}
         tunnel = {"name": "fixture-lease", "account_id": runner.ACCOUNT, "tunnel_secret": "fixture-not-for-review"}
         plan = {"resource_changes": [{"type": kind, "change": {"after": value}} for kind, value in (
             ("linode_firewall", firewall), ("cloudflare_zero_trust_tunnel_cloudflared", tunnel))]}
@@ -65,6 +65,22 @@ class LeaseTest(unittest.TestCase):
         self.assertNotIn("tunnel_secret", result["tunnel"])
         with self.assertRaisesRegex(ValueError, "gateway-only"):
             runner.plan_settings(plan, "fixture-lease", "192.0.2.9")
+        firewall["inbound"][0]["ipv6"] = ["::/0"]
+        with self.assertRaisesRegex(ValueError, "gateway-only"):
+            runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+
+    def test_review_rejects_linode_without_the_firewall_reference(self):
+        node = {"label": "rehearsal-a", "region": runner.REGION, "type": runner.PLAN,
+                "image": "linode/ubuntu26.04", "backups_enabled": False, "tags": ["fixture-lease"]}
+        config = {"address": "linode_instance.node", "expressions": {}}
+        plan = {"configuration": {"root_module": {"resources": [config]}},
+                "resource_changes": [{"type": "linode_instance", "change": {"after": node}}]}
+        with self.assertRaisesRegex(ValueError, "attach"):
+            runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+        address = "linode_firewall.rehearsal[0].id"
+        config["expressions"]["firewall_id"] = {"references": [address]}
+        result = runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+        self.assertEqual(result["nodes"][0]["firewall"], address)
 
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
