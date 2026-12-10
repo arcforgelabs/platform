@@ -49,19 +49,28 @@ def check(voters):
         raise ValueError("Expected one active OpenBao voter")
 
     leader = voters[active[0]]
+    followers = voters.keys() - set(active)
     before = follower_gauges(leader)
-    # The tracker updates once a second. An unchanged heartbeat age can be a
-    # gauge retained from a prior term, even if this node is active again.
-    time.sleep(2)
-    after = follower_gauges(leader)
-
-    # The same defaults as OpenBao Raft Autopilot for heartbeat age and log lag.
-    for peer in voters.keys() - set(active):
-        heartbeat = (peer, "last_heartbeat_ms")
-        age = after.get(heartbeat, -1)
-        lag = after.get((peer, "applied_index_delta"), -1)
-        if not (0 <= age < 10_000 and 0 <= lag <= 1000 and age != before.get(heartbeat)):
-            raise ValueError(f"Active voter has no healthy Raft heartbeat and applied index for {peer}")
+    observed = set()
+    for _ in range(10):
+        time.sleep(1)
+        after = follower_gauges(leader)
+        healthy = set()
+        for peer in followers:
+            heartbeat = (peer, "last_heartbeat_ms")
+            age = after.get(heartbeat, -1)
+            lag = after.get((peer, "applied_index_delta"), -1)
+            # An aging or cached sample does not prove a new follower update.
+            if 0 <= age < before.get(heartbeat, -1):
+                observed.add(peer)
+            # The OpenBao Raft Autopilot defaults for heartbeat age and log lag.
+            if 0 <= age < 10_000 and 0 <= lag <= 1000:
+                healthy.add(peer)
+        if followers <= observed & healthy:
+            return
+        before = after
+    raise ValueError("Active voter has no fresh, healthy Raft heartbeat and applied index for "
+                     + ", ".join(sorted(followers - (observed & healthy))))
 
 
 if __name__ == "__main__":

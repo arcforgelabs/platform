@@ -60,14 +60,27 @@
   check_mode: false
   when: not openbao_raft_rollout
 
+- name: Check if a voter with no verified serving version is stopped
+  ansible.builtin.command: systemctl show --property=ActiveState --value openbao.service
+  register: openbao_unverified_service
+  changed_when: false
+  check_mode: false
+  when:
+    - not openbao_raft_rollout
+    - openbao_raft_peers | length > 0
+    - openbao_before_standalone.status | default(-1) != 200 or openbao_before_standalone.json.version is undefined
+
 - name: Reject an unfinished Raft upgrade in a standalone role run
   ansible.builtin.assert:
-    that: openbao_before_standalone.json.version == openbao_version
+    that: >-
+      openbao_unverified_service.stdout | default('') in ['inactive', 'failed'] or
+      (openbao_before_standalone.status | default(-1) == 200 and
+       openbao_before_standalone.json.version | default('') == openbao_version)
     quiet: true
     fail_msg: "Use the Raft rollout to restart a voter with an old running version."
   when:
+    - not openbao_raft_rollout
     - openbao_raft_peers | length > 0
-    - openbao_before_standalone.json.version is defined
 
 - name: Install base packages
   ansible.builtin.apt:

@@ -102,16 +102,17 @@ class RaftHealthTest(unittest.TestCase):
             'vault_raft_storage_follower_applied_index_delta{peer_id="third"} 0\n'
         )
 
-        fresh = healthy.replace("300", "301").replace("1400", "1401")
+        fresh = healthy.replace("300", "200").replace("1400", "400")
+        aging = healthy.replace("300", "1300").replace("1400", "2400")
         leader, standby = (json.dumps({"standby": state}) for state in (False, True))
-        for after, expected in ((fresh, True), (healthy, False), (fresh.replace("1401", "10000"), False),
+        for after, expected in ((fresh, True), (healthy, False), (aging, False), (fresh.replace('"} 400', '"} 10000'), False),
                                 (fresh.replace(" 3\n", " 1001\n"), False), ("", False)):
-            samples = [leader, standby, standby, healthy, leader, after, leader]
+            samples = [leader, standby, standby, healthy, leader] + [after, leader] * 10
             with self.subTest(after=after), patch.object(health, "read", side_effect=samples), patch.object(health.time, "sleep"):
                 if expected:
                     health.check(voters)
                 else:
-                    with self.assertRaisesRegex(ValueError, "no healthy Raft heartbeat"):
+                    with self.assertRaisesRegex(ValueError, "no fresh, healthy Raft heartbeat"):
                         health.check(voters)
         with patch.object(health, "read", side_effect=[leader, standby, standby, healthy, standby]):
             with self.assertRaisesRegex(ValueError, "leadership changed"):

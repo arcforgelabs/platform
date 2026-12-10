@@ -72,6 +72,7 @@
       ansible.builtin.set_fact:
         openbao_rollout_version: "{{ openbao_running_versions[0] if openbao_unregistered | length > 0 else openbao_version }}"
         openbao_rollout_checksum: "{{ openbao_previous_deb_sha256 if openbao_unregistered | length > 0 and openbao_running_versions == [openbao_previous_version] else openbao_deb_sha256 }}"
+        openbao_full_cluster: "{{ openbao_unregistered | length == 0 and openbao_unavailable | length == 0 }}"
         openbao_upgrade_pending: "{{ openbao_unregistered | length == 0 and openbao_unavailable | length == 0 and openbao_previous_version in openbao_running_versions }}"
         openbao_health_arguments: "{{ groups['openbao'] | map('regex_replace', '^', 'https://') | map('regex_replace', '$', '.tail652898.ts.net:8200') | list }}"
 
@@ -170,7 +171,7 @@
         fail_msg: "Upgrade the full Raft cluster so the active voter runs last."
       when: hostvars['localhost'].openbao_upgrade_pending
 
-    - name: Require all voters to be connected before a version change
+    - name: Require all voters to be connected before a full cluster run
       ansible.builtin.command:
         argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
       register: openbao_health_before
@@ -180,7 +181,7 @@
       delay: 5
       delegate_to: localhost
       check_mode: false
-      when: hostvars['localhost'].openbao_upgrade_pending
+      when: hostvars['localhost'].openbao_full_cluster
 
     - name: Recheck the voter before a version change
       ansible.builtin.uri:
@@ -227,7 +228,7 @@
       ansible.builtin.wait_for:
         timeout: 12
       delegate_to: localhost
-      when: hostvars['localhost'].openbao_upgrade_pending and not ansible_check_mode
+      when: hostvars['localhost'].openbao_full_cluster and not ansible_check_mode
 
     - name: Wait for all voters to reconnect and catch up before continuing
       ansible.builtin.command:
@@ -238,4 +239,4 @@
       retries: 12
       delay: 5
       delegate_to: localhost
-      when: hostvars['localhost'].openbao_upgrade_pending and not ansible_check_mode
+      when: hostvars['localhost'].openbao_full_cluster and not ansible_check_mode
