@@ -15,16 +15,18 @@ unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 unset BAO_SKIP_VERIFY VAULT_SKIP_VERIFY BAO_TLS_SERVER_NAME VAULT_TLS_SERVER_NAME
 export BAO_DISABLE_REDIRECTS=true
 DRILL=prod-forge-openbao-drill
-DRILL_KNOWN_HOSTS=/root/.ssh/openbao-drill.known_hosts
+DRILL_KNOWN_HOSTS="$REPO/ansible/inventory/openbao-drill.known_hosts"
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
 
 # Refuse before reading an R2 credential or opening a production snapshot.
+[ -s "$DRILL_KNOWN_HOSTS" ] || die "reviewed drill SSH pin missing; no snapshot fetched"
 BAO_ADDR="$(bao_addr "$DRILL")"
 export BAO_ADDR
 drill_ssh=(ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o BatchMode=yes
   -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
   -o UserKnownHostsFile="$DRILL_KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no
+  -o ControlMaster=no -o ControlPath=none -o UpdateHostKeys=no
   -o StrictHostKeyChecking=yes "root@$DRILL")
 identity="$("${drill_ssh[@]}" tailscale status --json)" || die "cannot verify drill identity; no snapshot fetched"
 jq -e --arg host "$DRILL" --arg dns "${BAO_ADDR#https://}" '
@@ -73,18 +75,11 @@ cleanup() {
     say "could not revoke a drill login token; reconcile the isolated drill before reuse" >&2
     [ "$rc" != 0 ] || rc=1
   fi
-  if "$started"; then
-    if ! "${drill_ssh[@]}" 'systemctl disable --now openbao.service &&
+  if "$started" && ! "${drill_ssh[@]}" 'systemctl disable --now openbao.service &&
       test "$(systemctl is-enabled openbao.service)" = disabled &&
       test "$(systemctl is-active openbao.service)" = inactive'; then
-      say "could not keep the isolated drill stopped; resolve its custody before leaving the job" >&2
-      [ "$rc" != 0 ] || rc=1
-    elif ! rm -f -- "$DRILL_KNOWN_HOSTS" || [ -e "$DRILL_KNOWN_HOSTS" ] || [ -L "$DRILL_KNOWN_HOSTS" ]; then
-      say "could not retire the isolated drill SSH pin; do not reuse its hostname" >&2
-      [ "$rc" != 0 ] || rc=1
-    else
-      say "isolated drill SSH pin retired"
-    fi
+    say "could not keep the isolated drill stopped; resolve its custody before leaving the job" >&2
+    [ "$rc" != 0 ] || rc=1
   fi
   rm -rf -- "$work"
   if [ "$rc" = 0 ]; then

@@ -70,6 +70,7 @@ elif tool == "tailscale":
     print('{"MagicDNSSuffix":"example.invalid"}')
 elif tool == "ssh":
     assert "StrictHostKeyChecking=yes" in args and "root@prod-forge-openbao-drill" in args
+    assert "ControlPath=none" in args and "ControlMaster=no" in args
     assert ("UserKnownHostsFile=" + str(root / "drill.known_hosts")) in args
     assert (root / "drill.known_hosts").exists()
     if args[-1] == "--json":
@@ -176,9 +177,11 @@ class RestoreDrillTest(unittest.TestCase):
             script = root / "restore-drill.sh"
             script.write_text((SOURCE / script.name).read_text().replace(
                 "R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env", 'R2_ENV="$FIXTURE/r2-reader.env"').replace(
-                "DRILL_KNOWN_HOSTS=/root/.ssh/openbao-drill.known_hosts", 'DRILL_KNOWN_HOSTS="$FIXTURE/drill.known_hosts"'))
+                'DRILL_KNOWN_HOSTS="$REPO/ansible/inventory/openbao-drill.known_hosts"',
+                'DRILL_KNOWN_HOSTS="$FIXTURE/drill.known_hosts"'))
             pin = root / "drill.known_hosts"
-            pin.touch()
+            if case.get("has_pin", True):
+                pin.write_text("synthetic reviewed SSH pin\n")
             (root / "lib.sh").write_text((SOURCE / "lib.sh").read_text())
             (root / "r2-reader.env").write_text(
                 "R2_ACCOUNT_ID=synthetic-account\nR2_ACCESS_KEY_ID=synthetic-access-id\n"
@@ -206,13 +209,14 @@ class RestoreDrillTest(unittest.TestCase):
             effects = root / "effects"
             self.assertFalse((root / "scratch").exists(), "gateway scratch survives the drill")
             saved_effects = effects.read_text().splitlines() if effects.exists() else []
-            self.assertEqual(pin.exists(), "stop-drill" not in saved_effects or case["stop_rc"] != 0)
+            self.assertEqual(pin.exists(), case.get("has_pin", True))
             for secret in ("synthetic-root-token", "synthetic-session-token", "synthetic-r2-secret", "audit-20261210T100000Z"):
                 self.assertNotIn(secret, result.stdout + result.stderr)
             return result, saved_effects
 
     def test_unsafe_targets_never_read_the_backup(self):
         for args in (
+            {"has_pin": False},
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "Tags": ["tag:openbao-drill", "tag:openbao"]}}},
             {"identity": {"Self": {**IDENTITY["Self"], "DNSName": "prod-forge-openbao.example.invalid."}}},

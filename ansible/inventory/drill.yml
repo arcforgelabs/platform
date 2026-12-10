@@ -11,6 +11,7 @@ all:
           ansible_user: root
           # The gateway's deploy key for the OpenBao hosts (no Tailscale SSH).
           ansible_ssh_private_key_file: /root/.ssh/openbao-deploy
-          ansible_ssh_common_args: >-
-            -o UserKnownHostsFile=/root/.ssh/openbao-drill.known_hosts
-            -o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no
+          ansible_ssh_args: >-
+            -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none
+            -o UserKnownHostsFile={{ inventory_dir }}/openbao-drill.known_hosts
+            -o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no -o UpdateHostKeys=no

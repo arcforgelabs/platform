@@ -61,6 +61,9 @@ class RaftTest(unittest.TestCase):
             root = Path(tmp)
             drill = yaml.safe_load((ROLE.parents[1] / "inventory/drill.yml").read_text())[
                 "all"]["children"]["openbao"]["hosts"]["prod-forge-openbao-drill"]
+            for option in ("StrictHostKeyChecking=yes", "ControlPath=none",
+                           "openbao-drill.known_hosts", "UpdateHostKeys=no"):
+                self.assertIn(option, drill["ansible_ssh_args"])
             inventory = {"all": {"hosts": {
                 "prod-forge-openbao-drill": {**drill, "ansible_connection": "local", "expected_failure": False},
                 "prod-forge-openbao-2": {"openbao_seal": "static", "expected_failure": True},
