@@ -1,15 +1,5 @@
-# arc-a2a: one narrow door from Claude threads to Arc.
-#
-#   Claude thread -> Claude cloud network proxy (adds both headers)
-#     -> Access app "Arc A2A" on team.arcforge.au/a2a/v1 (service token only)
-#     -> Haven Gateway, stock channels.a2a, peer "claude" (bearer token)
-#
-# Stock upstream only: OpenClaw's bundled A2A channel (docs/channels/a2a.md)
-# and upstream's advice to give a machine client an Access service token
-# (docs/gateway/cloudflare-access.md, step 4). Every other path on the host,
-# the Agent Card included, stays behind the hand-built main app.
-#
-# Replaced by the customer file when Haven moves onto the platform (#127).
+# Retirement keeps the legacy tokens and reusable policy objects in their own
+# state while removing only the applications on the original Haven hostname.
 
 # The A2A peer bearer token. Arc checks it; it lives in this stack's
 # encrypted state, so only reviewed code is planned with this stack's keys.
@@ -32,24 +22,12 @@ resource "cloudflare_zero_trust_access_policy" "peer" {
   include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.peer.id } }]
 }
 
-# A path app wins over the host's main app for this path only. The token
-# opens /a2a/v1 and nothing else on the host.
-resource "cloudflare_zero_trust_access_application" "a2a" {
-  account_id = var.account_id
-  type       = "self_hosted"
-  name       = "Arc A2A"
-  domain     = "${var.hostname}/a2a/v1"
-  destinations = [{
-    type = "public"
-    uri  = "${var.hostname}/a2a/v1"
-  }]
+removed {
+  from = cloudflare_zero_trust_access_application.a2a
 
-  app_launcher_visible = false
-  session_duration     = "24h"
-
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.peer.id, precedence = 1 },
-  ]
+  lifecycle {
+    destroy = true
+  }
 }
 
 # Xero sign-in for Haven's own Xero app. Xero's browser
@@ -64,19 +42,12 @@ resource "cloudflare_zero_trust_access_policy" "xero_callback" {
   include    = [{ everyone = {} }]
 }
 
-resource "cloudflare_zero_trust_access_application" "xero_callback" {
-  account_id = var.account_id
-  type       = "self_hosted"
-  name       = "Haven Xero OAuth callback"
-  domain     = "${var.hostname}/xero/oauth/callback"
-  destinations = [{
-    type = "public"
-    uri  = "${var.hostname}/xero/oauth/callback"
-  }]
+# The callback was absent from the live Access inventory. Remove the desired
+# resource as well so a later apply cannot create it again.
+removed {
+  from = cloudflare_zero_trust_access_application.xero_callback
 
-  app_launcher_visible = false
-
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.xero_callback.id, precedence = 1 },
-  ]
+  lifecycle {
+    destroy = true
+  }
 }

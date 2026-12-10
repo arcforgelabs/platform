@@ -39,6 +39,51 @@ The Worker imports and guards remain unchanged.
 Each live operation needs its own journal and authority.
 The former B2 protections below still apply.
 
+## Old Haven edge
+
+The old Linode served `team.arcforge.au` and `widgets.arcforge.au` through
+`arcforge-team-openclaw`. The separate `b2ka0z` host, `team.arcforge.space`,
+and the shared identity provider are outside this cut.
+
+1. Open one gateway journal for the retirement order. Recheck Cloudflare from
+   the provider before the apply. Verify the old tunnel is down, its two
+   published hostnames are the two approved names, and it has no other DNS or
+   network routes. Verify that the two hand-built Access apps each cover only
+   their original host or path. Keep the existing Worker slots and state.
+2. Activate the exact reviewed main commit and its updated `place-key` through
+   the [admitted gateway activation route](../../docs/gateway-access.md#manual-deployment-cuts).
+   Verify its activation receipt before proceeding through the ordinary
+   hardware SSH operator lane. Preserve any existing retirement environment
+   and reconcile occupied key slots before placing temporary gateway-bound
+   DNS credentials for `arcforge.au` and separate retirement state credentials.
+   Tunnel and Access write permissions are account-wide. The reviewed plans
+   and exact resource IDs limit their use to old Haven. Place the exact zone
+   ID in the retirement environment as `TF_VAR_haven_edge_zone_id`.
+   In the adopt plan, accept exactly two DNS record imports, the two hand-built
+   Access application imports, and the old tunnel import. There must be
+   zero adds, updates or destroys. Stop if a Worker or any other address appears.
+3. Run the existing `platform-tofu destroy-target` command for the two
+   `cloudflare_dns_record.haven` entries keyed by hostname. Verify that the
+   old hostnames no longer resolve before removing Access. Then destroy the two
+   `cloudflare_zero_trust_access_application.haven` entries keyed by
+   `team` and `hooks`. Retire the managed A2A app through its own state as
+   described below.
+   After confirming the old tunnel still has no connectors or remaining routes
+   in use, destroy only `cloudflare_zero_trust_tunnel_cloudflared.haven` keyed
+   by the old tunnel UUID. Each saved plan must contain exactly its named
+   deletion. Reconcile an uncertain result before starting another apply.
+4. Remove the temporary zone input and credentials from the retirement
+   environment. Verify both old DNS records and the three Access apps are
+   absent, the tunnel no longer appears as available to connect, and
+   `b2ka0z.arcforge.space` still resolves and serves the new gateway.
+
+The `tofu/arc-a2a` plan uses its own state and credentials. Accept only the
+delete of the known legacy A2A application on `team.arcforge.au/a2a/v1`
+(ID `d55e07aa-2592-4b56-90d4-934199ce483a`) with zero adds or updates. The
+legacy Xero callback app was absent from the live dashboard. If the plan shows
+a callback deletion, reconcile its live ID and scope before applying.
+Retain the policies, tokens and shared identity settings in both cuts.
+
 ## Saved Linode entries
 
 The fixed operator command is `199 retire-state-inspect SHA`.

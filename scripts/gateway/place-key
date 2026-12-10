@@ -104,6 +104,7 @@ NAMES = (
     "TF_VAR_hooks_zone_id",
     "TF_VAR_hooks_custom_domain_id",
     "TF_VAR_xero_connect_custom_domain_id",
+    "TF_VAR_haven_edge_zone_id",
     # Not a secret: the GitHub App permissions platform-tofu mints a token
     # with (tofu/github labels need issues, platform#250).
     "GITHUB_APP_PERMISSIONS",
@@ -182,7 +183,7 @@ VALUE_RES = {
 # id is a plain string in the API schema (live ids are not 32 hex): letters,
 # digits and hyphens only; the stack's postcondition checks the identity.
 RETIRE_CLOUDFLARE_NAMES = ("TF_VAR_cloudflare_account_id", "TF_VAR_hooks_zone_id", "TF_VAR_hooks_custom_domain_id",
-                           "TF_VAR_xero_connect_custom_domain_id")
+                           "TF_VAR_xero_connect_custom_domain_id", "TF_VAR_haven_edge_zone_id")
 for _name in RETIRE_CLOUDFLARE_NAMES:
     VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
                         else re.compile(r"^[0-9a-f]{32}$"))
