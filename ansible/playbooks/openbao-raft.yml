@@ -86,13 +86,17 @@
       failed_when: openbao_stopped_service.rc != 0 or openbao_stopped_service.stdout not in ['inactive', 'failed']
 
     - name: Confirm each stopped member already has the target package
-      ansible.builtin.command: /usr/bin/bao version
+      ansible.builtin.command:
+        argv: [dpkg-query, --show, '--showformat=${db:Status-Status} ${Version}', openbao]
+        expand_argument_vars: false
       delegate_to: "{{ item }}"
       loop: "{{ openbao_unavailable }}"
       register: openbao_stopped_version
       changed_when: false
       check_mode: false
-      failed_when: openbao_stopped_version.rc != 0 or ('v' ~ openbao_rollout_version ~ ' ') not in openbao_stopped_version.stdout
+      failed_when: >-
+        openbao_stopped_version.rc != 0 or
+        openbao_stopped_version.stdout != ('installed ' ~ openbao_rollout_version)
 
     - name: Verify the complete Raft voter list before a full cluster run
       ansible.builtin.command:
