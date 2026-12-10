@@ -72,10 +72,12 @@ class RoleDiskInventoryTests(unittest.TestCase):
                  mock.patch.object(disk_inventory.os, "statvfs", return_value=filesystem), \
                  mock.patch.object(Path, "lstat", return_value=root_stat), \
                  mock.patch.object(disk_inventory, "read_pin", side_effect=[role_copy, OSError, role_copy]), \
+                 mock.patch.object(disk_inventory, "root_usage", return_value={"status": "partial"}), \
                  mock.patch.object(disk_inventory, "process_references", return_value={running_check}):
                 report = disk_inventory.inventory(running_check)
             self.assertEqual(report["status"], "complete")
             self.assertEqual(report["root_available_bytes"], 20480)
+            self.assertEqual(report["root_filesystem"], {"status": "partial"})
             self.assertEqual(report["unreadable_pins"], ["last-successful-full-role"])
             self.assertGreater(report["unclassified_allocated_bytes"], 0)
             self.assertEqual(report["source_copies"]["check"]["count"], 2)
@@ -96,6 +98,40 @@ class RoleDiskInventoryTests(unittest.TestCase):
                 "status": "skipped", "root_available_bytes": 40960,
             })
         sizes.assert_not_called()
+
+    def test_root_scan_stays_on_device_and_reports_only_fixed_paths(self):
+        filesystem = SimpleNamespace(f_blocks=100000, f_bfree=10000, f_frsize=4096)
+        output = SimpleNamespace(
+            returncode=0,
+            stdout=(b"20000000\t/home/customer\tdata\n\0"
+                    b"25000000\t/home\0"
+                    b"90000000\t/var/lib/platform-role\0"
+                    b"300000000\t/\0"),
+        )
+        with mock.patch.object(disk_inventory.subprocess, "run", return_value=output) as run:
+            report = disk_inventory.root_usage(filesystem)
+        self.assertIn("-x", run.call_args.args[0])
+        self.assertEqual(report, {
+            "status": "complete",
+            "root_used_bytes": 368640000,
+            "allocated_bytes_by_path": {"/": 300000000, "/home": 25000000, "/var/lib/platform-role": 90000000},
+            "used_minus_scanned_bytes": 68640000,
+        })
+
+    def test_root_scan_timeout_is_reported_without_failing_the_role_check(self):
+        filesystem = SimpleNamespace(f_blocks=100, f_bfree=5, f_frsize=4096)
+        with mock.patch.object(disk_inventory.subprocess, "run", side_effect=subprocess.TimeoutExpired("du", 180)):
+            self.assertEqual(disk_inventory.root_usage(filesystem),
+                             {"status": "unavailable", "reason": "TimeoutExpired"})
+
+    def test_root_scan_preserves_complete_rows_when_output_ends_mid_record(self):
+        filesystem = SimpleNamespace(f_blocks=100000, f_bfree=10000, f_frsize=4096)
+        output = SimpleNamespace(returncode=-15, stdout=b"25000000\t/home\0" b"300000000\t/")
+        with mock.patch.object(disk_inventory.subprocess, "run", return_value=output):
+            report = disk_inventory.root_usage(filesystem)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["allocated_bytes_by_path"], {"/home": 25000000})
+        self.assertIsNone(report["used_minus_scanned_bytes"])
 
 
 class RoleSelfTests(unittest.TestCase):

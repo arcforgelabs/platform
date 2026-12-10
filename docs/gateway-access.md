@@ -639,10 +639,19 @@ mode with its diff; candidate code still executes and needs a hardware turn.
 Resolve release tags/channels first; all three require a full commit in both
 sitting and invocation (see release channels in releasing.md).
 On `prod-forge-gateway`, a role check with less than 10% of the root filesystem
-available reports allocated bytes below `/var/lib/platform-role`, the largest
+available reports allocated bytes on the root filesystem and below
+`/var/lib/platform-role`, the largest
 role and check source copies, and the sources referenced by role markers,
 box-user sync, the retained #1607 release, or visible process working directories,
 executables and open file descriptors.
+
+The root scan stays on the root filesystem. It reports known system directories
+of at least 16 MiB. Their totals include private subtrees, but the report does
+not print those subtree names. Directory totals overlap with their parent
+totals. The difference between filesystem usage and the scan is a diagnostic
+signal. It can include filesystem metadata, deleted files held open, files
+hidden by other mounts, and changes during the scan. A timed-out or partial scan
+is reported separately from the role copy inventory.
 The report is a point-in-time inventory. An unreadable pin or absent process
 reference does not establish that a copy can be removed. The inventory adds
 no deletion step. For a read-only inventory, invoke the wrapper at most once
