@@ -20,6 +20,11 @@
     - name: Remove only eligible check source copies
       ansible.builtin.command:
         argv:
+          - /usr/bin/unshare
+          - --mount
+          - --propagation
+          - private
+          - --
           - /usr/bin/python3
           - -IB
           - "{{ platform_repo_root }}/ansible/roles/gateway-runner/files/platform-role-check-copy-cleanup.py"

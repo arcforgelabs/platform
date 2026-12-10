@@ -139,7 +139,7 @@ class RoleCheckCleanupTests(unittest.TestCase):
                      mock.patch.object(role_cleanup.os, "stat", side_effect=staged_stat):
                     result = role_cleanup.clean(root_fd)
                     self.assertEqual(result["removed"], [old])
-                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "already-attempted")
+                    self.assertEqual(role_cleanup.clean(root_fd)["status"], "previous-complete")
             finally:
                 os.close(root_fd)
             self.assertFalse((root / old).exists())
@@ -149,6 +149,38 @@ class RoleCheckCleanupTests(unittest.TestCase):
             ledger = [json.loads(line) for line in (root / role_cleanup.RECEIPT).read_text().splitlines()]
             self.assertEqual(ledger[0]["planned"], [old])
             self.assertEqual(ledger[-1]["status"], "complete")
+
+    def test_staging_restores_every_copy_if_process_visibility_is_incomplete(self):
+        name = "check-" + "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = root / name
+            candidate.mkdir()
+            (candidate / "payload").write_bytes(b"fixture")
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            receipt = root / "fixture-receipt"
+            try:
+                with receipt.open("w") as journal, \
+                     mock.patch.object(role_cleanup, "live_references",
+                                       side_effect=ValueError("incomplete process references")):
+                    with self.assertRaisesRegex(ValueError, "incomplete process references"):
+                        role_cleanup.remove_staged(root_fd, [name], root.stat().st_dev, journal)
+            finally:
+                os.close(root_fd)
+            self.assertTrue((candidate / "payload").is_file())
+            self.assertFalse((root / role_cleanup.QUARANTINE).exists())
+            self.assertEqual(json.loads(receipt.read_text()), {"status": "refused"})
+
+    def test_incomplete_receipt_never_restarts_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / role_cleanup.RECEIPT).write_text('{"status":"started"}\n')
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                self.assertEqual(role_cleanup.previous_attempt(root_fd),
+                                 {"status": "previous-interrupted", "removed": []})
+            finally:
+                os.close(root_fd)
 
     def test_failure_to_read_a_pin_leaves_every_copy_and_no_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
