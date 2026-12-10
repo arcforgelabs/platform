@@ -42,14 +42,6 @@ servers:
     path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
-  prod-arc-haven:
-    vendor: linode
-    state: hand
-    risk: 6
-    job: Arc Forge's own OpenClaw Gateway. Owned by the Cloud claws project; this project makes security changes only.
-    path: Handover to Cloud claws. Its code path is a customer file like any other.
-    issue: 127
-
   # ----- Vultr (main account) -----
   prod-arc-haven-02:
     vendor: vultr
