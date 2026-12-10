@@ -250,6 +250,12 @@
       "ip": ["tcp:22", "tcp:8200"],
     },
     {
+      // The isolated restore process can reach just the transit seal API.
+      "src": ["tag:openbao-drill"],
+      "dst": ["tag:openbao-unseal"],
+      "ip": ["tcp:8200"],
+    },
+    {
       // Raft (#742, #743): the three production voters reach each other's
       // API and cluster port, never SSH.
       "src": ["tag:openbao"],
@@ -509,7 +515,8 @@
     },
     {
       "src": "tag:openbao-drill",
-      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:8200"],
+      "accept": ["tag:openbao-unseal:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:22", "tag:openbao-unseal:8201", "tag:gateway:22", "tag:gateway:2222"],
     },
     {
       "src": "tag:openbao",

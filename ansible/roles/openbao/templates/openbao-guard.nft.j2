@@ -1,0 +1,26 @@
+#!/usr/sbin/nft -f
+# Defence in depth under the Linode Cloud Firewall: OpenBao's ports and SSH
+# answer only on loopback and the tailnet. Only this table is replaced, so
+# Tailscale's own rules stay in place.
+table inet openbao_guard {}
+delete table inet openbao_guard
+table inet openbao_guard {
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname != { "lo", "tailscale0" } tcp dport { 22, 8200, 8201 } drop
+  }
+{% if inventory_hostname == 'prod-forge-openbao-drill' %}
+  # Independent of Tailnet ACLs, OpenBao can reply to clients and initiate
+  # only loopback traffic or TCP to the one admitted unseal address.
+  chain drill_egress {
+    type filter hook output priority filter; policy accept;
+    meta skuid "openbao" jump drill_only
+  }
+  chain drill_only {
+    oifname "lo" return
+    oifname "tailscale0" ct direction reply return
+    oifname "tailscale0" ip daddr {{ openbao_drill_unseal_ipv4 | first }} tcp dport 8200 return
+    reject
+  }
+{% endif %}
+}
