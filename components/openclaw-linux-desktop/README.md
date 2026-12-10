@@ -56,6 +56,12 @@ Use the same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.
 
+In the WSL desktop chat, **Ctrl+V** can attach a screenshot from the Windows
+clipboard. **Attach → File** opens the Windows file picker. Both use Windows
+interop, which must be enabled for the Ubuntu distribution. Include a fresh
+Snipping Tool screenshot and a file selected from Windows Downloads in the
+Windows pilot. Also check text paste and picker cancellation.
+
 **Check for Updates** opens the Arc Forge release page. To update, download the
 newer `.deb` and install it with the same command. Existing saved data remains
 in the user profile. The native Windows Companion has its own update path.
