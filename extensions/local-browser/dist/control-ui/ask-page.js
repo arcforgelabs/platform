@@ -391,6 +391,7 @@ function activate({ request, observe }) {
     const apply = element("button", "oc-ask-primary", "Apply");
     apply.disabled = !values;
     const reset = button("Reset", () => {
+      if (draft.rendering) return;
       for (const input of inputs.values()) {
         input.value = "";
         input.dispatchEvent(new Event("input"));
@@ -408,6 +409,7 @@ function activate({ request, observe }) {
     position();
     form.onsubmit = async event => {
       event.preventDefault();
+      if (draft.rendering) return;
       const proposed = Object.fromEntries([...inputs].flatMap(([key, input]) => {
         if (!input.value) return [];
         return [[key, input.type === "number" ? input.valueAsNumber : input.value]];
@@ -441,6 +443,7 @@ function activate({ request, observe }) {
     const status = element("div", "oc-ask-status");
     status.setAttribute("role", "status");
     const compare = button("Original", () => {
+      if (draft.rendering) return;
       adjusted.hidden = !adjusted.hidden;
       refresh();
     }, "oc-ask-quiet");
