@@ -274,7 +274,8 @@ def main(argv: list[str]) -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
         strict_main = step in CLIENT_STEPS or step == "gateway-role"
-        sha = rs.resolve(token_tool.github, repo, token, sha, trains=not strict_main)
+        sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
+               else rs.resolve(token_tool.github, repo, token, sha))
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
         if staff_write or step == "gateway-role":
