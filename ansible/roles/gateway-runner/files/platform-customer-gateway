@@ -2115,14 +2115,24 @@ def start_provider_job(rs, sha, dest, tool):
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
                 point: str = "", data: str = "") -> int:
     made, jobs = [], []
+    result = None
     try:
-        return _run_gateway(mode, client, sha, maintenance, team, made, point, data, jobs)
+        result = _run_gateway(mode, client, sha, maintenance, team, made, point, data, jobs)
+        return result
     finally:
         for job in jobs:
             _PROVIDER_JOBS.pop(job.source, None)
             job.close()
-        for folder in made:
-            shutil.rmtree(folder, ignore_errors=True)
+        # host_lock keeps the target lock held until process exit, including
+        # removal of the fixed write checkout here.
+        for folder, retain_on_failure in made:
+            if not retain_on_failure or result == 0:
+                try:
+                    shutil.rmtree(folder)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    print("customer gateway checkout cleanup incomplete", file=sys.stderr)
 
 
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "",
@@ -2196,7 +2206,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         if mode in READ_MODES:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
-            made.append(dest)
+            made.append((dest, False))
         else:
             # Alone on the box: no read-only run is live, so remove any checkout a killed
             # read-only run left (it holds the box's secrets file).
@@ -2205,12 +2215,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             dest = os.path.join(target_work, sha)
             shutil.rmtree(dest, ignore_errors=True)
             os.makedirs(dest, 0o700)
+            if not (team or maintenance):
+                # The successful customer job can be rebuilt from the installed
+                # source. Keep failed or interrupted writes for reconciliation.
+                made.append((dest, True))
         base = repo.replace("/", "-")
         approved.checkout(sha, dest)
         if data and data != sha:
             data = rs.resolve(token_tool.github, repo, token, data, trains=False)  # customer files come from main
             other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
-            made.append(other)
+            made.append((other, False))
             with plan_source.tarball(repo, token, data) as stream:
                 rs.unpack(stream, other, (f"{base}-{data}", f"{base}-{data[:7]}"))
             overlay_customers(dest, other)

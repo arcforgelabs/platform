@@ -1493,23 +1493,66 @@ tofu() {
                 pcg.run_gateway("export", pcg.MAINTENANCE_HOST if target == "maintenance" else pcg.TEAM_HOST, SHA,
                                 maintenance=target == "maintenance", team=target == "team")
 
-    def test_a_writing_run_uses_the_fixed_checkout_and_removes_left_read_checkouts(self):
+    def test_a_successful_write_releases_its_checkout_and_provider_cache(self):
         rs, work, secrets = self.fake()
         # A read-only run killed by a signal runs no finally: its checkout (with secrets) stays.
         left = os.path.join(work, "c0test", SHA + ".read-killed")
         os.makedirs(left)
+        backup = Path(work, "backups", "c0test", "export.tar.gz")
+        backup.parent.mkdir(parents=True)
+        backup.write_bytes(b"retained customer data")
+        lock_path = Path(work, "target.lock")
+        checkout = Path(work, "c0test", SHA)
         seen = {}
+        record_lock = rs.host_lock
+        remove_tree = shutil.rmtree
+
+        def take_lock(name, shared=False):
+            record_lock(name, shared)
+            if name == "customer-c0test":
+                fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY, 0o600)
+                self.addCleanup(os.close, fd)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+
+        def remove(folder, **kwargs):
+            if Path(folder) == checkout and not kwargs.get("ignore_errors"):
+                with lock_path.open("ab") as competing_writer:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(competing_writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return remove_tree(folder, **kwargs)
 
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
+                cache = Path(kw["cwd"], "tofu", "customers", ".terraform", "providers")
+                cache.mkdir(parents=True, exist_ok=True)
+                (cache / "generated-provider").write_bytes(b"rebuildable cache")
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             seen.update(cwd=kw["cwd"])
             return types.SimpleNamespace(returncode=0)
 
-        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
+                mock.patch.object(rs, "host_lock", side_effect=take_lock), \
+                mock.patch.object(pcg.shutil, "rmtree", side_effect=remove):
             self.assertEqual(pcg.main(["apply", "c0test", SHA]), 0)
         self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertFalse(os.path.exists(left), "a writer under the exclusive lock removes a left read checkout")
+        self.assertFalse(Path(seen["cwd"]).parent.exists())
+        self.assertEqual(backup.read_bytes(), b"retained customer data")
+
+    def test_a_failed_write_preserves_its_checkout_for_reconciliation(self):
+        rs, work, secrets = self.fake()
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            return types.SimpleNamespace(returncode=1)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1)
+        checkout = Path(work, "c0test", SHA)
+        self.assertTrue(checkout.is_dir())
+        self.assertFalse((checkout / "secrets.json").exists())
 
     def test_a_failed_check_still_removes_its_checkout(self):
         rs, work, secrets = self.fake()
