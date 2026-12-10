@@ -8,10 +8,19 @@ data "cloudflare_zone" "site" {
   }
 }
 
+# Keep this value until an approved connector token rotation.
+resource "random_bytes" "tunnel_secret" {
+  length = 32
+  keepers = {
+    rotation = "1"
+  }
+}
+
 resource "cloudflare_zero_trust_tunnel_cloudflared" "keycloak" {
-  account_id = var.account_id
-  name       = var.label
-  config_src = "cloudflare"
+  account_id    = var.account_id
+  name          = var.label
+  config_src    = "cloudflare"
+  tunnel_secret = random_bytes.tunnel_secret.base64
 }
 
 locals {
@@ -68,11 +77,4 @@ resource "cloudflare_dns_record" "accounts" {
   comment = "Arc Forge sign-in (Keycloak), tofu/keycloak-host"
 
   depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.keycloak]
-}
-
-# The token the connector runs with. It is in the encrypted state only, and
-# leaves it through the sensitive host_secrets output.
-data "cloudflare_zero_trust_tunnel_cloudflared_token" "keycloak" {
-  account_id = var.account_id
-  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.keycloak.id
 }

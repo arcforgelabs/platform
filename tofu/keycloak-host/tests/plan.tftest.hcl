@@ -21,6 +21,12 @@ mock_provider "linode" {
   }
 }
 
+mock_provider "random" {
+  mock_resource "random_bytes" {
+    defaults = { base64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=" }
+  }
+}
+
 mock_provider "tailscale" {}
 
 variables {
@@ -182,5 +188,18 @@ run "no_dkim_tokens_no_mail_records" {
   assert {
     condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && length(cloudflare_dns_record.ses_bounce_spf) == 0
     error_message = "With no tokens the stack adds no mail record."
+  }
+}
+
+run "connector_token_uses_the_saved_tunnel_secret" {
+  command = apply
+
+  assert {
+    condition = jsondecode(base64decode(output.host_secrets.tunnel_token)) == {
+      a = var.account_id
+      t = cloudflare_zero_trust_tunnel_cloudflared.keycloak.id
+      s = cloudflare_zero_trust_tunnel_cloudflared.keycloak.tunnel_secret
+    }
+    error_message = "The connector token must carry the same account, tunnel ID and secret used by Cloudflare."
   }
 }

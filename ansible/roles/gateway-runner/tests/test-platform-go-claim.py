@@ -174,7 +174,8 @@ class GoClaim(unittest.TestCase):
                  "1585 roboforge-install", "1585 roboforge-withdraw", "1585 roboforge-groups-recover-drained",
                  "1585 roboforge-repair-output-c235hc", "1534 support-ssh-apply-c235hc",
                  "1722 hooks-apply c235hc", "1842 warp-apply c235hc", "1118 warp-profile-apply",
-                 "keycloak-connector-install", "keycloak-connector-failover")]
+                 "keycloak-connector-install", "keycloak-connector-failover", "keycloak-connector-token-check",
+                 "keycloak-connector-token-sync", "keycloak-tunnel-rotate")]
         wires += ["1646 leak-guard-environment-apply " + sha + " " + "b" * 64]
         wires += ["customer-" + mode + " c235hc " + sha for mode in (
             "check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "bubblewrap-only", "bubblewrap-audit")]
@@ -191,7 +192,8 @@ class GoClaim(unittest.TestCase):
                 self.assertEqual(forced.needs_go(rows), (forced.lane_key(rows) != "customer-gateway.users" and ("c235hc" in wire or "roboforge" in wire or (rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED))))
                 self.assertTrue(forced.owner_go(rows))
                 self.assertIsNone(forced.gate(wire, rows))
-                if wire.startswith(("1118 warp-profile-apply ", "1646 leak-guard-environment-apply ")):
+                if (args[0] in forced.KEYCLOAK_TUNNEL_STEPS
+                        or wire.startswith(("1118 warp-profile-apply ", "1646 leak-guard-environment-apply "))):
                     self.assertTrue(forced.admitted(rows, "arc-operator"))
                     self.assertFalse(forced.admitted(rows, "roboforge-operator"))
                 else:

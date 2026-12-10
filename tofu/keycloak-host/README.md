@@ -57,6 +57,42 @@ platform-keycloak keys` copies it to OpenBao once, at
 The gateway reads the three at deploy; the box never calls OpenBao. No key
 stays in a file on the gateway.
 
+## Single connector token rotation
+
+Use this path when the owner accepts a short break in customer sign-in.
+The gateway changes the secret on the existing Cloudflare tunnel. It keeps
+the same tunnel, DNS, ingress, Keycloak server and database.
+
+1. Open a journal for the exact reviewed main commit. Confirm there is one
+   healthy original connector. Run `keycloak-connector-token-check SHA`.
+   It must confirm the saved token, OpenBao and the original connector agree
+   without writing or restarting anything.
+2. Inspect the saved keycloak-host plan under the existing reviewed apply
+   workflow. For first adoption, accept exactly the creation of the 32-byte
+   random value and the tunnel's in-place secret update. Refuse any replacement,
+   deletion, or unrelated changes. The provider uses the existing tunnel ID.
+   Do not manually disconnect the old connector at Cloudflare.
+3. Use `keycloak-tunnel-rotate SHA` after the exact YubiKey approval. The
+   gateway checks the actual saved plan for the same two actions before it
+   applies it. After the receipt confirms the new token is in encrypted
+   state, run `keycloak-connector-token-sync SHA` under its own exact approval.
+   This job updates the existing OpenBao version and restarts only the
+   original connector. It verifies that the connector opened a connection
+   with Cloudflare and that public discovery answers.
+4. Confirm the tunnel is healthy in Cloudflare and complete a fresh customer
+   sign-in. Record the actual rotation date and close the journal.
+
+Run the provider apply and connector sync in the same attended journal.
+Wait for the apply receipt before starting sync. Do not overlap this with
+another Keycloak host apply or tunnel rotation.
+
+If the apply fails or its result is uncertain, keep the connector running and
+reconcile Cloudflare and the saved state before retrying. If the sync is
+interrupted, retry only the same sync after checking its receipt. The host
+keeps a restart marker until the connector and public sign-in route answer.
+Do not restore the old token because Cloudflare no longer accepts it for new
+connections.
+
 ## Apply
 
 Deploy #677 built prod-keycloak and applied the application realm on 4 November 2026.

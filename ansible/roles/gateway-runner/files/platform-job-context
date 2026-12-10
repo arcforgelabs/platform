@@ -417,6 +417,8 @@ class Job:
             return "tofu/customers"
         if args == ["console-list-b2ka0z", self.sha]:
             return "tofu/console"
+        if args == ["keycloak-tunnel-rotate", self.sha]:
+            return "tofu/keycloak-host"
         if args and args[0] == "roboforge-repair-output":
             return "tofu/customers@box-c235hc"
         if args and args[0].startswith("leak-guard-environment-"):
@@ -616,6 +618,14 @@ class Job:
         raw = {
             "keys": (["tofu", "tofu/keycloak-host", "init", "-input=false", "-lockfile=readonly"],
                      ["tofu", "tofu/keycloak-host", "output", "-json", "host_secrets"]),
+            "connector-token-sync": (
+                ["tofu", "tofu/keycloak-host", "init", "-input=false", "-lockfile=readonly"],
+                ["tofu", "tofu/keycloak-host", "output", "-json", "host_secrets"],
+            ),
+            "connector-token-check": (
+                ["tofu", "tofu/keycloak-host", "init", "-input=false", "-lockfile=readonly"],
+                ["tofu", "tofu/keycloak-host", "output", "-json", "host_secrets"],
+            ),
             "migrate-management": (["tofu", "tofu/keycloak", "output", "-raw", "management_client_secret"],),
         }
         if args in raw.get(step, ()):

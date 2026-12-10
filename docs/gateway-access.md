@@ -687,6 +687,13 @@ stopped in turn. The test restores one connector before it stops the other.
 Start each as a detached job in an open journal. Each job requires a YubiKey
 approval for its exact commit and command.
 See [the connector drill](../ansible/roles/keycloak/README.md#tunnel-connector-drill).
+`keycloak-connector-token-check SHA` verifies the saved token, OpenBao
+version and original connector without changing any of them.
+`keycloak-tunnel-rotate SHA` applies the fixed in-place Cloudflare secret
+update. `keycloak-connector-token-sync SHA` reads the saved token, updates its
+existing OpenBao entry with check-and-set, and loads it on the original
+connector. It requires a detached job, open journal, and exact-wire YubiKey
+approval. See [single-connector rotation](../tofu/keycloak-host/README.md#single-connector-token-rotation).
 `keycloak-staff-status SHA` runs `platform-keycloak staff-status`: read-only,
 it shows each managed application staff person in realm `arcforge` (enabled,
 email verified, required actions). It sends no email. Lane no-stop.

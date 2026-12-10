@@ -19,6 +19,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(
 # Bounded apply at the journal's exact counts, no delete (#1118); never platform-tofu itself.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^retire-state [0-9a-f]{40}$
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^keycloak-tunnel-rotate [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host|grafana) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.
 {% if platform_cert_operator.account == 'arc-operator' %}
@@ -87,7 +88,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delive
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|bootstrap-regrant|management-handoff) [0-9a-f]{40}$
 # #1333: the customer Keycloak role run (playbooks/keycloak.yml), like staff-keycloak apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^playbook [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^connector-(install|failover) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^connector-(install|failover|token-check|token-sync) [0-9a-f]{40}$
 # #1166: read-only state of the managed application staff in realm arcforge (no invite).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-status [0-9a-f]{40}$
 # #1166: stock set-up email for one managed staff email on stdin; the owner refuses any other email.

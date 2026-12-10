@@ -105,6 +105,24 @@ why = "briefly stops each live tunnel connector, one at a time"
 owner = "Samuel"
 control = "one exact main commit, fixed units and public discovery check, restore and verify both connectors"
 
+[job."keycloak.connector-token-check"]
+lane = "yubikey"
+why = "verifies token custody and the original connector before the live rotation"
+owner = "Samuel"
+control = "one exact main commit, fixed state, OpenBao slot and host; sends no write"
+
+[job."reviewed-apply.keycloak-tunnel-rotate"]
+lane = "yubikey"
+why = "changes the secret of the existing customer Keycloak tunnel"
+owner = "Samuel"
+control = "one exact main commit, fixed stack and saved plan allowing only the new random secret and existing tunnel update"
+
+[job."keycloak.connector-token-sync"]
+lane = "yubikey"
+why = "loads the customer Keycloak tunnel token from encrypted state onto the original connector"
+owner = "Samuel"
+control = "one exact main commit, fixed OpenBao slot and Keycloak host; restarts only the original connector if needed"
+
 [job."keycloak.staff-invite"]
 lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"

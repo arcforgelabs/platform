@@ -22,7 +22,12 @@ output "tunnel_id" {
 output "host_secrets" {
   sensitive = true
   value = {
-    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.keycloak.token
+    # Same connector format as tofu/modules/gateway-edge.
+    tunnel_token = base64encode(jsonencode({
+      a = var.account_id
+      t = cloudflare_zero_trust_tunnel_cloudflared.keycloak.id
+      s = random_bytes.tunnel_secret.base64
+    }))
   }
 }
 

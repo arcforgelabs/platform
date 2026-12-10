@@ -75,6 +75,30 @@ class Counts(unittest.TestCase):
         self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"]))), (1, 1))
         self.assertEqual(ra.counts(plan()), (0, 0))
 
+    def test_adopting_a_live_keycloak_tunnel_secret_changes_only_that_tunnel(self):
+        stack = "tofu/keycloak-host"
+        tunnel = "cloudflare_zero_trust_tunnel_cloudflared.keycloak"
+        state = {"id": "tunnel-id", "account_id": "account-id", "name": "prod-keycloak",
+                 "config_src": "cloudflare", "tunnel_secret": None}
+        update = row(tunnel, ["update"])
+        update["change"].update(before=state, after=dict(state), after_unknown={"tunnel_secret": True})
+        secret = row("random_bytes.tunnel_secret", ["create"])
+        self.assertEqual(ra.counts(plan(update, secret), stack), (1, 1))
+        ra.check_keycloak_tunnel_rotation(plan(update, secret), required=True)
+        unrelated = plan(row("another.resource", ["create"]), row("also.unrelated", ["update"]))
+        with self.assertRaises(ra.Refused):
+            ra.check_keycloak_tunnel_rotation(unrelated, required=True)
+        for wrong in (row("cloudflare_dns_record.accounts", ["update"]),
+                      row(tunnel, ["delete", "create"])):
+            with self.subTest(row=wrong), self.assertRaises(ra.Refused):
+                ra.counts(plan(secret, wrong), stack)
+        with self.assertRaises(ra.Refused):
+            ra.counts(plan(secret, update, row("cloudflare_dns_record.accounts", ["update"])), stack)
+        for field in ("id", "account_id", "name", "config_src"):
+            update["change"]["after"] = {**state, field: "different"}
+            with self.subTest(field=field), self.assertRaises(ra.Refused):
+                ra.counts(plan(secret, update), stack)
+
     def test_a_failed_check_block_of_the_stack_stops_the_apply(self):
         four = [row(f"cloudflare_zero_trust_access_application.a{n}", ["create"]) for n in range(4)]
         check = {"address": {"kind": "check", "name": "no_hand_built_app_on_host", "to_display": "check.no_hand_built_app_on_host"}}
