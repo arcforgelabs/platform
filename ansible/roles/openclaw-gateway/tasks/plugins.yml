@@ -62,7 +62,10 @@
 
 - name: Install the reviewed Lossless package when absent
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['plugins', 'install', lossless_selector, '--force', '--pin', '--no-enable', '--accept-capabilities'] }}"
+    argv: >-
+      {{ openclaw_gateway_cli + ['plugins', 'install', lossless_selector, '--force']
+         + ([] if openclaw_gateway_lossless_clawhub_version else ['--pin'])
+         + ['--no-enable', '--accept-capabilities'] }}
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"

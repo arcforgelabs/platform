@@ -59,9 +59,10 @@ class PluginDrift(unittest.TestCase):
                 if source:
                     expected_calls.append(["plugins", "inspect", "lossless-claw", "--json"])
                 if selector:
-                    expected_calls.append([
-                        "plugins", "install", selector, "--force", "--pin", "--no-enable", "--accept-capabilities"
-                    ])
+                    pin = ["--pin"] if selector.startswith("npm:") else []
+                    expected_calls.append(
+                        ["plugins", "install", selector, "--force"] + pin + ["--no-enable", "--accept-capabilities"]
+                    )
                 self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], expected_calls)
                 self.assertNotIn("SYNTHETIC-PRIVATE-PATH", result.stdout)
                 if refusal:
