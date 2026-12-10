@@ -421,6 +421,39 @@ class ShelfList(unittest.TestCase):
                         self.assertIs(guard.get("changed_when"), True)
                         self.assertIn("ansible_check_mode", str(guard.get("when")))
 
+    def test_cleanup_runs_only_for_the_production_shelf_apply(self):
+        ansible = shutil.which("ansible-playbook")
+        if ansible is None:
+            skip("ansible-playbook is required")
+        tasks = yaml.safe_load((ROLE / "tasks/shelf.yml").read_text())
+        cleanup = next(task for task in tasks if task["name"].startswith("Clean the old check source copies"))
+        cleanup["tags"] = ["shelf"]
+        marker = "fixture-cleanup-invoked"
+        cleanup["block"][0]["ansible.builtin.command"]["argv"] = [
+            "/usr/bin/printf", "%s", json.dumps({"status": marker, "removed": []}),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            playbook = Path(directory) / "cleanup.yml"
+            env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCAL_TEMP=str(Path(directory) / "local"),
+                       ANSIBLE_REMOTE_TEMP=str(Path(directory) / "remote"))
+            for name, facts_hostname, args, expected in (
+                ("shelf apply", "prod-forge-gateway", ["--tags", "shelf"], True),
+                ("full role", "prod-forge-gateway", [], False),
+                ("check mode", "prod-forge-gateway", ["--tags", "shelf", "--check"], False),
+                ("wrong machine", "test-gateway", ["--tags", "shelf"], False),
+            ):
+                with self.subTest(name=name):
+                    playbook.write_text(yaml.safe_dump([{
+                        "hosts": "all", "gather_facts": False,
+                        "vars": {"ansible_facts": {"hostname": facts_hostname}}, "tasks": [cleanup],
+                    }]))
+                    result = subprocess.run(
+                        [ansible, str(playbook), "-i", "prod-forge-gateway,", "-c", "local", *args],
+                        cwd=directory, env=env, capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(marker in result.stdout, expected, result.stdout)
+
     def test_authentication_floor_check_mode_reports_without_stamping(self):
         tasks = yaml.safe_load((ROLE / "tasks/operators.yml").read_text())
         by_name = {task["name"]: task for task in tasks}

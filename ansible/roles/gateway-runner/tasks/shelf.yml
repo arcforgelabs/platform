@@ -12,7 +12,7 @@
 # new shelf only when a tool changes.
 - name: Clean the old check source copies measured in PR 2157
   when:
-    - ansible_run_tags == ['shelf']
+    - (ansible_run_tags | list) == ['shelf']
     - inventory_hostname == 'prod-forge-gateway'
     - ansible_facts.hostname == 'prod-forge-gateway'
   block:
