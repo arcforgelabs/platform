@@ -26,6 +26,10 @@ PRESERVE = {
 }
 
 
+class CleanupRefused(ValueError):
+    """A fixed, safe-to-report cleanup refusal."""
+
+
 def live_references(device):
     """Count held blocks once and protect check copies referenced by processes."""
     protected = set()
@@ -107,7 +111,7 @@ def live_references(device):
             if info.st_dev == device and stat.S_ISREG(info.st_mode) and info.st_nlink == 0:
                 unlinked[(info.st_dev, info.st_ino)] = info.st_blocks * 512
     if unreadable_references:
-        raise ValueError("incomplete process references")
+        raise CleanupRefused("incomplete process references")
     return protected, {
         "file_count": len(unlinked),
         "allocated_bytes": sum(unlinked.values()),
@@ -124,7 +128,7 @@ def eligible(root_fd, device, protected):
     mounts = mount_points()
     root = str(ROLE_ROOT)
     if any(mount != "/" and (root == mount or root.startswith(mount + "/")) for mount in mounts):
-        raise ValueError("role root is below a mount")
+        raise CleanupRefused("role root is below a mount")
     candidates = []
     for name in sorted(os.listdir(root_fd)):
         if not CHECK_COPY.fullmatch(name) or name in protected:
@@ -138,7 +142,7 @@ def eligible(root_fd, device, protected):
             continue
         candidates.append(name)
     if len(candidates) > MAX_COPIES:
-        raise ValueError("candidate count exceeds approved inventory")
+        raise CleanupRefused("candidate count exceeds approved inventory")
     return candidates
 
 
@@ -160,7 +164,7 @@ def previous_attempt(root_fd):
         return None
     with os.fdopen(fd) as receipt:
         if not stat.S_ISREG(os.fstat(receipt.fileno()).st_mode):
-            raise ValueError("invalid cleanup receipt")
+            raise CleanupRefused("invalid cleanup receipt")
         last = receipt.read(64 * 1024).splitlines()
     try:
         state = json.loads(last[-1]).get("status") if last else None
@@ -183,7 +187,7 @@ def remove_staged(root_fd, candidates, device, receipt):
             staged.append(name)
         protected, unlinked = live_references(device)
         if protected.intersection(staged):
-            raise ValueError("a staged source has a live reference")
+            raise CleanupRefused("a staged source has a live reference")
         removing = True
         for name in staged:
             shutil.rmtree(name, dir_fd=stage_fd)
@@ -200,25 +204,66 @@ def remove_staged(root_fd, candidates, device, receipt):
             os.rmdir(QUARANTINE, dir_fd=root_fd)
 
 
-def clean(root_fd):
+def check_custody(root_fd):
     mode = os.fstat(root_fd)
     if (mode.st_uid != os.geteuid() or mode.st_mode & 0o022 or mode.st_dev != os.stat("/").st_dev
             or not shutil.rmtree.avoids_symlink_attacks):
-        raise ValueError("role root custody")
+        raise CleanupRefused("role root custody")
+    return mode.st_dev
+
+
+def cleanup_candidates(root_fd, device):
+    # A missing or invalid pin stops the run before any deletion.
+    pinned = set()
+    for label, path in inventory["PINS"].items():
+        try:
+            pinned.add("check-" + inventory["read_pin"](path))
+        except (OSError, ValueError):
+            raise CleanupRefused(f"unreadable source pin: {label}") from None
+    live, _ = live_references(device)
+    return eligible(root_fd, device, PRESERVE | pinned | live)
+
+
+def quarantine_exists(root_fd):
+    try:
+        os.stat(QUARANTINE, dir_fd=root_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def inspect_cleanup(root_fd):
+    device = check_custody(root_fd)
+    result = {"root_available_bytes": available(root_fd),
+              "quarantine_present": quarantine_exists(root_fd)}
+    try:
+        previous = previous_attempt(root_fd)
+        if previous is not None:
+            result["status"] = previous["status"]
+        elif result["quarantine_present"]:
+            result["status"] = "previous-interrupted"
+        else:
+            result["status"] = "ready"
+            result["eligible_count"] = len(cleanup_candidates(root_fd, device))
+    except CleanupRefused as error:
+        result.update(status="refused", reason=str(error))
+    return result
+
+
+def clean(root_fd):
+    device = check_custody(root_fd)
     previous = previous_attempt(root_fd)
     if previous is not None:
         return previous
-
-    # A missing or invalid pin stops the run before any deletion.
-    pinned = {"check-" + inventory["read_pin"](path) for path in inventory["PINS"].values()}
-    live, _ = live_references(mode.st_dev)
-    candidates = eligible(root_fd, mode.st_dev, PRESERVE | pinned | live)
+    if quarantine_exists(root_fd):
+        raise CleanupRefused("cleanup quarantine needs reconciliation")
+    candidates = cleanup_candidates(root_fd, device)
     before = available(root_fd)
     fd = os.open(RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=root_fd)
     with os.fdopen(fd, "w") as receipt:
         record(receipt, {"status": "started", "planned": candidates, "root_available_before": before})
         os.fsync(root_fd)
-        unlinked = remove_staged(root_fd, candidates, mode.st_dev, receipt)
+        unlinked = remove_staged(root_fd, candidates, device, receipt)
         result = {
             "status": "complete",
             "removed": candidates,
@@ -232,9 +277,14 @@ def clean(root_fd):
 
 def main():
     if os.geteuid() != 0:
-        raise ValueError("root required")
+        raise CleanupRefused("root required")
+    if sys.argv[1:] not in ([], ["--inspect"]):
+        raise CleanupRefused("expected no arguments or --inspect")
     root_fd = os.open(ROLE_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        if sys.argv[1:] == ["--inspect"]:
+            print(json.dumps(inspect_cleanup(root_fd)))
+            return 0
         result = clean(root_fd)
         print(json.dumps(result))
         return int(result["status"] == "previous-interrupted")
@@ -245,6 +295,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except CleanupRefused as error:
+        print(json.dumps({"status": "unavailable", "reason": str(error)}))
+        sys.exit(1)
     except (OSError, ValueError) as error:
         print(json.dumps({"status": "unavailable", "reason": type(error).__name__}))
         sys.exit(1)
