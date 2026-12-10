@@ -25,6 +25,7 @@ git -C "$source" apply "$component/webkit-input-admission.patch"
 git -C "$source" apply "$component/desktop-cli-version.patch"
 git -C "$source" apply "$component/desktop-link-registration.patch"
 git -C "$source" apply "$component/gateway-switch-fixture.patch"
+git -C "$source" apply "$component/wsl-attachments.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
