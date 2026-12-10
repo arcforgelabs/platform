@@ -11,7 +11,7 @@ tag=$(jq -er '.upstreamTag | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$comp
 upstream=$(jq -er '.upstreamCommit | select(test("^[a-f0-9]{40}$"))' "$component/release.json")
 [[ "$version" == "${tag#v}"-arcforge.* ]]
 out=$(mkdir -p -- "$1" && cd -- "$1" && pwd)
-work=$(mktemp -d)
+work=$(realpath "$(mktemp -d)")
 trap 'rm -rf -- "$work"' EXIT
 source="$work/openclaw"
 
@@ -22,6 +22,7 @@ git -C "$source" -c advice.detachedHead=false checkout --quiet --detach "$upstre
 git -C "$source" apply --check "$component/webkit.patch"
 git -C "$source" apply "$component/webkit.patch"
 git -C "$source" apply "$component/webkit-input-admission.patch"
+git -C "$source" apply "$component/desktop-cli-version.patch"
 
 # Retarget the upstream DEB's manual update action and suppress its automatic
 # update check. Arc Forge publishes a versioned DEB with no AppImage update feed.
@@ -73,22 +74,23 @@ pnpm install --frozen-lockfile --prefer-offline \
 # Stage the bundled runtime first. The JS build and package-manager stores
 # would otherwise fill the hosted runner's disk during compilation and bundling.
 df -h "$work"
-node apps/linux/scripts/stage-runtime.mjs
-test -s apps/linux/src-tauri/target/desktop-runtime/manifest.json
+TAURI_ENV_TARGET_TRIPLE=x86_64-unknown-linux-gnu node apps/linux/scripts/stage-runtime.mjs
+runtime=apps/linux/src-tauri/target/desktop-runtime
+jq -e '.platform == "linux" and .arch == "x64" and .runtime.entry == "package/node_modules/openclaw/openclaw.mjs"' "$runtime/manifest.json" >/dev/null
+test -s "$runtime/package/node_modules/openclaw/openclaw.mjs"
 test "$(realpath "$work")" = "$(dirname "$source")"
 rm -rf -- "$work/npm-cache" "$work/pnpm-store" "$source/node_modules" "$source/dist"
 df -h "$work"
 
 # Reuse the upstream Tauri bundle and native browser fixtures.
 cd apps/linux/src-tauri
-export ARCFORGE_DESKTOP_DEB=1
+export ARCFORGE_DESKTOP_DEB=1 ARCFORGE_DESKTOP_RUNTIME_VERSION="${tag#v}"
 config=$(jq -cn --arg version "$version" '{
   version: $version,
   productName: "Arc Forge OpenClaw",
   mainBinaryName: "openclaw-arcforge-desktop",
   identifier: "au.arcforge.openclaw.desktop",
   build: {beforeBuildCommand: null},
-  plugins: {"deep-link": {desktop: {schemes: []}}},
   bundle: {
     createUpdaterArtifacts: false,
     linux: {

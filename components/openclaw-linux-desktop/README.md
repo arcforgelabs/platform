@@ -13,7 +13,9 @@ still points to the commit in `release.json`, applies the WebKit patches, and us
 OpenClaw's Tauri build to produce an Ubuntu x64 `.deb`. It installs that package
 on the runner and runs OpenClaw's native inline browser test on the installed app.
 The Actions artifact contains the installer, its SHA-256 checksum, and a receipt
-with the upstream and Platform source commits.
+with the upstream and Platform source commits. The installer uses its Arc Forge
+revision, while the bundled CLI keeps the upstream version. If an installed-app
+test fails, the diagnostic artifact is named `arcforge-linux-desktop-unqualified`.
 
 For a new upstream release, replay the WebKit patches on its tag and refresh
 them. Update the tag and full commit in `release.json`. For an
