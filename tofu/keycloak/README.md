@@ -200,7 +200,7 @@ stored hashed by Keycloak.
   operator's terminal. Enter a unique setup password at the hidden prompt.
   The tool prepares `identity@arcforge.au` in the private master realm with
   no admin role. It enables passkeys in the existing Keycloak browser flow.
-  An existing account without the enrollment marker requires review.
+  An existing account without the unprivileged enrollment group needs review.
   Sign in at the private `/realms/master/account/` page and register a
   YubiKey. Keep a separately stored spare key for emergency recovery.
   Once enrollment is verified, run

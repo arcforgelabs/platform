@@ -13,6 +13,7 @@ say() { echo "$*"; }
 admin_get() {
   case "$1" in
     'master/users?username=identity%40arcforge.au&exact=true') cat "$run/subject.json" ;;
+    master/users/subject-1/groups) cat "$run/groups.json" ;;
     master/users/subject-1/credentials) cat "$run/credentials.json" ;;
     master/roles/admin) echo '{"id":"admin-role","name":"admin","clientRole":false}' ;;
     master/users/subject-1/role-mappings/realm) echo '[{"name":"admin"}]' ;;
@@ -35,7 +36,11 @@ master_admin_write() {
 echo '[]' >"$run/subject.json"
 [ "$(master_admin_subject)" = missing ]
 echo '[{"id":"subject-1","username":"identity@arcforge.au","email":"identity@arcforge.au","enabled":true}]' >"$run/subject.json"
-if master_admin_subject >/dev/null 2>&1; then die "matched a pre-existing unmarked account"; fi
+echo "[]" >"$run/groups.json"
+if (master_admin_subject) >/dev/null 2>&1; then die "matched a pre-existing unmarked account"; fi
+
+echo '[{"path":"/arcforge-emergency-admin-enrollment"}]' >"$run/groups.json"
+[ "$(master_admin_subject)" = subject-1 ]
 
 echo '[{"id":"password-1","type":"password"}]' >"$run/credentials.json"
 if (master_admin_activate subject-1) >/dev/null 2>&1; then die "accepted an account with no passkey"; fi

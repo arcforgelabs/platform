@@ -8,14 +8,40 @@ master_admin_write() {
 }
 
 master_admin_subject() {
-  admin_get 'master/users?username=identity%40arcforge.au&exact=true' | jq -er '
+  local uid
+  uid="$(admin_get 'master/users?username=identity%40arcforge.au&exact=true' | jq -er '
     if type != "array" or length > 1 then error("ambiguous emergency account")
     elif length == 0 then "missing"
     else .[0] | if .username == "identity@arcforge.au" and .email == .username
-      and .enabled == true and .attributes.arcforgeEmergencyAdmin == ["true"]
-      and (.id | test("^[a-zA-Z0-9-]+$")) then .id
+      and .enabled == true and (.id | test("^[a-zA-Z0-9-]+$")) then .id
       else error("existing account does not match the emergency enrollment") end
-    end'
+    end')"
+  if [ "$uid" != missing ]; then
+    admin_get "master/users/$uid/groups" |
+      jq -e 'any(.[]; .path == "/arcforge-emergency-admin-enrollment")' >/dev/null ||
+      die "existing account lacks the emergency enrollment group"
+  fi
+  printf '%s\n' "$uid"
+}
+
+master_admin_group() {
+  local gid
+  gid="$(admin_get 'master/groups?search=arcforge-emergency-admin-enrollment&exact=true' | jq -er '
+    if length == 0 then "missing"
+    elif length == 1 and .[0].path == "/arcforge-emergency-admin-enrollment"
+      and (.[0].id | test("^[a-zA-Z0-9-]+$")) then .[0].id
+    else error("ambiguous emergency enrollment group") end')"
+  if [ "$gid" = missing ]; then
+    printf '%s' '{"name":"arcforge-emergency-admin-enrollment"}' >"$run/emergency-group.json"
+    master_admin_write POST groups --data-binary "@$run/emergency-group.json"
+    gid="$(admin_get 'master/groups?search=arcforge-emergency-admin-enrollment&exact=true' |
+      jq -er 'select(length == 1) | .[0] | select(.path == "/arcforge-emergency-admin-enrollment")
+        | .id | select(test("^[a-zA-Z0-9-]+$"))')"
+  fi
+  admin_get "master/groups/$gid/role-mappings" |
+    jq -e 'type == "object" and ((.realmMappings // []) | length == 0)
+      and ((.clientMappings // {}) | length == 0)' >/dev/null ||
+    die "emergency enrollment group must have no roles"
 }
 
 master_admin_enroll() {
@@ -57,10 +83,11 @@ master_admin_enroll() {
   master_admin_write PUT authentication/required-actions/webauthn-register-passwordless \
     --data-binary "@$run/emergency-action.json"
 
+  master_admin_group
   if [ "$uid" = missing ]; then
     printf '%s' '{"username":"identity@arcforge.au","email":"identity@arcforge.au",
       "enabled":true,"firstName":"Samuel","lastName":"Rodda",
-      "attributes":{"arcforgeEmergencyAdmin":["true"]},
+      "groups":["/arcforge-emergency-admin-enrollment"],
       "requiredActions":["webauthn-register-passwordless"]}' >"$run/emergency-user.json"
     master_admin_write POST users --data-binary "@$run/emergency-user.json"
     uid="$(master_admin_subject)"
