@@ -23,7 +23,7 @@ The remint work owns the remint paths and revoke checklist.
 ## Rules
 
 - A new long-lived key adds its row in the same pull request that first uses it.
-- Keys minted by code: an expiry or rotation date at most 92 days after `made`. Other kinds: at most 366 days.
+- Keys minted by code must expire or be scheduled for rotation within 92 days of `made`. Other kinds have 366 days. If the real expiry is later, record it in `expires` and set `rotate_by` within that limit.
 - A vendor with no expiry: `expires = "none"`, a `rotate_by` date and a `no_expiry_reason`.
 - An expiry that nobody has read yet: `expires = "unknown"` and a `check_by` date.
 - No value, key id, fingerprint or address. The check fails on IPv4 and IPv6 addresses, Tailscale client ids, fingerprints and long hex strings. The required `secret-scan` check also runs on every pull request.
