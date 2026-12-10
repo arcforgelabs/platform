@@ -2279,15 +2279,16 @@ def rotation_files(env_dir, openbao_stacks):
             yield os.path.join(folder, file)
 
 
-def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openbao_stacks: list = ()) -> tuple[dict, list]:
+def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openbao_stacks: list = ()) -> tuple[dict, list, dict]:
     """Where each live token sits in the env files: {token id: {path: {line name: kind}}}.
 
     The env files are the one record of which token each stack uses. A
     CLOUDFLARE_API_TOKEN line is matched by Cloudflare's verify call (it
     answers with the token id); an R2 key id line by its value, which is the
-    token id, with the secret on the next line (mint-token writes them so)."""
+    token id. Record even unpaired key IDs so dedicated rotations can refuse
+    to revoke a credential another file could still use."""
     ids = {t["id"] for t in tokens}
-    homes, problems = {}, []
+    homes, problems, unmatched = {}, [], {}
     inputs = {}
     for path in rotation_files(env_dir, openbao_stacks):
         try:
@@ -2310,6 +2311,7 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
                 die("OpenBao rotation path missing; nothing rotated")
             inputs[path] = [f"{k}={v}" for k, v in values.items()]
     for path, lines in inputs.items():
+        keys = {line.partition("=")[0] for line in lines}
         for i, line in enumerate(lines):
             key, _, value = line.partition("=")
             if key == "CLOUDFLARE_API_TOKEN":
@@ -2318,19 +2320,31 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
                     homes.setdefault(found["id"], {}).setdefault(path, {})[key] = "cf"
                 else:
                     problems.append({"env_file": path, "problem": f"{key} did not verify as a live token"})
-            elif value in ids and (path.startswith("kv-platform/") or i + 1 < len(lines)):
+            elif value in ids:
                 if path.startswith("kv-platform/"):
                     # KV objects have no line order. Match the exact approved
                     # state and log-push consumer names.
                     secret_name = OPENBAO_S3_PAIRS.get(key)
-                    if not secret_name or secret_name not in dict(line.split("=", 1) for line in lines):
+                    if not secret_name or secret_name not in keys:
                         problems.append({"env_file": path, "problem": "unknown OpenBao S3 key pair; nothing rotated"})
                         continue
                 else:
-                    secret_name = lines[i + 1].partition("=")[0]
+                    # Match ordinary names in either order. Custom names
+                    # retain the adjacent layout written by mint-token.
+                    suffix = re.search(r"(?:ACCESS_KEY_ID|access_key_id)$", key)
+                    if suffix:
+                        ending = "SECRET_ACCESS_KEY" if suffix[0].isupper() else "secret_access_key"
+                        secret_name = key[:suffix.start()] + ending
+                        if secret_name not in keys:
+                            secret_name = None
+                    else:
+                        secret_name = lines[i + 1].partition("=")[0] if i + 1 < len(lines) else None
+                    if not secret_name:
+                        unmatched.setdefault(value, set()).add(path)
+                        continue
                 homes.setdefault(value, {}).setdefault(path, {})[key] = "s3-id"
                 homes[value][path][secret_name] = "s3-secret"
-    return homes, problems
+    return homes, problems, unmatched
 
 
 def verify_value(curl: str, account: str, value: str) -> dict:
@@ -2377,9 +2391,9 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
         file = os.path.relpath(path, plan["env_dir"])
         values = [value for key, _, value in lines if key == "CLOUDFLARE_API_TOKEN"]
         if dedicated_files:
-            # Legacy R2 keys can have custom names. Like find_homes, match
-            # the verified token ID in a line followed by the derived secret.
-            paired_ids[file] = {value for key, _, value in lines[:-1] if key != "CLOUDFLARE_API_TOKEN"}
+            # A verified token ID in another env file could be a derived
+            # storage credential, regardless of key name or line order.
+            paired_ids[file] = {value for key, _, value in lines if key != "CLOUDFLARE_API_TOKEN"}
         if len(values) > 1:
             problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
             continue
@@ -2440,7 +2454,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         die("openbao_stacks in the rotation plan and the gateway's switched stacks differ; nothing changed")
     is_root = os.geteuid() == 0
     tokens = [t for t in api.tokens() if t.get("name", "").startswith("platform-")]
-    homes, problems = find_homes(api, tokens, plan["env_dir"], is_root, plan["openbao_stacks"])
+    homes, problems, unmatched = find_homes(api, tokens, plan["env_dir"], is_root, plan["openbao_stacks"])
     stamp = now.strftime("%Y%m%d")
     expires_on = parse_ttl(a.ttl, now)
     for file in a.only_file:
@@ -2490,6 +2504,9 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             continue
         if (file := dedicated_at.get(t["id"])) and set(homes[t["id"]]) != {os.path.join(plan["env_dir"], file)}:
             problems.append({"name": t["name"], "problem": file + " needs its own Cloudflare token"})
+            continue
+        if file and unmatched.get(t["id"]):
+            problems.append({"name": t["name"], "problem": file + " has a Cloudflare token with an unmatched storage key"})
             continue
         have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
         extra_groups = wanted(file, plan["add_dedicated_perms_file"].get(file, [])) if file else []

@@ -1869,6 +1869,7 @@ class CustomersKeyScopes(KeyScopes):
             variants = {
                 "API": f"CLOUDFLARE_API_TOKEN={self.OLD[kind]}\n",
                 "R2": f"custom_access_key_id=tok-{kind}\ncustom_secret_access_key=synthetic\n",
+                "R2 reversed": f"custom_secret_access_key=synthetic\ncustom_access_key_id=tok-{kind}\n",
             }
             for key_type, content in variants.items():
                 with self.subTest(kind=kind, key_type=key_type):

@@ -601,7 +601,8 @@ class MintTokenTest(unittest.TestCase):
         with patch.object(mt, 'read_openbao_stack', return_value=(values, 1)):
             api = mt.Api(MASTER, curl=self.curl)
             try:
-                homes, problems = mt.find_homes(api, [writer], self.secrets, False, ['tailscale-logs'])
+                homes, problems, unmatched = mt.find_homes(api, [writer], self.secrets, False, ['tailscale-logs'])
+                self.assertEqual(unmatched, {})
             finally:
                 api.close()
         self.assertEqual(problems, [])
@@ -876,7 +877,7 @@ class MintTokenTest(unittest.TestCase):
                         {"effect": "allow", "resources": {zone: "*"}, "permission_groups": [{"id": "g-dns-write"}]}
                     )
                     with open(os.open(self.env, os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-                        f.write(read(self.console))
+                        f.write("AWS_SECRET_ACCESS_KEY=oldhash\nAWS_ACCESS_KEY_ID=tok-cf\n")
                 self.existing(tokens)
                 out, err = self.run_rotate(["--only-file", "plan/console.env"])
                 self.assertIsNone(out)
