@@ -275,13 +275,37 @@ class RoleCheckCleanupTests(unittest.TestCase):
                 with mock.patch.dict(role_cleanup.inventory, read_pin=pin), \
                      mock.patch.object(role_cleanup.os, "stat", side_effect=lambda path, *args, **kwargs:
                                        real_stat(root if path == "/" else path, *args, **kwargs)):
-                    with self.assertRaisesRegex(ValueError, "missing pin"):
+                    with self.assertRaisesRegex(ValueError, "unreadable source pin: installed-floor"):
                         role_cleanup.clean(root_fd)
             finally:
                 os.close(root_fd)
             self.assertTrue(candidate.is_dir())
             pin.assert_called_once()
             self.assertFalse((root / role_cleanup.RECEIPT).exists())
+
+    def test_inspection_does_not_retry_or_write_cleanup_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            receipt = root / role_cleanup.RECEIPT
+            quarantine = root / role_cleanup.QUARANTINE
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with mock.patch.object(role_cleanup, "check_custody", return_value=root.stat().st_dev), \
+                     mock.patch.object(role_cleanup, "cleanup_candidates", return_value=["check-" + "a" * 40]) as plan:
+                    self.assertEqual(role_cleanup.inspect_cleanup(root_fd)["eligible_count"], 1)
+                    self.assertFalse(receipt.exists())
+                    self.assertFalse(quarantine.exists())
+                    plan.reset_mock()
+
+                    quarantine.mkdir()
+                    receipt.write_text('{"status":"started"}\n')
+                    result = role_cleanup.inspect_cleanup(root_fd)
+                    self.assertEqual(result["status"], "previous-interrupted")
+                    self.assertTrue(result["quarantine_present"])
+                    self.assertEqual(receipt.read_text(), '{"status":"started"}\n')
+                    plan.assert_not_called()
+            finally:
+                os.close(root_fd)
 
 
 class RoleSelfTests(unittest.TestCase):

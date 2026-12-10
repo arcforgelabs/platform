@@ -28,6 +28,27 @@
     - inventory_hostname == 'prod-forge-gateway'
     - ansible_facts.hostname == 'prod-forge-gateway'
   block:
+    - name: Inspect the prior role check-copy cleanup without changing files
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/unshare
+          - --mount
+          - --propagation
+          - private
+          - --
+          - /usr/bin/python3
+          - -IB
+          - "{{ platform_repo_root }}/ansible/roles/gateway-runner/files/platform-role-check-copy-cleanup.py"
+          - --inspect
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      register: platform_role_cleanup_inspection
+
+    - name: Report cleanup receipt and preflight state
+      ansible.builtin.debug:
+        msg: "{{ platform_role_cleanup_inspection.stdout | default('', true) or '{\"status\":\"unavailable\"}' }}"
+
     - name: Measure allocated space in the role source store
       ansible.builtin.command:
         argv:
