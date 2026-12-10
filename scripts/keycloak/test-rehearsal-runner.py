@@ -54,6 +54,18 @@ class LeaseTest(unittest.TestCase):
         change["change"]["before"]["tags"] = ["fixture-lease"]
         self.assertTrue(runner.check_plan({"resource_changes": [change]}, "delete", "fixture-lease"))
 
+    def test_public_review_receipt_omits_the_tunnel_secret(self):
+        firewall = {"inbound_policy": "DROP", "outbound_policy": "ACCEPT",
+                    "inbound": [{"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": ["192.0.2.8/32"]}]}
+        tunnel = {"name": "fixture-lease", "account_id": runner.ACCOUNT, "tunnel_secret": "fixture-not-for-review"}
+        plan = {"resource_changes": [{"type": kind, "change": {"after": value}} for kind, value in (
+            ("linode_firewall", firewall), ("cloudflare_zero_trust_tunnel_cloudflared", tunnel))]}
+        result = runner.plan_settings(plan, "fixture-lease", "192.0.2.8")
+        self.assertEqual(result["firewall"], firewall)
+        self.assertNotIn("tunnel_secret", result["tunnel"])
+        with self.assertRaisesRegex(ValueError, "gateway-only"):
+            runner.plan_settings(plan, "fixture-lease", "192.0.2.9")
+
     def test_cleanup_keeps_foreign_hosts_and_tries_b_after_failure_deleting_a(self):
         lease = runner.Lease.__new__(runner.Lease)
         lease.tag = "keycloak-ha-rehearsal-0123456789ab"
@@ -103,7 +115,7 @@ class ProbeTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             private = str(Path(directory) / "fixture.pem")
-            openssl("genrsa", "-quiet", "-out", private, "2048")
+            openssl("genrsa", "-out", private, "2048")
             modulus = openssl("rsa", "-in", private, "-noout", "-modulus").split(b"=", 1)[1].strip()
             keys = [{"kid": "fixture", "kty": "RSA", "n": encoded(bytes.fromhex(modulus.decode())), "e": "AQAB"}]
             header = encoded(b'{"alg":"RS256","kid":"fixture"}')

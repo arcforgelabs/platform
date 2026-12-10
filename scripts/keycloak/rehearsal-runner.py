@@ -161,6 +161,43 @@ def check_plan(plan, direction, lease_tag=None):
     return bool(changes)
 
 
+def plan_settings(plan, tag, gateway):
+    settings = {"nodes": []}
+    for resource in plan["resource_changes"]:
+        after = resource["change"]["after"]
+        kind = resource["type"]
+        if kind == "linode_instance":
+            if (after.get("region") != REGION or after.get("type") != PLAN or after.get("backups_enabled")
+                    or tag not in after.get("tags", [])):
+                raise ValueError("saved Linode plan differs from the approved rehearsal shape")
+            settings["nodes"].append({key: after[key] for key in ("label", "region", "type", "image", "backups_enabled")})
+        elif kind == "linode_firewall":
+            fields = ("action", "protocol", "ports", "ipv4")
+            ingress = [{key: rule.get(key) for key in fields} for rule in after["inbound"]]
+            expected = {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": [f"{gateway}/32"]}
+            if after.get("inbound_policy") != "DROP" or ingress != [expected] or after.get("outbound_policy") != "ACCEPT":
+                raise ValueError("saved firewall plan differs from the gateway-only SSH rule")
+            settings["firewall"] = {"inbound_policy": after["inbound_policy"], "inbound": ingress,
+                                    "outbound_policy": after["outbound_policy"]}
+        elif kind == "cloudflare_dns_record":
+            if after.get("name") != HOST or not after.get("proxied") or after.get("type") != "CNAME" or after.get("comment") != tag:
+                raise ValueError("saved DNS plan differs from the rehearsal route")
+            settings["dns"] = {key: after[key] for key in ("name", "type", "proxied")}
+        elif kind == "cloudflare_zero_trust_tunnel_cloudflared":
+            if after.get("name") != tag or after.get("account_id") != ACCOUNT:
+                raise ValueError("saved tunnel plan differs from the rehearsal account and name")
+            settings["tunnel"] = {key: after[key] for key in ("name", "account_id")}
+        elif kind == "cloudflare_zero_trust_tunnel_cloudflared_config":
+            keys = ("hostname", "path", "service")
+            ingress = [{key: rule[key] for key in keys if rule.get(key) is not None} for rule in after["config"]["ingress"]]
+            expected = [{"hostname": HOST, "path": path, "service": "http://127.0.0.1:8080"}
+                        for path in ("^/realms/rehearsal/", "^/resources/")] + [{"service": "http_status:404"}]
+            if ingress != expected:
+                raise ValueError("saved tunnel ingress differs from the synthetic realm routes")
+            settings["ingress"] = ingress
+    return settings
+
+
 class Lease:
     def __init__(self, root):
         self.root = root
@@ -265,18 +302,8 @@ class Lease:
                       "run_id": self.record["id"], "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")}
         (self.stack / "rehearsal.tfvars.json").write_text(json.dumps({"keycloak_rehearsal": activation}))
         plan, _ = self.saved_plan("create")
-        nodes = []
-        for resource in plan["resource_changes"]:
-            after = resource["change"]["after"]
-            if resource["type"] == "linode_instance":
-                if (after.get("region") != REGION or after.get("type") != PLAN or after.get("backups_enabled")
-                        or self.tag not in after.get("tags", [])):
-                    raise ValueError("saved Linode plan differs from the approved rehearsal shape")
-                nodes.append({key: after[key] for key in ("label", "region", "type", "backups_enabled")})
-            elif resource["type"] == "cloudflare_dns_record" and (after.get("name") != HOST or not after.get("proxied")):
-                raise ValueError("saved DNS plan differs from the rehearsal route")
         view = {"plan_id": self.plan_id(), "source": self.record["source"], "journal": self.record["journal"],
-                "hostname": HOST, "account": ACCOUNT, "nodes": nodes, "managed_creates": sorted(CREATE_ADDRESSES),
+                **plan_settings(plan, self.tag, str(ip)), "managed_creates": sorted(CREATE_ADDRESSES),
                 "hourly_per_node_usd": str(hourly), "pair_two_hours_usd": str(hourly * 4)}
         durable_json(self.root / "plan-receipt.json", view)
         print(json.dumps(view, sort_keys=True))

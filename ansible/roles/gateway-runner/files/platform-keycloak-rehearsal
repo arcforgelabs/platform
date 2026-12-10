@@ -71,11 +71,15 @@ def sync(path):
         os.close(descriptor)
 
 
+def require_recovery_timer():
+    if subprocess.run([SYSTEMD, "is-active", "--quiet", "platform-keycloak-rehearsal-recovery.timer"]).returncode:
+        raise ValueError("the independent cleanup timer is inactive")
+
+
 def plan(journal, sha, active):
     if active.exists():
         raise ValueError("an earlier lease still requires cleanup")
-    if subprocess.run([SYSTEMD, "is-active", "--quiet", "platform-keycloak-rehearsal-recovery.timer"]).returncode:
-        raise ValueError("the independent cleanup timer is inactive")
+    require_recovery_timer()
     pending = WORK / "preparing"
     if pending.exists():
         shutil.rmtree(pending)
@@ -113,6 +117,7 @@ def approved(journal, sha, ident, active):
     staged = WORK / "credentials.json"
     if not staged.is_file() or time.time() - staged.stat().st_mtime >= STAGED_TTL:
         raise ValueError("stage a fresh rehearsal branch login first")
+    require_recovery_timer()
     staged.replace(active / "credentials.json")
     return launch("run", active, "45min")
 
@@ -124,6 +129,7 @@ def recover(active):
                              "platform-keycloak-rehearsal-active.service"], capture_output=True, text=True)
     if status.returncode or status.stdout.strip() not in ("inactive", "failed"):
         return 0
+    (active / "credentials.json").unlink(missing_ok=True)
     if not (active / "write-attempted").exists() and (active / "plan-receipt.json").is_file():
         lease = json.loads((active / "lease.json").read_text())
         if time.time() < lease["review_deadline"]:
