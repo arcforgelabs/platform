@@ -50,10 +50,15 @@ and the shared identity provider are outside this cut.
    published hostnames are the two approved names, and it has no other DNS or
    network routes. Verify that the two hand-built Access apps each cover only
    their original host or path. Keep the existing Worker slots and state.
-2. Use the ordinary hardware SSH operator lane and the exact reviewed main
-   source. Use temporary gateway-bound credentials limited to DNS in
-   `arcforge.au`, the tunnel, Access apps and the retirement state. Place the
-   exact zone ID in the retirement environment as `TF_VAR_haven_edge_zone_id`.
+2. Activate the exact reviewed main commit and its updated `place-key` through
+   the [admitted gateway activation route](../../docs/gateway-access.md#manual-deployment-cuts).
+   Verify its activation receipt before proceeding through the ordinary
+   hardware SSH operator lane. Preserve any existing retirement environment
+   and reconcile occupied key slots before placing temporary gateway-bound
+   DNS credentials for `arcforge.au` and separate retirement state credentials.
+   Tunnel and Access write permissions are account-wide. The reviewed plans
+   and exact resource IDs limit their use to old Haven. Place the exact zone
+   ID in the retirement environment as `TF_VAR_haven_edge_zone_id`.
    In the adopt plan, accept exactly two DNS record imports, the two hand-built
    Access application imports, and the old tunnel import. There must be
    zero adds, updates or destroys. Stop if a Worker or any other address appears.
