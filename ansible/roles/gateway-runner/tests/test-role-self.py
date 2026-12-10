@@ -111,7 +111,10 @@ class RoleDiskInventoryTests(unittest.TestCase):
             returncode=0,
             stdout=(b"20000000\t/home/customer\tdata\n\0"
                     b"25000000\t/home\0"
+                    b"190000000\t/var/lib\0"
                     b"90000000\t/var/lib/platform-role\0"
+                    b"70000000\t/var/lib/platform-tofu-source\0"
+                    b"30000000\t/var/lib/private\tdata\n\0"
                     b"300000000\t/\0"),
         )
         with mock.patch.object(disk_inventory.subprocess, "run", return_value=output) as run:
@@ -120,7 +123,14 @@ class RoleDiskInventoryTests(unittest.TestCase):
         self.assertEqual(report, {
             "status": "complete",
             "root_used_bytes": 368640000,
-            "allocated_bytes_by_path": {"/": 300000000, "/home": 25000000, "/var/lib/platform-role": 90000000},
+            "allocated_bytes_by_path": {
+                "/": 300000000,
+                "/home": 25000000,
+                "/var/lib": 190000000,
+                "/var/lib/platform-role": 90000000,
+                "/var/lib/platform-tofu-source": 70000000,
+            },
+            "var_lib_unlisted_allocated_bytes": 30000000,
             "used_minus_scanned_bytes": 68640000,
         })
 
@@ -137,6 +147,7 @@ class RoleDiskInventoryTests(unittest.TestCase):
             report = disk_inventory.root_usage(filesystem)
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["allocated_bytes_by_path"], {"/home": 25000000})
+        self.assertIsNone(report["var_lib_unlisted_allocated_bytes"])
         self.assertIsNone(report["used_minus_scanned_bytes"])
 
 
