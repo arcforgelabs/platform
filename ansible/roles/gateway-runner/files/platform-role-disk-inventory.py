@@ -1,4 +1,4 @@
-"""Report allocated bytes for gateway role source copies during a role check."""
+"""Report allocated bytes for the gateway and its role copies during a role check."""
 
 import collections
 import json
@@ -25,8 +25,14 @@ LIMIT = 10
 ROOT_BUCKETS = frozenset({
     "/", "/boot", "/etc", "/home", "/opt", "/opt/platform-tools",
     "/opt/platform-tools/releases", "/opt/platform-tools/sources", "/root", "/srv", "/tmp", "/usr", "/var",
-    "/var/cache", "/var/cache/apt", "/var/lib", "/var/lib/containerd", "/var/lib/docker",
-    "/var/lib/platform-role", "/var/lib/systemd",
+    "/var/cache", "/var/cache/apt", "/var/lib", "/var/lib/arcforge", "/var/lib/containerd", "/var/lib/docker",
+    "/var/lib/platform-box-users-sync", "/var/lib/platform-clawrouter", "/var/lib/platform-customer-gateway",
+    "/var/lib/platform-island", "/var/lib/platform-keycloak", "/var/lib/platform-openbao",
+    "/var/lib/platform-operator-journal", "/var/lib/platform-order-runner", "/var/lib/platform-public-guard",
+    "/var/lib/platform-role", "/var/lib/platform-runner", "/var/lib/platform-staff-keycloak",
+    "/var/lib/platform-testbox", "/var/lib/platform-tofu", "/var/lib/platform-tofu-applied",
+    "/var/lib/platform-tofu-c0test-reset", "/var/lib/platform-tofu-c0test-retire", "/var/lib/platform-tofu-leak-guard",
+    "/var/lib/platform-tofu-source", "/var/lib/platform-workstation", "/var/lib/private", "/var/lib/systemd",
     "/var/lib/tailscale", "/var/log", "/var/log/journal", "/var/spool", "/var/tmp",
 })
 
@@ -111,10 +117,16 @@ def root_usage(filesystem):
         if path in ROOT_BUCKETS:
             buckets[path] = int(allocated)
     used = (filesystem.f_blocks - filesystem.f_bfree) * filesystem.f_frsize
+    complete = not partial and "/" in buckets
+    var_lib_unlisted = None
+    if complete and "/var/lib" in buckets:
+        listed_children = sum(size for path, size in buckets.items() if path.rpartition("/")[0] == "/var/lib")
+        var_lib_unlisted = buckets["/var/lib"] - listed_children
     return {
-        "status": "complete" if not partial and "/" in buckets else "partial",
+        "status": "complete" if complete else "partial",
         "root_used_bytes": used,
         "allocated_bytes_by_path": dict(sorted(buckets.items())),
+        "var_lib_unlisted_allocated_bytes": var_lib_unlisted,
         "used_minus_scanned_bytes": used - buckets["/"] if "/" in buckets else None,
     }
 
