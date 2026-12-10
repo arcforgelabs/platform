@@ -1,13 +1,26 @@
 variable "support_ssh_roster_file" {
   type        = string
   default     = "../../customers/support-ssh.json"
-  description = "Reviewed customer SSH support roster. Mock plans use a fixture file."
+  description = "Reviewed customer SSH pilot box list. Mock plans use a fixture file."
+}
+
+variable "support_ssh_members" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  sensitive   = true
+  description = "Canonical verified Arc Forge staff sign-ins, supplied by the customers deployment credential owner."
+  validation {
+    condition = length(var.support_ssh_members) == length(distinct(var.support_ssh_members)) && length(var.support_ssh_members) <= 100 && alltrue([
+      for email in var.support_ssh_members : can(regex("^[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au$", email))
+    ])
+    error_message = "Supply at most 100 distinct canonical Arc Forge sign-ins for SSH support."
+  }
 }
 
 locals {
   support_ssh_roster = jsondecode(file(var.support_ssh_roster_file))
   support_ssh_boxes  = toset(local.support_ssh_roster.boxes)
-  support_ssh_users  = local.support_ssh_roster.members
   support_ssh_name   = "Arc Forge staff SSH support"
   support_ssh_host   = "support-ssh-auth.${var.zone_name}"
 
@@ -25,7 +38,7 @@ resource "cloudflare_zero_trust_access_group" "ssh_support" {
   name       = local.support_ssh_name
   # Keep the group ID when the last member is removed. The reserved
   # address cannot be a verified Arc Forge identity. The Worker denies all.
-  include = [for email in coalescelist(local.support_ssh_users, ["disabled@support-ssh.invalid"]) : { email = { email = email } }]
+  include = [for email in coalescelist(var.support_ssh_members, ["disabled@support-ssh.invalid"]) : { email = { email = email } }]
 }
 
 data "cloudflare_zero_trust_access_groups" "ssh_support" {
@@ -62,7 +75,7 @@ resource "cloudflare_workers_script" "support_ssh" {
     { type = "plain_text", name = "LOOKUP_HASHES", text = jsonencode({
       for box, token in random_bytes.support_ssh_lookup : box => sha256(token.hex)
     }) },
-    { type = "plain_text", name = "MEMBERS", text = jsonencode(local.support_ssh_users) },
+    { type = "secret_text", name = "MEMBERS", text = jsonencode(var.support_ssh_members) },
   ]
 }
 

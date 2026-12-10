@@ -514,6 +514,26 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(self.read(maintenance), original)
 
+    def test_support_ssh_membership_is_private_and_scoped(self):
+        name = pk.SSH_SUPPORT_MEMBERS
+        target = "apply/customers.env"
+        path = os.path.join(self.dir, target)
+        with open(path, "w") as destination:
+            destination.write(self.read(self.env))
+        os.chmod(path, 0o600)
+        member = "synthetic-operator@" + "arcforge.au"
+        value = json.dumps([member])
+        code, out, err = self.run_main([target, name], value)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(value, out + err)
+        self.assertTrue(pk.infrastructure_slot(target, name))
+        before = self.read(path)
+        for invalid in (json.dumps([member, member]), '["one@example.invalid"]', '[]\nOTHER=bad'):
+            self.assertEqual(self.run_main([target, name, "--replace"], invalid)[0], 1)
+            self.assertEqual(self.read(path), before)
+        self.assertEqual(self.run_main(["apply/tailscale.env", name], value)[0], 1)
+        self.assertEqual(self.run_main([target, name, "--replace"], "[]")[0], 0)
+
     def test_application_roster_has_only_lifecycle_fields(self):
         path = os.path.join(self.dir, "apply", "keycloak.env")
         with open(path, "w") as target:

@@ -50,8 +50,19 @@ NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node",
 class ShortJobs(unittest.TestCase):
     def test_support_writes_the_principals_without_runtime_or_base_mutations(self):
         listed = tasks(mode_tags()["support"], "base")
-        for name in ("Add one host for each box", "Check the support identity", "Allow only the support address's name as arcforge, until the grant ends"):
+        support_tasks = (
+            "Add one host for each box",
+            "Check the support target and legacy identity",
+            "Allow only the support address's name as arcforge, until the grant ends",
+            "Install the box lookup credential and grant expiry",
+            "Verify the full SSH configuration",
+            "Reload the configured SSH listener",
+            "Wait for the reloaded listener to open",
+            "Record the loaded SSH configuration",
+        )
+        for name in support_tasks:
             self.assertIn(name, listed)
+        self.assertEqual(sorted(support_tasks, key=listed.index), list(support_tasks))
         for name in CONFIG + BACKUPS + CHECKS + NEVER + ("Make the OpenClaw service user", "Make the team worktree filesystem on a catalogue team server"):
             self.assertNotIn(name, listed)
 

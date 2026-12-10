@@ -450,9 +450,27 @@ run "support_ssh_pilot_owns_only_the_named_lookup" {
   assert {
     condition = (
       keys(random_bytes.support_ssh_lookup) == ["b4x9tz"] &&
-      one(cloudflare_zero_trust_access_group.ssh_support[0].include).email.email == "operator@arcforge.au" &&
+      one(nonsensitive(cloudflare_zero_trust_access_group.ssh_support[0].include)).email.email == "disabled@support-ssh.invalid" &&
       cloudflare_workers_custom_domain.support_ssh[0].hostname == "support-ssh-auth.arcforge.space"
     )
-    error_message = "The pilot uses individual members and a lookup credential for the selected box only."
+    error_message = "An empty pilot roster denies staff at the edge and creates a lookup credential for the selected box only."
+  }
+}
+
+run "support_ssh_group_includes_the_privately_supplied_member" {
+  command = plan
+
+  variables {
+    customers_dir           = "tests/fixtures/support-ssh"
+    support_ssh_roster_file = "tests/fixtures/support-ssh/support-ssh.json"
+    support_ssh_members     = [format("%s@%s", "synthetic-operator", "arcforge.au")]
+  }
+
+  assert {
+    condition = (
+      one(nonsensitive(cloudflare_zero_trust_access_group.ssh_support[0].include)).email.email == one(var.support_ssh_members) &&
+      one([for binding in cloudflare_workers_script.support_ssh[0].bindings : binding.type if binding.name == "MEMBERS"]) == "secret_text"
+    )
+    error_message = "The edge group uses the member supplied through the private input and the Worker stores membership as a secret."
   }
 }

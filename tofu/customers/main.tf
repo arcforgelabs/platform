@@ -89,12 +89,6 @@ data "cloudflare_zone" "space" {
       error_message = "SSH support pilot boxes must exist and use Arc Forge sign-in. Keep b2ka0z on named access."
     }
     precondition {
-      condition = length(local.support_ssh_users) == length(distinct(local.support_ssh_users)) && alltrue([
-        for email in local.support_ssh_users : can(regex("^[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au$", email))
-      ])
-      error_message = "List distinct canonical Arc Forge sign-in addresses in the SSH support roster."
-    }
-    precondition {
       condition     = local.shared || !contains(var.shared_state_boxes, coalesce(local.own_box, "-"))
       error_message = "This box is in the shared state (shared_state_boxes). It has no own state."
     }

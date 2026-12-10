@@ -10,7 +10,8 @@ import sys
 
 
 CONFIG = Path("/etc/ssh/arcforge-principals/group-support.json")
-EMAIL = re.compile(r"([a-z0-9][a-z0-9._+-]{0,63})@arcforge[.]au", re.ASCII)
+SUPPORT_DOMAIN = "arcforge.au"
+EMAIL = re.compile(r"([a-z0-9][a-z0-9._+-]{0,63})@" + re.escape(SUPPORT_DOMAIN), re.ASCII)
 BOX = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}", re.ASCII)
 EXPIRY = re.compile(r"[0-9]{14}", re.ASCII)
 TOKEN = re.compile(r"[a-f0-9]{64}", re.ASCII)

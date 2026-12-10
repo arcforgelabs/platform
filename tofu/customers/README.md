@@ -256,13 +256,16 @@ The source change does not apply or reconcile saved state.
 ## Pilot for group-based support SSH
 
 The Console grant still targets one box and has a UTC expiry. Arc Forge
-SecOps owns the reviewed [SSH roster](../../customers/support-ssh.json). Add canonical,
-verified Arc Forge staff sign-in addresses only. Remove an address before
-reassigning it. Revoke the old Access sessions and wait for its already issued
-certificates to expire before adding a reassigned address. The roster drives the dedicated Cloudflare Access group and
-the membership service. The pilot list accepts boxes using Arc Forge sign-in.
-Keep `b2ka0z` on its named exception until the replacement is proven and
-Arc no longer needs it. Both pilot lists start empty.
+SecOps owns group membership. Review pilot box enrollments in [the box
+list](../../customers/support-ssh.json). Deliver the verified canonical staff
+sign-ins privately as a JSON list in TF_VAR_support_ssh_members via the
+admitted place-key route for customers plan and apply inputs. That route
+retains its infrastructure approval. The same private list drives the
+dedicated Access group and the membership Worker. Remove an address, revoke
+the old Access sessions and wait for already issued certificates to expire
+before adding a reassigned address. The pilot list accepts boxes using Arc
+Forge sign-in. Keep the named b2ka0z exception until the replacement is
+proven and Arc no longer needs it. Both inputs start empty.
 
 The shared state installs the membership Worker and a read-only lookup
 credential per opted-in box. The ordinary customers apply credential currently
@@ -277,8 +280,13 @@ deploy the Worker.
 Apply the shared state first, verify the lookup service, then converge the
 host with its grant closed before applying the SSH application policy for
 that box. Use the existing gateway customer job to install the host gate.
-Its full-config check and reload apply to the pilot. Compare a stock box and
-an existing box, and verify the running listener with a fresh connection.
+On the first run and when the CA or drop-in changes, the role validates
+the full SSH configuration, reloads an active ssh.service, waits for a new
+listener message and confirms the service is active. A boot-local receipt lets later runs skip a successful,
+unchanged reload. Failed reloads leave no receipt and the next run retries.
+When only ssh.socket is active, the next connection loads the validated
+configuration and there is no reload receipt. Compare a stock box and an
+existing box, and verify actual admission through the running listener.
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot
@@ -325,6 +333,15 @@ bounded result for:
 - Cross-box denial, independent build and web success, and scoped
   termination of one established support connection.
 
+Record each step separately. A saved or queued grant does not confirm that
+the host has applied it. Wait for the host job receipt, then check certificate
+issuance and fresh SSH admission against the pinned host key. A certificate
+minted before a renewal reaches the host can still work after the host has
+applied that renewal.
+
+Use the full path to the installed cloudflared.exe or reopen the terminal
+if Windows still has a stale PATH after MSI installation. If cached Access
+authorization has gone stale, repeat the browser sign-in and approval.
+Check the returned certificate's key ID, principal, CA and validity.
 Keep tokens, signing URLs, private keys, raw logs and customer data out of
-the issue and PR. Use the installed cloudflared executable on Windows when
-PATH is stale.
+the issue and PR.

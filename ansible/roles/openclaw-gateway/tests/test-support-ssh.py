@@ -29,30 +29,31 @@ class GroupSupportSSH(unittest.TestCase):
     def test_full_signed_identity_and_current_membership_gate_principal(self):
         helper = runpy.run_path(str(ROLE / 'files/support-ssh-principal.py'))
         principal = helper['allowed_principal']
+        member = 'operator@' + helper['SUPPORT_DOMAIN']
         expiry = (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime('%Y%m%d%H%M%S')
         grant = {'box': 'c0test', 'expiry': expiry, 'token': 'a' * 64}
         connection = Mock()
         open_connection = Mock(return_value=connection)
         with patch.dict(principal.__globals__, HTTPSConnection=open_connection):
-            for identity in ('operator', 'operator@example.invalid', 'operator@arcforge.au other'):
+            for identity in ('operator', 'operator@example.invalid', member + ' other'):
                 self.assertEqual(principal(identity, grant), '')
-            self.assertEqual(principal('operator@arcforge.au', {**grant, 'expiry': ''}), '')
-            self.assertEqual(principal('operator@arcforge.au', {**grant, 'expiry': '20000101000000'}), '')
-            self.assertEqual(principal('operator@arcforge.au', {**grant, 'token': ''}), '')
+            self.assertEqual(principal(member, {**grant, 'expiry': ''}), '')
+            self.assertEqual(principal(member, {**grant, 'expiry': '20000101000000'}), '')
+            self.assertEqual(principal(member, {**grant, 'token': ''}), '')
             open_connection.assert_not_called()
 
             connection.getresponse.return_value.status = 204
-            self.assertEqual(principal('operator@arcforge.au', grant),
+            self.assertEqual(principal(member, grant),
                              f'restrict,pty,expiry-time="{expiry}Z" operator')
             connection.request.assert_called_once_with('POST', '/c0test', headers={
                 'Authorization': 'Bearer ' + grant['token'],
-                'X-Support-Identity': 'operator@arcforge.au',
+                'X-Support-Identity': member,
             })
 
             # A previously accepted certificate still needs a live allow.
             for status in (404, 302, 503):
                 connection.getresponse.return_value.status = status
-                self.assertEqual(principal('operator@arcforge.au', grant), '')
+                self.assertEqual(principal(member, grant), '')
 
 
 class SupportSSH(unittest.TestCase):
