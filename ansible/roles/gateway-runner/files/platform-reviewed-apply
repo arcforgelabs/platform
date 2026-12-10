@@ -5,6 +5,7 @@
     platform-reviewed-apply leak-guard-environment-apply <main SHA> <plan id> (#1646; hardware gated)
     platform-reviewed-apply leak-guard-environment-reconcile <main SHA> <consumed plan id> (#1646; read only)
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
+    platform-reviewed-apply keycloak-tunnel-rotate <full reviewed main SHA>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
     platform-reviewed-apply c0test-reset-plan <full reviewed main SHA>
@@ -472,8 +473,32 @@ def console_plan_refusal(plan: dict) -> str:
     return "Console artifact plan has drift, outputs or incomplete effects: " + json.dumps(detail, sort_keys=True)
 
 
+def check_keycloak_tunnel_rotation(plan: dict, *, required: bool = False) -> None:
+    """When adopting a managed secret on a live tunnel, allow only that operation."""
+    tunnel_address = "cloudflare_zero_trust_tunnel_cloudflared.keycloak"
+    random_address = "random_bytes.tunnel_secret"
+    rows = plan.get("resource_changes", [])
+    changes = [row for row in rows if row["change"]["actions"] not in (["no-op"], ["read"])]
+    secret_rows = [row for row in changes if row["address"] == random_address]
+    tunnel_rows = [row["change"] for row in rows if row["address"] == tunnel_address]
+    if not required and (not secret_rows or (len(tunnel_rows) == 1 and tunnel_rows[0].get("before") is None)):
+        return
+    wanted = [(tunnel_address, ["update"]), (random_address, ["create"])]
+    if (len(tunnel_rows) != 1
+            or sorted((row["address"], row["change"]["actions"]) for row in changes) != wanted):
+        raise Refused("Keycloak token rotation must update its existing tunnel and create only the random secret")
+    previous, planned = tunnel_rows[0].get("before"), tunnel_rows[0].get("after")
+    if (not isinstance(previous, dict) or not isinstance(planned, dict)
+            or not previous.get("id") or previous.get("tunnel_secret") is not None
+            or any(previous.get(key) != planned.get(key) for key in ("id", "account_id", "name", "config_src"))
+            or not tunnel_rows[0].get("after_unknown", {}).get("tunnel_secret")):
+        raise Refused("Keycloak token rotation must preserve the tunnel identity and use the new secret")
+
+
 def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates, and only the imports, deletes, forgets and moves listed for the stack."""
+    if stack == "tofu/keycloak-host":
+        check_keycloak_tunnel_rotation(plan)
     if CONSOLE_RELEASE_MODE and stack == "tofu/console":
         if (plan.get("errored") or plan.get("deferred_changes") or outputs_change(plan)
                 or plan.get("resource_drift") and not console_empty_tail_drift(plan)):
@@ -2299,10 +2324,19 @@ def outputs_change(plan: dict) -> bool:
     return any(body.get("actions") not in (["no-op"], None) for body in (plan.get("output_changes") or {}).values())
 
 
-def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
+def plan_counts(dest: str, stack: str, *, rotation: bool = False) -> tuple[int, int, bool]:
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
+    if rotation:
+        check_keycloak_tunnel_rotation(plan, required=True)
+        if any(plan.get(key) for key in ("errored", "deferred_changes", "action_invocations")) or plan.get("complete") is False:
+            raise Refused("Keycloak token rotation requires a complete saved plan")
+        output_changes = plan.get("output_changes") or {}
+        changed_outputs = {name for name, body in output_changes.items() if body.get("actions") != ["no-op"]}
+        if (changed_outputs != {"host_secrets"}
+                or output_changes["host_secrets"].get("after_sensitive") is not True):
+            raise Refused("Keycloak token rotation must change only the sensitive host token output")
     got = (*(warp_counts(plan, stack) if WARP_MODE else hooks_counts(plan, stack) if HOOKS_MODE else counts(plan, stack)),
            outputs_change(plan))
     if stack in EXACT:
@@ -2372,6 +2406,8 @@ def count(stack: str, dest: str) -> int:
     plan = json.loads(tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE).stdout)
     if stack == SUPPORT_STACK:
         counts(plan, stack)
+    elif stack == "tofu/keycloak-host":
+        check_keycloak_tunnel_rotation(plan)
     lines = summary(plan)
     for line in lines:
         print(f"platform-reviewed-apply: count: {line}", file=sys.stderr)
@@ -2419,9 +2455,9 @@ def run_profile(dest: str) -> int:
     return 0
 
 
-def run(stack: str, want: tuple[int, int] | None, dest: str) -> int:
+def run(stack: str, want: tuple[int, int] | None, dest: str, *, rotation: bool = False) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
-    got = plan_counts(dest, stack)
+    got = plan_counts(dest, stack, rotation=True) if rotation else plan_counts(dest, stack)
     if want is None and HOOKS_MODE:
         # The hooks job names no counts: hooks_counts allows only 1/1 (name and
         # route) or 1/0 (name only, #1783). 0/0 has nothing to apply.
@@ -2442,7 +2478,12 @@ def run(stack: str, want: tuple[int, int] | None, dest: str) -> int:
     except Refused as refused:
         raise Applied(f"{refused}; the apply may have changed part of the stack") from None
     print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, no unlisted delete", file=sys.stderr)
-    after = plan_counts(dest, stack)
+    try:
+        after = plan_counts(dest, stack)
+    except Exception as error:
+        if rotation:
+            raise Applied(f"the token update returned success, but the second plan failed ({type(error).__name__})") from None
+        raise
     if after != (0, 0, False):
         raise Applied(f"the second plan is not empty: {after[0]} add, {after[1]} change, outputs {'changed' if after[2] else 'unchanged'}")
     print("platform-reviewed-apply: second plan has no changes", file=sys.stderr)
@@ -2830,7 +2871,10 @@ def main(argv: list[str]) -> int:
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
-    if listing:
+    rotation = len(argv) == 2 and argv[0] == "keycloak-tunnel-rotate" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
+    if rotation:
+        stack, sha, want = "tofu/keycloak-host", argv[1], (1, 1)
+    elif listing:
         stack, sha, want = "tofu/console", argv[1], None
         CONSOLE_LISTING_MODE = True
     elif profile:
@@ -2950,6 +2994,8 @@ def main(argv: list[str]) -> int:
                 return c0test_rebuild(dest, preview=rebuild_preview)
             if repair:
                 return repair_roboforge_output(dest)
+            if rotation:
+                return run(stack, want, dest, rotation=True)
             return count(stack, dest) if counting else run(stack, want, dest)
     except Applied as applied:
         print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the journal", file=sys.stderr)

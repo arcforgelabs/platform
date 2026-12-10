@@ -1135,7 +1135,9 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         cases.append(("keycloak-playbook " + sha, ("/usr/local/sbin/platform-keycloak", "playbook", sha), False))
-        for step in ("connector-install", "connector-failover"):
+        cases.append(("keycloak-tunnel-rotate " + sha,
+                      ("/usr/local/sbin/platform-reviewed-apply", "keycloak-tunnel-rotate", sha), False))
+        for step in ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync"):
             cases.append(("keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
         cases.append(("keycloak-staff-status " + sha, ("/usr/local/sbin/platform-keycloak", "staff-status", sha), False))
         # The YubiKey gate (#1306 step 1): a sitting of key entries and YubiKey wires, Arc only.
@@ -1171,7 +1173,7 @@ class IntegrationTests(unittest.TestCase):
                     with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
                          patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
                          patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
-                        foreground_allowed = allowed and row[1] not in forced.KEYCLOAK_CONNECTOR_STEPS
+                        foreground_allowed = allowed and row[1] not in forced.KEYCLOAK_TUNNEL_STEPS
                         self.assertEqual(forced.main(), 0 if foreground_allowed else 2)
                         self.assertEqual(sudo.called, foreground_allowed)
         for wire in ("1287 clawrouter-ensure-box-c0test", "1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
@@ -1231,7 +1233,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("mail-delivery", owner.STEPS)
         self.assertEqual(lanes["keycloak.playbook"]["lane"], "no-stop")
         self.assertIn("playbook", owner.STEPS)
-        for step in ("connector-install", "connector-failover"):
+        for step in ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync"):
             self.assertEqual(owner.parse([step, "a" * 40]), (step, "a" * 40))
             with self.assertRaises(SystemExit):
                 owner.parse([step, "main"])

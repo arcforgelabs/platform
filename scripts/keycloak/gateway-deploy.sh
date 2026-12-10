@@ -42,10 +42,10 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync) ;; *) usage ;; esac
 
 need_root
 # The two connector jobs use the token already on prod-keycloak.
@@ -105,6 +105,38 @@ keys() {
   fi
   has r2-backup || die "no secret/$KV/r2-backup: mint it first with mint-token --openbao-path keycloak-customer/r2-backup"
   say "R2 backup key: present"
+}
+
+connector-token-sync() {
+  # The signed-in gateway carries the value in root-only files and through
+  # stdin. OpenTofu reads only the saved output and never contacts Cloudflare.
+  run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  "$PLATFORM_TOFU" tofu tofu/keycloak-host init -input=false -lockfile=readonly >"$run/tofu-init.log" 2>&1 ||
+    die "could not initialize the Keycloak host state reader"
+  "$PLATFORM_TOFU" tofu tofu/keycloak-host output -json host_secrets >"$run/host.json" 2>"$run/tofu-output.log" ||
+    die "could not read the saved Keycloak host token"
+  bao kv get -format=json -mount=secret "$KV/tunnel" >"$run/vault.json" 2>"$run/bao-get.log" ||
+    die "could not read the current connector token and its version"
+  python3 "$REPO/scripts/keycloak/stage-connector-token.py" "$run" ||
+    die "saved and stored connector tokens do not identify the same tunnel"
+  local check_only=false
+  if [ "$step" = connector-token-check ]; then
+    check_only=true
+    [ ! -f "$run/update-version" ] || die "OpenBao and saved state have different tunnel tokens"
+  fi
+  if [ -f "$run/update-version" ]; then
+    bao kv put -mount=secret "-cas=$(cat "$run/update-version")" "$KV/tunnel" token=- \
+      <"$run/tunnel-token" >"$run/bao-put.log" 2>&1 ||
+      die "could not save the connector token at the expected OpenBao version; reconcile before retry"
+    say "Connector token saved to OpenBao"
+  else
+    say "OpenBao already has the saved connector token"
+  fi
+  (
+    cd "$REPO/ansible"
+    ansible-playbook playbooks/keycloak-connector-token.yml --limit prod-keycloak \
+      -e "connector_token_check=$check_only" -e "connector_token_source=$run/tunnel-token"
+  )
 }
 
 playbook() {
@@ -578,5 +610,6 @@ case "$step" in
     master_emergency_admin ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;
+  connector-token-check | connector-token-sync) connector-token-sync ;;
   *) "$step" ;;
 esac

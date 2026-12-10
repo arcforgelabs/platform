@@ -1,0 +1,104 @@
+---
+- name: Load the saved token onto the original customer Keycloak connector
+  hosts: keycloak
+  become: true
+  gather_facts: false
+  vars:
+    connector_issuer: https://accounts.arcforge.au/realms/arcforge
+    connector_token_path: /etc/cloudflared/token
+    connector_token_pending: /etc/cloudflared/token-restart-pending
+  tasks:
+    - name: Require the fixed host
+      ansible.builtin.assert:
+        that: inventory_hostname == 'prod-keycloak'
+        quiet: true
+
+    - name: Verify the Keycloak origin is ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 5
+
+    - name: Check that only the original connector needs the token
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, is-active, --quiet, cloudflared-replica.service]
+      register: token_replica
+      changed_when: false
+      failed_when: token_replica.rc not in [3, 4]
+
+    - name: Inspect the original connector token file
+      ansible.builtin.stat:
+        path: "{{ connector_token_path }}"
+        checksum_algorithm: sha256
+      register: connector_token_file
+      no_log: true
+
+    - name: Require the existing root-owned token file
+      ansible.builtin.assert:
+        that:
+          - connector_token_file.stat.isreg | default(false)
+          - connector_token_file.stat.uid == 0
+          - connector_token_file.stat.mode == '0600'
+        quiet: true
+
+    - name: Check if a previous token delivery still needs a restart
+      ansible.builtin.stat:
+        path: "{{ connector_token_pending }}"
+        get_checksum: false
+      register: connector_restart_pending
+
+    - name: Compare the saved token with the host copy
+      ansible.builtin.set_fact:
+        connector_token_changed: >-
+          {{ connector_token_file.stat.checksum !=
+          lookup('ansible.builtin.file', connector_token_source, rstrip=false) | hash('sha256') }}
+      no_log: true
+
+    - name: Require matching files before the rotation
+      ansible.builtin.assert:
+        that:
+          - not connector_token_changed
+          - not connector_restart_pending.stat.exists
+        quiet: true
+      when: connector_token_check | bool
+
+    - name: Flag a connector restart before updating the file
+      ansible.builtin.copy:
+        dest: "{{ connector_token_pending }}"
+        content: "Restart to load the delivered tunnel token.\n"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not (connector_token_check | bool) and connector_token_changed
+
+    - name: Write the saved token without revealing it
+      ansible.builtin.copy:
+        dest: "{{ connector_token_path }}"
+        content: "{{ lookup('ansible.builtin.file', connector_token_source, rstrip=false) }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      when: not (connector_token_check | bool) and connector_token_changed
+
+    - name: Restart only the original connector to read the token
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        state: restarted
+      when: not (connector_token_check | bool) and (connector_token_changed or connector_restart_pending.stat.exists)
+
+    - name: Verify the original connector reached Cloudflare
+      ansible.builtin.script: ../roles/keycloak/files/connector-failover.py --primary-ready
+      args:
+        executable: /usr/bin/python3
+      changed_when: false
+
+    - name: Check the public sign-in route
+      ansible.builtin.include_tasks: tasks/keycloak-connector-public-check.yml
+
+    - name: Mark token delivery complete
+      ansible.builtin.file:
+        path: "{{ connector_token_pending }}"
+        state: absent
+      when: not (connector_token_check | bool)

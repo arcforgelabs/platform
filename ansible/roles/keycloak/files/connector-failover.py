@@ -119,7 +119,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["--primary-ready"]:
+            wait_ready(PRIMARY)
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise ValueError("Unknown connector check")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Connector test stopped: {error}", file=sys.stderr)
         sys.exit(1)

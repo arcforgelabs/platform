@@ -193,7 +193,7 @@ def request(command, config, data=None):
     plan = plan or re.fullmatch(r"1646 leak-guard-environment-reconcile [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     plan = plan or re.fullmatch(r"1646 public-guard-(prepare|list|verify|secret|activate) [0-9a-f]{40}", command_checked)
     plan = plan or re.fullmatch(r"199 retire-state-inspect [0-9a-f]{40}", command_checked)
-    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status|connector-install|connector-failover)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status|connector-install|connector-failover|connector-token-check|connector-token-sync)|openbao-(operator-client-haven-check|operator-client-haven|playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     lane = lane or re.fullmatch(r"support-git-check c235hc [0-9a-f]{40}|support-git-repair c235hc [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     lane = lane or re.fullmatch(r"(?:customer-bubblewrap-(?:only|audit|profile) c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw|groups-inspect|groups-recover-drained|client-refresh)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
@@ -230,6 +230,7 @@ def request(command, config, data=None):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
+    apply = apply or re.fullmatch(r"keycloak-tunnel-rotate [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"console-list-b2ka0z [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     rebuild = re.fullmatch(r"(?:c0test-rebuild(?:-plan)?|c0test-reset-plan) [0-9a-f]{40}|c0test-reset(?:-reconcile)? [0-9a-f]{40} [0-9a-f]{64}", command_checked)
@@ -292,6 +293,10 @@ def request(command, config, data=None):
         raise Refused("retirement read-key setup is Haven only")
     if re.search(r"(?:^| \| )openbao-operator-client-haven(?:-check)? [0-9a-f]{40}(?:$| \| )", command_checked) and identity != "prod-arc-haven":
         raise Refused("client file refresh is Arc/Haven only")
+    if (identity != "prod-arc-haven" and any(re.fullmatch(
+            r"keycloak-(?:connector-(?:install|failover|token-check|token-sync)|tunnel-rotate) [0-9a-f]{40}", wire
+    ) for wire in (command_checked, *wires))):
+        raise Refused("Keycloak tunnel work is Arc/Haven only")
     if not (journal or reads) and re.search(r"(?:^| \| )customer-bubblewrap-profile ", command_checked) and identity != "prod-arc-haven":
         raise Refused("c235hc profile repair is Arc/Haven only")
     if identity not in identities:

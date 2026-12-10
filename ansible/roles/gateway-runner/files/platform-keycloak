@@ -11,6 +11,8 @@ Steps (tofu/keycloak-host/README.md, "Apply"):
                 read from OpenBao into one root-only file for the run
     connector-install   start the second customer Keycloak tunnel connector
     connector-failover  check public discovery with each connector stopped in turn
+    connector-token-check  verify the current token and connector without writing
+    connector-token-sync  deliver the saved tunnel token and verify the original connector
     profile-schema  fixed application profile GET via durable credential
     profile-schema-bootstrap  explicit pre-migration read via existing bootstrap
     staff-status  read managed public staff enrollment state
@@ -76,7 +78,7 @@ PLAYBOOK_LOCK = "/run/platform-keycloak-playbook.lock"
 REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 EMERGENCY_ADMIN_STEPS = ("master-admin-enroll", "master-admin-activate")
-CONNECTOR_STEPS = ("connector-install", "connector-failover")
+CONNECTOR_STEPS = ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 

@@ -31,9 +31,12 @@ case "$1" in
     path="$1"; shift; f="$kv/${path//\//_}"
     [ "$mount" = secret ] || { echo "wrong mount" >&2; exit 2; }
     case "$op" in
-      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; elif [ "${fmt:-}" = json ]; then jq '{data: {data: .}}' "$f"; else cat "$f"; fi ;;
+      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; elif [ "${fmt:-}" = json ]; then jq '{data: {data: ., metadata: {version: 7}}}' "$f"; else cat "$f"; fi ;;
       put)
         if [ "$cas" = 0 ] && [ -f "$f" ]; then echo "check-and-set failed" >&2; exit 2; fi
+        if [ "$path" = keycloak-customer/tunnel ] && [ "$cas" != 0 ]; then
+          [ "$cas" = 7 ] && [ ! -f "$LOG/deny-token-version" ] || exit 2
+        fi
         obj='{}'
         if [ "$*" = - ]; then cat >"$f"; exit 0; fi
         for kvp in "$@"; do k="${kvp%%=*}"; v="${kvp#*=}"; [ "$v" = - ] && v="$(cat)"; obj="$(jq -c --arg k "$k" --arg v "$v" '.[$k]=$v' <<<"$obj")"; done
@@ -59,7 +62,11 @@ fi
 [ "$*" = "tofu tofu/keycloak-host init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init"
 if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
   [ -f "$LOG/tofu-init" ] || { echo "Error: Backend initialization required" >&2; exit 1; }
-  echo '{"tunnel_token":"tunnel-SECRET-1"}'
+  if [ -f "$LOG/saved-tunnel.json" ]; then
+    cat "$LOG/saved-tunnel.json"
+  else
+    echo '{"tunnel_token":"tunnel-SECRET-1"}'
+  fi
 fi
 [ "$1" = apply ] && [ -n "${TF_VAR_management_client_secret:-}" ] && echo "$TF_VAR_management_client_secret" >"$LOG/realm-secret"
 [ "$1" = apply ] && [ -n "${TF_VAR_mail_token:-}" ] && echo "$TF_VAR_mail_token" >"$LOG/realm-mail"
@@ -68,7 +75,14 @@ T
 cat >"$work/bin/ansible-playbook" <<'A'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/ansible.argv"
-f="${*: -1}"; f="${f#keycloak_controller_secrets=}"
+f="${*: -1}"
+if [[ "$f" = connector_token_source=* ]]; then
+  f="${f#connector_token_source=}"
+  stat -c %a "$f" >"$LOG/tunnel-file.mode"
+  cp "$f" "$LOG/connector-token.copy"
+  exit 0
+fi
+f="${f#keycloak_controller_secrets=}"
 stat -c %a "$f" >"$LOG/hostjson.mode"; stat -c %a "$(dirname "$f")" >"$LOG/rundir.mode"
 cp "$f" "$LOG/hostjson.copy"
 A
@@ -155,6 +169,47 @@ if out="$(run playbook)"; then bad "playbook ran with no theme JAR: $out"; else 
 [ -s "$work/log/ansible.argv" ] && bad "ansible ran after a failed fetch" || ok "no playbook run after a failed fetch"
 [ -z "$(ls -A "$work/run")" ] && ok "nothing left in /run after a failed fetch" || bad "left in /run: $(ls -A "$work/run")"
 rm "$work/log/fail-fetch"
+
+# Rotation delivery reads exactly one stored version, carries the token in
+# a private file, and fails before the play on another tunnel or CAS refusal.
+token_for() {
+  printf '{"a":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","t":"%s","s":"%s"}' "$1" "$2" | base64 -w0
+}
+tunnel_id=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+old_secret="$(printf '%032d' 1 | base64 -w0)"
+new_secret="$(printf '%032d' 2 | base64 -w0)"
+old_token="$(token_for "$tunnel_id" "$old_secret")"
+new_token="$(token_for "$tunnel_id" "$new_secret")"
+token_slot="$work/kv/keycloak-customer_tunnel"
+printf '{"token":"%s"}\n' "$old_token" >"$token_slot"
+printf '{"tunnel_token":"%s"}\n' "$new_token" >"$work/log/saved-tunnel.json"
+if out="$(run connector-token-check)"; then bad "check accepted different stored and saved tokens"; else ok "check refuses a custody mismatch"; fi
+[ "$(jq -r .token "$token_slot")" = "$old_token" ] && ok "check keeps the existing token" || bad "check rewrote the vault"
+touch "$work/log/deny-token-version"
+: >"$work/log/ansible.argv"
+if out="$(run connector-token-sync)"; then bad "sync ignored a version conflict"; else ok "sync stops on a version conflict"; fi
+[ ! -s "$work/log/ansible.argv" ] && ok "connector unchanged after a vault conflict" || bad "connector touched after a vault conflict"
+rm "$work/log/deny-token-version"
+out="$(run connector-token-sync)" && ok "connector token sync passed" || bad "connector token sync failed: $out"
+[ "$(jq -r .token "$token_slot")" = "$new_token" ] &&
+  [ "$(cat "$work/log/connector-token.copy")" = "$new_token" ] &&
+  [ "$(cat "$work/log/tunnel-file.mode")" = 600 ] &&
+  grep -q -- 'kv put -mount=secret -cas=7 keycloak-customer/tunnel token=-' "$work/log/bao.argv" &&
+  ! grep -Fq -- "$new_token" "$work/log/ansible.argv" "$work/log/bao.argv" &&
+  ok "new token moves through the existing slot and a private file only" || bad "bad token handoff"
+: >"$work/log/bao.argv"
+out="$(run connector-token-sync)" && ! grep -q 'kv put ' "$work/log/bao.argv" &&
+  ok "repeating the sync keeps the saved version" || bad "sync rewrote the same token"
+out="$(run connector-token-check)" && grep -q 'connector_token_check=true' "$work/log/ansible.argv" &&
+  ! grep -q 'kv put ' "$work/log/bao.argv" &&
+  ok "healthy rehearsal uses the playbook check and makes no vault write" || bad "rehearsal is not read-only"
+foreign_token="$(token_for 'aaaaaaaa-bbbb-cccc-dddd-111111111111' "$new_secret")"
+printf '{"tunnel_token":"%s"}\n' "$foreign_token" >"$work/log/saved-tunnel.json"
+: >"$work/log/ansible.argv"
+if out="$(run connector-token-sync)"; then bad "sync accepted a different tunnel"; else ok "sync refuses a different tunnel"; fi
+[ ! -s "$work/log/ansible.argv" ] && ok "connector untouched on identity mismatch" || bad "wrong token reached the play"
+printf '{"token":"tunnel-SECRET-1"}\n' >"$token_slot"
+rm "$work/log/saved-tunnel.json"
 
 # 5. All other prerequisites exist: refusal must be the missing durable key.
 echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
