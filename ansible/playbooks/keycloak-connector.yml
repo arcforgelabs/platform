@@ -65,14 +65,13 @@
         - name: Check public discovery with both connectors present
           ansible.builtin.include_tasks: tasks/keycloak-connector-public-check.yml
       rescue:
-        - name: Stop a new replica if its checks fail
+        - name: Restore the replica's previous state if checks fail
           ansible.builtin.systemd_service:
             name: cloudflared-replica.service
             enabled: "{{ replica_enabled_before.rc == 0 }}"
-            state: stopped
+            state: "{{ 'started' if replica_before.rc == 0 else 'stopped' }}"
           when:
             - connector_operation == 'install'
-            - replica_before.rc != 0
             - connector_replica_installed is defined
             - connector_replica_installed is succeeded
 
