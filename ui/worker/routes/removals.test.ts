@@ -345,6 +345,53 @@ describe('archive and unarchive', () => {
     await db.prepare("UPDATE checkout_orders SET sku = 'team-server'").run()
   })
   const archiveEnv = () => ({ ...env(), BOX_ARCHIVE_IDS: 'cqrs00' })
+  it('uses the named agent’s fresh sign-in while Access stays in front of the console', async () => {
+    const access = {
+      ...archiveEnv(),
+      CONSOLE_SIGNIN: undefined,
+    }
+    const who = person(OWNER)
+    const ready = '/api/high/claws/cqrs00/archive-ready'
+    const response = await call('GET', ready, who, undefined, access)
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(
+      '/auth/sign-in?archive=cqrs00&fresh=1&to=%2Fagents'
+    )
+    expect(
+      (await call('GET', ready, person(ADMIN), undefined, access)).status
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          'GET',
+          ready.replace('cqrs00', 'bhand0'),
+          who,
+          undefined,
+          access
+        )
+      ).status
+    ).toBe(404)
+    expect(
+      (await call('GET', '/api/high/ready', who, undefined, access)).status
+    ).toBe(404)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/high/claws/cqrs00/archive',
+          who,
+          { confirm: 'cqrs00' },
+          access
+        )
+      ).status
+    ).toBe(401)
+    expect(await read()).toBeNull()
+    expect((await archiveAsk('archive')).status).toBe(202)
+    const pilotClosed = { ...access, BOX_ARCHIVE_IDS: undefined }
+    expect((await call('GET', ready, who, undefined, pilotClosed)).status).toBe(
+      302
+    )
+  })
   const archiveAsk = (verb: string, who = person(OWNER), confirm = 'cqrs00') =>
     call(
       'POST',

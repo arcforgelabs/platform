@@ -50,8 +50,10 @@ import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleAppearance } from './routes/appearance'
 import {
+  archiveBoxOnPath,
   archiveBoxes,
   archiveStatus,
+  authorizeArchiveSignIn,
   handleArchives,
   openArchives,
 } from './routes/archives'
@@ -81,9 +83,13 @@ import { cookieKey } from './sealed-cookie'
 import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
 import {
+  archiveAccessOn,
+  archiveAccessSession,
+  archiveFresh,
   clearSignIn,
   handleSignIn,
   hasSession,
+  isSignInPath,
   SIGN_IN,
   sessionOf,
   signInOn,
@@ -247,9 +253,12 @@ export async function handleApi(
   // Trust seat.
   // Customer deletion needs the customer flow, never the Staff-only app.
   const signIn = signInOn(env)
+  const archiveBox = archiveAccessOn(env)
+    ? archiveBoxOnPath(url.pathname)
+    : undefined
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
   const staffPath = url.pathname.startsWith('/api/staff/')
-  if (!signIn && url.pathname.startsWith(FRESH_PREFIX))
+  if (!signIn && !archiveBox && url.pathname.startsWith(FRESH_PREFIX))
     return json({ error: 'not found' }, 404)
   const stepUpApp = staffHigh
   if (stepUpApp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
@@ -290,8 +299,10 @@ export async function handleApi(
   identity.stepUp = staffHigh && stepUpFresh(identity)
   // An Owner's box delete: a Keycloak sign-in less than 10 minutes old
   // (routes/removals.ts sends the person to a fresh sign-in first).
-  identity.fresh =
-    url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity)
+  identity.fresh = signIn
+    ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity)
+    : !!archiveBox &&
+      (await archiveFresh(request, env, identity.uid, archiveBox))
   if (report)
     return withCookie(
       await handleErrorReport(request, env, deps.fetcher),
@@ -388,7 +399,9 @@ async function routeApi(
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
-    archiveBoxes: archiveBoxes(signInOn(env) ? env.BOX_ARCHIVE_IDS : undefined),
+    archiveBoxes: archiveBoxes(
+      signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
+    ),
     meAccount:
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
@@ -528,6 +541,37 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
 // console, no referrer to the
 // claws a person opens. Styles allow inline, for the style tags the UI
 // library adds.
+async function handleConsoleSignIn(request: Request, url: URL, env: Env) {
+  if (signInOn(env) || !archiveAccessOn(env) || !isSignInPath(url.pathname))
+    return handleSignIn(request, env)
+  try {
+    const identity = await verifyAccess(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: env.ACCESS_AUD,
+    })
+    const session = await archiveAccessSession(request, identity.uid)
+    if (!session) return json({ error: 'not signed in', reason: 'access' }, 401)
+    if (request.method === 'GET' && url.pathname === SIGN_IN)
+      await authorizeArchiveSignIn(
+        {
+          archiveBoxes: archiveBoxes(env.BOX_ARCHIVE_IDS),
+          claws: env.CLAWS,
+          data: consoleData(env),
+          dir: directoryFrom(env),
+          identity,
+        },
+        url.searchParams.get('archive')
+      )
+    return handleSignIn(request, env, {}, session)
+  } catch (error) {
+    if (error instanceof AccessError)
+      return json({ error: 'not signed in', reason: 'access' }, 401)
+    if (error instanceof HttpError)
+      return json({ error: error.message }, error.status)
+    throw error
+  }
+}
+
 const security = {
   'content-security-policy': [
     "default-src 'self'",
@@ -561,7 +605,7 @@ export default {
       res = refusedByFreeze(request, url, env)
         ? paused()
         : url.pathname.startsWith('/auth/')
-          ? ((await handleSignIn(request, env)) ??
+          ? ((await handleConsoleSignIn(request, url, env)) ??
             handleSignOut(request, env) ??
             (await env.ASSETS.fetch(request)))
           : url.pathname.startsWith('/api/runner/')

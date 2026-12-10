@@ -83,6 +83,11 @@ cookie kind, so there is no new secret. Order: apply `tofu/keycloak` (the
 `console-signin` client), then one console apply with `console_signin = true`
 and the bundle that has `ui/worker/signin.ts`.
 
+With Cloudflare Access on the whole console, Archive keeps the existing
+Access session and asks for a fresh Keycloak sign-in for the same person and
+box. Set `box_archive_ids` to admit new Archive requests for those boxes.
+Removing a box from the list leaves Cancel Archive and Unarchive available.
+
 Error reports (optional):
 
 | Name | Kind | Value |

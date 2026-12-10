@@ -402,7 +402,9 @@ def archive_gateway_epoch() -> str:
 
 def check_archive_worktrees() -> None:
     # OpenClaw's state archive does not cover the separate bare-metal filesystem.
-    if WORKTREES.is_dir() and any(WORKTREES.iterdir()):
+    if WORKTREES.is_symlink() or not WORKTREES.is_dir() or not WORKTREES.is_mount():
+        raise Failed("mount and verify the separate worktree filesystem before archiving this server")
+    if any(WORKTREES.iterdir()):
         raise Failed("save and verify the separate worktree filesystem before archiving this server")
 
 

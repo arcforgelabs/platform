@@ -481,11 +481,27 @@ describe('Agents page', () => {
   })
 
   it.each([
-    { verb: 'Archive', initial: 'available', pending: 'archiving' },
-    { verb: 'Unarchive', initial: 'archived', pending: 'unarchiving' },
+    {
+      verb: 'Archive',
+      initial: 'available',
+      pending: 'archiving',
+      fresh: false,
+    },
+    {
+      verb: 'Unarchive',
+      initial: 'archived',
+      pending: 'unarchiving',
+      fresh: false,
+    },
+    {
+      verb: 'Archive',
+      initial: 'available',
+      pending: 'archiving',
+      fresh: true,
+    },
   ] as const)(
-    'lets the Owner confirm $verb for the named agent',
-    async ({ verb, initial, pending }) => {
+    'lets the Owner confirm $verb for the named agent (fresh sign-in needed: $fresh)',
+    async ({ verb, initial, pending, fresh }) => {
       const box: Claw = {
         ...claws[0],
         name: 'c7k2mq',
@@ -493,8 +509,10 @@ describe('Agents page', () => {
         archive: initial,
       }
       const post = vi.fn(async (url: string, init?: RequestInit) => {
-        if (init?.method === 'POST')
+        if (init?.method === 'POST') {
+          if (fresh) return Response.json({ reason: 'fresh' }, { status: 401 })
           return Response.json({ status: pending }, { status: 202 })
+        }
         if (url.endsWith('/removal')) return Response.json({ removal: null })
         if (url.endsWith('/resize'))
           return Response.json({ resize: null, sizes: [] })
@@ -534,6 +552,12 @@ describe('Agents page', () => {
           body: JSON.stringify({ confirm: 'c7k2mq' }),
         })
       )
+      if (fresh) {
+        await expect
+          .element(s.getByRole('link', { name: 'Sign in again to continue' }))
+          .toHaveAttribute('href', '/api/high/claws/c7k2mq/archive-ready')
+        return
+      }
       await expect
         .element(s.getByText(`${verb.slice(0, -1)}ing`, { exact: true }))
         .toBeVisible()

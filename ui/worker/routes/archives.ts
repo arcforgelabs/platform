@@ -2,12 +2,18 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
-import { json, type Route } from './context'
+import { SIGN_IN } from '../signin'
+import { json, type Route, type RouteContext } from './context'
 
 const BOX = '[bc][0-9a-hjkmnp-tv-z]{5}'
 const ASK = new RegExp(
   `^/api/high/claws/(${BOX})/(archive|unarchive|cancel-archive)$`
 )
+const READY = new RegExp(`^/api/high/claws/(${BOX})/archive-ready$`)
+
+export function archiveBoxOnPath(path: string): string | undefined {
+  return (ASK.exec(path) ?? READY.exec(path))?.[1]
+}
 
 type ArchiveRow = {
   id: string
@@ -59,18 +65,53 @@ export async function archiveConflict(
   )
 }
 
-export const handleArchives: Route = async (request, ctx) => {
-  const action = ASK.exec(ctx.url.pathname)
-  if (!action) return null
-  const [, box, verb] = action
-  if (!ctx.data || !ctx.dir) return json({ error: 'not found' }, 404)
-  if (request.method !== 'POST')
-    return json({ error: 'method not allowed' }, 405)
+type ArchiveActor = Pick<RouteContext, 'identity' | 'dir' | 'claws'>
+
+async function archiveAccount(ctx: ArchiveActor, box: string): Promise<string> {
+  if (!ctx.dir) throw new HttpError(404, 'not found')
   const record = parseClaws(await ctx.claws.get('claws')).find(
     (r) => r.name === box && r.account
   )
   if (!record?.account) throw new HttpError(404, 'not found')
   await authorizeBox(ctx.dir, ctx.identity, record.account, box, 'boxes.remove')
+  return record.account
+}
+
+export async function authorizeArchiveSignIn(
+  ctx: ArchiveActor & Pick<RouteContext, 'data' | 'archiveBoxes'>,
+  box: string | null
+): Promise<void> {
+  if (!box || !ctx.data) throw new HttpError(404, 'not found')
+  const account = await archiveAccount(ctx, box)
+  if (
+    !ctx.archiveBoxes?.has(box) &&
+    !(await archiveConflict(await ctx.data.forAccount(account), box))
+  )
+    throw new HttpError(404, 'not found')
+}
+
+export const handleArchives: Route = async (request, ctx) => {
+  const path = ctx.url.pathname
+  const ready = READY.exec(path)
+  const action = ASK.exec(path) ?? ready
+  if (!action) return null
+  const [, box, verb] = action
+  if (!ctx.data || !ctx.dir) return json({ error: 'not found' }, 404)
+  if (request.method !== (ready ? 'GET' : 'POST'))
+    return json({ error: 'method not allowed' }, 405)
+  if (ready) {
+    await authorizeArchiveSignIn(ctx, box)
+    const query = new URLSearchParams({
+      archive: box,
+      fresh: '1',
+      to: '/agents',
+    })
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${SIGN_IN}?${query}`, 'cache-control': 'no-store' },
+    })
+  }
+  const account = await archiveAccount(ctx, box)
   if (!ctx.identity.fresh)
     return json({ error: 'Sign in again to continue.', reason: 'fresh' }, 401)
 
@@ -79,7 +120,7 @@ export const handleArchives: Route = async (request, ctx) => {
   } | null
   if (content?.confirm !== box)
     return json({ error: `Type the agent ID ${box} to continue.` }, 400)
-  const db = await ctx.data.forAccount(record.account)
+  const db = await ctx.data.forAccount(account)
   const current = (await openArchives(db)).get(box)
   const status = current ? archiveStatus(current) : null
   const now = Date.now()
@@ -157,7 +198,7 @@ export const handleArchives: Route = async (request, ctx) => {
       ON CONFLICT DO NOTHING
     `
         )
-        .bind(crypto.randomUUID(), ctx.identity.uid, now, box, record.account)
+        .bind(crypto.randomUUID(), ctx.identity.uid, now, box, account)
         .run()
       if (!queued.meta.changes)
         return json(
@@ -173,7 +214,7 @@ export const handleArchives: Route = async (request, ctx) => {
       throw error
     }
   }
-  await audit(ctx, record.account, `box.${verb}`, box)
+  await audit(ctx, account, `box.${verb}`, box)
   return json(
     {
       status:

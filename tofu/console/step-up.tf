@@ -83,10 +83,10 @@ variable "box_archive_ids" {
 
   validation {
     condition = length(var.box_archive_ids) == 0 || (
-      var.console_signin && var.order_db_bound &&
+      var.order_db_bound &&
       alltrue([for id in var.box_archive_ids : can(regex("^[bc][0-9a-hjkmnp-tv-z]{5}$", id))])
     )
-    error_message = "Archive needs a valid list of box IDs, console_signin and order_db_bound."
+    error_message = "Archive needs valid box IDs and order_db_bound."
   }
 }
 

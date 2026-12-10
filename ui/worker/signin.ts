@@ -37,6 +37,7 @@ import {
 export const CLIENT_ID = 'console-signin'
 export const SIGN_IN = '/auth/sign-in'
 const CALLBACK = '/auth/callback'
+const ARCHIVE_COOKIE = '__Host-af-archive'
 const SIGNIN_COOKIE = '__Host-af-signin'
 const SIGNIN_FLOW_COOKIE = '__Host-af-signin-flow'
 const SIGNIN_TRIED_COOKIE = '__Host-af-signin-tried'
@@ -54,8 +55,10 @@ export const CHECK_MS = 5 * 60 * 1000
 export const GRACE_MS = 15 * 60 * 1000
 // A fresh sign-in (prompt=login) must be this new when it comes back.
 const FRESH_SECONDS = 2 * 60
+const ARCHIVE_FRESH_SECONDS = 10 * 60
 
 const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const BOX = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const AMR = ['pwd', 'otp', 'hwk']
 // A console path to come back to: one leading slash, never another site.
 const BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/
@@ -76,12 +79,16 @@ export type Deps = {
   now?: number
 }
 
+type AccessSession = { uid: string; session: string }
+type ArchiveSession = AccessSession & { box: string }
+
 type Flow = {
   state: string
   nonce: string
   verifier: string
   to: string
   fresh: boolean
+  archive?: ArchiveSession
   exp: number
 }
 
@@ -116,10 +123,54 @@ export function signInOn(env: SignInEnv): boolean {
   )
 }
 
-// One key for the flow cookie and one for the session cookie (and the
-// account page has its own), so no sealed value opens as another kind.
-const keyOf = (env: SignInEnv, kind: 'flow' | 'held') =>
+export function archiveAccessOn(env: SignInEnv): boolean {
+  return !!(env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET)
+}
+
+export function isSignInPath(path: string): boolean {
+  return path === SIGN_IN || path === CALLBACK
+}
+
+// Each cookie has its own key. An archive grant cannot open as a session.
+const keyOf = (env: SignInEnv, kind: 'flow' | 'held' | 'archive') =>
   cookieKey(env.KEYCLOAK_CLIENT_SECRET as string, `console-signin-${kind}-v1`)
+
+// Call after checking the Access assertion. A new Access session needs its
+// own Keycloak check, even when the same person signs back in.
+export async function archiveAccessSession(
+  request: Request,
+  uid: string
+): Promise<AccessSession | null> {
+  const assertion = request.headers.get('cf-access-jwt-assertion')
+  if (!assertion || !UID.test(uid)) return null
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(assertion)
+  )
+  return { uid, session: b64url(new Uint8Array(digest)) }
+}
+
+export async function archiveFresh(
+  request: Request,
+  env: SignInEnv,
+  uid: string,
+  box: string,
+  now = Date.now()
+): Promise<boolean> {
+  if (!archiveAccessOn(env)) return false
+  const access = await archiveAccessSession(request, uid)
+  if (!access) return false
+  const cookie = await open<ArchiveSession & { exp: number }>(
+    await keyOf(env, 'archive'),
+    cookieOf(request, ARCHIVE_COOKIE),
+    now
+  )
+  return (
+    cookie?.uid === uid &&
+    cookie.box === box &&
+    cookie.session === access.session
+  )
+}
 
 const issuerOf = (env: SignInEnv) =>
   (env.KEYCLOAK_ISSUER as string).replace(/\/+$/, '')
@@ -257,11 +308,13 @@ async function limited(request: Request, env: SignInEnv): Promise<boolean> {
 export async function handleSignIn(
   request: Request,
   env: SignInEnv,
-  deps: Deps = {}
+  deps: Deps = {},
+  access?: AccessSession
 ): Promise<Response | null> {
   const url = new URL(request.url)
-  if (url.pathname !== SIGN_IN && url.pathname !== CALLBACK) return null
-  if (!signInOn(env)) return noStore(404)
+  if (!isSignInPath(url.pathname)) return null
+  const archiveAccess = !signInOn(env)
+  if (archiveAccess && (!archiveAccessOn(env) || !access)) return noStore(404)
   if (request.method !== 'GET') return noStore(405, { allow: 'GET' })
   if (await limited(request, env)) return noStore(429, { 'retry-after': '60' })
   const now = deps.now ?? Date.now()
@@ -271,7 +324,14 @@ export async function handleSignIn(
   const redirectUri = `${origin}${CALLBACK}`
 
   if (url.pathname === SIGN_IN) {
+    const box = url.searchParams.get('archive')
+    const archive =
+      archiveAccess && box && BOX.test(box) && access
+        ? { ...access, box }
+        : undefined
+    if (archiveAccess && !archive) return noStore(404)
     if (
+      !archiveAccess &&
       cookieOf(request, SIGNIN_TRIED_COOKIE) &&
       !(await open<Held>(key, cookieOf(request, SIGNIN_COOKIE), now))
     )
@@ -281,7 +341,8 @@ export async function handleSignIn(
       nonce: random(24),
       verifier: random(32),
       to: safeBack(url.searchParams.get('to')),
-      fresh: url.searchParams.get('fresh') === '1',
+      fresh: archiveAccess || url.searchParams.get('fresh') === '1',
+      archive,
       exp: now + FLOW_SECONDS * 1000,
     }
     const q = new URLSearchParams({
@@ -322,14 +383,22 @@ export async function handleSignIn(
   const code = url.searchParams.get('code')
   if (!flow || url.searchParams.get('state') !== flow.state || !code)
     return failed([clearFlow])
+  if (
+    archiveAccess
+      ? !access ||
+        !flow.archive ||
+        flow.archive.uid !== access.uid ||
+        flow.archive.session !== access.session
+      : flow.archive
+  )
+    return failed([clearFlow])
   const got = await tokenCall(env, deps, {
     grant_type: 'authorization_code',
     code,
     redirect_uri: redirectUri,
     code_verifier: flow.verifier,
   })
-  if (!got || got.status !== 200 || typeof got.json.refresh_token !== 'string')
-    return failed([clearFlow])
+  if (!got || got.status !== 200) return failed([clearFlow])
   const claims = await checkIdToken(got.json.id_token, env, deps, flow.nonce)
   if (!claims) return failed([clearFlow])
   // A fresh sign-in that came back without a new sign-in would send the
@@ -339,6 +408,30 @@ export async function handleSignIn(
     !(claims.authTime && now / 1000 - claims.authTime <= FRESH_SECONDS)
   )
     return failed([clearFlow])
+  if (flow.archive) {
+    const authTime = claims.authTime ?? 0
+    if (claims.uid !== flow.archive.uid || authTime > now / 1000 + 30)
+      return failed([clearFlow])
+    const grant = {
+      ...flow.archive,
+      exp: (authTime + ARCHIVE_FRESH_SECONDS) * 1000,
+    }
+    const headers = new Headers({
+      location: flow.to,
+      'cache-control': 'no-store',
+    })
+    headers.append('set-cookie', clearFlow)
+    headers.append(
+      'set-cookie',
+      setCookie(
+        ARCHIVE_COOKIE,
+        await seal(await keyOf(env, 'archive'), grant),
+        ARCHIVE_FRESH_SECONDS
+      )
+    )
+    return new Response(null, { status: 302, headers })
+  }
+  if (typeof got.json.refresh_token !== 'string') return failed([clearFlow])
   const held: Held = {
     ...claims,
     issuedAt: Math.floor(now / 1000),
