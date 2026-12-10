@@ -46,13 +46,13 @@ Keep a previous release available for recovery.
 ## Install and update
 
 On Ubuntu x64, download the `.deb` and use `sudo apt install ./<filename>.deb`.
-Start **Arc Forge OpenClaw** from the app menu and add the remote Gateway in
+Start **Arc Forge OpenClaw Desktop** from the app menu and add the remote Gateway in
 Connection Settings.
 
 On Windows, download the same file and install it from the Ubuntu WSL terminal
 with `sudo apt install /mnt/c/Users/<you>/Downloads/<filename>.deb`. Start the
 remote profile with `openclaw-arcforge-wsl --gateway <address-from-platform>`.
-Then use **Arc Forge OpenClaw** from Start to reopen that profile. Use the
+Then use **Arc Forge OpenClaw Desktop (Ubuntu)** from Start to reopen that profile. Use the
 same Ubuntu and Windows user accounts on later launches. The launcher
 keeps its keyring encrypted and uses Windows user protection to unlock it.
 Run `openclaw-arcforge-wsl --self-test` for an isolated unlock and reopen check.

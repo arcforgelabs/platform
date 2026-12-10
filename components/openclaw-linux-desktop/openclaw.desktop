@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Arc Forge OpenClaw
+Name=Arc Forge OpenClaw Desktop
 Comment=OpenClaw Linux companion
 Exec=openclaw-arcforge-wsl --open
 Icon=openclaw-arcforge-desktop
