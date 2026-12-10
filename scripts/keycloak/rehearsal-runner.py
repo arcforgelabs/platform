@@ -326,7 +326,10 @@ class Lease:
                         timeout=timeout, check=check).returncode == 0
 
     def tailnet_addresses(self, nodes):
-        domain, peers = self.tailnet_status()
+        status = self.tailnet_status()
+        if status is None:
+            return False
+        domain, peers = status
         for name, node in nodes.items():
             dns_name = f"{node['hostname']}.{domain}"
             matches = [p for p in peers if p.get("DNSName", "").rstrip(".") == dns_name and p.get("Online")
@@ -340,14 +343,22 @@ class Lease:
         return True
 
     def tailnet_status(self):
-        observed = json.loads(command(["/usr/bin/tailscale", "status", "--json"], timeout=8).stdout)
+        try:
+            observed = json.loads(command(["/usr/bin/tailscale", "status", "--json"], timeout=8).stdout)
+        except (subprocess.SubprocessError, ValueError):
+            return None
         domain = (observed.get("CurrentTailnet") or {}).get("MagicDNSSuffix")
-        if observed.get("BackendState") != "Running" or not domain:
-            raise RuntimeError("gateway tailnet status is unavailable")
+        # Self.Online comes from the live control-plane map poll. Running alone can report cached peers.
+        if (observed.get("BackendState") != "Running" or not domain
+                or (observed.get("Self") or {}).get("Online") is not True):
+            return None
         return domain.rstrip("."), (observed.get("Peer") or {}).values()
 
     def verify_tailnet_removal(self):
-        domain, peers = self.tailnet_status()
+        status = self.tailnet_status()
+        if status is None:
+            raise RuntimeError("waiting for a live gateway tailnet status to verify device cleanup")
+        domain, peers = status
         names = {f"{self.tag}-{node}.{domain}" for node in ("a", "b")}
         if any(peer.get("DNSName", "").rstrip(".") in names for peer in peers):
             raise RuntimeError("waiting for ephemeral rehearsal devices to expire from the tailnet")
