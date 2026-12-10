@@ -12,6 +12,7 @@ FOLLOWER_GAUGE = re.compile(
     r'vault_raft_storage_follower_(last_heartbeat_ms|applied_index_delta)'
     r'\{peer_id="([^"]+)"\} (\S+)'
 )
+HEALTH_PATH = "/v1/sys/health?standbyok=true"
 
 
 def read(address, path):
@@ -25,7 +26,7 @@ def read(address, path):
 def check(voters):
     active = []
     for name, address in voters.items():
-        health = json.loads(read(address, "/v1/sys/health?standbyok=true"))
+        health = json.loads(read(address, HEALTH_PATH))
         if health.get("standby") is False:
             active.append(name)
         elif health.get("standby") is not True:
@@ -33,7 +34,10 @@ def check(voters):
     if len(active) != 1:
         raise ValueError("Expected one active OpenBao voter")
 
-    text = read(voters[active[0]], "/v1/sys/metrics?format=prometheus")
+    leader = voters[active[0]]
+    text = read(leader, "/v1/sys/metrics?format=prometheus")
+    if json.loads(read(leader, HEALTH_PATH)).get("standby") is not False:
+        raise ValueError("OpenBao leadership changed while reading Raft telemetry")
     gauges = {}
     for line in text.splitlines():
         sample = FOLLOWER_GAUGE.fullmatch(line)

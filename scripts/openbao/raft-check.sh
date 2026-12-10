@@ -17,11 +17,17 @@ case "$*" in
   --members) mode=members ;;
   *) die "raft-check takes no arguments, --addresses, or --members" ;;
 esac
-BAO_ADDR="$(bao_addr prod-forge-openbao)"
+if [ "$mode" = members ]; then
+  need_tools curl
+  BAO_ADDR="$(bao_any_addr)"
+else
+  BAO_ADDR="$(bao_addr prod-forge-openbao)"
+fi
 export BAO_ADDR
 # Each voter must be listed at its own tailnet name (#1168): a loopback
 # address works only while that voter leads, so failover would break.
-suffix="${BAO_ADDR#https://prod-forge-openbao.}"
+suffix="${BAO_ADDR#https://}"
+suffix="${suffix#*.}"
 suffix="${suffix%:8200}"
 BAO_TOKEN="$(gateway_login)"
 export BAO_TOKEN

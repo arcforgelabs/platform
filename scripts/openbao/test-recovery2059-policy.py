@@ -308,8 +308,9 @@ listener "tcp" {{
                                      {'csr': csr.decode(), 'common_name': 'recovery2059-stack-write',
                                       'ttl': '3s'})['data']['certificate']
                 (work/'requester.crt').write_text(short_leaf)
-                short_role = dict(role, certificate=short_leaf, token_ttl='15s',
-                                  token_max_ttl='15s', token_explicit_max_ttl='15s')
+                # Keep the ordinary session TTL to isolate leaf expiry from
+                # session expiry. The next login tests a much shorter session.
+                short_role = dict(role, certificate=short_leaf)
                 checked('auth/cert/certs/recovery2059-stack-write', short_role)
                 leaf_session = checked('auth/cert/login', {}, token='', cert='requester')['auth']
                 leaf_wrap = checked('kv-admin/data/platform/stack-write', token=leaf_session['client_token'])['wrap_info']
@@ -330,9 +331,7 @@ listener "tcp" {{
                 assert api('sys/wrapping/unwrap', {'token': expiring_wrap['token']}, token='')[0] >= 400
                 assert checked('sys/wrapping/unwrap', {'token': leaf_wrap['token']}, token='')['data']['data'] == {
                     'token': 'approved-stack-write'}
-                checked('auth/token/revoke-accessor', {'accessor': leaf_session['accessor']})
                 assert api('sys/wrapping/unwrap', {'token': leaf_wrap['token']}, token='')[0] >= 400
-                checked('auth/token/revoke-accessor', {'accessor': leaf_wrap['accessor']})
                 (work/'requester.crt').write_bytes(leaf)
                 checked('auth/cert/certs/recovery2059-stack-write', role)
                 print('PASS elapsed token/wrapper expiry; GAP: expired leaf still permits existing approved deferred read')

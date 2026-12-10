@@ -20,10 +20,16 @@ class RaftCheckTest(unittest.TestCase):
             tools = {
                 "id": '#!/bin/sh\necho 0\n',
                 "tailscale": '#!/bin/sh\necho \'{"MagicDNSSuffix":"example.ts.net"}\'\n',
+                "curl": '''#!/bin/bash
+case "${*: -1}" in
+  https://prod-forge-openbao-2.example.ts.net:8200/v1/sys/health) printf 200 ;;
+  *) printf 000 ;;
+esac
+''',
                 "bao": '''#!/bin/sh
 case "$1" in
  login) echo synthetic-sensitive-token ;;
- operator) cat "$PEERS" ;;
+ operator) printf '%s' "$BAO_ADDR" > "$PEERS.address"; cat "$PEERS" ;;
 esac
 ''',
             }
@@ -76,6 +82,7 @@ esac
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
                 self.assertEqual(result.returncode == 0, declared is not None, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), declared or [])
+                self.assertEqual((root / "peers.json.address").read_text(), "https://prod-forge-openbao-2.example.ts.net:8200")
             result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"],
                                     text=True, capture_output=True, env=env)
             self.assertNotEqual(result.returncode, 0)
@@ -110,6 +117,10 @@ class RaftHealthTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "no healthy Raft heartbeat"):
                         health.check(voters)
+        observations = [json.dumps({"standby": standby}) for standby in (False, True, True)]
+        with patch.object(health, "read", side_effect=[*observations, healthy, json.dumps({"standby": True})]):
+            with self.assertRaisesRegex(ValueError, "leadership changed"):
+                health.check(voters)
 
 
 class CeremonyTest(unittest.TestCase):

@@ -13,19 +13,6 @@
     openbao_previous_version: "2.7.1"
     openbao_previous_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
   tasks:
-    - name: Read main OpenBao seal status over verified tailnet TLS
-      ansible.builtin.uri:
-        url: https://prod-forge-openbao.tail652898.ts.net:8200/v1/sys/seal-status
-        return_content: true
-      register: openbao_main_seal
-      check_mode: false
-    - name: Refuse until the main voter is migrated and unsealed
-      ansible.builtin.assert:
-        that:
-          - openbao_main_seal.json.type == 'transit'
-          - not openbao_main_seal.json.sealed
-          - not (openbao_main_seal.json.migration | default(false))
-        quiet: true
     # A voter restart can move leadership. While any voter is listed at a
     # loopback address, a leader move stops the vault (#1216, 14 Nov 2026).
     # raft-recover is the repair; this run refuses until then.
@@ -49,6 +36,21 @@
       ansible.builtin.set_fact:
         openbao_serving: "{{ openbao_voter_health.results | selectattr('status', 'defined') | selectattr('status', 'equalto', 200) | list }}"
         openbao_unregistered: "{{ groups['openbao'] | difference(openbao_registered_voters.stdout_lines) | sort }}"
+
+    - name: Verify the transit seal on each serving voter
+      ansible.builtin.uri:
+        url: "https://{{ item.item }}.tail652898.ts.net:8200/v1/sys/seal-status"
+        return_content: true
+      loop: "{{ openbao_serving }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: openbao_seal_status
+      check_mode: false
+      failed_when: >-
+        openbao_seal_status.status | default(-1) != 200 or
+        openbao_seal_status.json.type | default('') != 'transit' or
+        openbao_seal_status.json.sealed | default(true) or
+        openbao_seal_status.json.migration | default(false)
 
     - name: Identify the leader, unavailable members, and running versions
       ansible.builtin.set_fact:
@@ -129,7 +131,9 @@
         url: "https://{{ inventory_hostname }}.tail652898.ts.net:8200/v1/sys/health?standbyok=true"
         return_content: true
       register: openbao_repaired
-      until: openbao_repaired.json.version | default('') == hostvars['localhost'].openbao_rollout_version
+      until:
+        - openbao_repaired.status | default(-1) == 200
+        - openbao_repaired.json.version | default('') == hostvars['localhost'].openbao_rollout_version
       retries: 60
       delay: 2
       delegate_to: localhost
