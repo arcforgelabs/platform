@@ -64,11 +64,22 @@ PY
 
 cd -- "$source"
 corepack enable
+export npm_config_cache="$work/npm-cache"
 pnpm install --frozen-lockfile --prefer-offline \
+  --store-dir "$work/pnpm-store" \
   --config.ignore-scripts=false --config.engine-strict=false \
   --config.enable-pre-post-scripts=true --config.side-effects-cache=true
 
-# Reuse the upstream Tauri build, runtime staging, and native browser fixture.
+# Stage the bundled runtime first. The JS build and package-manager stores
+# would otherwise fill the hosted runner's disk during compilation and bundling.
+df -h "$work"
+node apps/linux/scripts/stage-runtime.mjs
+test -s apps/linux/src-tauri/target/desktop-runtime/manifest.json
+test "$(realpath "$work")" = "$(dirname "$source")"
+rm -rf -- "$work/npm-cache" "$work/pnpm-store" "$source/node_modules" "$source/dist"
+df -h "$work"
+
+# Reuse the upstream Tauri bundle and native browser fixtures.
 cd apps/linux/src-tauri
 export ARCFORGE_DESKTOP_DEB=1
 config=$(jq -cn --arg version "$version" '{
@@ -76,6 +87,7 @@ config=$(jq -cn --arg version "$version" '{
   productName: "Arc Forge OpenClaw",
   mainBinaryName: "openclaw-arcforge-desktop",
   identifier: "au.arcforge.openclaw.desktop",
+  build: {beforeBuildCommand: null},
   plugins: {"deep-link": {desktop: {schemes: []}}},
   bundle: {
     createUpdaterArtifacts: false,
@@ -83,13 +95,16 @@ config=$(jq -cn --arg version "$version" '{
       deb: {
         depends: ["gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad",
                   "dbus", "libglib2.0-bin", "gnome-keyring", "python3", "python3-gi"],
-        files: {"/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl"}
+        files: {
+          "/usr/bin/openclaw-arcforge-wsl": "target/arcforge/openclaw-arcforge-wsl",
+          "/usr/share/doc/arc-forge-openclaw/LICENSE": "../../../LICENSE"
+        }
       }
     }
   }
 }')
 install -Dm755 "$component/openclaw-arcforge-wsl" target/arcforge/openclaw-arcforge-wsl
-pnpm dlx @tauri-apps/cli@2.11.4 build --bundles deb --config "$config"
+pnpm --store-dir "$work/pnpm-store" dlx @tauri-apps/cli@2.11.4 build --bundles deb --config "$config"
 shopt -s nullglob
 packages=(target/release/bundle/deb/*.deb)
 [[ "${#packages[@]}" -eq 1 ]]
@@ -104,6 +119,7 @@ launcher="$work/package/usr/bin/openclaw-arcforge-wsl"
 test -x "$work/package/usr/bin/openclaw-arcforge-desktop"
 test -x "$launcher"
 cmp "$component/openclaw-arcforge-wsl" "$launcher"
+cmp ../../../LICENSE "$work/package/usr/share/doc/arc-forge-openclaw/LICENSE"
 sudo apt-get install -y --reinstall -- "$package"
 cmp "$work/package/usr/bin/openclaw-arcforge-desktop" /usr/bin/openclaw-arcforge-desktop
 cmp "$launcher" /usr/bin/openclaw-arcforge-wsl
