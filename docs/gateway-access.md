@@ -649,6 +649,16 @@ no deletion step. For a read-only inventory, invoke the wrapper at most once
 for a new reviewed commit. Reconcile refusals or uncertain runs from their
 job receipts. The wrapper stages source before approval and replaces earlier
 staging of the same commit, even when candidate execution never starts.
+
+The approved cleanup of the initial inventory runs in the production
+gateway's `tools-run` shelf phase after its ordinary drift check and exact
+hardware approval. It removes only old `check-<sha>` directories from before
+the #2157 scan, at most 57. It preserves the inventory copy, pinned and retained
+sources, process references and mounted paths. Bare role copies remain outside
+its scope. The cleanup records a one-time receipt under `/var/lib/platform-role`
+before deleting; consult that receipt after an uncertain result. The job also
+reports allocated bytes visible in deleted, open files on the root filesystem.
+Interpret that count alongside any unreadable process entries.
 `keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
