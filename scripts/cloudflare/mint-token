@@ -2335,17 +2335,9 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
                         problems.append({"env_file": path, "problem": "unknown OpenBao S3 key pair; nothing rotated"})
                         continue
                 else:
-                    # Match ordinary names in either order. Custom names
-                    # retain the adjacent layout written by mint-token.
-                    secret_name = None
-                    suffix = re.search(r"(?:ACCESS_KEY_ID|access_key_id)$", key)
-                    if suffix:
-                        ending = "SECRET_ACCESS_KEY" if suffix[0].isupper() else "secret_access_key"
-                        named_pair = key[:suffix.start()] + ending
-                        if named_pair in keys:
-                            secret_name = named_pair
-                    if not secret_name:
-                        secret_name = lines[i + 1].partition("=")[0] if i + 1 < len(lines) else None
+                    # Keep the adjacent layout written by mint-token, even
+                    # when the field names resemble a different key pair.
+                    secret_name = lines[i + 1].partition("=")[0] if i + 1 < len(lines) else None
                     if not secret_name:
                         unmatched.setdefault(value, set()).add(path)
                         continue
@@ -2453,6 +2445,15 @@ def swap_lines(lines: list[str], new: dict[str, str]) -> str:
     return "".join(f"{line}\n" for line in out)
 
 
+def covers_resource(resources: dict, resource: str, account: str) -> bool:
+    wildcard = resource.rsplit(".", 1)[0] + ".*"
+    if resources.get(resource) == "*" or resources.get(wildcard) == "*":
+        return True
+    # Cloudflare puts an all-zones policy inside the owning account.
+    zones = resources.get(account)
+    return resource.startswith(f"{ZONE_SCOPE}.") and isinstance(zones, dict) and zones.get(wildcard) == "*"
+
+
 def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> None:
     if set(plan["openbao_stacks"]) != switched_stacks():
         # One list too short rotates a key file that nothing reads; one too
@@ -2531,10 +2532,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, plan: dict) -> No
             extra[zone] = wanted(file, zone_row["permissions"], ZONE_SCOPE, "zone")
         blocked = False
         for resource, groups in extra.items():
-            wildcard = resource.rsplit(".", 1)[0] + ".*"
-            applicable = [p for p in policies if any(
-                (p.get("resources") or {}).get(key) == "*" for key in (resource, wildcard)
-            )]
+            applicable = [p for p in policies if covers_resource(p.get("resources") or {}, resource, account)]
             allow = {g["id"] for p in applicable if p.get("effect", "allow") == "allow" for g in p.get("permission_groups") or []}
             deny = {g["id"] for p in applicable if p.get("effect") == "deny" for g in p.get("permission_groups") or []}
             needed = {g["id"]: g for g in groups}

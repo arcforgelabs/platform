@@ -1915,15 +1915,23 @@ class CustomersKeyScopes(KeyScopes):
 
     def test_a_denied_permission_is_not_reported_as_granted(self):
         apply_token = next(token for token in self.tokens if token["id"] == "tok-apply")
-        apply_token["policies"].append({
-            "effect": "deny", "resources": {"com.cloudflare.api.account.*": "*"},
-            "permission_groups": [{"id": "g-workers-scripts-write"}],
-        })
-        (self.state / "existing.json").write_text(json.dumps(self.tokens))
-        with self.assertRaisesRegex(m.Refused, r"apply/customers\.env has a conflicting Cloudflare permission deny"):
-            self.job()
-        self.assertEqual((self.reads(), self.deleted()), (1, []))
-        self.assertFalse((self.state / "post.json").exists())
+        original = apply_token["policies"]
+        denies = [
+            ({"com.cloudflare.api.account.*": "*"}, "g-workers-scripts-write"),
+            ({"com.cloudflare.api.account.fdc03af65091401927c0557d895df743": {
+                "com.cloudflare.api.account.zone.*": "*",
+            }}, "g-workers-routes-write"),
+        ]
+        for approval_count, (resources, group) in enumerate(denies, start=1):
+            with self.subTest(group=group):
+                apply_token["policies"] = [*original, {
+                    "effect": "deny", "resources": resources, "permission_groups": [{"id": group}],
+                }]
+                (self.state / "existing.json").write_text(json.dumps(self.tokens))
+                with self.assertRaisesRegex(m.Refused, r"apply/customers\.env has a conflicting Cloudflare permission deny"):
+                    self.job()
+                self.assertEqual((self.reads(), self.deleted()), (approval_count, []))
+                self.assertFalse((self.state / "post.json").exists())
 
     def test_a_missing_file_or_row_stops_before_any_approval(self):
         def missing():

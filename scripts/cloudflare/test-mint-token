@@ -831,6 +831,7 @@ class MintTokenTest(unittest.TestCase):
         env = read(self.console).replace("AWS_ACCESS_KEY_ID", "custom_access_key_id").replace(
             "AWS_SECRET_ACCESS_KEY", "different_secret_name"
         )
+        env += "unrelated_key_id=unchanged\ncustom_secret_access_key=other_synthetic\n"
         with open(self.console, "w") as f:
             f.write(env)
 
@@ -840,6 +841,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(len(report["rotated"]), 1)
         self.assertIn(f"custom_access_key_id={report['rotated'][0]['id']}\n", read(self.console))
         self.assertIn(f"different_secret_name={hashlib.sha256(MINTED.encode()).hexdigest()}\n", read(self.console))
+        self.assertIn("custom_secret_access_key=other_synthetic\n", read(self.console))
         self.assertEqual(self.deleted(), ["tok-cf"])
 
     def configure_zone_rotation(self):
