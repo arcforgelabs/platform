@@ -86,6 +86,10 @@ paths = ["ui/**", "extensions/**"]
 outside = "the console or an extension: its own release"
 
 [[rule]]
+paths = ["components/openclaw-linux-desktop/**"]
+outside = "the Linux desktop release uses its GitHub workflow"
+
+[[rule]]
 paths = ["hosts/**", "configs/**", "workstations/**"]
 outside = "another host (Haven, a maintenance host, a workstation): its own owner"
 
