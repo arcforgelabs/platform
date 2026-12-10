@@ -1,4 +1,4 @@
-"""Remove only old check copies from the inventory approved in PR #2157."""
+"""Remove a named batch of old gateway role check copies."""
 
 import json
 import os
@@ -14,9 +14,17 @@ ROLE_ROOT = inventory["ROLE_ROOT"]
 PROC_ROOT = Path("/proc")
 CHECK_COPY = re.compile(r"check-[0-9a-f]{40}")
 INVENTORY_STARTED_NS = 1796861477 * 1_000_000_000
-MAX_COPIES = 57
 RECEIPT = "check-copy-cleanup-2157.jsonl"
 QUARANTINE = "check-copy-cleanup-2157.pending"
+# Measured in job 20261210T043313Z-f95dfcaa. The run still checks each
+# directory's identity, age, mounts and references before it can be moved.
+CHECK_COPIES = frozenset({
+    "check-94f2ff5dcb90b6bf8890990670bb0ea4624a74ae",
+    "check-95a10761770a7c7abee2e171fd59eba39cadad1a",
+    "check-c45aa50263affc28c6a5c556b35a3e090c7e5c7b",
+    "check-cab872dae2e3a1ae4e79cd4d7f49dc6d1d7d2760",
+    "check-e860d1658190791d6e22a8329a00c94b4acbc205",
+})
 # The first inventory reported these protected check names in its complete
 # source-reference map. Keep them even if their live references have changed.
 PRESERVE = {
@@ -130,10 +138,13 @@ def eligible(root_fd, device, protected):
     if any(mount != "/" and (root == mount or root.startswith(mount + "/")) for mount in mounts):
         raise CleanupRefused("role root is below a mount")
     candidates = []
-    for name in sorted(os.listdir(root_fd)):
-        if not CHECK_COPY.fullmatch(name) or name in protected:
+    for name in sorted(CHECK_COPIES - protected):
+        if not CHECK_COPY.fullmatch(name):
+            raise CleanupRefused("invalid name in cleanup batch")
+        try:
+            info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
             continue
-        info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
                 or info.st_dev != device or info.st_ctime_ns >= INVENTORY_STARTED_NS):
             continue
@@ -141,8 +152,6 @@ def eligible(root_fd, device, protected):
         if any(mount == path or mount.startswith(path + "/") for mount in mounts):
             continue
         candidates.append(name)
-    if len(candidates) > MAX_COPIES:
-        raise CleanupRefused("candidate count exceeds approved inventory")
     return candidates
 
 
