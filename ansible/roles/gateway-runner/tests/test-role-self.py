@@ -140,6 +140,40 @@ class RoleDiskInventoryTests(unittest.TestCase):
             self.assertEqual(disk_inventory.root_usage(filesystem),
                              {"status": "unavailable", "reason": "TimeoutExpired"})
 
+    def test_customer_gateway_inventory_rolls_up_private_names(self):
+        source = "a" * 40
+        work = disk_inventory.CUSTOMER_WORK
+        rows = [
+            (work + "/backups/c00001", 20_000_000),
+            (work + "/backups", 30_000_000),
+            (work + "/imports", 20_000_000),
+            (f"{work}/c00001/{source}", 25_000_000),
+            (f"{work}/c00001/{source}.read-ab12", 20_000_000),
+            (f"{work}/c00001/{source}.data-yz99", 20_000_000),
+            (work + "/c00001", 70_000_000),
+            (work + "/private-directory", 16_800_000),
+            (work, 150_000_000),
+            ("/", 200_000_000),
+        ]
+        filesystem = SimpleNamespace(f_blocks=100000, f_bfree=10000, f_frsize=4096)
+        output = SimpleNamespace(returncode=0, stdout=b"".join(
+            f"{allocated}\t{path}\0".encode() for path, allocated in rows
+        ))
+        with mock.patch.object(disk_inventory.subprocess, "run", return_value=output) as run:
+            report = disk_inventory.root_usage(filesystem)
+        self.assertIn("-d5", run.call_args.args[0])
+        self.assertEqual(report["customer_gateway_workspace"], {
+            "allocated_bytes": 150_000_000,
+            "service_data_allocated_bytes": {"backups": 30_000_000, "imports": 20_000_000,
+                                             "devices": 0, "device-refused": 0},
+            "job_directories_allocated_bytes": 70_000_000,
+            "checkout_allocated_bytes_by_kind": {"source": 25_000_000, "read": 20_000_000, "data": 20_000_000},
+            "other_customer_work_allocated_bytes": 30_000_000,
+            "other_job_allocated_bytes": 5_000_000,
+        })
+        for name in ("c00001", "private-directory", source):
+            self.assertNotIn(name, json.dumps(report))
+
     def test_root_scan_preserves_complete_rows_when_output_ends_mid_record(self):
         filesystem = SimpleNamespace(f_blocks=100000, f_bfree=10000, f_frsize=4096)
         output = SimpleNamespace(returncode=-15, stdout=b"25000000\t/home\0" b"300000000\t/")
