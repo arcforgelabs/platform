@@ -197,8 +197,8 @@ stored hashed by Keycloak.
 - **Named emergency admin (step 6.2):** Use the admitted hardware operator
   on the gateway with a Deploy record and the exact installed main SHA.
   Run `sudo -n platform-keycloak master-admin-enroll <main SHA>` in the
-  operator's terminal. Enter a unique setup password at the hidden prompt.
-  The tool prepares `identity@arcforge.au` in the private master realm with
+  operator's terminal. Enter the approved Arc Forge email and a unique setup password.
+  The tool prepares the named account in the private master realm with
   no admin role. It enables passkeys in the existing Keycloak browser flow.
   An existing account without the unprivileged enrollment group needs review.
   Sign in at the private `/realms/master/account/` page and register a
@@ -206,7 +206,8 @@ stored hashed by Keycloak.
   Once enrollment is verified, run
   `sudo -n platform-keycloak master-admin-activate <same SHA>`. This checks
   for a passkey, removes the setup password, ends any setup sessions and
-  grants the master `admin` role. Test the private admin console from a
+  grants the master `admin` role. Enter the same approved email when asked.
+  Test the private admin console from a
   fresh session with a YubiKey. Check public master denial and the public
   customer issuer. After enrollment, each browser login works directly over
   Tailscale. It requires neither the gateway nor Google or OpenBao sign-in.

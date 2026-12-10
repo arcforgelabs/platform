@@ -12,9 +12,15 @@ say() { echo "$*"; }
 
 admin_get() {
   case "$1" in
-    'master/users?username=identity%40arcforge.au&exact=true') cat "$run/subject.json" ;;
-    master/users/subject-1/groups) cat "$run/groups.json" ;;
+    'master/groups/group-1/members?first=0&max=2') cat "$run/subject.json" ;;
+    'master/groups?search=arcforge-emergency-admin-enrollment&exact=true')
+      echo '[{"id":"group-1","path":"/arcforge-emergency-admin-enrollment"}]' ;;
+    master/groups/group-1/role-mappings) cat "$run/group-roles.json" ;;
     master/users/subject-1/credentials) cat "$run/credentials.json" ;;
+    master) cat "$run/realm.json" ;;
+    master/identity-provider/instances) cat "$run/providers.json" ;;
+    master/users/subject-1) jq '.[0]' "$run/subject.json" ;;
+    master/users/subject-1/federated-identity) cat "$run/federation.json" ;;
     master/roles/admin) echo '{"id":"admin-role","name":"admin","clientRole":false}' ;;
     master/users/subject-1/role-mappings/realm) echo '[{"name":"admin"}]' ;;
     *) die "unexpected GET $1" ;;
@@ -33,14 +39,37 @@ master_admin_write() {
   esac
 }
 
+[ "$(master_admin_subject missing)" = missing ]
 echo '[]' >"$run/subject.json"
-[ "$(master_admin_subject)" = missing ]
-echo '[{"id":"subject-1","username":"identity@arcforge.au","email":"identity@arcforge.au","enabled":true}]' >"$run/subject.json"
-echo "[]" >"$run/groups.json"
-if (master_admin_subject) >/dev/null 2>&1; then die "matched a pre-existing unmarked account"; fi
+[ "$(master_admin_subject group-1)" = missing ]
+jq -n --arg domain arcforge.au '
+  ("synthetic-admin@" + $domain) as $email |
+  [{id:"subject-1",username:$email,email:$email,enabled:true}]' >"$run/subject.json"
+[ "$(master_admin_subject group-1)" = subject-1 ]
+email="$(jq -r '.[0].email' "$run/subject.json")"
+echo '[]' >"$run/federation.json"
+master_admin_check_identity subject-1 "$email"
+if (master_admin_check_identity subject-1 'different-login') >/dev/null 2>&1; then
+  die "accepted an email different from the enrolled account"
+fi
+echo '[{"identityProvider":"unexpected"}]' >"$run/federation.json"
+if (master_admin_check_identity subject-1 "$email") >/dev/null 2>&1; then
+  die "accepted an externally linked account"
+fi
 
-echo '[{"path":"/arcforge-emergency-admin-enrollment"}]' >"$run/groups.json"
-[ "$(master_admin_subject)" = subject-1 ]
+echo '{"realm":"master","resetPasswordAllowed":false}' >"$run/realm.json"
+echo '[]' >"$run/providers.json"
+master_admin_check_recovery
+echo '[{"enabled":true}]' >"$run/providers.json"
+if (master_admin_check_recovery) >/dev/null 2>&1; then die "accepted an enabled identity provider"; fi
+echo '[]' >"$run/providers.json"
+echo '{"realm":"master","resetPasswordAllowed":true}' >"$run/realm.json"
+if (master_admin_check_recovery) >/dev/null 2>&1; then die "accepted password reset"; fi
+
+echo '{}' >"$run/group-roles.json"
+[ "$(master_admin_group)" = group-1 ]
+echo '{"realmMappings":[{"name":"unexpected-role"}]}' >"$run/group-roles.json"
+if (master_admin_group) >/dev/null 2>&1; then die "accepted an enrollment group with a role"; fi
 
 echo '[{"id":"password-1","type":"password"}]' >"$run/credentials.json"
 if (master_admin_activate subject-1) >/dev/null 2>&1; then die "accepted an account with no passkey"; fi
