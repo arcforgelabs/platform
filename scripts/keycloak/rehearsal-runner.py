@@ -30,19 +30,21 @@ REGION = "ap-southeast"
 PLAN = "g6-standard-2"
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 SCHEMA = "keycloak_ha_rehearsal"
-SHARED_FIREWALL = "linode_firewall.rehearsal[0].id"
+MATCHED_FIREWALL = "linode_firewall.rehearsal[each.key].id"
+TAILNET_TAG = "tag:keycloak-rehearsal"
 KEY_HOLDER = Path("/etc/arcforge/secrets/platform")
 STATE_KEY = "/etc/arcforge/platform/tofu-state/keycloak-rehearsal.sops.yaml"
 AGE_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 TOFU = "/opt/platform-tools/bin/tofu"
 SOPS = "/opt/platform-tools/bin/sops"
-KEYS = {"CLOUDFLARE_API_TOKEN", "TF_VAR_linode_token", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+KEYS = {"CLOUDFLARE_API_TOKEN", "TF_VAR_linode_token", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "TF_VAR_tailscale_oauth_client"}
 BASE_ENV = {"PATH": "/opt/platform-tools/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
             "LANG": "C.UTF-8", "TF_IN_AUTOMATION": "1"}
-CREATE_ADDRESSES = {"linode_instance.node[\"a\"]", "linode_instance.node[\"b\"]",
-                    "tls_private_key.host[\"a\"]", "tls_private_key.host[\"b\"]", "linode_firewall.rehearsal[0]",
-                    "random_bytes.tunnel[0]", "cloudflare_zero_trust_tunnel_cloudflared.rehearsal[0]",
-                    "cloudflare_zero_trust_tunnel_cloudflared_config.rehearsal[0]", "cloudflare_dns_record.rehearsal[0]"}
+CREATE_ADDRESSES = {f'{address}["{node}"]' for node in ("a", "b") for address in (
+    "linode_instance.node", "linode_firewall.rehearsal", "tls_private_key.host", "tailscale_tailnet_key.rehearsal",
+)} | {"random_bytes.tunnel[0]", "cloudflare_zero_trust_tunnel_cloudflared.rehearsal[0]",
+      "cloudflare_zero_trust_tunnel_cloudflared_config.rehearsal[0]", "cloudflare_dns_record.rehearsal[0]"}
 DATABASE_CHECK = """
 SELECT json_build_object(
   'role', r.rolname,
@@ -117,6 +119,8 @@ def provider_env(path):
         result[key] = value
     if result.keys() != KEYS:
         raise ValueError("rehearsal provider key file is incomplete")
+    if not re.fullmatch(r"tskey-client-[A-Za-z0-9]+-[A-Za-z0-9_-]+", result["TF_VAR_tailscale_oauth_client"]):
+        raise ValueError("the rehearsal provider file does not contain a Tailscale OAuth client")
     return result
 
 
@@ -174,17 +178,18 @@ def source_firewall_binding(main):
     # The plan reference list alone cannot distinguish a direct assignment
     # from an expression that computes another value from the same ID.
     node = re.search(r'^resource "linode_instance" "node" \{\n(.*?)^}', main, re.M | re.S)
-    if not node or re.findall(r"^[ \t]*firewall_id[ \t]*=[ \t]*(.*)$", node[1], re.M) != [SHARED_FIREWALL]:
-        raise ValueError("the reviewed source must directly assign the shared firewall to both nodes")
+    if not node or re.findall(r"^[ \t]*firewall_id[ \t]*=[ \t]*(.*)$", node[1], re.M) != [MATCHED_FIREWALL]:
+        raise ValueError("the reviewed source must directly assign each Linode its corresponding firewall")
 
 
-def plan_settings(plan, tag, gateway):
-    settings = {"nodes": []}
+def plan_settings(plan, tag):
+    settings = {"nodes": [], "firewalls": [], "tailnet_keys": []}
     configured = plan.get("configuration", {}).get("root_module", {}).get("resources", [])
     node_firewall = [row.get("expressions", {}).get("firewall_id", {}).get("references", [])
                      for row in configured if row.get("address") == "linode_instance.node"]
-    expected_refs = {SHARED_FIREWALL, "linode_firewall.rehearsal[0]", "linode_firewall.rehearsal"}
-    firewall = next((resource["change"] for resource in plan["resource_changes"] if resource["type"] == "linode_firewall"), {})
+    expected_refs = {"linode_firewall.rehearsal", "each.key"}
+    firewalls = {resource["address"]: resource["change"] for resource in plan["resource_changes"]
+                 if resource["type"] == "linode_firewall"}
     for resource in plan["resource_changes"]:
         after = resource["change"]["after"]
         unknown = resource["change"].get("after_unknown", {})
@@ -193,8 +198,10 @@ def plan_settings(plan, tag, gateway):
             if (after.get("region") != REGION or after.get("type") != PLAN or after.get("backups_enabled")
                     or after.get("image") != "linode/ubuntu26.04" or tag not in after.get("tags", [])):
                 raise ValueError("saved Linode plan differs from the approved rehearsal shape")
-            if len(node_firewall) != 1 or SHARED_FIREWALL not in node_firewall[0] or set(node_firewall[0]) - expected_refs:
-                raise ValueError("both Linodes must attach to the reviewed gateway-only firewall")
+            if len(node_firewall) != 1 or set(node_firewall[0]) != expected_refs:
+                raise ValueError("both Linodes must attach to their corresponding reviewed firewall")
+            firewall_address = f'linode_firewall.rehearsal[{json.dumps(resource["index"])}]'
+            firewall = firewalls.get(firewall_address, {})
             firewall_id = firewall.get("after", {}).get("id")
             if unknown.get("firewall_id"):
                 attached = firewall.get("after_unknown", {}).get("id") is True
@@ -203,19 +210,17 @@ def plan_settings(plan, tag, gateway):
             if not attached:
                 raise ValueError("a planned Linode does not attach to the reviewed firewall")
             fields = {key: after[key] for key in ("label", "region", "type", "image", "backups_enabled")}
-            settings["nodes"].append({**fields, "firewall": SHARED_FIREWALL, "firewall_id_pending": unknown.get("firewall_id") is True})
+            settings["nodes"].append({**fields, "firewall": firewall_address, "firewall_id_pending": unknown.get("firewall_id") is True})
         elif kind == "linode_firewall":
-            fields = ("action", "protocol", "ports", "ipv4")
-            ingress = [{**{key: rule.get(key) for key in fields}, "ipv6": rule.get("ipv6") or []}
-                       for rule in after["inbound"]]
-            expected = {"action": "ACCEPT", "protocol": "TCP", "ports": "22", "ipv4": [f"{gateway}/32"], "ipv6": []}
-            unresolved = unknown.get("inbound") or []
-            if not isinstance(unresolved, list) or any(has_unknown(rule.get(field)) for rule in unresolved for field in (*fields, "ipv6")):
-                raise ValueError("the saved firewall leaves gateway-only ingress unresolved")
-            if after.get("inbound_policy") != "DROP" or ingress != [expected] or after.get("outbound_policy") != "ACCEPT":
-                raise ValueError("saved firewall plan differs from the gateway-only SSH rule")
-            settings["firewall"] = {"inbound_policy": after["inbound_policy"], "inbound": ingress,
-                                    "outbound_policy": after["outbound_policy"]}
+            if (after.get("inbound_policy") != "DROP" or after.get("inbound") or has_unknown(unknown.get("inbound"))
+                    or after.get("outbound_policy") != "ACCEPT"):
+                raise ValueError("saved cloud firewall must drop all inbound traffic")
+            settings["firewalls"].append({"label": after["label"], "inbound_policy": "DROP", "inbound": [], "outbound_policy": "ACCEPT"})
+        elif kind == "tailscale_tailnet_key":
+            expected = {"reusable": False, "ephemeral": True, "preauthorized": True, "expiry": 3600, "tags": [TAILNET_TAG]}
+            if any(after.get(key) != value for key, value in expected.items()):
+                raise ValueError("the plan does not use one-hour ephemeral rehearsal-only tailnet join keys")
+            settings["tailnet_keys"].append(expected)
         elif kind == "cloudflare_dns_record":
             if after.get("name") != HOST or not after.get("proxied") or after.get("type") != "CNAME" or after.get("comment") != tag:
                 raise ValueError("saved DNS plan differs from the rehearsal route")
@@ -289,9 +294,11 @@ class Lease:
     def tofu(self, *args, timeout=100):
         passphrase = command([SOPS, "decrypt", "--extract", '["passphrase"]', STATE_KEY], cwd="/",
                              env={**BASE_ENV, "SOPS_AGE_KEY_FILE": AGE_KEY}).stdout.decode().strip()
-        token = {name: value for name, value in self.token_env.items() if name != "TF_VAR_linode_token"}
+        token = {name: value for name, value in self.token_env.items() if not name.startswith("TF_VAR_")}
+        tailscale = self.token_env["TF_VAR_tailscale_oauth_client"]
         return command([TOFU, *args], cwd=self.stack, timeout=timeout,
                        env={**BASE_ENV, **token, "LINODE_TOKEN": self.token_env["TF_VAR_linode_token"],
+                            "TAILSCALE_OAUTH_CLIENT_ID": tailscale.split("-")[2], "TAILSCALE_OAUTH_CLIENT_SECRET": tailscale,
                             "TF_VAR_state_passphrase": passphrase}).stdout
 
     def saved_plan(self, direction):
@@ -308,7 +315,7 @@ class Lease:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
     def ssh(self, ip, *args, data=None, timeout=18, check=True):
-        return command(["/usr/bin/ssh", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+        return command(["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
                         "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null",
                         "-o", f"UserKnownHostsFile={self.root / 'known_hosts'}", "-i", str(self.root / "ssh"),
                         f"rehearsal@{ip}", *args], data=data, timeout=timeout, check=check)
@@ -317,6 +324,24 @@ class Lease:
         return self.ssh(nodes[node]["ipv4"], "sudo", "-n", "/usr/bin/python3", "/run/keycloak-rehearsal/guest.py",
                         action, node, data=json.dumps(data).encode() if data is not None else None,
                         timeout=timeout, check=check).returncode == 0
+
+    def tailnet_addresses(self, nodes):
+        observed = json.loads(command(["/usr/bin/tailscale", "status", "--json"], timeout=8).stdout)
+        peers = observed.get("Peer") or {}
+        domain = (observed.get("CurrentTailnet") or {}).get("MagicDNSSuffix")
+        if not domain:
+            return False
+        for name, node in nodes.items():
+            dns_name = f"{node['hostname']}.{domain.rstrip('.')}"
+            matches = [p for p in peers.values() if p.get("DNSName", "").rstrip(".") == dns_name and p.get("Online")
+                       and set(p.get("Tags") or []) == {TAILNET_TAG}]
+            if len(matches) != 1:
+                return False
+            v4 = next((ipaddress.ip_address(ip) for ip in matches[0]["TailscaleIPs"] if ":" not in ip), None)
+            if v4 is None or v4 not in ipaddress.ip_network("100.64.0.0/10"):
+                raise ValueError(f"node {name} did not have a private tailnet IPv4 address")
+            node["ipv4"] = str(v4)
+        return True
 
     def verify_node(self, row):
         if (row.get("label") not in (f"{NAME}-a", f"{NAME}-b") or row.get("region") != REGION
@@ -330,18 +355,14 @@ class Lease:
         if list(self.linodes()) or self.dns()[1] or self.tunnels()[1]:
             raise ValueError("a rehearsal name is already in use")
         command(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.root / "ssh")])
-        trace = command(["/usr/bin/curl", "-fsS4", "--max-time", "12", "https://www.cloudflare.com/cdn-cgi/trace"]).stdout.decode()
-        ip = ipaddress.IPv4Address(re.search(r"^ip=([0-9.]+)$", trace, re.M)[1])
-        if not ip.is_global:
-            raise ValueError("gateway egress did not resolve to a public IPv4 address")
         expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
-        activation = {"gateway_ipv4": str(ip), "gateway_ssh_public_key": (self.root / "ssh.pub").read_text().strip(),
+        activation = {"gateway_ssh_public_key": (self.root / "ssh.pub").read_text().strip(),
                       "run_id": self.record["id"], "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ")}
         (self.stack / "rehearsal.tfvars.json").write_text(json.dumps({"keycloak_rehearsal": activation}))
         source_firewall_binding((self.stack / "main.tf").read_text())
         plan, _ = self.saved_plan("create")
         view = {"plan_id": self.plan_id(), "source": self.record["source"], "journal": self.record["journal"],
-                **plan_settings(plan, self.tag, str(ip)), "managed_creates": sorted(CREATE_ADDRESSES),
+                **plan_settings(plan, self.tag), "managed_creates": sorted(CREATE_ADDRESSES),
                 "hourly_per_node_usd": str(hourly), "pair_two_hours_usd": str(hourly * 4)}
         durable_json(self.root / "plan-receipt.json", view)
         print(json.dumps(view, sort_keys=True))
@@ -373,11 +394,12 @@ class Lease:
         observed_ids = {row["label"][-1]: self.verify_node(row) for row in self.linodes()}
         if observed_ids != {node: int(row["linode_id"]) for node, row in nodes.items()}:
             raise ValueError("Linode provider readback differed from the saved state")
-        for identifier in observed_ids.values():
+        for node, identifier in observed_ids.items():
             attached = self.linode(f"/linode/instances/{identifier}/firewalls")["data"]
-            if len(attached) != 1 or attached[0].get("label") != f"kc-ha-{self.record['id']}":
+            if len(attached) != 1 or attached[0].get("label") != f"kc-ha-{self.record['id']}-{node}":
                 raise ValueError("the running Linode did not have its reviewed firewall attached")
-        (self.root / "known_hosts").write_text("".join(f"{ipaddress.IPv4Address(row['ipv4'])} {row['ssh_host_key']}\n"
+        probe_module.wait(lambda: self.tailnet_addresses(nodes), "both isolated Tailscale peers", 240)
+        (self.root / "known_hosts").write_text("".join(f"[{row['ipv4']}]:2222 {row['ssh_host_key']}\n"
                                                       for row in nodes.values()))
         self.record.update({"linodes": observed_ids, "hourly_per_node_usd": str(hourly)})
         durable_json(self.evidence, self.record)
@@ -436,12 +458,13 @@ class Lease:
 
     def clean_firewall(self):
         firewall_endpoint = "networking/firewalls"
-        firewall_label = f"kc-ha-{self.record['id']}"
-        for row in self.linode_filtered(firewall_endpoint, firewall_label):
-            if self.tag in row.get("tags", []) and type(row.get("id")) is int and row["id"] > 0:
-                self.linode(f"/{firewall_endpoint}/{row['id']}", "DELETE", True)
-        if any(self.tag in row.get("tags", []) for row in self.linode_filtered(firewall_endpoint, firewall_label)):
-            raise RuntimeError("the rehearsal firewall is still visible after deletion")
+        for node in ("a", "b"):
+            firewall_label = f"kc-ha-{self.record['id']}-{node}"
+            for row in self.linode_filtered(firewall_endpoint, firewall_label):
+                if self.tag in row.get("tags", []) and type(row.get("id")) is int and row["id"] > 0:
+                    self.linode(f"/{firewall_endpoint}/{row['id']}", "DELETE", True)
+            if any(self.tag in row.get("tags", []) for row in self.linode_filtered(firewall_endpoint, firewall_label)):
+                raise RuntimeError("a rehearsal firewall is still visible after deletion")
 
     def clean_cloudflare(self):
         dns_path, dns = self.dns()

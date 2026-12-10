@@ -18,6 +18,7 @@ mock_provider "linode" {
 
 mock_provider "tls" {}
 mock_provider "random" {}
+mock_provider "tailscale" {}
 
 variables {
   state_passphrase = "fixture-passphrase-with-32-characters"
@@ -29,6 +30,7 @@ run "no_resources_without_a_rehearsal_window" {
   assert {
     condition = (
       length(linode_instance.node) == 0 && length(linode_firewall.rehearsal) == 0 &&
+      length(tailscale_tailnet_key.rehearsal) == 0 &&
       length(cloudflare_dns_record.rehearsal) == 0 && length(cloudflare_zero_trust_tunnel_cloudflared.rehearsal) == 0
     )
     error_message = "The inactive stack must have no rehearsal infrastructure."
@@ -41,7 +43,6 @@ run "two_bounded_sydney_nodes_and_one_synthetic_tunnel" {
   variables {
     keycloak_rehearsal = {
       gateway_ssh_public_key = "ssh-ed25519 AAAAFixtureKey rehearsal"
-      gateway_ipv4           = "192.0.2.16"
       expires_at             = timeadd(timestamp(), "1h")
       run_id                 = "abcdef012345"
     }
@@ -52,19 +53,20 @@ run "two_bounded_sydney_nodes_and_one_synthetic_tunnel" {
       for suffix, node in linode_instance.node :
       node.label == "keycloak-ha-rehearsal-${suffix}" && node.region == "ap-southeast" &&
       node.type == "g6-standard-2" && !node.backups_enabled && !node.watchdog_enabled &&
-      contains(node.tags, "keycloak-ha-rehearsal-abcdef012345") && tostring(node.firewall_id) == linode_firewall.rehearsal[0].id
+      contains(node.tags, "keycloak-ha-rehearsal-abcdef012345") && tostring(node.firewall_id) == linode_firewall.rehearsal[suffix].id
     ])
     error_message = "The rehearsal may only create two Sydney 4 GB instances without paid backups."
   }
 
   assert {
-    condition = (
-      linode_firewall.rehearsal[0].inbound_policy == "DROP" &&
-      length(linode_firewall.rehearsal[0].inbound) == 1 &&
-      toset(one(linode_firewall.rehearsal[0].inbound).ipv4) == toset(["192.0.2.16/32"]) &&
-      one(linode_firewall.rehearsal[0].inbound).ports == "22"
-    )
-    error_message = "Inbound traffic is limited to SSH from one gateway IPv4 address."
+    condition = alltrue([
+      for suffix, firewall in linode_firewall.rehearsal :
+      firewall.inbound_policy == "DROP" && length(firewall.inbound) == 0 &&
+      tailscale_tailnet_key.rehearsal[suffix].ephemeral && !tailscale_tailnet_key.rehearsal[suffix].reusable &&
+      tailscale_tailnet_key.rehearsal[suffix].preauthorized && tailscale_tailnet_key.rehearsal[suffix].expiry == 3600 &&
+      tailscale_tailnet_key.rehearsal[suffix].tags == toset(["tag:keycloak-rehearsal"])
+    ])
+    error_message = "The cloud firewall drops all inbound traffic and one-time ephemeral keys enrol only rehearsal devices."
   }
 
   assert {
@@ -86,6 +88,7 @@ run "removal_clears_the_pair_and_the_tunnel" {
   assert {
     condition = (
       length(linode_instance.node) == 0 && length(linode_firewall.rehearsal) == 0 &&
+      length(tailscale_tailnet_key.rehearsal) == 0 &&
       length(cloudflare_dns_record.rehearsal) == 0 && length(cloudflare_zero_trust_tunnel_cloudflared.rehearsal) == 0
     )
     error_message = "Removing the window must leave no active nodes or connector route."
@@ -98,7 +101,6 @@ run "reject_expired_window" {
   variables {
     keycloak_rehearsal = {
       gateway_ssh_public_key = "ssh-ed25519 AAAAFixtureKey rehearsal"
-      gateway_ipv4           = "192.0.2.16"
       expires_at             = "2026-01-01T00:00:00Z"
       run_id                 = "abcdef012345"
     }

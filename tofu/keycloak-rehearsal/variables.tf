@@ -11,7 +11,6 @@ variable "state_passphrase" {
 variable "keycloak_rehearsal" {
   type = object({
     gateway_ssh_public_key = string
-    gateway_ipv4           = string
     expires_at             = string
     run_id                 = string
   })
@@ -20,10 +19,9 @@ variable "keycloak_rehearsal" {
   validation {
     condition = var.keycloak_rehearsal == null ? true : (
       can(regex("^ssh-ed25519 AAAA[A-Za-z0-9+/]+={0,2}( [A-Za-z0-9@._-]+)?$", var.keycloak_rehearsal.gateway_ssh_public_key)) &&
-      can(cidrnetmask("${var.keycloak_rehearsal.gateway_ipv4}/32")) &&
       can(formatdate("YYYY-MM-DD", var.keycloak_rehearsal.expires_at)) &&
       can(regex("^[a-f0-9]{12}$", var.keycloak_rehearsal.run_id))
     )
-    error_message = "Set one Ed25519 public key, one gateway IPv4 address, an RFC3339 expiry and a 12-digit hexadecimal lease ID."
+    error_message = "Set one Ed25519 public key, an RFC3339 expiry and a 12-digit hexadecimal lease ID."
   }
 }

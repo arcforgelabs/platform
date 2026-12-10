@@ -1,11 +1,10 @@
 locals {
-  name           = "keycloak-ha-rehearsal"
-  hostname       = "${local.name}.arcforge.au"
-  account_id     = "fdc03af65091401927c0557d895df743"
-  nodes          = var.keycloak_rehearsal == null ? toset([]) : toset(["a", "b"])
-  active         = length(local.nodes) > 0 ? 1 : 0
-  lease_tag      = var.keycloak_rehearsal == null ? null : "${local.name}-${var.keycloak_rehearsal.run_id}"
-  firewall_label = var.keycloak_rehearsal == null ? null : "kc-ha-${var.keycloak_rehearsal.run_id}"
+  name       = "keycloak-ha-rehearsal"
+  hostname   = "${local.name}.arcforge.au"
+  account_id = "fdc03af65091401927c0557d895df743"
+  nodes      = var.keycloak_rehearsal == null ? toset([]) : toset(["a", "b"])
+  active     = length(local.nodes) > 0 ? 1 : 0
+  lease_tag  = var.keycloak_rehearsal == null ? null : "${local.name}-${var.keycloak_rehearsal.run_id}"
 }
 
 data "cloudflare_zone" "rehearsal" {
@@ -16,19 +15,22 @@ data "cloudflare_zone" "rehearsal" {
 }
 
 resource "linode_firewall" "rehearsal" {
-  count           = local.active
-  label           = local.firewall_label
+  for_each        = local.nodes
+  label           = "kc-ha-${var.keycloak_rehearsal.run_id}-${each.key}"
   tags            = ["platform", "rehearsal", local.lease_tag]
   inbound_policy  = "DROP"
   outbound_policy = "ACCEPT"
+}
 
-  inbound {
-    label    = "gateway-ssh"
-    action   = "ACCEPT"
-    protocol = "TCP"
-    ports    = "22"
-    ipv4     = ["${var.keycloak_rehearsal.gateway_ipv4}/32"]
-  }
+resource "tailscale_tailnet_key" "rehearsal" {
+  for_each            = local.nodes
+  reusable            = false
+  ephemeral           = true
+  preauthorized       = true
+  expiry              = 3600
+  tags                = ["tag:keycloak-rehearsal"]
+  description         = "${local.lease_tag}-${each.key}"
+  recreate_if_invalid = "never"
 }
 
 # Each host gets a different SSH identity. The gateway pins its public key
@@ -48,26 +50,18 @@ resource "linode_instance" "node" {
   tags             = ["platform", "rehearsal", local.lease_tag]
   backups_enabled  = false
   watchdog_enabled = false
-  firewall_id      = linode_firewall.rehearsal[0].id
+  firewall_id      = linode_firewall.rehearsal[each.key].id
   authorized_keys  = [var.keycloak_rehearsal.gateway_ssh_public_key]
 
   metadata {
-    user_data = base64encode("#cloud-config\n${yamlencode({
-      hostname     = "${local.name}-${each.key}"
-      disable_root = true
-      ssh_pwauth   = false
-      ssh_keys = {
-        ed25519_private = tls_private_key.host[each.key].private_key_openssh
-        ed25519_public  = trimspace(tls_private_key.host[each.key].public_key_openssh)
-      }
-      users = [{
-        name                = "rehearsal"
-        shell               = "/bin/bash"
-        lock_passwd         = true
-        sudo                = "ALL=(ALL) NOPASSWD:ALL"
-        ssh_authorized_keys = [var.keycloak_rehearsal.gateway_ssh_public_key]
-      }]
-    })}")
+    user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      hostname        = "${local.name}-${each.key}"
+      tailnet_name    = "${local.lease_tag}-${each.key}"
+      host_private    = chomp(tls_private_key.host[each.key].private_key_openssh)
+      host_public     = trimspace(tls_private_key.host[each.key].public_key_openssh)
+      operator_public = var.keycloak_rehearsal.gateway_ssh_public_key
+      auth_key        = tailscale_tailnet_key.rehearsal[each.key].key
+    }))
   }
 
   lifecycle {
@@ -128,7 +122,7 @@ output "nodes" {
   value = {
     for name, instance in linode_instance.node : name => {
       linode_id    = instance.id
-      ipv4         = one(instance.ipv4)
+      hostname     = "${local.lease_tag}-${name}"
       ssh_host_key = trimspace(tls_private_key.host[name].public_key_openssh)
     }
   }

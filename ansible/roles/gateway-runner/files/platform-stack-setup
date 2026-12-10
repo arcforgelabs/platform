@@ -334,6 +334,7 @@ def keys(stack):
             fields = names_of(target)
             if stack == "keycloak-rehearsal":
                 fields.discard("TF_VAR_linode_token")  # The separate Linode minter appends this field.
+                fields.discard("TF_VAR_tailscale_oauth_client")  # The tag-only client comes from place-key.
             if fields != env_names(stack):
                 raise Refused(f"{kind}/{stack}.env is there with other names; this job never adds to a file")
             continue

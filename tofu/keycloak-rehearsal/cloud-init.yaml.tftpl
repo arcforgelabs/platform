@@ -1,0 +1,59 @@
+#cloud-config
+hostname: ${hostname}
+disable_root: true
+ssh_pwauth: false
+ssh_keys:
+  ed25519_private: |
+    ${indent(4, host_private)}
+  ed25519_public: ${jsonencode(host_public)}
+users:
+  - name: rehearsal
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    ssh_authorized_keys:
+      - ${jsonencode(operator_public)}
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-keycloak-rehearsal.conf
+    owner: root:root
+    permissions: '0600'
+    content: |
+      Port 2222
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitEmptyPasswords no
+      PermitRootLogin no
+  - path: /etc/systemd/system/ssh.socket.d/10-keycloak-rehearsal.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Socket]
+      ListenStream=
+      ListenStream=0.0.0.0:2222
+      ListenStream=[::]:2222
+  - path: /run/tailscale-rehearsal.key
+    owner: root:root
+    permissions: '0600'
+    content: ${jsonencode(auth_key)}
+  - path: /run/keycloak-tailnet-firstboot.sh
+    owner: root:root
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      trap 'rm -f /run/tailscale-rehearsal.key /run/tailscale-rehearsal.gpg' EXIT
+      curl -fsS --proto '=https' https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg -o /run/tailscale-rehearsal.gpg
+      key_records="$(gpg --batch --show-keys --with-colons /run/tailscale-rehearsal.gpg)"
+      test "$(awk -F: '$1 == "pub" {n++} END {print n}' <<<"$key_records")" = 1
+      test "$(awk -F: '$1 == "fpr" {print $10; exit}' <<<"$key_records")" = 2596A99EAAB33821893C0A79458CA832957F5868 # gitleaks:allow (public fingerprint)
+      install -m 0644 /run/tailscale-rehearsal.gpg /usr/share/keyrings/tailscale-rehearsal.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-rehearsal.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        > /etc/apt/sources.list.d/tailscale-rehearsal.list
+      apt-get -qq update
+      apt-get -qq install -y tailscale=1.104.4
+      systemctl daemon-reload
+      systemctl restart ssh.socket
+      tailscale up --auth-key=file:/run/tailscale-rehearsal.key --hostname=${tailnet_name} \
+        --advertise-tags=tag:keycloak-rehearsal --accept-routes=false
+runcmd:
+  - [bash, /run/keycloak-tailnet-firstboot.sh]

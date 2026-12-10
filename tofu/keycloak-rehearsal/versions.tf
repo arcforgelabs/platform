@@ -18,6 +18,10 @@ terraform {
       source  = "hashicorp/tls"
       version = "4.1.0"
     }
+    tailscale = {
+      source  = "tailscale/tailscale"
+      version = "0.29.2"
+    }
   }
 
   backend "s3" {
@@ -60,3 +64,7 @@ terraform {
 provider "cloudflare" {}
 
 provider "linode" {}
+
+provider "tailscale" {
+  tailnet = "-"
+}

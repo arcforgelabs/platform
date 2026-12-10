@@ -35,6 +35,13 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_keycloak_rehearsal_is_only_reachable_from_gateway_ssh(self) -> None:
+        grants = policy()["grants"]
+        tag = "tag:keycloak-rehearsal"
+        self.assertEqual([grant for grant in grants if tag in grant["dst"] or "*" in grant["dst"]],
+                         [{"src": ["tag:gateway"], "dst": [tag], "ip": ["tcp:2222"]}])
+        self.assertEqual([grant for grant in grants if tag in grant["src"] or "*" in grant["src"]], [])
+
     def test_human_openbao_ssh_is_exact_main_only(self) -> None:
         p = policy()
         main = "openbao-recovery2059-main"

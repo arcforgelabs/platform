@@ -2,8 +2,9 @@
 
 This stack creates exactly two Sydney Linode 4 GB instances and a separate
 Cloudflare tunnel at `keycloak-ha-rehearsal.arcforge.au`. Only the synthetic
-realm and its assets are public. The gateway can administer the two hosts over
-pinned SSH. Keycloak uses certificate-verified JDBC to the existing development
+realm and its assets are public. Both cloud firewalls drop all inbound traffic.
+The gateway can administer the two hosts over pinned SSH through
+`tag:keycloak-rehearsal`. Keycloak uses certificate-verified JDBC to the existing development
 branch `arcforge-keycloak/keycloak-pg18-rehearsal`.
 
 Use the ordinary hardware operator route on `prod-forge-gateway` and record
@@ -19,6 +20,11 @@ Use `platform-stack-setup keys keycloak-rehearsal FULL_MAIN_SHA` for the R2,
 DNS, and tunnel credentials. Add a read-only Linode child for planning and one
 with `linodes:read_write` and `firewall:read_write` for apply and cleanup via
 `linode-mint-token`. Revoke the temporary credentials after verification.
+Apply the reviewed `tofu/tailscale` policy before provisioning. Use a temporary
+Tailscale OAuth client restricted to `tag:keycloak-rehearsal` and Auth Keys.
+Place the client in the rehearsal stack's protected plan and apply files via
+`place-key` as `TF_VAR_tailscale_oauth_client`. The stack creates one-hour,
+single-use ephemeral join keys for both guests.
 
 Run `sudo -n platform-keycloak-rehearsal plan JOURNAL FULL_MAIN_SHA` to save
 the encrypted create plan and print the resource list, plan digest and Sydney
