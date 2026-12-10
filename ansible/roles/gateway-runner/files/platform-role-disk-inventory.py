@@ -20,6 +20,16 @@ PINS = {
 }
 LIMIT = 10
 
+# Keep paths in the job receipt limited to shared system locations. The totals
+# include private subtrees without exposing their directory names.
+ROOT_BUCKETS = frozenset({
+    "/", "/boot", "/etc", "/home", "/opt", "/opt/platform-tools",
+    "/opt/platform-tools/releases", "/opt/platform-tools/sources", "/root", "/srv", "/tmp", "/usr", "/var",
+    "/var/cache", "/var/cache/apt", "/var/lib", "/var/lib/containerd", "/var/lib/docker",
+    "/var/lib/platform-role", "/var/lib/systemd",
+    "/var/lib/tailscale", "/var/log", "/var/log/journal", "/var/spool", "/var/tmp",
+})
+
 
 def read_pin(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -77,6 +87,38 @@ def sizes():
     return rows
 
 
+def root_usage(filesystem):
+    """Measure the root filesystem once, returning only known directory names."""
+    buckets = {}
+    try:
+        output = subprocess.run(
+            ["/usr/bin/nice", "-n", "19", "/usr/bin/du", "-x", "-B1", "-d3",
+             "--threshold=16777216", "--null", "--", "/"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"status": "unavailable", "reason": type(error).__name__}
+    *lines, incomplete = output.stdout.split(b"\0")
+    partial = output.returncode != 0 or bool(incomplete)
+    for line in lines:
+        allocated, separator, raw_path = line.partition(b"\t")
+        if not separator or not allocated.isdigit():
+            partial = True
+            continue
+        path = os.fsdecode(raw_path)
+        if path in ROOT_BUCKETS:
+            buckets[path] = int(allocated)
+    used = (filesystem.f_blocks - filesystem.f_bfree) * filesystem.f_frsize
+    return {
+        "status": "complete" if not partial and "/" in buckets else "partial",
+        "root_used_bytes": used,
+        "allocated_bytes_by_path": dict(sorted(buckets.items())),
+        "used_minus_scanned_bytes": used - buckets["/"] if "/" in buckets else None,
+    }
+
+
 def inventory(current_source):
     filesystem = os.statvfs("/")
     available = filesystem.f_bavail * filesystem.f_frsize
@@ -89,6 +131,7 @@ def inventory(current_source):
 
     protected = collections.defaultdict(list)
     protected[RETAINED_RELEASE_SOURCE].append("retained-release-source")
+    protected[f"check-{RETAINED_RELEASE_SOURCE}"].append("retained-release-source")
     if COPY_NAME.fullmatch(current_source):
         protected[current_source].append("current-role-check")
     for name in process_references():
@@ -117,6 +160,7 @@ def inventory(current_source):
     return {
         "status": "complete",
         "root_available_bytes": available,
+        "root_filesystem": root_usage(filesystem),
         "role_root_allocated_bytes": total,
         "unclassified_allocated_bytes": total - sum(
             row["allocated_bytes"] for entries in copies.values() for row in entries
