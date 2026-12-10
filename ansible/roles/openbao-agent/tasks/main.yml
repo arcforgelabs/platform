@@ -24,15 +24,21 @@
     owner: root
     group: root
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: Install the OpenBao package
   ansible.builtin.apt:
     deb: "/var/cache/openbao/openbao_{{ openbao_version }}_linux_amd64.deb"
+    allow_change_held_packages: true
+    policy_rc_d: 101
+  notify: Restart the OpenBao Agent
+  when: not ansible_check_mode
 
 - name: Hold the OpenBao package at this version
   ansible.builtin.dpkg_selections:
     name: openbao
     selection: hold
+  when: not ansible_check_mode
 
 # The package also installs an openbao server unit. This host runs only the
 # Agent.

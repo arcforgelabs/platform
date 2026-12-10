@@ -176,6 +176,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: Install the OpenBao package
   ansible.builtin.apt:
@@ -183,6 +184,7 @@
     allow_change_held_packages: true
     policy_rc_d: 101
   notify: Restart OpenBao
+  when: not ansible_check_mode
 
 - name: Restart to finish an interrupted version change
   ansible.builtin.debug:
@@ -197,6 +199,7 @@
   ansible.builtin.dpkg_selections:
     name: openbao
     selection: hold
+  when: not ansible_check_mode
 
 - name: Check the installed version
   ansible.builtin.command: /usr/bin/bao version

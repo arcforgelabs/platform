@@ -7,12 +7,18 @@
   gather_facts: false
   vars_files:
     - ../roles/openbao/defaults/main.yml
+  vars:
+    # Let a partially provisioned cluster finish joining on its pinned release
+    # before requiring a healthy, full voter set for the version change.
+    openbao_previous_version: "2.7.1"
+    openbao_previous_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
   tasks:
     - name: Read main OpenBao seal status over verified tailnet TLS
       ansible.builtin.uri:
         url: https://prod-forge-openbao.tail652898.ts.net:8200/v1/sys/seal-status
         return_content: true
       register: openbao_main_seal
+      check_mode: false
     - name: Refuse until the main voter is migrated and unsealed
       ansible.builtin.assert:
         that:
@@ -42,19 +48,48 @@
     - name: Find the serving voters and their active node
       ansible.builtin.set_fact:
         openbao_serving: "{{ openbao_voter_health.results | selectattr('status', 'defined') | selectattr('status', 'equalto', 200) | list }}"
+        openbao_unregistered: "{{ groups['openbao'] | difference(openbao_registered_voters.stdout_lines) | sort }}"
 
-    - name: Identify the current leader and any pending package upgrade
+    - name: Identify the leader, unavailable members, and running versions
       ansible.builtin.set_fact:
         openbao_active: "{{ openbao_serving | rejectattr('json.standby') | map(attribute='item') | list }}"
-        openbao_upgrade_pending: "{{ openbao_serving | rejectattr('json.version', 'equalto', openbao_version) | list | length > 0 }}"
+        openbao_unavailable: "{{ openbao_registered_voters.stdout_lines | difference(openbao_serving | map(attribute='item') | list) | sort }}"
+        openbao_running_versions: "{{ openbao_serving | map(attribute='json.version') | unique | list }}"
 
-    - name: Refuse an upgrade without all voters and exactly one active node
+    - name: Require one active voter and a known membership and version set
       ansible.builtin.assert:
         that:
           - openbao_active | length == 1
-          - openbao_registered_voters.stdout_lines | difference(openbao_serving | map(attribute='item') | list) | length == 0
-          - not openbao_upgrade_pending or (openbao_serving | length == groups['openbao'] | length)
+          - openbao_registered_voters.stdout_lines | difference(groups['openbao']) | length == 0
+          - openbao_unregistered | intersect(openbao_serving | map(attribute='item') | list) | length == 0
+          - openbao_running_versions | difference([openbao_version, openbao_previous_version]) | length == 0
+          - openbao_unregistered | length == 0 or (openbao_unavailable | length == 0 and openbao_running_versions | length == 1)
+          - openbao_unavailable | length == 0 or openbao_running_versions == [openbao_version]
         quiet: true
+
+    - name: Select the package and whether this is a full rolling upgrade
+      ansible.builtin.set_fact:
+        openbao_rollout_version: "{{ openbao_running_versions[0] if openbao_unregistered | length > 0 else openbao_version }}"
+        openbao_rollout_checksum: "{{ openbao_previous_deb_sha256 if openbao_unregistered | length > 0 and openbao_running_versions == [openbao_previous_version] else openbao_deb_sha256 }}"
+        openbao_upgrade_pending: "{{ openbao_unregistered | length == 0 and openbao_previous_version in openbao_running_versions }}"
+
+    - name: Confirm the service on each unavailable member is stopped
+      ansible.builtin.command: systemctl show --property=ActiveState --value openbao.service
+      delegate_to: "{{ item }}"
+      loop: "{{ openbao_unavailable }}"
+      register: openbao_stopped_service
+      changed_when: false
+      check_mode: false
+      failed_when: openbao_stopped_service.rc != 0 or openbao_stopped_service.stdout not in ['inactive', 'failed']
+
+    - name: Confirm each stopped member already has the target package
+      ansible.builtin.command: /usr/bin/bao version
+      delegate_to: "{{ item }}"
+      loop: "{{ openbao_unavailable }}"
+      register: openbao_stopped_version
+      changed_when: false
+      check_mode: false
+      failed_when: openbao_stopped_version.rc != 0 or ('v' ~ openbao_rollout_version ~ ' ') not in openbao_stopped_version.stdout
 
     - name: Verify the complete Raft voter list before upgrading
       ansible.builtin.command:
@@ -63,11 +98,11 @@
       check_mode: false
       when: openbao_upgrade_pending
 
-    - name: Queue the standbys before the active node
+    - name: Queue new voters alone or schedule the active node last
       ansible.builtin.add_host:
         name: "{{ item }}"
         groups: openbao_rollout
-      loop: "{{ (groups['openbao'] | difference(openbao_active) | sort) + openbao_active }}"
+      loop: "{{ openbao_unregistered or ((groups['openbao'] | difference(openbao_active) | sort) + openbao_active) }}"
       changed_when: false
 
 - name: Configure production Raft voters one at a time
@@ -79,7 +114,21 @@
   vars:
     openbao_seal: transit
     openbao_raft_rollout: true
+    openbao_version: "{{ hostvars['localhost'].openbao_rollout_version }}"
+    openbao_deb_sha256: "{{ hostvars['localhost'].openbao_rollout_checksum }}"
   pre_tasks:
+    - name: Read the installed package on a voter that has yet to join
+      ansible.builtin.command:
+        argv: [dpkg-query, --show, '--showformat=${Version}', openbao]
+        expand_argument_vars: false
+      register: openbao_join_package
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        openbao_join_package.rc not in [0, 1] or
+        (openbao_join_package.rc == 0 and openbao_join_package.stdout != openbao_version)
+      when: inventory_hostname in hostvars['localhost'].openbao_unregistered
+
     - name: Require all voters in the effective play for a version change
       ansible.builtin.assert:
         that: ansible_play_hosts_all | sort == groups['openbao'] | sort

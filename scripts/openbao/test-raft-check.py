@@ -65,10 +65,19 @@ esac
                 if reason:
                     self.assertIn(reason, result.stderr)
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
-            result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"], text=True, capture_output=True,
-                                    env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
+            env = {**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)}
+            for group, declared in ((servers[:3], names[:3]), (servers, names), ([], None),
+                                    ([{**servers[0], "address": "127.0.0.1:8201"}], None)):
+                peers.write_text(json.dumps({"data": {"config": {"servers": group}}}))
+                result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--members"],
+                                        text=True, capture_output=True, env=env)
+                self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, declared is not None, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), declared or [])
+            result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"],
+                                    text=True, capture_output=True, env=env)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("only --addresses", result.stderr)
+            self.assertIn("raft-check takes no arguments, --addresses, or --members", result.stderr)
 
 
 class CeremonyTest(unittest.TestCase):
