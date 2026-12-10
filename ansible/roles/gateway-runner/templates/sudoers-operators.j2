@@ -41,7 +41,12 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^recover [0-9a-
 {% endif -%}
 {% endif -%}
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-fergus-release-token ^(place|reconcile) [0-9a-f]{40}$
-{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest != "platform-ordinary-provider" %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts if s.dest not in ["platform-ordinary-provider", "platform-keycloak-rehearsal"] %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+
+{% if op.name == 'samuel' and inventory_hostname | default('') == 'prod-forge-gateway' %}
+Defaults!/usr/local/sbin/platform-keycloak-rehearsal !use_pty, !log_input, !log_output
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak-rehearsal ^(stage|status|plan [a-z0-9][a-z0-9-]+ [0-9a-f]{40}|run [a-z0-9][a-z0-9-]+ [0-9a-f]{40} [0-9a-f]{64})$
+{% endif %}
 
 {% else -%}
 # {{ op.name }} signs in without a security key: plans and outputs only.

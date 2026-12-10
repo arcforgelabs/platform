@@ -75,6 +75,7 @@
     // voters. tag:openbao owns it for the same join-client reason.
     "tag:openbao-drill": ["autogroup:owner", "tag:openbao"],
     "tag:keycloak": ["autogroup:owner"],
+    "tag:keycloak-rehearsal": ["autogroup:owner"],
   },
 
   "grants": [
@@ -285,6 +286,12 @@
       "ip": ["tcp:443", "tcp:2222"],
     },
     {
+      // Rehearsal nodes accept pinned OpenSSH only from the Platform gateway.
+      "src": ["tag:gateway"],
+      "dst": ["tag:keycloak-rehearsal"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // Arc on Haven (prod-arc-haven): the stock OpenBao Agent signs in with
       // its machine certificate and reads Arc's keys (platform#220). API only.
       "src": ["tag:openclaw-gateway"],
@@ -409,6 +416,19 @@
     {
       "src": "tag:customer",
       "deny": ["tag:keycloak:443", "tag:keycloak:2222"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:keycloak-rehearsal:2222"],
+      "deny": ["tag:keycloak-rehearsal:22", "tag:keycloak-rehearsal:443", "tag:keycloak-rehearsal:5432"],
+    },
+    {
+      "src": "group:operators",
+      "deny": ["tag:keycloak-rehearsal:2222"],
+    },
+    {
+      "src": "tag:keycloak-rehearsal",
+      "deny": ["tag:gateway:2222", "tag:keycloak:2222", "tag:keycloak:443", "tag:keycloak-rehearsal:2222"],
     },
     {
       "src": "group:operators",

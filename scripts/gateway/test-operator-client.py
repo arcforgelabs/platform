@@ -1617,7 +1617,8 @@ class IntegrationTests(unittest.TestCase):
                            ("platform-staff-keycloak", "fetch-sealed"), ("platform-customer-gateway", "model-login c0test " + sha),
                            ("platform-customer-gateway", "apply c0test main"), ("platform-reviewed-plan", "tofu/bootstrap " + sha)):
             self.assertFalse(any(path.endswith("/" + tool) and re.fullmatch(rule, args) for path, rule in grants), (tool, args))
-        # Every route is a no-stop row of the lane list, and the plan list is every stack but bootstrap.
+        # Every route is a no-stop row of the lane list. Bootstrap and the
+        # rehearsal use their own reviewed plan entry points.
         with open(ROOT / "scripts/gateway/lanes.toml", "rb") as f:
             lanes = tomllib.load(f)["job"]
         for wire in good:
@@ -1632,8 +1633,12 @@ class IntegrationTests(unittest.TestCase):
         # A job that changes a live key is never a no-stop row.
         self.assertEqual(lanes["order-setup.console-key-scopes"]["lane"], "yubikey")
         plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
-        stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", "bootstrap"))
+        dedicated = ("bootstrap", "keycloak-rehearsal")
+        stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", *dedicated))
         self.assertEqual(sorted(plan.STACKS), stacks)
+        for stack in dedicated:
+            self.assertFalse(any(path.endswith("platform-reviewed-plan") and re.fullmatch(args, "tofu/" + stack + " " + sha)
+                                 for path, args in grants), stack)
         for stack in stacks:
             self.assertTrue(forced.commands("tofu-plan-" + stack[5:] + " " + sha))
             self.assertTrue(any(path.endswith("platform-reviewed-plan") and re.fullmatch(args, stack + " " + sha) for path, args in grants), stack)

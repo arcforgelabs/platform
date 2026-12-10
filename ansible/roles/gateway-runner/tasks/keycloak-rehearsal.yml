@@ -1,0 +1,25 @@
+---
+- name: Install the PostgreSQL client for rehearsal role checks
+  ansible.builtin.apt:
+    name: postgresql-client-18
+    state: present
+
+- name: Install the rehearsal recovery units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - platform-keycloak-rehearsal-recovery.service
+    - platform-keycloak-rehearsal-recovery.timer
+  register: platform_rehearsal_recovery_units
+
+- name: Enable recovery of the rehearsal lease across gateway restarts
+  ansible.builtin.systemd_service:
+    name: platform-keycloak-rehearsal-recovery.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ platform_rehearsal_recovery_units is changed }}"
+  when: not (ansible_check_mode and platform_rehearsal_recovery_units is changed)

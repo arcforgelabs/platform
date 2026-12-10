@@ -166,10 +166,13 @@ class Inputs(unittest.TestCase):
                     self.assertEqual(marker.exists(), case == "equal")
 
     def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner", "website"]))
+        self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner",
+                                                  "keycloak-rehearsal", "website"]))
         for stack, kinds in m.STACKS.items():
             self.assertLessEqual({"apply", "plan"}, set(kinds))
-            self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload"})
+            self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload", "ttl"})
+            if stack == "keycloak-rehearsal":
+                self.assertEqual(kinds["ttl"], "2d")
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))
             # The apply token holds the Write form of each plan group. Only
             # the login methods group may stay Read: a stack that looks up

@@ -378,6 +378,8 @@ platform_mint_scripts:
   # from a commit on main, as root, with the keys read from OpenBao.
   - src: ansible/roles/gateway-runner/files/platform-keycloak
     dest: platform-keycloak
+  - src: ansible/roles/gateway-runner/files/platform-keycloak-rehearsal
+    dest: platform-keycloak-rehearsal
   # Runs one Internal test-box sweep (scripts/testbox) from a commit on
   # main: stock Crabbox makes each cloud box with the key in
   # apply/testbox.env, runs the suite and deletes the box.
@@ -419,7 +421,7 @@ platform_stack_key_sources: {}
 # first, then take the stack off this list in the same change.
 # test-platform-stack-keys.py keeps this list equal to the key files that the
 # tools name.
-platform_stack_keys_file_only: [bootstrap, console, customers, gateway-widgets, keycloak, keycloak-host, octopool, retire, staff-keycloak, stripe, testbox, vultr-identities, website, work-gateway]
+platform_stack_keys_file_only: [bootstrap, console, customers, gateway-widgets, keycloak, keycloak-host, keycloak-rehearsal, octopool, retire, staff-keycloak, stripe, testbox, vultr-identities, website, work-gateway]
 # Independent RoboForge trust (#1585): dormant until a reviewed activation.
 platform_roboforge_operator_enabled: false
 platform_roboforge_operator_revoke: false
