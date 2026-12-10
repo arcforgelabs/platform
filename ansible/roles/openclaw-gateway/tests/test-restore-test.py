@@ -394,9 +394,22 @@ class ArchiveCaptureAndStageTests(Fixture):
         paths = rt.workspace_paths(self.source)
         before = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
         workspace.mkdir(parents=True)
-        (workspace / "notes.md").write_text("durable work")
+        (workspace / "notes-shm").write_text("durable work")
         after = rt.fingerprint(self.source, [self.source], durable_only=True, workspaces=paths)
         self.assertNotEqual(before, after)
+
+    def test_recovery_comparison_reads_sqlite_text_past_a_nul(self):
+        path = self.source / "history.db"
+        db = sqlite3.connect(path)
+        try:
+            db.execute("INSERT INTO messages VALUES (?)", ("prefix\x00before",))
+            db.commit()
+            before = rt.sqlite_contents(path)
+            db.execute("UPDATE messages SET id = ? WHERE typeof(id) = 'text'", ("prefix\x00after",))
+            db.commit()
+            self.assertNotEqual(rt.sqlite_contents(path), before)
+        finally:
+            db.close()
 
     def test_stage_binds_the_replacement_to_one_point_and_never_starts_it(self):
         shutil.rmtree(self.source)

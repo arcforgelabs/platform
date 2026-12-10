@@ -230,13 +230,23 @@ def sqlite_contents(path: Path) -> str:
     # OpenClaw snapshots and vacuums its managed databases before upload.
     # Page layouts can differ while the schema and committed rows agree.
     digest = hashlib.sha256()
+
+    def row_bytes(row):
+        values = [["blob", value.hex()] if isinstance(value, bytes) else value for value in row]
+        return json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
+
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("PRAGMA trusted_schema = OFF")
             for setting in ("user_version", "application_id"):
                 digest.update(str(db.execute(f"PRAGMA {setting}").fetchone()[0]).encode() + b"\n")
-            for statement in db.iterdump():
-                digest.update(statement.encode() + b"\n")
+            for kind, name, schema in db.execute("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name"):
+                digest.update(row_bytes((kind, name, schema)))
+                if kind == "table":
+                    quoted = '"' + name.replace('"', '""') + '"'
+                    rows = db.execute(f"SELECT * FROM {quoted}")
+                    for row_hash in sorted(hashlib.sha256(row_bytes(row)).digest() for row in rows):
+                        digest.update(row_hash)
     except sqlite3.Error as exc:
         raise Failed("a durable SQLite database could not be compared") from exc
     return digest.hexdigest()
@@ -263,11 +273,11 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
                 paths.update(parent / name for name in (*folders, *files))
     digest = hashlib.sha256()
     for path in sorted(paths):
-        if path.name.endswith("-shm"):
-            continue  # SQLite recreates this shared-memory cache.
-        if durable_only and path.name.endswith(("-wal", "-journal")) and sqlite_file(
-                path.with_name(path.name.rsplit("-", 1)[0])):
-            continue  # The logical comparison includes the committed WAL rows.
+        sidecars = ("-shm", "-wal", "-journal") if durable_only else ("-shm",)
+        if path.name.endswith(sidecars):
+            database_name = path.name.rsplit("-", 1)[0]
+            if database_name and sqlite_file(path.with_name(database_name)):
+                continue  # Compare committed rows, omitting only SQLite sidecars.
         name = path.relative_to(root).as_posix()
         if path.is_symlink():
             if not allow_links:
