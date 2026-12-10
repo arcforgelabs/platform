@@ -268,11 +268,11 @@ Forge sign-in. Keep the named b2ka0z exception until the replacement is
 proven and Arc no longer needs it. Both inputs start empty.
 
 The shared state installs the membership Worker and a read-only lookup
-credential per opted-in box. The ordinary customers apply credential currently
-lacks Workers Scripts permission. Before activation, arrange reviewed
-Workers Scripts Read for plan and Workers Scripts Write for apply with the
-Cloudflare credential owner and verify the custom-domain permission on the
-target zone. The reviewed plan must name the new Worker, its custom domain,
+credential per opted-in box. Before activation, install the reviewed gateway
+tools and run the existing `customers-key-scopes` job with the Cloudflare
+credential owner. Verify Workers Scripts Read for plan, Workers Scripts Write
+for apply, and Workers Routes Write for apply on the arcforge.space zone.
+The reviewed plan must name the new Worker, its custom domain,
 the dedicated Access group and only the pilot lookup credentials. Use the
 attended deployment cut. The bounded Access-only shared command cannot
 deploy the Worker.

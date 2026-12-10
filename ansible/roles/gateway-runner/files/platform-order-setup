@@ -794,10 +794,16 @@ def backup_key(dest, box):
 TOKEN = re.compile(r"platform-[a-z0-9-]{1,90}")
 GROUPS = re.compile(r"[A-Za-z0-9][A-Za-z0-9 :,.-]{0,79}")
 UNCHANGED = re.compile(
-    r"(?:(?:[A-Za-z0-9/_.-]{1,200}: (?:failed the env-file check \(see stderr\)|[A-Z_]{1,40} did not verify as a live token"
+    r"(?:(?:add_dedicated_perms_file needs (?:a table of env files|a valid env file path|a list of account permission group names)"
+    r"|add_zone_perms_file needs (?:a table of env files|an env file, an exact zone ID and a list of zone permission group names)"
+    r"|[A-Za-z0-9/_.-]{1,200}: (?:failed the env-file check \(see stderr\)|[A-Z_]{1,40} did not verify as a live token"
     r"|holds more than one CLOUDFLARE_API_TOKEN line|was made today|--only names no live token"
+    r"|needs its own Cloudflare token|(?:plan|apply)/customers\.env needs its own Cloudflare token"
+    r"|(?:plan|apply)/customers\.env has a Cloudflare token with an unmatched storage key"
+    r"|(?:plan|apply)/customers\.env has a conflicting Cloudflare permission deny"
+    r"|apply/customers\.env needs a Cloudflare token that already covers the exact zone"
     r"|--only-file names a file with no live CLOUDFLARE_API_TOKEN line|--only-file names a token that the plan skips)"
-    r"|add_perms [a-z0-9/.-]{1,100}: '[A-Za-z0-9 :,.|-]{1,200}' is not an account permission group); ){1,20}nothing changed")
+    r"|add_perms [a-z0-9/.-]{1,100}: '[A-Za-z0-9 :,.|-]{1,200}' is not (?:an account|a zone) permission group); ){1,20}nothing changed")
 STARTED = re.compile(r"^mint-token: rotate: checks passed; [0-9]{1,3} token\(s\) to change$", re.MULTILINE)
 
 
