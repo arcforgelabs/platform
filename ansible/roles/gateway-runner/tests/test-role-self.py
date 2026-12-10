@@ -159,10 +159,12 @@ class RoleCheckCleanupTests(unittest.TestCase):
         mounted = "check-" + "d" * 40
         newer = "check-" + "e" * 40
         symlink = "check-" + "f" * 40
+        outside_batch = "check-" + "1" * 40
+        missing = "check-" + "2" * 40
         bare_role = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in (old, live, pinned, mounted, newer, bare_role, *role_cleanup.PRESERVE):
+            for name in (old, live, pinned, mounted, newer, outside_batch, bare_role, *role_cleanup.PRESERVE):
                 (root / name).mkdir()
                 (root / name / "payload").write_bytes(b"fixture")
             (root / symlink).symlink_to(root / bare_role)
@@ -180,6 +182,8 @@ class RoleCheckCleanupTests(unittest.TestCase):
             try:
                 with mock.patch.object(role_cleanup, "ROLE_ROOT", root), \
                      mock.patch.object(role_cleanup, "INVENTORY_STARTED_NS", cutoff), \
+                     mock.patch.object(role_cleanup, "CHECK_COPIES",
+                                       {old, live, pinned, mounted, newer, symlink, missing, *role_cleanup.PRESERVE}), \
                      mock.patch.object(role_cleanup, "mount_points", return_value=[str(root / mounted / "nested")]), \
                      mock.patch.object(role_cleanup, "live_references", return_value=({live}, {})), \
                      mock.patch.dict(role_cleanup.inventory, read_pin=lambda _: "c" * 40), \
@@ -190,7 +194,7 @@ class RoleCheckCleanupTests(unittest.TestCase):
             finally:
                 os.close(root_fd)
             self.assertFalse((root / old).exists())
-            for name in (live, pinned, mounted, newer, bare_role, *role_cleanup.PRESERVE):
+            for name in (live, pinned, mounted, newer, outside_batch, bare_role, *role_cleanup.PRESERVE):
                 self.assertTrue((root / name / "payload").is_file(), name)
             self.assertTrue((root / symlink).is_symlink())
             ledger = [json.loads(line) for line in (root / role_cleanup.RECEIPT).read_text().splitlines()]
