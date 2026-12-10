@@ -2,6 +2,7 @@
 """Open Arc Forge Desktop with a Windows-protected WSL keyring."""
 import argparse
 import base64
+from contextlib import ExitStack, contextmanager
 import fcntl
 import ipaddress
 import json
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 DAEMON = "/usr/bin/gnome-keyring-daemon"
 APP = "/usr/bin/openclaw-arcforge-desktop"
@@ -87,6 +88,55 @@ def bus(path, method, *args):
     return run(["/usr/bin/gdbus", "call", "--session", "--timeout", "3",
                 "--dest", "org.freedesktop.secrets", "--object-path", path,
                 "--method", method, *args]).decode("utf-8")
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@contextmanager
+def accessibility_bus():
+    launcher = "/usr/libexec/at-spi-bus-launcher"
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    if not runtime.is_absolute() or not runtime.is_dir():
+        raise RuntimeError("No private Linux user runtime directory")
+    private_dir(runtime)
+    with tempfile.TemporaryDirectory(prefix="oc-a11y-", dir=runtime) as directory:
+        socket = Path(directory, "at-spi", "bus")
+        address = "unix:path=" + quote(str(socket), safe="/")
+        env = os.environ.copy()
+        # Do not publish the address on the X display or change desktop preferences.
+        env.pop("DISPLAY", None)
+        env.pop("AT_SPI_BUS_ADDRESS", None)
+        env.update(XDG_RUNTIME_DIR=directory, GSETTINGS_BACKEND="memory")
+        daemon = subprocess.Popen(
+            [launcher, "--launch-immediately", "--a11y=1"], env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(60):
+                if socket.is_socket():
+                    break
+                if daemon.poll() is not None:
+                    raise RuntimeError("Accessibility bus stopped before startup")
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("Accessibility bus did not start")
+            private_dir(socket.parent)
+            exported = run(["/usr/bin/gdbus", "call", "--session", "--timeout", "3",
+                            "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                            "--method", "org.a11y.Bus.GetAddress"]).decode("utf-8")
+            if not exported.startswith(f"('{address},guid="):
+                raise RuntimeError("Accessibility bus returned an unexpected address")
+            yield address
+        finally:
+            stop_process(daemon)
 
 
 def fixture_item(create):
@@ -168,15 +218,18 @@ def session(root, action):
                 "OPENCLAW_CONFIG_PATH": str(root / "state" / "openclaw.json"),
                 "GALLIUM_DRIVER": "d3d12",
             })
-            return subprocess.call([APP], env=app_env)
-        finally:
-            if daemon.poll() is None:
-                daemon.terminate()
+            with ExitStack() as stack:
                 try:
-                    daemon.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    daemon.kill()
-                    daemon.wait()
+                    address = stack.enter_context(accessibility_bus())
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    print("OpenClaw could not start Linux accessibility for this launch.",
+                          file=sys.stderr)
+                else:
+                    app_env["AT_SPI_BUS_ADDRESS"] = address
+                    app_env.pop("NO_AT_BRIDGE", None)
+                return subprocess.call([APP], env=app_env)
+        finally:
+            stop_process(daemon)
 
 
 def isolated_run(root, action):
@@ -234,6 +287,48 @@ def gateway_endpoint(value):
     )
 
 
+def saved_gateway(state):
+    if state.is_symlink():
+        raise RuntimeError("Refusing a linked Desktop config")
+    gateway = json.loads(state.read_text(encoding="utf-8")).get("gateway", {})
+    address = gateway.get("remote", {}).get("url")
+    if gateway.get("mode") == "remote" and isinstance(address, str):
+        try:
+            return gateway_endpoint(address)
+        except argparse.ArgumentTypeError:
+            pass
+    raise RuntimeError("The saved Desktop profile needs a valid remote Gateway address")
+
+
+def restore_window(state_dir):
+    expected = os.fsencode(f"OPENCLAW_STATE_DIR={state_dir}")
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            if (process.stat().st_uid != os.getuid() or
+                    os.readlink(process / "exe").removesuffix(" (deleted)") != APP):
+                continue
+            entries = (process / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if expected not in entries:
+            continue
+        key = b"DBUS_SESSION_BUS_ADDRESS="
+        address = next((entry.removeprefix(key) for entry in entries if entry.startswith(key)), b"")
+        if not address.startswith(b"unix:path=/tmp/dbus-"):
+            continue
+        try:
+            run(["/usr/bin/gdbus", "call", "--address", os.fsdecode(address), "--timeout", "2",
+                 "--dest", "au.arcforge.openclaw.desktop.SingleInstance",
+                 "--object-path", "/au/arcforge/openclaw/desktop/SingleInstance",
+                 "--method", "org.SingleInstance.DBus.ExecuteCallback", "[]", str(Path.home())])
+        except (RuntimeError, subprocess.SubprocessError):
+            continue
+        return True
+    return False
+
+
 def main():
     os.umask(0o077)
     if len(sys.argv) == 4 and sys.argv[1] == "--private-session":
@@ -245,6 +340,7 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--self-test", action="store_true")
     choice.add_argument("--gateway", type=gateway_endpoint, help="Gateway address from Platform")
+    choice.add_argument("--open", action="store_true", help="Open from the app menu")
     args = parser.parse_args()
     if args.self_test:
         with tempfile.TemporaryDirectory(prefix="oc-keyring-fixture-") as tmp:
@@ -264,28 +360,31 @@ def main():
                 raise RuntimeError("Could not reopen the unchanged keyring")
             print("PASS: automatic unlock, saved item reuse, and safe failure with corrupt protection data")
         return 0
+    profile = Path.home() / ".openclaw-wsl-desktop"
+    config = profile / "state" / "openclaw.json"
+    if args.open and (not os.environ.get("WSL_DISTRO_NAME") or os.getuid() == 0 or
+                      not (config.exists() or config.is_symlink())):
+        os.execv(APP, [APP])
     if os.getuid() == 0:
         raise RuntimeError("Use a regular Ubuntu user for this new Desktop profile")
-    home = Path.home()
-    root = private_dir(home / ".openclaw-wsl-desktop")
+    root = private_dir(profile)
+    state = private_dir(root / "state") / "openclaw.json"
+    address = saved_gateway(state) if args.open else args.gateway
     fd = os.open(root / "launch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        state = private_dir(root / "state") / "openclaw.json"
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if saved_gateway(state) != address:
+                raise RuntimeError("The saved profile does not match the requested remote Gateway")
+            if restore_window(state.parent):
+                return 0
+            raise RuntimeError("OpenClaw is still starting. Try opening it again.")
         try:
             with state.open("x", encoding="utf-8") as f:
-                json.dump({"gateway": {"mode": "remote", "remote": {"url": args.gateway}}}, f)
+                json.dump({"gateway": {"mode": "remote", "remote": {"url": address}}}, f)
         except FileExistsError:
-            # Do not overwrite app-owned settings. Do not admit local mode on this route.
-            if state.is_symlink():
-                raise RuntimeError("Refusing a linked Desktop config")
-            gateway = json.loads(state.read_text(encoding="utf-8")).get("gateway", {})
-            saved = gateway.get("remote", {}).get("url")
-            try:
-                matches = isinstance(saved, str) and gateway_endpoint(saved) == args.gateway
-            except argparse.ArgumentTypeError:
-                matches = False
-            if gateway.get("mode") != "remote" or not matches:
+            if saved_gateway(state) != address:
                 raise RuntimeError("The saved profile does not match the requested remote Gateway")
         return isolated_run(root, "app")
     finally:
