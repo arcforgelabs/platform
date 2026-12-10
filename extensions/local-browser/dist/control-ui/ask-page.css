@@ -78,6 +78,10 @@
   min-block-size: 34px;
 }
 
+.bp-toolbar[data-oc-ask-toolbar] [role="menuitem"]:is([data-value="annotate"], [data-value="inspect"]) {
+  display: none;
+}
+
 .oc-ask-layer {
   position: absolute;
   z-index: 5;
@@ -116,6 +120,36 @@
 
 .oc-ask-surface[data-ask-pointer] {
   cursor: none;
+}
+
+.oc-ask-surface[data-color-sampling] ~ .oc-ask-marks {
+  display: none;
+}
+
+.oc-ask-color-magnifier {
+  position: absolute;
+  z-index: 3;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--oc-ask-panel), 0 4px 16px #0007;
+}
+
+.oc-ask-color-magnifier canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.oc-ask-color-magnifier::after {
+  content: "";
+  position: absolute;
+  inset: 32px;
+  outline: 1px solid white;
+  box-shadow: 0 0 0 2px #151515;
 }
 
 .oc-ask-pointer {
@@ -363,12 +397,28 @@
 
 .oc-ask-color-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 32px;
-  gap: 4px;
+  grid-template-columns: 25px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  border: 1px solid var(--oc-ask-line);
+  border-radius: 9px;
+  background: var(--oc-ask-soft);
+}
+
+.oc-ask-color-controls input {
+  border: 0;
+  padding-inline: 2px;
+  background: transparent;
+  text-overflow: ellipsis;
 }
 
 .oc-ask-color-controls input[type="color"] {
-  padding: 5px;
+  padding: 7px 3px 7px 6px;
+}
+
+.oc-ask-layer .oc-ask-color-sample {
+  min-block-size: 27px;
 }
 
 .oc-ask-measure {
@@ -452,17 +502,20 @@
   outline: none;
 }
 
-.oc-ask-comment-line .oc-ask-adjust {
+.oc-ask-layer .oc-ask-icon:not([hidden]) {
   display: grid;
   place-items: center;
   flex: none;
-  align-self: flex-start;
   width: 30px;
   padding: 0;
   border-radius: 50%;
 }
 
-.oc-ask-adjust svg {
+.oc-ask-comment-line .oc-ask-adjust {
+  align-self: flex-start;
+}
+
+.oc-ask-icon svg {
   width: 17px;
   height: 17px;
   fill: none;
@@ -496,6 +549,11 @@
   gap: 5px;
   border-top: 1px solid var(--oc-ask-line);
   padding: 6px 10px;
+}
+
+.oc-ask-actions .oc-ask-cancel {
+  border-color: var(--oc-ask-line);
+  border-radius: 999px;
 }
 
 .oc-ask-spacer {
