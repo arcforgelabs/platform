@@ -1,16 +1,10 @@
 ---
-- name: Reload the port guard
-  ansible.builtin.systemd_service:
-    name: openbao-guard.service
-    state: restarted
-    daemon_reload: true
-
 - name: Verify all voters are ready immediately before a full cluster restart step
   ansible.builtin.command:
     argv: "{{ ['python3', '-I', playbook_dir ~ '/../../scripts/openbao/raft-health.py'] + hostvars['localhost'].openbao_health_arguments }}"
   delegate_to: localhost
   changed_when: false
-  listen: Restart OpenBao
+  listen: [Restart OpenBao, Apply the OpenBao port guard changes]
   when:
     - not ansible_check_mode
     - openbao_raft_rollout
@@ -21,7 +15,7 @@
     url: "https://{{ openbao_fqdn }}:{{ openbao_port }}/v1/sys/health?standbyok=true"
     return_content: true
   register: openbao_before_restart
-  listen: Restart OpenBao
+  listen: [Restart OpenBao, Apply the OpenBao port guard changes]
   when:
     - not ansible_check_mode
     - openbao_before_rollout.json is defined
@@ -32,8 +26,16 @@
     that: openbao_before_restart.json.standby
     quiet: true
     fail_msg: "This voter became active before its restart. Recheck the cluster before resuming."
-  listen: Restart OpenBao
+  listen: [Restart OpenBao, Apply the OpenBao port guard changes]
   when: openbao_before_restart.json is defined
+
+# The server requires this unit, so guard restarts need the same preflight.
+- name: Restart the OpenBao port guard
+  ansible.builtin.systemd_service:
+    name: openbao-guard.service
+    state: restarted
+    daemon_reload: true
+  listen: Apply the OpenBao port guard changes
 
 - name: Restart the OpenBao service
   ansible.builtin.systemd_service:

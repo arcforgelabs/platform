@@ -155,7 +155,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload the port guard
+  notify: Apply the OpenBao port guard changes
 
 - name: Install the port guard unit
   ansible.builtin.copy:
@@ -164,7 +164,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload the port guard
+  notify: Apply the OpenBao port guard changes
 
 - name: Enable the port guard
   ansible.builtin.systemd_service:
