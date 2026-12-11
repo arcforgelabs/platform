@@ -1,14 +1,19 @@
 # Console and Keycloak on PlanetScale Postgres (V0)
 
-Status: in build (26 November 2026). Issue
-[#1909](https://github.com/arcforgelabs/platform/issues/1909), milestone
-**V0 go-live**. Samuel moved it from V1 into V0 on 26 November 2026: paying
-customers must have sign-in and data that are secure and survive a crash.
-Account switching and workspaces stay V1
-([#1871](https://github.com/arcforgelabs/platform/issues/1871)). Keycloak high
-availability ([#1877](https://github.com/arcforgelabs/platform/issues/1877))
-moves into V0 with its own PlanetScale database and a second Keycloak box
-(spend approved by Samuel on 26 November 2026 at 20:50 UTC).
+Customer Keycloak went live on PlanetScale on 11 December 2026. Its
+[architecture map](../architecture/maps/customer-keycloak.html) shows the
+live deployment and the original single-host design. Two Sydney Linodes
+use the same PostgreSQL 18.7 HA writer through verified TLS. The cutover
+matched table fingerprints and sequences. Live checks on both hosts
+confirmed new sign-in and refresh of an existing session when the other
+host's Keycloak service was offline. See
+[#1877](https://github.com/arcforgelabs/platform/issues/1877) and the
+[operator runbook](../../ansible/roles/keycloak/README.md).
+
+The separate console migration is tracked under
+[#1909](https://github.com/arcforgelabs/platform/issues/1909) in the V0
+go-live milestone. Account switching and workspaces remain in V1
+([#1871](https://github.com/arcforgelabs/platform/issues/1871)).
 
 ## Target
 
@@ -170,10 +175,6 @@ Password rotation (any time, `console_pg_setup` on): taint the idle slot's
 `random_password`, apply, `console-pg-setup`, then apply with
 `console_pg_slot` set to that slot.
 
-Keycloak cutover follows the move-data-safety checks in
-`/mnt/project-files/keycloak-zero-downtime/move-data-safety.md` (113 of 114
-facts matched in the dry run; only `jgroups_ping` differs, as expected).
-
 ## Cost
 
 | Item | Monthly | Approved |
@@ -184,7 +185,7 @@ facts matched in the dry run; only `jgroups_ping` differs, as expected).
 | Hyperdrive | included in Workers Paid | n/a |
 | R2 dumps | under US$1 | n/a |
 
-## Open checks
+## Console migration checks
 
 - PlanetScale Postgres: confirm the default role can `CREATE ROLE` with
   `NOINHERIT` and `GRANT ... TO CURRENT_USER`. `console-pg-setup` stops

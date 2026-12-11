@@ -366,6 +366,7 @@ grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$ad
 [ "$(wc -l <"$work/log/revoked")" -ge 12 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 bash "$here/test-master-emergency-admin.sh"
+python3 -I "$here/test-local-postgres.py"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -9,13 +9,10 @@
         path: /var/lib/keycloak-cutover/managed-writer
       register: keycloak_writer_boundary
 
-    - name: Refuse to resume unless the old database is still stopped
-      ansible.builtin.shell:
-        cmd: |
-          set -eu
-          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
-          test -f /etc/arcforge/secrets/keycloak/local-db-hold
-          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+    - name: Require the local database to be stopped or retired before resuming
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py check"
+        executable: /usr/bin/python3
       changed_when: false
       when: keycloak_writer_boundary.stat.exists
 
@@ -355,12 +352,10 @@
         name: keycloak
         tasks_from: cluster-check.yml
 
-    - name: Confirm the old database container is stopped before reopening sign-in
-      ansible.builtin.shell:
-        cmd: |
-          set -eu
-          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
-          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+    - name: Confirm the old database is stopped or retired before reopening sign-in
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py check"
+        executable: /usr/bin/python3
       changed_when: false
       when: inventory_hostname == 'prod-keycloak'
 
