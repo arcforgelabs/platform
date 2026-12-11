@@ -546,7 +546,7 @@ describe('Agents page', () => {
       await s.getByLabelText('Type c7k2mq to confirm').fill('c7k2mq')
       await confirm.click()
       expect(post).toHaveBeenCalledWith(
-        `/api/high/claws/c7k2mq/${verb.toLowerCase()}`,
+        `/api/archive/claws/c7k2mq/${verb.toLowerCase()}`,
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ confirm: 'c7k2mq' }),
