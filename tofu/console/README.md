@@ -98,9 +98,10 @@ current customer file. They do not require a new order cut. Once Platform has
 verified the backup and prepared the compute plan, use
 `platform-tofu apply tofu/customers@box-c235hc <installed gateway SHA> --approve-archive`.
 The gateway shows the original server, the recovery point, and the source and
-hash of the saved plan. The runner keeps that plan open for up to ten minutes.
-If the plan expires, review the new plan. Platform checks the backup again
-before it removes the original server.
+hash of the saved plan. The Archive worker gives you ten minutes to approve.
+A waiting gateway update ends that review window early. Review the next plan
+after the update finishes. Platform checks the backup again before it removes
+the original server.
 
 Error reports (optional):
 

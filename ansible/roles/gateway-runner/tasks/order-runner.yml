@@ -29,7 +29,8 @@
     owner: root
     group: root
     mode: "0644"
-  loop: ["platform-order-runner@.service", "platform-order-runner@.timer", "platform-fixed-grant@.timer"]
+  loop: ["platform-order-runner@.service", "platform-order-runner@.timer", "platform-fixed-grant@.timer",
+         "platform-archive-runner.service", "platform-archive-runner.timer"]
   register: platform_order_runner_units
 
 # Before the pool there was one runner unit. Its timer must never run beside
@@ -153,6 +154,13 @@
     state: "{{ 'started' if platform_order_runner_enabled and item <= platform_order_runner_workers else 'stopped' }}"
     daemon_reload: "{{ platform_order_runner_units is changed or platform_order_runner_old_units is changed }}"
   loop: "{{ range(1, platform_order_runner_workers_max + 1) | list }}"
+
+- name: Run Archive outside the paid order worker pool
+  ansible.builtin.systemd_service:
+    name: platform-archive-runner.timer
+    enabled: "{{ platform_order_runner_enabled }}"
+    state: "{{ 'started' if platform_order_runner_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_order_runner_units is changed or platform_order_runner_old_units is changed }}"
 
 # The gates of each pass (platform-order-runner preflight): the marker, the
 # halt latch, the two key files and platform-tofu. The runner is in no sudo

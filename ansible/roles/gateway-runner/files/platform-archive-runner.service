@@ -1,0 +1,10 @@
+[Unit]
+Description=Process Platform Archive and Unarchive requests
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/order-runner.enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-order-runner archive
+TimeoutStartSec=3h
