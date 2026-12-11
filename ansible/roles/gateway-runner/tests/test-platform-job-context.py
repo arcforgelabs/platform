@@ -1661,7 +1661,9 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
 
     def keycloak_script_fixture(self):
         root = FILES.parents[3]
-        put(self.tree / "scripts/keycloak/gateway-deploy.sh", (root / "scripts/keycloak/gateway-deploy.sh").read_text())
+        script = (root / "scripts/keycloak/gateway-deploy.sh").read_text()
+        put(self.tree / "scripts/keycloak/gateway-deploy.sh",
+            script.replace("/usr/local/libexec/platform-runner/platform-job-context", str(self.helper)))
         # Substitute only the credential/API helper boundary; the actual step
         # functions, shell pipelines/subshells and provider calls are unchanged.
         put(self.tree / "scripts/openbao/lib.sh", '''set -euo pipefail
@@ -1680,6 +1682,27 @@ gateway_login() { echo fixture-session; }
         lib.write_text(lib.read_text() + "\nexport KEYCLOAK_RUN_DIR=" + str(self.base) + "\n")
         put(self.base / "bin/bao", '#!/bin/sh\nif [ "$1 $2" = "kv get" ]; then\n for last; do :; done\n case "$last" in */admin-client|*/r2-backup) exit 0;; *) exit 1;; esac\nfi\ncat >/dev/null\n')
         self.refresh_installed_fixture_source()
+
+    def test_keycloak_failover_waits_for_the_guardian_before_exec(self):
+        self.keycloak_script_fixture()
+        self.owner = self.shelf / "sbin/platform-keycloak"
+        (self.tree / "ansible").mkdir()
+        self.refresh_installed_fixture_source()
+        playbook = self.base / "playbook-ran"
+        put(self.base / "bin/ansible-playbook", f'#!/bin/sh\nprintf "%s\\n" "$@" > {playbook}\n')
+        run = self.run_owner(f'''
+real_popen = job.subprocess.Popen
+def delay_guardian(command, **kwargs):
+    if command[3:4] == ["guard"]:
+        time.sleep(0.5)
+        assert not Path({str(playbook)!r}).exists(), "Ansible ran before the guardian was ready"
+    return real_popen(command, **kwargs)
+job.subprocess.Popen = delay_guardian
+with job.start(__file__, SHA, TREE, authority="installed") as context:
+    sys.exit(context.run_keycloak("postgres-verify", env={{"PATH": {str(self.base / 'bin') + ':/usr/bin:/bin'!r}}}).returncode)
+''', args=["postgres-verify", SHA])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(playbook.read_text().splitlines(), ["playbooks/keycloak-postgres-verify.yml"])
 
     def test_keycloak_actual_main_registered_script_output_pipelines(self):
         self.keycloak_script_fixture()
