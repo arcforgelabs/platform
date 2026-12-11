@@ -79,8 +79,15 @@ ARCHIVE_CAPTURE_STOPS = (
     (r"the worktree filesystem could not be saved in archive scratch", "archive-worktree-scratch-failed"),
     (r"the offsite copy (?:is missing the worktree payload|differs from the stopped worktree filesystem)",
      "archive-worktree-mismatch"),
+    (r"the worktree archive (?:contains an unsupported entry|has a hardlink without its original file|could not be read)|"
+     r"the archived worktree payload is not a regular file", "archive-worktree-payload-invalid"),
     (r"the backup omits or changes stopped Knowledge or Lossless data", "archive-knowledge-lossless-mismatch"),
+    (r"the Knowledge registry|the Knowledge vault|a Knowledge store|Knowledge SQLite|"
+     r"a restored Lossless file has the wrong size|Lossless SQLite", "archive-knowledge-lossless-invalid"),
     (r"the backup omits or changes stopped workspace or other agent state", "archive-workspace-mismatch"),
+    (r"the archive has external state or a different service home|a recovery path is outside the archived state|"
+     r"a recoverable agent path uses a link outside its archived state", "archive-external-state"),
+    (r"the archive filesystem could not be synced", "archive-filesystem-sync-failed"),
     (r"the Gateway service is not inactive and disabled|the Gateway did not stop", "archive-service-stop-failed"),
     (r"the original Gateway service could not be resumed", "archive-service-resume-failed"),
     (r"openclaw backup create exited [1-9][0-9]*", "archive-backup-create-failed"),
@@ -107,6 +114,10 @@ ARCHIVE_CAPTURE_TASKS = {
     "Capture and verify the final offsite recovery point": "archive-host-capture-incomplete",
     "Require the verified archive receipt": "archive-receipt-rejected",
     "Retain the verified receipt on the provisioning gateway": "archive-receipt-save-failed",
+}
+ARCHIVE_CLEANUP_TASKS = {
+    "Resume the Gateway after the disk is writable": "archive-service-resume-failed",
+    "Return the worktree filesystem and its boot mount to their original mode": "archive-worktree-thaw-failed",
 }
 GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
@@ -202,10 +213,27 @@ def archive_capture_stop(journalctl, invocation):
         return fallback
     if result.returncode:
         return fallback
+    cleanup_finished = False
+    details = None
+    summary = None
     for line in result.stdout.split("\n"):
         if line.startswith("TASK ["):
             match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
-            return ARCHIVE_CAPTURE_TASKS.get(match[1], fallback) if match else fallback
+            if not match:
+                return fallback
+            task = match[1]
+            if task == "Stop the Archive job after capture or recheck fails":
+                cleanup_finished = True
+                summary, details = details, None
+                continue
+            if task in ARCHIVE_CLEANUP_TASKS:
+                if not cleanup_finished:
+                    return ARCHIVE_CLEANUP_TASKS[task]
+                details = None
+                continue
+            return details or summary or ARCHIVE_CAPTURE_TASKS.get(task, fallback)
+        if details is not None:
+            continue
         if line.startswith(("fatal:", "failed:")):
             header, _, payload = line.partition(" => ")
             try:
@@ -221,10 +249,10 @@ def archive_capture_stop(journalctl, invocation):
         for message in messages:
             if not isinstance(message, str):
                 continue
-            for pattern, code in ARCHIVE_CAPTURE_STOPS:
-                if re.search(pattern, message):
-                    return code
-    return fallback
+            details = next((code for pattern, code in ARCHIVE_CAPTURE_STOPS if re.search(pattern, message)), None)
+            if details is not None:
+                break
+    return details or summary or fallback
 
 
 def archive_stop_status(native, request_id):

@@ -966,6 +966,22 @@ class RoleSelfTests(unittest.TestCase):
                  "TASK [openclaw-gateway : Install the archive recovery checker] *****\n"
                  "fatal: [box]: FAILED! openclaw backup create exited 2",
                  "archive-checker-install-failed"),
+                ("fatal: [box]: FAILED! with a new summary\n"
+                 "TASK [openclaw-gateway : Stop the Archive job after capture or recheck fails] *****\n"
+                 "TASK [openclaw-gateway : Resume the Gateway after the disk is writable] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the archive filesystem could not be synced"}\n'
+                 "TASK [openclaw-gateway : Return the worktree filesystem and its boot mount to their original mode] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the worktree archive contains an unsupported entry"}\n'
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-worktree-payload-invalid"),
+                ("fatal: [box]: FAILED! with a new error\n"
+                 "TASK [openclaw-gateway : Resume the Gateway after the disk is writable] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the backup omits or changes stopped Knowledge or Lossless data"}',
+                 "archive-service-resume-failed"),
+                ('fatal: [box]: FAILED! => {"msg": "the archive filesystem could not be synced"}\n'
+                 "TASK [openclaw-gateway : Return the worktree filesystem and its boot mount to their original mode] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the worktree archive could not be read"}',
+                 "archive-worktree-thaw-failed"),
             ):
                 with self.subTest(expected=expected):
                     run.reset_mock()
