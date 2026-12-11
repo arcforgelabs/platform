@@ -15,6 +15,8 @@
 #                                             apply only the pinned ClawHub entry
 #   platform-tofu apply tofu/github <main commit> --leak-guard-only
 #                                             create only the protected environment
+#   platform-tofu apply tofu/bootstrap <main commit> --keycloak-rehearsal-bucket-only
+#                                             create only the rehearsal state bucket
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
@@ -2115,17 +2117,67 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
   "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
 }
 
+check_rehearsal_bucket_plan() {
+  python3 -I -c '
+import json, sys
+
+def refuse():
+    sys.exit("platform-tofu: expected only the Keycloak rehearsal state bucket; nothing applied")
+
+plan = json.load(sys.stdin)
+if plan.get("errored") or plan.get("resource_drift") or plan.get("deferred_changes"):
+    refuse()
+address = "cloudflare_r2_bucket.state[\"keycloak-rehearsal\"]"
+bucket = "arcforge-platform-tfstate-keycloak-rehearsal"
+settings = {"name": bucket, "account_id": "fdc03af65091401927c0557d895df743",
+            "location": "oc", "storage_class": "Standard"}
+selected = []
+for row in plan["resource_changes"]:
+    change = row["change"]
+    if row.get("previous_address") or row.get("deposed") or change.get("importing") is not None:
+        refuse()
+    if row["address"] == address:
+        selected.append(change)
+    elif change["actions"] != ["no-op"]:
+        refuse()
+if len(selected) != 1:
+    refuse()
+change = selected[0]
+if any((change.get("after") or {}).get(key) != value or change.get("after_unknown", {}).get(key)
+       for key, value in settings.items()):
+    refuse()
+outputs = {name: delta for name, delta in plan.get("output_changes", {}).items() if delta["actions"] != ["no-op"]}
+if change["actions"] == ["no-op"] and not outputs:
+    print("present")
+    sys.exit()
+if change["actions"] != ["create"] or change.get("before") is not None or plan.get("applyable") is not True:
+    refuse()
+if outputs:
+    if outputs.keys() != {"state_buckets"}:
+        refuse()
+    delta = outputs["state_buckets"]
+    before, after = delta["before"] or {}, delta["after"]
+    if (delta["actions"] not in (["create"], ["update"]) or delta.get("after_unknown")
+            or "keycloak-rehearsal" in before or after != {**before, "keycloak-rehearsal": bucket}):
+        refuse()
+print("create")
+'
+}
+
 apply() {
-  local target=() check= preflight=
+  local target=() check= preflight= bucket_state=
   if [ $# -ne 2 ]; then
-    [ $# -eq 3 ] && [ "$1" = tofu/github ] || usage
-    case "$3" in
-      --clawhub-allowlist-only)
+    [ $# -eq 3 ] || usage
+    case "$1:$3" in
+      tofu/github:--clawhub-allowlist-only)
         target=(-target=github_actions_repository_permissions.platform)
         check=check_clawhub_plan ;;
-      --leak-guard-only)
+      tofu/github:--leak-guard-only)
         target=(-target=github_repository_environment_deployment_policy.leak_guard_main)
         check=check_leak_guard_plan ;;
+      tofu/bootstrap:--keycloak-rehearsal-bucket-only)
+        target=('-target=cloudflare_r2_bucket.state["keycloak-rehearsal"]')
+        check=check_rehearsal_bucket_plan ;;
       *) usage ;;
     esac
   fi
@@ -2146,6 +2198,12 @@ apply() {
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  elif [ "$check" = check_rehearsal_bucket_plan ]; then
+    bucket_state="$(tofu show -json "$tmp/tfplan" | "$check")" || die "rehearsal bucket plan refused"
+    if [ "$bucket_state" = present ]; then
+      printf '%s\n' 'The Keycloak rehearsal state bucket already matches the plan.'
+      return
+    fi
   elif [ -n "$check" ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
   fi

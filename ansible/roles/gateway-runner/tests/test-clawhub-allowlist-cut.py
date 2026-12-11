@@ -13,6 +13,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "files" / "platform-tofu"
 FUNCTIONS = SCRIPT.read_text().split("# The GitHub stack also owns", 1)[1]
 FUNCTIONS = FUNCTIONS[FUNCTIONS.index("check_clawhub_plan()") :].split("# One resource, by address", 1)[0]
 ADDRESS = "github_actions_repository_permissions.platform"
+REHEARSAL_BUCKET = 'cloudflare_r2_bucket.state["keycloak-rehearsal"]'
 SHA = "a" * 40
 WORKFLOW = SCRIPT.parents[4] / ".github" / "workflows" / "plugin-clawhub-release.yml"
 PIN = "openclaw/clawhub/.github/workflows/package-publish.yml@*"
@@ -35,7 +36,7 @@ class AllowlistCut(unittest.TestCase):
     def run_apply(self, data, *args, answer="yes\n"):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / "tofu" / "github").mkdir(parents=True)
+            (root / args[0]).mkdir(parents=True)
             (root / "plan.json").write_text(json.dumps(data))
             return subprocess.run([
                 "bash", "-c", '''set -euo pipefail
@@ -148,6 +149,52 @@ workspace=''
                 result = self.run_apply(plan(), stack, SHA, flag)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def rehearsal_plan(self, action="create"):
+        name = "arcforge-platform-tfstate-keycloak-rehearsal"
+        settings = dict(name=name, account_id="fdc03af65091401927c0557d895df743",
+                        location="oc", storage_class="Standard")
+        return dict(applyable=action == "create", resource_changes=[dict(
+            address=REHEARSAL_BUCKET, change=dict(actions=[action],
+                before=None if action == "create" else settings, after=settings, after_unknown={"id": True})
+        )], output_changes={"state_buckets": dict(actions=["update"], before={"existing": "existing"},
+             after={"existing": "existing", "keycloak-rehearsal": name}, after_unknown=False)
+        } if action == "create" else {})
+
+    def rehearsal_apply(self, data, **kwargs):
+        return self.run_apply(data, "tofu/bootstrap", SHA, "--keycloak-rehearsal-bucket-only", **kwargs)
+
+    def test_rehearsal_creates_only_its_bucket_and_can_verify_it_afterward(self):
+        result = self.rehearsal_apply(self.rehearsal_plan())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-target={REHEARSAL_BUCKET}", result.stdout)
+        self.assertIn("tofu apply -input=false", result.stdout)
+        result = self.rehearsal_apply(self.rehearsal_plan("no-op"), answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already matches the plan", result.stdout)
+        self.assertNotIn("tofu apply", result.stdout)
+
+    def test_rehearsal_refuses_other_changes_before_writing(self):
+        for violation in ("extra-bucket", "replacement", "wrong-account", "unknown-name", "output-removal", "import"):
+            with self.subTest(violation=violation):
+                data = self.rehearsal_plan()
+                change = data["resource_changes"][0]["change"]
+                if violation == "extra-bucket":
+                    data["resource_changes"].append(dict(address="cloudflare_r2_bucket.box_exports", change=dict(actions=["create"])))
+                elif violation == "replacement":
+                    change["actions"] = ["delete", "create"]
+                elif violation == "wrong-account":
+                    change["after"]["account_id"] = "different"
+                elif violation == "unknown-name":
+                    change["after_unknown"]["name"] = True
+                elif violation == "output-removal":
+                    del data["output_changes"]["state_buckets"]["after"]["existing"]
+                else:
+                    change["importing"] = {"id": "existing"}
+                result = self.rehearsal_apply(data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("rehearsal bucket plan refused", result.stderr)
+                self.assertNotIn("tofu apply", result.stdout)
 
 
 if __name__ == "__main__":
