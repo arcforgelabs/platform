@@ -2687,6 +2687,37 @@ class ArchiveLifecycle(unittest.TestCase):
             deps["api"].report_archive.assert_called_once_with(
                 ORDER_B, "requested", "verified", point=self.POINT, sha256=self.DIGEST, source_server_id=self.OLD)
 
+    def test_archive_stop_names_the_stage_without_exception_details(self):
+        requested = self.row("requested")
+        existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n'
+        api = mock.Mock(latch=None, archives=mock.Mock(return_value=[requested]))
+        log = io.StringIO()
+        with tempfile.TemporaryDirectory() as dest:
+            mark_installed(dest)
+            deps = {
+                "owner": mock.Mock(return_value=True),
+                "archive_source": mock.Mock(return_value=INSTALLED_SHA),
+                "checkout": mock.Mock(return_value=contextlib.nullcontext(dest)),
+                "archive_ready": mock.Mock(),
+                "archive_gateway": mock.Mock(),
+                "archive_role_waiting": mock.Mock(return_value=False),
+                "lease": mock.Mock(return_value=8),
+                "release": mock.Mock(),
+                "gh": mock.Mock(),
+                "api": api,
+            }
+            with (mock.patch.object(r, "archive_halted", return_value=False),
+                  mock.patch.object(r, "blob_at", return_value=existing.encode()),
+                  mock.patch.object(r, "archive_journal", return_value=123),
+                  mock.patch.object(r, "archive_cut_plan", side_effect=RuntimeError("private fixture detail")),
+                  contextlib.redirect_stderr(log)):
+                self.assertEqual(r.archive_tick(deps, INSTALLED_SHA), 1)
+        self.assertIn(f"archive {ORDER_B} stopped: [source-plan] RuntimeError", log.getvalue())
+        self.assertNotIn("private fixture detail", log.getvalue())
+        api.report_archive.assert_called_once_with(ORDER_B, "requested", "blocked", retry_at=None)
+        deps["archive_gateway"].assert_not_called()
+        deps["release"].assert_called_once_with(8)
+
     def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         with (tempfile.TemporaryDirectory() as state,
