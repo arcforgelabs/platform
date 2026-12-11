@@ -2719,12 +2719,14 @@ class ArchiveLifecycle(unittest.TestCase):
         import fcntl
         import threading
         from concurrent.futures import ThreadPoolExecutor
+        from itertools import count
 
         with tempfile.TemporaryDirectory() as state, ThreadPoolExecutor(max_workers=1) as pool:
             approval = r.archive_approval_path(state, ORDER_B)
             binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
             contended = threading.Event()
             publisher = threading.current_thread()
+            publisher_time = count(599.0, 1.0)
             real_flock = fcntl.flock
             deps = {"state": state, "clock": mock.Mock(return_value=601.0), "sleep": mock.Mock(),
                     "archive_role_waiting": mock.Mock(return_value=False), "api": mock.Mock(latch=None)}
@@ -2744,7 +2746,7 @@ class ArchiveLifecycle(unittest.TestCase):
                 return binding
 
             def clock():
-                return 599.0 if threading.current_thread() is publisher else 601.0
+                return next(publisher_time) if threading.current_thread() is publisher else 601.0
 
             with (mock.patch.object(r.time, "monotonic", side_effect=clock),
                   mock.patch.object(fcntl, "flock", side_effect=observe_lock),
@@ -2771,8 +2773,16 @@ class ArchiveLifecycle(unittest.TestCase):
             approval = r.archive_approval_path(state, ORDER_B)
             binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
             r.archive_write_json(approval, {**binding, "at": 100.0})
+            waiting = False
+
+            def queue_update():
+                nonlocal waiting
+                waiting = True
+
+            api = mock.Mock(latch=None)
+            api.orders.side_effect = queue_update
             deps = {"state": state, "clock": mock.Mock(return_value=101.0), "sleep": mock.Mock(),
-                    "archive_role_waiting": mock.Mock(side_effect=[False, True]), "api": mock.Mock(latch=None)}
+                    "archive_role_waiting": lambda: waiting, "api": api}
             with mock.patch.object(r.time, "monotonic", return_value=101.0):
                 with self.assertRaisesRegex(r.Wait, "gateway update is waiting"):
                     r.wait_for_archive_approval(deps, self.row("verified"), binding)
