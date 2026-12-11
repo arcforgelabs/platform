@@ -55,15 +55,41 @@
         - name: Verify age integrity and read the full archive with PostgreSQL 18 tools
           ansible.builtin.shell:
             cmd: |
-              set -euo pipefail
+              set -uo pipefail
+              if [[ ! -s {{ (keycloak_retire_run ~ '/legacy.dump.age') | quote }} ]]; then
+                exit 20
+              fi
+              if [[ ! -x /usr/lib/postgresql/18/bin/pg_restore ]]; then
+                exit 21
+              fi
               age --decrypt --identity /etc/arcforge/secrets/sops/platform.agekey \
                 {{ (keycloak_retire_run ~ '/legacy.dump.age') | quote }} |
                 /usr/lib/postgresql/18/bin/pg_restore --exit-on-error --file=/dev/null
+              codes=("${PIPESTATUS[@]}")
+              if (( codes[1] != 0 && (codes[0] == 0 || codes[0] == 141) )); then
+                exit 22
+              fi
+              if (( codes[0] != 0 )); then
+                exit 23
+              fi
             executable: /bin/bash
+          register: keycloak_retire_archive
           changed_when: false
+          failed_when: false
           no_log: true
           delegate_to: localhost
           become: false
+
+        - name: Require a verified encrypted PostgreSQL archive
+          ansible.builtin.assert:
+            that: keycloak_retire_archive.rc | default(-1) == 0
+            fail_msg: >-
+              {{ {
+                20: 'The gateway did not receive a nonempty encrypted archive.',
+                21: 'The PostgreSQL 18 archive reader is missing on the gateway.',
+                22: 'PostgreSQL 18 could not read the archive.',
+                23: 'The gateway could not decrypt or authenticate the archive.'
+              }.get(keycloak_retire_archive.rc | default(-1), 'The gateway archive check could not run.') }}
 
         - name: Require both Keycloak origins and both Cloudflare connectors to be ready
           ansible.builtin.uri:
