@@ -252,7 +252,7 @@ describe('Archive step-up with Cloudflare Access', () => {
     const cookies = cookiesOf(completed)
     expect(cookies['__Host-af-signin']).toBeUndefined()
     expect(cookies['__Host-af-archive']).toBeTruthy()
-    const action = new Request(`${ORIGIN}/api/archive/claws/${box}/archive`, {
+    const action = new Request(`${ORIGIN}/api/high/claws/${box}/archive`, {
       headers: {
         cookie: `__Host-af-archive=${cookies['__Host-af-archive']}`,
         'cf-access-jwt-assertion': assertion,

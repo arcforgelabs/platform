@@ -253,9 +253,9 @@ export async function handleApi(
   // Trust seat.
   // Customer deletion needs the customer flow, never the Staff-only app.
   const signIn = signInOn(env)
-  const archiveBox = archiveBoxOnPath(url.pathname)
-  if (archiveBox && !archiveAccessOn(env))
-    return json({ error: 'not found' }, 404)
+  const archiveBox = archiveAccessOn(env)
+    ? archiveBoxOnPath(url.pathname)
+    : undefined
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX)
   const staffPath = url.pathname.startsWith('/api/staff/')
   if (!signIn && !archiveBox && url.pathname.startsWith(FRESH_PREFIX))
@@ -300,8 +300,7 @@ export async function handleApi(
   // An Owner's box delete: a Keycloak sign-in less than 10 minutes old
   // (routes/removals.ts sends the person to a fresh sign-in first).
   identity.fresh = signIn
-    ? (Boolean(archiveBox) || url.pathname.startsWith(FRESH_PREFIX)) &&
-      freshSignIn(identity)
+    ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity)
     : !!archiveBox &&
       (await archiveFresh(request, env, identity.uid, archiveBox))
   if (report)

@@ -6,9 +6,9 @@
 # minutes. The Worker checks this app's audience (STEP_UP_AUD) and the
 # security key in amr itself.
 #
-# The current Cloudflare Access rollout also covers the legacy /api/high
-# address. Move that address to the Worker when console_signin is on.
-# Archive has its own address and asks for fresh customer sign-in in the Worker.
+# Keep the legacy /api/high destination while the full Console is behind
+# Cloudflare Access. The ordinary Access app has more specific Archive paths
+# for the pilot box. With console_signin on, the Worker owns customer step-up.
 #
 # Off: no app, no STEP_UP_AUD, and every staff big action answers 404.
 

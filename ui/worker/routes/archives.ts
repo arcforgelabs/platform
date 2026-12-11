@@ -6,11 +6,10 @@ import { SIGN_IN } from '../signin'
 import { json, type Route, type RouteContext } from './context'
 
 const BOX = '[bc][0-9a-hjkmnp-tv-z]{5}'
-// Keep older Console bundles working. The Archive UI uses its own address
-// because /api/high still belongs to the live staff Access application.
-const ARCHIVE_PATH = `^/api/(?:archive|high)/claws/(${BOX})/`
-const ASK = new RegExp(ARCHIVE_PATH + '(archive|unarchive|cancel-archive)$')
-const READY = new RegExp(ARCHIVE_PATH + 'archive-ready$')
+const ASK = new RegExp(
+  `^/api/high/claws/(${BOX})/(archive|unarchive|cancel-archive)$`
+)
+const READY = new RegExp(`^/api/high/claws/(${BOX})/archive-ready$`)
 
 export function archiveBoxOnPath(path: string): string | undefined {
   return (ASK.exec(path) ?? READY.exec(path))?.[1]

@@ -546,7 +546,7 @@ describe('Agents page', () => {
       await s.getByLabelText('Type c7k2mq to confirm').fill('c7k2mq')
       await confirm.click()
       expect(post).toHaveBeenCalledWith(
-        `/api/archive/claws/c7k2mq/${verb.toLowerCase()}`,
+        `/api/high/claws/c7k2mq/${verb.toLowerCase()}`,
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ confirm: 'c7k2mq' }),
@@ -555,7 +555,7 @@ describe('Agents page', () => {
       if (fresh) {
         await expect
           .element(s.getByRole('link', { name: 'Sign in again to continue' }))
-          .toHaveAttribute('href', '/api/archive/claws/c7k2mq/archive-ready')
+          .toHaveAttribute('href', '/api/high/claws/c7k2mq/archive-ready')
         return
       }
       await expect

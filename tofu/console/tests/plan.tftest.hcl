@@ -699,7 +699,7 @@ run "staff_step_up_keeps_both_live_paths_until_console_signin" {
 
   assert {
     condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/high", "platform.arcforge.au/api/staff/high"]
-    error_message = "While console_signin is off, preserve both existing Cloudflare Access destinations."
+    error_message = "While console_signin is off, preserve both existing staff Access destinations."
   }
 
   assert {
@@ -715,6 +715,17 @@ run "console_signin_off_keeps_access_on_the_whole_console" {
   assert {
     condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if contains(["CONSOLE_SIGNIN", "AUTH_LIMITER"], b.name)]) == 0
     error_message = "Until console_signin, Access covers the whole console and the Worker gets no sign-in switch."
+  }
+
+  assert {
+    condition = toset([for d in cloudflare_zero_trust_access_application.console.destinations : d.uri]) == toset([
+      "platform.arcforge.au",
+      "platform.arcforge.au/api/high/claws/c235hc/archive",
+      "platform.arcforge.au/api/high/claws/c235hc/archive-ready",
+      "platform.arcforge.au/api/high/claws/c235hc/cancel-archive",
+      "platform.arcforge.au/api/high/claws/c235hc/unarchive",
+    ])
+    error_message = "Robo Forge can use its four Archive paths with normal Console Access even after new requests close."
   }
 }
 
@@ -772,11 +783,6 @@ run "archive_step_up_keeps_access_on_the_whole_console" {
   assert {
     condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "CONSOLE_SIGNIN"]) == 0
     error_message = "Archive step-up keeps the existing console Access app and leaves the normal sign-in switch off."
-  }
-
-  assert {
-    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/high", "platform.arcforge.au/api/staff/high"]
-    error_message = "The Archive pilot preserves both existing Cloudflare Access destinations."
   }
 
   assert {

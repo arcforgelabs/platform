@@ -1,0 +1,1 @@
+import{t as e}from"./support-CPJywWtC.js";var t=e;export{t as component};
