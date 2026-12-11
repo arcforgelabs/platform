@@ -3,6 +3,8 @@
 #
 #   platform-tofu plan  tofu/<stack>          root or an operator, from any
 #                                             checkout
+#   platform-tofu plan tofu/customers --reef-support-only
+#                                             preview the four Reef additions
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
@@ -278,14 +280,18 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 }
 
 plan() {
-  [ $# -eq 1 ] || usage
-  local stack="$1" name src
+  local what=plan stack="${1:-}" name src
+  if [ $# -ne 1 ]; then
+    [ $# -eq 2 ] && [ "$stack" = tofu/customers ] &&
+      [ "$2" = --reef-support-only ] && [ -z "$workspace" ] || usage
+    what=reef-support-plan
+  fi
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
   role_shared # plans share a stack, but never overlap a role run
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
-  sandbox plan "$stack" "$name" "$src"
+  sandbox "$what" "$stack" "$name" "$src"
 }
 
 # One installed target, with read-only plan keys. No caller stack or target.

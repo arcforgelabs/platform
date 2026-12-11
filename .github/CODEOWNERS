@@ -26,6 +26,7 @@
 /ansible/roles/gateway-runner/files/platform-tofu @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-tofu-source @arcforgelabs/arcforgelabs-secops
 /ansible/roles/gateway-runner/files/platform-tofu-sandbox @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-reef-plan-check @arcforgelabs/arcforgelabs-secops
 /scripts/gateway/lanes.toml @arcforgelabs/arcforgelabs-secops
 /scripts/gateway/queue-check @arcforgelabs/arcforgelabs-secops
 # Leak guards and their deny list (#1306 steps 5 and 6).

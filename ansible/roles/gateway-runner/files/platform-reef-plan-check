@@ -1,0 +1,91 @@
+#!/usr/bin/python3 -I
+"""Review the initial shared Reef OpenTofu plan."""
+
+import json
+import sys
+
+
+HOST = "support-ssh-auth.arcforge.space"
+WORKER = "arcforge-customer-support-ssh"
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+ZONE = "12fe42498f29eb06c3eefc6a147e5625"
+RESOURCES = {
+    'random_bytes.support_ssh_lookup["cw42km"]': {"length": 32},
+    "cloudflare_zero_trust_access_group.ssh_support[0]": {
+        "account_id": ACCOUNT,
+        "name": "Arc Forge staff SSH support",
+    },
+    "cloudflare_workers_script.support_ssh[0]": {
+        "account_id": ACCOUNT,
+        "script_name": WORKER,
+        "content_sha256": "c045d9688aef2511cd0336f86ae650d693441fcb3569f6d52af3ebc5457528be",
+        "main_module": "support-ssh.mjs",
+        "compatibility_date": "2026-10-01",
+    },
+    "cloudflare_workers_custom_domain.support_ssh[0]": {
+        "account_id": ACCOUNT,
+        "zone_id": ZONE,
+        "hostname": HOST,
+        "service": WORKER,
+    },
+}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def review(plan):
+    require(plan["format_version"].split(".")[0] == "1", "Unrecognized plan format")
+    require(plan.get("errored") is False, "OpenTofu did not finish the plan")
+    require(not plan.get("deferred_changes") and not plan.get("resource_drift")
+            and not plan.get("action_invocations"),
+            "The plan contains deferred changes, drift, or extra actions")
+    require(all(check["status"] in {"pass", "unknown"} for check in plan.get("checks") or []),
+            "A provider or configuration check failed")
+
+    created, seen = set(), set()
+    for row in plan["resource_changes"]:
+        address = row["address"]
+        require(address not in seen, "The plan repeats an address")
+        seen.add(address)
+        change = row["change"]
+        require(not row.get("previous_address") and not row.get("deposed") and not change.get("importing"),
+                "The plan moves, replaces, or imports state")
+        actions = change["actions"]
+        if actions == ["no-op"]:
+            require(change["before"] == change["after"], "A no-op would change an existing row")
+            continue
+        if actions == ["read"] and row["mode"] == "data" and address == "data.cloudflare_zone.space":
+            continue
+        require(actions == ["create"] and row["mode"] == "managed" and address in RESOURCES,
+                "The plan changes a resource outside the four Reef additions")
+        require(change["before"] is None, "The plan would overwrite a resource")
+        require(all(change["after"][name] == value for name, value in RESOURCES[address].items()),
+                "A Reef resource has an unexpected name or setting")
+        created.add(address)
+    require(created == RESOURCES.keys(), "The plan does not include all four Reef additions")
+
+    outputs = plan["output_changes"]
+    changed = {name for name, row in outputs.items() if row["actions"] != ["no-op"]}
+    require(changed == {"support_ssh_lookup"}, "The plan changes an unrelated shared output")
+    lookup = outputs["support_ssh_lookup"]
+    require(lookup["actions"] in (["create"], ["update"]) and lookup["before"] in (None, {}),
+            "The plan would overwrite an existing lookup")
+    require(lookup["after_sensitive"] is True, "The lookup credential is not marked sensitive")
+    require(lookup["after"] == {"cw42km": {"hostname": HOST}},
+            "The lookup output does not belong solely to Reef")
+    require(lookup["after_unknown"] == {"cw42km": {"token": True}},
+            "The initial lookup token is not a fresh planned value")
+    return sorted(created)
+
+
+if __name__ == "__main__":
+    try:
+        names = review(json.load(sys.stdin))
+    except ValueError as error:
+        sys.exit(str(error) if type(error) is ValueError else "Invalid plan JSON")
+    except (TypeError, KeyError, AttributeError):
+        sys.exit("Invalid or incomplete plan data")
+    print(json.dumps({"create": names, "update": 0, "delete": 0, "applied": False}))

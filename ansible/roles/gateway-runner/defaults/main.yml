@@ -250,6 +250,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-tofu-source, dir: libexec, dest: platform-tofu-source, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-job-context, dir: libexec, dest: platform-job-context, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-reef-plan-check, dir: libexec, dest: platform-reef-plan-check, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-stack-keys, dir: libexec, dest: platform-stack-keys, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
