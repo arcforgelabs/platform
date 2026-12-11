@@ -67,17 +67,23 @@ After the managed-writer marker, run the same cutover job again to recover
 against PlanetScale and preserve later database writes.
 
 After a successful cutover, `platform-keycloak playbook` rolls the two
-managed nodes one at a time. The local PostgreSQL container stays stopped
-with automatic restart disabled through the recovery hold. For #1877, the
-owner waived the pre-cutover recovery point after the gateway could not
-decrypt its archive. PlanetScale backup tipia01ml4dt of the live branch
-was restored and its Keycloak realm, user, and client tables were checked.
-After that proof, run the attended `platform-keycloak postgres-retire SHA`.
-The job requires both origins, both connectors, and the public issuer to
-be healthy. It removes the original stopped container and its exact volume
-and preserves the managed-writer fence and a local retirement receipt.
-The cutover and failover checks accept either a stopped local database or a
-verified retirement receipt.
+managed nodes one at a time. On 11 December 2026 the attended
+`platform-keycloak postgres-retire SHA` job checked both live Keycloak
+origins, both Cloudflare connectors, and the public issuer. It then
+removed the original stopped PostgreSQL container and its Docker volume
+on `prod-keycloak`. The retirement receipt confirms both were gone and
+records 97.7 MiB allocated to the former volume. The public issuer returned
+HTTP 200 after cleanup.
+
+Before removal, the team restored PlanetScale backup `tipia01ml4dt` to a
+temporary Sydney branch and used a read-only login to verify the expected
+realm, user, and client tables. The temporary login and branch were
+deleted. The owner waived the pre-cutover recovery point after the gateway
+could not decrypt its R2 archive. See [#1877](https://github.com/arcforgelabs/platform/issues/1877)
+and [the retirement playbook](https://github.com/arcforgelabs/platform/blob/a71e971011ee43532ff6e3dddd91fb356901f288/ansible/playbooks/keycloak-postgres-retire.yml).
+
+The managed-writer fence remains in force. The cutover and failover checks
+recognize the retirement receipt.
 
 ## Historical single-host connector drill
 

@@ -805,6 +805,10 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
           [
             "Secrets",
             "The gateway reads the dedicated database login from OpenBao when it deploys."
+          ],
+          [
+            "Restore check",
+            "A PlanetScale backup restored successfully to a temporary Sydney branch. A read-only query verified the realm, user and client tables."
           ]
         ],
         "links": [
@@ -1081,10 +1085,10 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
         "primary": true
       },
       "pg": {
-        "label": "Local PostgreSQL",
-        "title": "Local PostgreSQL 18.4",
+        "label": "Local PostgreSQL (removed)",
+        "title": "Local PostgreSQL 18.4, retired",
         "icon": "store",
-        "summary": "A Docker volume on the Keycloak host stored the database.",
+        "summary": "PostgreSQL used a Docker volume on the Keycloak host. The container and volume were removed.",
         "facts": [
           [
             "Network",
@@ -1095,8 +1099,8 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
             "On 11 December 2026 the job copied the frozen database and checked table fingerprints and sequences."
           ],
           [
-            "Local writer",
-            "The job stopped original PostgreSQL before it reopened customer sign-in."
+            "Retirement",
+            "On 11 December 2026, the gateway verified both live nodes and removed the stopped container and volume. The volume had 97.7 MiB allocated."
           ]
         ],
         "links": [
@@ -1118,8 +1122,8 @@ function createDiagramUtilityPanel(dialog, buildPreview) {
             "keycloak-20261211T060254Z.dump.age"
           ],
           [
-            "Recovery",
-            "The final encrypted dump is the historical copy of the old database."
+            "Historical recovery point",
+            "The gateway could not decrypt this archive, and the owner waived this recovery point. A current PlanetScale backup restored successfully before volume removal."
           ]
         ],
         "links": [
