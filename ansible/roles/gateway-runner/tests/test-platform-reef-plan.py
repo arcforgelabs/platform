@@ -119,6 +119,11 @@ class ReefPlan(unittest.TestCase):
                 "assert not Path('retired-c0test-move.tf').exists()\n"
                 "assert Path('retired-c0test.tf').is_file()\n"
                 "assert args[0] in {'init', 'plan', 'show'}\n"
+                "if args[0] == os.environ.get('FAIL_STAGE'):\n"
+                "    if os.environ.get('FAIL_MOVE'):\n"
+                "        print('Error: Moved resource instances excluded by targeting', file=sys.stderr)\n"
+                "    print('private provider diagnostic', file=sys.stderr)\n"
+                "    sys.exit(1)\n"
                 "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
             )
             tofu.chmod(0o755)
@@ -146,6 +151,7 @@ class ReefPlan(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertFalse(json.loads(result.stdout)["applied"])
+                    reviewed_archive = archive.getvalue()
             calls = [json.loads(line) for line in commands.read_text().splitlines()]
             self.assertEqual([args[0] for args in calls], ["init", "plan", "show"])
             self.assertIn("-lock=false", calls[1])
@@ -153,6 +159,23 @@ class ReefPlan(unittest.TestCase):
                 {arg.removeprefix("-target=") for arg in calls[1] if arg.startswith("-target=")},
                 {row["address"] for row in plan()["resource_changes"]},
             )
+            for stage, reason in (
+                ("init", "OpenTofu initialization failed"),
+                ("plan", "OpenTofu planning failed"),
+                ("move", "a pending state move blocks the selected resources"),
+                ("show", "OpenTofu could not read the saved plan"),
+            ):
+                with self.subTest(stage=stage):
+                    failure = dict(env, FAIL_STAGE="plan" if stage == "move" else stage)
+                    if stage == "move":
+                        failure["FAIL_MOVE"] = "1"
+                    result = subprocess.run(
+                        ["bash", script, "reef-support-plan", "tofu/customers"],
+                        input=reviewed_archive, capture_output=True, env=failure,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr.decode(), f"Reef plan: {reason}\n")
 
 
 class KeycloakTargetPreview(unittest.TestCase):
