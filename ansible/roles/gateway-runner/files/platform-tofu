@@ -2162,7 +2162,7 @@ apply() {
     read -r -t 600 -p "Approve this exact Platform Archive plan? Type yes: " answer ||
       die "archive plan not approved"
     [ "$answer" = yes ] || die "archive plan not approved"
-    archive_plan_gate approve "$archive" "$sha" "$nonce" || die "the archive plan was refused"
+    archive_plan_gate approve "$archive" "$sha" "$nonce" || exit $?
     printf '%s\n' "Platform accepted approval and will check the backup again."
     return
   fi

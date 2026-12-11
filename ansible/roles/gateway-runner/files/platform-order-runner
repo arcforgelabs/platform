@@ -3020,6 +3020,25 @@ def archive_role_waiting(lock_dir):
         os.close(fd)
 
 
+def archive_halted(api):
+    if os.path.lexists(HALT):
+        return True
+    api.orders()  # Load the persisted halt even after a gateway rebuild.
+    return api.latch is not None
+
+
+@contextlib.contextmanager
+def archive_approval_lock(path):
+    import fcntl
+
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def wait_for_archive_approval(deps, row, binding):
     approval = archive_approval_path(deps["state"], row["id"])
     clock, sleep = deps["clock"], deps["sleep"]
@@ -3027,26 +3046,35 @@ def wait_for_archive_approval(deps, row, binding):
     while True:
         if deps["archive_role_waiting"]():
             raise Wait("a gateway update is waiting")
-        receipt = read_archive_approval(approval, binding)
-        if receipt:
-            archive_write_json(approval + ".accepted", receipt)
-            return
-        remaining = binding["expires"] - clock()
-        if remaining <= 0:
-            raise Wait("the Archive plan approval window ended")
+        # Read and decide expiry under the same lock as publication, so the
+        # last timely receipt cannot arrive between those two steps.
+        with archive_approval_lock(approval):
+            receipt = read_archive_approval(approval, binding)
+            if receipt:
+                if archive_halted(deps["api"]):
+                    raise Wait("the order runner is halted")
+                archive_write_json(approval + ".accepted", receipt)
+                return
+            remaining = binding["expires"] - clock()
+            if remaining <= 0:
+                raise Wait("the Archive plan approval window ended")
         sleep(min(5, remaining))
 
 
-def record_archive_approval(path, binding):
-    now = time.monotonic()
-    if now >= binding["expires"]:
-        raise Refused("the Archive plan's approval window ended")
-    archive_write_json(path, {**binding, "at": now})
-    deadline = now + 10
+def record_archive_approval(path, binding, planfile):
+    with archive_approval_lock(path):
+        if archive_plan_offered(planfile, binding["source"], reviewing=True) != binding:
+            raise Refused("the Archive plan changed after the operator reviewed it")
+        if not read_archive_approval(path, binding):
+            now = time.monotonic()
+            if now >= binding["expires"]:
+                raise Refused("the Archive plan's approval window ended")
+            archive_write_json(path, {**binding, "at": now})
+    deadline = time.monotonic() + 10
     while not read_archive_approval(path + ".accepted", binding):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise Refused("the Archive worker did not accept this approval")
+            raise Wait("Could not confirm acceptance. Check the Archive request before trying again.")
         time.sleep(min(1, remaining))
 
 
@@ -3070,10 +3098,8 @@ def archive_deletions(plan):
 def verified_archive_for_box(box, *, check_halt=False):
     with open(RUNNER_API_TOKEN) as stream:
         api = RunnerAPI(json.load(stream))
-    if check_halt:
-        api.orders()
-        if os.path.lexists(HALT) or api.latch is not None:
-            raise Refused("the order runner is halted")
+    if check_halt and archive_halted(api):
+        raise Refused("the order runner is halted")
     records = [row for row in api.archives()
                if row["box_id"] == box and row["state"] == "verified" and not row.get("cancel_by")]
     if len(records) != 1:
@@ -3137,7 +3163,7 @@ def archive_plan_gate(argv):
     elif action == "approve":
         if preview_nonce != binding["nonce"]:
             raise Refused("the Archive plan changed after the operator reviewed it")
-        record_archive_approval(approval, binding)
+        record_archive_approval(approval, binding, planfile)
 
 
 def read_archive_receipt(box, namespace, server):
@@ -3288,8 +3314,7 @@ def archive_step(row, deps, main_sha):
 
 def archive_tick(deps, main_sha):
     api = deps["api"]
-    api.orders()  # Load the persisted halt even after a gateway rebuild.
-    if os.path.lexists(HALT) or api.latch is not None:
+    if archive_halted(api):
         return 0
     try:
         rows = api.archives()
@@ -3311,6 +3336,8 @@ def archive_tick(deps, main_sha):
             archive_step(row, deps, main_sha)
             return 0
         except Wait:
+            if deps["archive_role_waiting"]() or archive_halted(api):
+                return 0
             continue
         except Exception as error:
             message = str(error) if isinstance(error, Refused) else type(error).__name__
@@ -4042,6 +4069,9 @@ def main(argv: list) -> int:
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:
             archive_plan_gate(argv[2:])
+        except Wait as error:
+            print(str(error), file=sys.stderr)
+            return 3
         except (Refused, HTTPError, ValueError, TypeError, KeyError, OSError) as error:
             reason = str(error) if isinstance(error, Refused) else type(error).__name__
             print(f"platform-order-runner: archive plan refused: {reason}", file=sys.stderr)
