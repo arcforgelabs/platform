@@ -83,9 +83,12 @@ export async function changeWanted(
   boxId: string,
   change: Partial<Record<FieldName, Fields[FieldName] | null>>,
   by: string,
-  now: number
+  now: number,
+  expectedVersion?: number
 ): Promise<Wanted> {
   const current = await readWanted(db, boxId)
+  if (expectedVersion !== undefined && current?.version !== expectedVersion)
+    throw new StaleError('wanted state changed')
   const fields: Record<string, unknown> = { ...(current?.fields ?? {}) }
   for (const [name, value] of Object.entries(change)) {
     if (value === null) delete fields[name]
@@ -132,7 +135,8 @@ export async function keepReport(
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
          fields = excluded.fields, results = excluded.results,
-         status = excluded.status, reported_at = excluded.reported_at`
+         status = excluded.status, reported_at = excluded.reported_at
+       WHERE box_reported_state.applied_version <= excluded.applied_version`
     )
     .bind(
       boxId,
@@ -143,7 +147,7 @@ export async function keepReport(
       now
     )
     .run()
-  if (!wanted) return
+  if (!wanted || report.applied_version !== wanted.version) return
   const adopt: Partial<Record<FieldName, Fields[FieldName] | null>> = {}
   for (const [name, result] of Object.entries(report.results) as [
     FieldName,
@@ -167,7 +171,15 @@ export async function keepReport(
   )
   if (!changed.length) return
   try {
-    await changeWanted(db, '', boxId, Object.fromEntries(changed), 'box', now)
+    await changeWanted(
+      db,
+      '',
+      boxId,
+      Object.fromEntries(changed),
+      'box',
+      now,
+      wanted.version
+    )
   } catch (e) {
     // A person changed the same box a moment ago: their newer version wins,
     // and the connector reports again after it applies it.

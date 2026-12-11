@@ -55,6 +55,9 @@ export async function syncOnce(client: ConsoleClient, box: Box, stateDir: string
     }
   }
   const have = readFields(box.read(), agentId, state);
+  for (const [name, value] of p.writes) {
+    if (name === "agent.name" && have[name] !== value) p.results[name] = "failed";
+  }
   remember(state, have, p.results);
   const version = state.wanted?.version ?? 0;
   const report = {

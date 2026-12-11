@@ -41,7 +41,7 @@ export type SyncState = {
 
 type Identity = { name?: string; avatar?: string; emoji?: string; theme?: string };
 export type BoxConfig = {
-  agents?: { entries?: Record<string, { identity?: Identity } & Record<string, unknown>> } & Record<string, unknown>;
+  agents?: { entries?: Record<string, { name?: string; identity?: Identity } & Record<string, unknown>> } & Record<string, unknown>;
   update?: { channel?: string; auto?: { enabled?: boolean } & Record<string, unknown> } & Record<string, unknown>;
   diagnostics?: { otel?: { metrics?: boolean } & Record<string, unknown> } & Record<string, unknown>;
 } & Record<string, unknown>;
@@ -56,11 +56,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
  */
 export function readFields(cfg: BoxConfig, agentId: string | undefined, state: SyncState): Partial<Record<FieldName, unknown>> {
   const out: Partial<Record<FieldName, unknown>> = {};
-  const identity = agentId ? cfg.agents?.entries?.[agentId]?.identity : undefined;
+  const entry = agentId ? cfg.agents?.entries?.[agentId] : undefined;
+  const identity = entry?.identity;
   if (agentId) {
     const picture = describePicture(identity, state.avatar);
     if (picture) out["agent.picture"] = picture;
-    const name = identity?.name;
+    const name = identity?.name ?? entry?.name;
     if (typeof name === "string" && name.trim() === name && NAME.test(name)) out["agent.name"] = name;
   }
   const channel = cfg.update?.channel;
@@ -79,6 +80,7 @@ function write(draft: BoxConfig, agentId: string | undefined, name: FieldName, v
     if (!entry) return false;
     entry.identity ??= {};
     if (name === "agent.name") {
+      entry.name = value as string;
       entry.identity.name = value as string;
       return true;
     }
@@ -138,6 +140,6 @@ export function applyWrites(draft: BoxConfig, agentId: string | undefined, p: Pl
 /** After a run: each field now in step becomes the base for spotting user changes. */
 export function remember(state: SyncState, have: Partial<Record<FieldName, unknown>>, results: Partial<Record<FieldName, Result>>): void {
   for (const [name, result] of Object.entries(results) as [FieldName, Result][]) {
-    if (result === "applied") state.last[name] = have[name];
+    if (result === "applied" || result === "kept") state.last[name] = have[name];
   }
 }

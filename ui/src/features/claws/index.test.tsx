@@ -106,22 +106,25 @@ describe('Agents page', () => {
   })
 
   it('opens only from the Open button, and an Owner renames the agent in place', async () => {
-    const put = vi.fn(async (_url: string, init?: RequestInit) =>
-      Response.json(JSON.parse(String(init?.body)))
-    )
+    const account = { id: 'c7k2mq', name: 'Acme', role: 'owner' }
+    const agent = { ...claws[0], account: account.id }
+    const waiting = {
+      ...agent,
+      nameUpdate: { target: 'ACME bot 2', state: 'pending' },
+    }
+    const put = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/me/claws') return Response.json({ claws: [waiting] })
+      return Response.json({ ...JSON.parse(String(init?.body)), pending: true })
+    })
     vi.stubGlobal('fetch', put)
     const s = await renderRoute('/agents', {
-      claws,
-      backups: [
-        {
-          claw: 'acme',
-          label: 'Acme assistant',
-          state: 'on',
-          every: '6 h',
-          keeps: '30 days',
-          points: [],
-        },
-      ],
+      claws: [agent],
+      me: {
+        email: 'owner@acme.example',
+        name: 'An owner',
+        accounts: [account],
+      },
+      backups: [],
     })
     // One link per card: the Open button, not the whole card.
     expect(
@@ -134,7 +137,12 @@ describe('Agents page', () => {
     const field = s.getByRole('textbox', { name: 'Name of Acme assistant' })
     await field.fill('ACME bot 2')
     await userEvent.keyboard('{Enter}')
-    await expect.element(s.getByText('ACME bot 2')).toBeVisible()
+    await expect
+      .element(s.getByRole('heading', { name: 'Acme assistant' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByText('Waiting for OpenClaw to save “ACME bot 2”.'))
+      .toBeVisible()
     expect(put).toHaveBeenCalledWith(
       '/api/claws/acme/label',
       expect.objectContaining({
@@ -145,7 +153,16 @@ describe('Agents page', () => {
   })
 
   it('shows no pencil to a member', async () => {
-    const s = await renderRoute('/agents', { claws, backups: [] })
+    const account = { id: 'c7k2mq', name: 'Acme', role: 'member' }
+    const s = await renderRoute('/agents', {
+      claws: [{ ...claws[0], account: account.id }],
+      me: {
+        email: 'member@acme.example',
+        name: 'A member',
+        accounts: [account],
+      },
+      backups: [],
+    })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     expect(
       s.getByRole('button', { name: 'Rename Acme assistant' }).elements()

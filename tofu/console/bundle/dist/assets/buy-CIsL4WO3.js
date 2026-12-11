@@ -1,0 +1,1 @@
+import{E as e}from"./index-C5frhOVl.js";var t=e;export{t as component};

@@ -56,16 +56,32 @@ const dir = () => mkdtempSync(join(tmpdir(), "connector-"));
 describe("settings line", () => {
   it("applies the console's wanted settings and reports them", async () => {
     const { c, client } = fakeConsole({ "agent.name": "Reef", "agent.picture": { source: "mascot", mascot: "lobster" }, "update.channel": "beta", "update.auto": true, "telemetry.metrics": true });
-    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const box = fakeBox({ agents: { entries: { main: { workspace: "/state/workspace", agentDir: "/state/agents/main" } } } });
     const out = await syncOnce(client, box, dir());
     expect(out.applied_version).toBe(1);
     expect(box.cfg.agents?.entries?.main.identity).toMatchObject({ name: "Reef", avatar: mascotAvatar("lobster") });
+    expect(box.cfg.agents?.entries?.main).toMatchObject({
+      name: "Reef", workspace: "/state/workspace", agentDir: "/state/agents/main",
+    });
     expect(box.cfg.update).toEqual({ channel: "beta", auto: { enabled: true } });
     expect(box.cfg.diagnostics).toEqual({ otel: { metrics: true } });
     const report = c.reports[0];
     expect(report.fields["agent.picture"]).toEqual({ source: "mascot", mascot: "lobster" });
     expect(Object.values(report.results)).toEqual(["applied", "applied", "applied", "applied", "applied"]);
     expect(report.status).toEqual({ openclaw: "2026.11.10", connector: "0.2.0" });
+  });
+
+  it("reports a later OpenClaw identity change and keeps it on subsequent polls", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    await syncOnce(client, box, state);
+    await syncOnce(client, box, state);
+    expect(c.reports[1].results["agent.name"]).toBe("kept");
+    expect(c.reports[2].fields["agent.name"]).toBe("Shelly");
+    expect(box.writes).toBe(1);
   });
 
   it("keeps a user's own change in the box, and the console takes it on", async () => {

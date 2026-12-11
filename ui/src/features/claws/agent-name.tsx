@@ -5,27 +5,37 @@ import { toast } from 'sonner'
 import { type Claw, demo, sendJson } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-// Save the agent's name for everyone on the box (worker/routes/
-// appearance.ts). A blank name goes back to the inventory name.
+// A gateway report confirms the active name. A blank name requests the
+// original inventory name.
 function useRename(claw: Claw) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (label: string) => {
       const saved = demo
-        ? label.trim() || claw.name
-        : (
-            await sendJson<{ label: string }>(
-              'PUT',
-              `/api/claws/${encodeURIComponent(claw.name)}/label`,
-              { label: label.trim() || null }
-            )
-          ).label
+        ? { label: label.trim() || claw.name, pending: false }
+        : await sendJson<{ label: string; pending: boolean }>(
+            'PUT',
+            `/api/claws/${encodeURIComponent(claw.name)}/label`,
+            { label: label.trim() || null }
+          )
       client.setQueryData<Claw[]>(['claws'], (all) =>
-        all?.map((c) => (c.name === claw.name ? { ...c, label: saved } : c))
+        all?.map((c) =>
+          c.name !== claw.name
+            ? c
+            : saved.pending
+              ? { ...c, nameUpdate: { target: saved.label, state: 'pending' } }
+              : { ...c, label: saved.label, nameUpdate: undefined }
+        )
       )
+      if (!demo) await client.invalidateQueries({ queryKey: ['claws'] })
       return saved
     },
-    onSuccess: (saved) => toast.success(`Renamed to ${saved}.`),
+    onSuccess: (saved) =>
+      toast.success(
+        saved.pending
+          ? 'Name change queued for OpenClaw.'
+          : `Name saved as ${saved.label}.`
+      ),
     onError: (e: Error) => toast.error(e.message),
   })
 }
@@ -52,7 +62,7 @@ export function AgentName({
     if (done.current) return
     done.current = true
     setEditing(false)
-    if (draft.trim() !== claw.label) rename.mutate(draft)
+    if (draft.trim() !== claw.label || claw.nameUpdate) rename.mutate(draft)
   }
 
   if (editing)
@@ -92,10 +102,11 @@ export function AgentName({
       {canRename && (
         <button
           type='button'
+          disabled={rename.isPending}
           aria-label={`Rename ${claw.label}`}
           onClick={() => {
             done.current = false
-            setDraft(claw.label)
+            setDraft(claw.nameUpdate?.target ?? claw.label)
             setEditing(true)
           }}
           className='relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-none group-hover/name:opacity-100 hover:bg-accent hover:text-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 [@media(hover:none)]:opacity-100'

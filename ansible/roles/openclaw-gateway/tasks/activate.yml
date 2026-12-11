@@ -28,7 +28,8 @@
   ansible.builtin.command:
     argv: >-
       {{ openclaw_gateway_cli + ['onboard', '--non-interactive', '--accept-risk', '--auth-choice', 'skip',
-         '--install-daemon', '--agent-name', openclaw_gateway_identity.agent_name] }}
+         '--install-daemon'] + (['--agent-name', openclaw_gateway_identity.agent_name]
+         if openclaw_gateway_profile != 'customer' else []) }}
     chdir: "{{ openclaw_gateway_home }}"
     creates: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   become: true

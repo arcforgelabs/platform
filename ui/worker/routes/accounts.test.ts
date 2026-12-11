@@ -326,7 +326,7 @@ describe('orders bound to an account', () => {
       ).toBe(201)
     expect(
       (created as { agentName: string }[]).map((o) => o.agentName)
-    ).toEqual(['Reef', 'Reef'])
+    ).toEqual(['Shelly', 'Shelly'])
   })
 
   it.each(['admin', 'member'] as Role[])(

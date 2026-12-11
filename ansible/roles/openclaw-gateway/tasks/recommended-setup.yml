@@ -8,6 +8,38 @@
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   register: openclaw_gateway_config_raw
 
+- name: Give a newly onboarded customer agent its display name
+  vars:
+    initial: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
+    primary: "{{ (initial.agents.entries | default({}))[openclaw_gateway_agent_id] | default({}) }}"
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['agents', 'set-identity', '--agent', openclaw_gateway_agent_id,
+         '--name=' ~ openclaw_gateway_identity.agent_name] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_agent_id == 'main'
+    - openclaw_gateway_imported_agent.content is not defined
+    - initial.gateway.auth.mode | default('') == 'token'
+    - (primary.identity | default({})).name is not defined
+  register: openclaw_gateway_identity_seed
+
+- name: Re-read the config after setting the display name
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+  register: openclaw_gateway_seeded_raw
+  when: openclaw_gateway_identity_seed is changed
+  no_log: true
+
+- name: Use the stock CLI's resulting config
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_raw: "{{ openclaw_gateway_seeded_raw }}"
+  when: openclaw_gateway_seeded_raw.content is defined
+  no_log: true
+
 # Box settings (defaults/main.yml, openclaw_gateway_enforced_settings): only
 # the enforced settings are set on every run; every other recommended setting
 # is written once, when the box does not have it, and is the box's own after

@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-D9uVMDob.js";var t=e;export{t as component};

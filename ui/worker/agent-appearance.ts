@@ -11,8 +11,6 @@ type StoredAppearance = {
   style: 'lobster' | 'pixel'
   palette: string
   mascot: string | null
-  // The agent's own name (migration 0023), or null for the inventory name.
-  label: string | null
 }
 
 // D1 binds at most 100 parameters to one query, so a long IN list is asked
@@ -27,6 +25,58 @@ async function inChunks<T>(
   for (let i = 0; i < values.length; i += PART)
     out.push(...(await ask(values.slice(i, i + PART))).results)
   return out
+}
+
+type NameRow = {
+  box_id: string
+  label: string | null
+  wanted: string | null
+  reported: string | null
+  results: string | null
+  version: number | null
+  applied_version: number | null
+}
+
+export async function readAgentNames(db: ConsoleDb, boxes: string[]) {
+  const rows = await inChunks(boxes, (part) =>
+    db
+      .prepare(
+        `WITH boxes(box_id) AS (VALUES ${part.map(() => '(?)').join(', ')})
+         SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
+                w.version, r.applied_version
+         FROM boxes
+         LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
+         LEFT JOIN box_wanted_state w ON w.box_id = boxes.box_id
+         LEFT JOIN box_reported_state r ON r.box_id = boxes.box_id`
+      )
+      .bind(...part)
+      .all<NameRow>()
+  )
+  return new Map(
+    rows.map((row) => {
+      const read = (text: string | null) =>
+        text
+          ? (JSON.parse(text) as Record<string, string>)['agent.name']
+          : undefined
+      const active = read(row.reported)
+      const wanted = read(row.wanted)
+      const state =
+        !wanted || active === wanted
+          ? undefined
+          : (row.version ?? 0) > (row.applied_version ?? 0)
+            ? 'pending'
+            : read(row.results) === 'failed'
+              ? 'failed'
+              : undefined
+      return [
+        row.box_id,
+        {
+          label: active || row.label || undefined,
+          ...(wanted && state ? { nameUpdate: { target: wanted, state } } : {}),
+        } satisfies Partial<Pick<Claw, 'label' | 'nameUpdate'>>,
+      ]
+    })
+  )
 }
 
 // D1 owns the assignment across users and browsers. Existing agents need one
@@ -45,7 +95,7 @@ export async function withAppearances(
     results: await inChunks(names, (part) =>
       db
         .prepare(
-          `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${marks(part)})`
+          `SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (${marks(part)})`
         )
         .bind(...part)
         .all<StoredAppearance>()
@@ -122,18 +172,17 @@ export async function withAppearances(
     saved = await select()
   }
   const appearances = new Map(
-    saved.results.map(({ box_id, label, ...appearance }) => [
-      box_id,
-      { appearance, label },
-    ])
+    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
   )
+  const labels = await readAgentNames(db, names)
   return claws
     .map((claw) => {
-      const saved = appearances.get(claw.name)
+      const name = labels.get(claw.name)
       return {
         ...claw,
-        ...(saved?.label ? { label: saved.label } : {}),
-        appearance: saved?.appearance,
+        label: name?.label ?? claw.label,
+        nameUpdate: name?.nameUpdate,
+        appearance: appearances.get(claw.name),
       }
     })
     .sort((a, b) => a.label.localeCompare(b.label))

@@ -40,15 +40,14 @@ const TERMS = 'https://arcforge.au/terms'
 
 // The Owner buys a box for one account. With no account, this is the first
 // box, and the person names the account too: the account is made when the
-// first payment lands (an account is never made on its own). The buyer does
-// not name the agent: the Worker gives it a name (Samuel, 17 Nov 2026:
-// naming slows the purchase down). Payment stays inside the console; the
-// order names the account and the buyer.
+// first payment lands. The buyer can choose the agent's name or let the
+// Worker pick one.
 export function BuyBox({ account }: { account?: string }) {
   const navigate = useNavigate()
   const products = useProducts(account)
   const [picked, setPicked] = useState('')
   const [name, setName] = useState('')
+  const [agentName, setAgentName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -68,10 +67,12 @@ export function BuyBox({ account }: { account?: string }) {
     try {
       // Store only the purchase intent/UUID, never a Stripe client secret.
       // A lost admission response and a reload reuse this same request.
+      const chosenName = agentName.trim()
       const selection = JSON.stringify([
         account ?? null,
         sku,
         account ? null : name.trim(),
+        ...(chosenName ? [chosenName] : []),
       ])
       const saved = readPurchaseIntent()
       const intent =
@@ -84,6 +85,7 @@ export function BuyBox({ account }: { account?: string }) {
         : await startOrder(account, {
             sku,
             ...(!account ? { account_name: name } : {}),
+            ...(chosenName ? { agent_name: chosenName } : {}),
             request_id: intent.request,
           })
       // Acknowledged admission survives a failed navigation. Do not replace a
@@ -206,6 +208,19 @@ export function BuyBox({ account }: { account?: string }) {
                 />
               </div>
             )}
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='agent-name'>Agent name (optional)</Label>
+              <Input
+                id='agent-name'
+                value={agentName}
+                maxLength={40}
+                aria-describedby='agent-name-hint'
+                onChange={(e) => setAgentName(e.target.value)}
+              />
+              <p id='agent-name-hint' className='text-xs text-muted-foreground'>
+                Leave blank to get an OpenClaw-themed name.
+              </p>
+            </div>
             {error && (
               <p className='text-sm text-destructive' role='alert'>
                 {error}

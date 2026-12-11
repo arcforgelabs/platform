@@ -17,6 +17,7 @@
 // box is gone: no list shows it and every box route answers 404. A block
 // also takes the person off the box's user list, and an add to the user
 // list refuses a blocked person.
+import { readAgentNames } from '../agent-appearance'
 import { audit } from '../audit'
 import {
   authorize,
@@ -143,17 +144,31 @@ export const handleBoxes: Route = async (request, ctx) => {
       const accountId = list[1]
       const role = await authorize(dir, ctx.identity, accountId, 'boxes.read')
       const records = await accountBoxes(ctx, accountId)
-      const [lists, blocked] = await Promise.all([
+      const db = await ctx.data?.forAccount(accountId)
+      const [lists, blocked, names] = await Promise.all([
         Promise.all(records.map((r) => dir.boxUsers(accountId, r.name))),
         Promise.all(
           records.map((r) => dir.groupMemberIds(accountId, blockedPath(r.name)))
         ),
+        db
+          ? readAgentNames(
+              db,
+              records.map((r) => r.name)
+            )
+          : undefined,
       ])
       const me = ctx.identity.uid
       // A box the caller is blocked from is gone for them, at any role.
       const open = records
-        .map((r, i) => ({ r, users: lists[i], blocked: blocked[i] }))
+        .map((r, i) => ({
+          r: { ...r, label: names?.get(r.name)?.label ?? r.label },
+          users: lists[i],
+          blocked: blocked[i],
+        }))
         .filter((b) => role === 'owner' || !b.blocked.includes(me!))
+        .sort((a, b) =>
+          (a.r.label || a.r.name).localeCompare(b.r.label || b.r.name)
+        )
       if (role === 'owner' || role === 'admin')
         return json({
           boxes: open.map((b) => view(b.r, b.users, b.blocked)),

@@ -64,13 +64,14 @@ export function useProducts(account?: string) {
 }
 
 // The order names its account (or, for a first box, the new account's name)
-// and the buyer. The Worker names the agent. Admission returns a durable
+// and the buyer. The Worker picks an agent name when none is supplied. Admission returns a durable
 // reference, not a payment effect.
 export const startOrder = (
   account: string | undefined,
   order: {
     sku: string
     account_name?: string
+    agent_name?: string
     request_id: string
   }
 ) => postJson<{ order_id: string }>(ordersPath(account), order)
