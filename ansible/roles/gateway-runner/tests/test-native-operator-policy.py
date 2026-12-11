@@ -32,6 +32,23 @@ def environment():
     return env
 
 
+class RehearsalPolicy(unittest.TestCase):
+    def test_rehearsal_sudo_requires_its_own_opt_in_on_the_production_gateway(self):
+        template = environment().get_template("sudoers-operators.j2")
+        hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
+        for host, enabled, offered in [
+            ("prod-forge-gateway", False, False),
+            ("prod-forge-gateway", "false", False),
+            ("prod-forge-gateway", True, True),
+            ("prod-forge-gateway-next", True, False),
+        ]:
+            with self.subTest(host=host, enabled=enabled):
+                sudo = template.render(ansible_managed="fixture", platform_operators=[hardware],
+                                       platform_mint_scripts=[dict(dest="platform-keycloak-rehearsal")],
+                                       inventory_hostname=host, platform_keycloak_rehearsal_enabled=enabled)
+                self.assertEqual("/usr/local/sbin/platform-keycloak-rehearsal" in sudo, offered)
+
+
 class NativePolicy(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='native-policy-')

@@ -9,7 +9,8 @@ branch `arcforge-keycloak/keycloak-pg18-rehearsal`.
 
 Use the ordinary hardware operator route on `prod-forge-gateway` and record
 the installation, resource changes and verification in the deployment journal.
-Install the reviewed gateway-runner role, then verify the
+Set `platform_keycloak_rehearsal_enabled: true` for `prod-forge-gateway`
+in reviewed inventory. Install the reviewed gateway-runner role, then verify the
 `platform-keycloak-rehearsal-recovery.timer` installation. The job refuses paid
 work if its recovery timer is off.
 
