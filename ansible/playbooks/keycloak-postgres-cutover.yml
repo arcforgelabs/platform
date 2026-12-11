@@ -1,0 +1,441 @@
+---
+- name: Check whether PlanetScale already owns production writes
+  hosts: prod-keycloak
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Read the managed writer boundary
+      ansible.builtin.stat:
+        path: /var/lib/keycloak-cutover/managed-writer
+      register: keycloak_writer_boundary
+
+    - name: Refuse to resume unless the old database is still stopped
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
+          test -f /etc/arcforge/secrets/keycloak/local-db-hold
+          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+      changed_when: false
+      when: keycloak_writer_boundary.stat.exists
+
+- name: Check whether an interrupted cutover left both public connectors healthy
+  hosts: prod-keycloak:prod-keycloak-2
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Query the existing edge connection
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_resume_connector
+      failed_when: false
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
+
+    - name: Query the Keycloak origin behind the connector
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_resume_origin
+      failed_when: false
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
+
+    - name: Keep a healthy serving pair online during backup retry
+      ansible.builtin.set_fact:
+        keycloak_resume_healthy: >-
+          {{ (keycloak_resume_connector.status | default(0) == 200)
+             and (keycloak_resume_origin.status | default(0) == 200) }}
+
+    - name: Keep the healthy node online if its peer needs a rolling repair
+      ansible.builtin.assert:
+        that: hostvars['prod-keycloak'].keycloak_resume_healthy == hostvars['prod-keycloak-2'].keycloak_resume_healthy
+        fail_msg: One managed node is still serving. Repair the drained node with the rolling playbook before resuming cutover.
+      run_once: true
+
+    - name: Set backup-only mode for the healthy pair
+      ansible.builtin.set_fact:
+        keycloak_resume_backup_only: >-
+          {{ hostvars['prod-keycloak'].keycloak_resume_healthy and hostvars['prod-keycloak-2'].keycloak_resume_healthy }}
+
+- name: Verify the idle peer before interrupting production traffic
+  hosts: keycloak_peer
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Skip the empty target checks when resuming the managed writer
+      ansible.builtin.meta: end_play
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
+
+    - name: Stage the reviewed PlanetScale login on the idle peer
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: planetscale-client.yml
+        public: true
+
+    - name: Confirm the peer can reach the empty PlanetScale writer
+      ansible.builtin.script:
+        cmd: >-
+          ../../scripts/keycloak/planetscale-copy.py peer
+          {{ keycloak_postgres_image }} {{ keycloak_planetscale_pool_size }}
+        executable: /usr/bin/python3
+      changed_when: false
+
+    - name: Confirm the peer's public connector is inactive
+      ansible.builtin.command:
+        argv: [systemctl, is-active, cloudflared.service]
+      register: keycloak_peer_connector
+      changed_when: false
+      failed_when: keycloak_peer_connector.rc not in [3, 4]
+
+- name: Freeze the old Customer Keycloak database and copy it
+  hosts: prod-keycloak
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    keycloak_recovery_dir: /var/lib/keycloak-cutover
+  tasks:
+    - name: Resume from the managed writer after an interrupted cutover
+      ansible.builtin.meta: end_play
+      when: keycloak_writer_boundary.stat.exists
+
+    - name: Stage the reviewed PlanetScale login on the original host
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: planetscale-client.yml
+        public: true
+
+    - name: Check the production database connection before interrupting traffic
+      ansible.builtin.script:
+        cmd: >-
+          ../../scripts/keycloak/planetscale-copy.py preflight
+          {{ keycloak_postgres_image }} {{ keycloak_planetscale_pool_size }}
+        executable: /usr/bin/python3
+      changed_when: false
+
+    - name: Check for an existing cutover hold
+      ansible.builtin.stat:
+        path: /etc/arcforge/secrets/keycloak/local-db-hold
+      register: keycloak_hold
+
+    - name: Require a fresh cutover and leave existing recovery state intact
+      ansible.builtin.assert:
+        that: not keycloak_hold.stat.exists
+        fail_msg: Reconcile the current cutover using the gateway journal first.
+
+    - name: Read the exact tunnel and R2 credentials already installed on the serving host
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/cloudflared/token
+        - /etc/arcforge/secrets/keycloak/r2.env
+      register: keycloak_live_credentials
+      no_log: true
+
+    - name: Require OpenBao's staged tunnel and R2 credentials to match the working versions
+      ansible.builtin.assert:
+        that:
+          - (keycloak_live_credentials.results[0].content | b64decode | trim) == keycloak_staged.tunnel_token
+          - ('R2_ACCESS_KEY_ID=' ~ keycloak_staged.r2_access_key_id) in keycloak_live_r2
+          - ('R2_SECRET_ACCESS_KEY=' ~ keycloak_staged.r2_secret_access_key) in keycloak_live_r2
+      vars:
+        keycloak_staged: "{{ lookup('ansible.builtin.file', keycloak_controller_secrets) | from_json }}"
+        keycloak_live_r2: "{{ (keycloak_live_credentials.results[1].content | b64decode).splitlines() }}"
+      no_log: true
+
+    - name: Make a root-only recovery directory
+      ansible.builtin.file:
+        path: "{{ keycloak_recovery_dir }}"
+        state: directory
+        mode: "0700"
+        owner: root
+        group: root
+
+    - name: Preserve the original deployment files
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ keycloak_recovery_dir }}/{{ item.file }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - { src: /opt/keycloak/compose.yaml, file: compose.yaml }
+        - { src: /etc/arcforge/secrets/keycloak/keycloak.env, file: keycloak.env }
+        - { src: /etc/systemd/system/keycloak.service, file: keycloak.service }
+      no_log: true
+
+    - name: Find the existing local containers
+      ansible.builtin.command:
+        argv: [docker, compose, "--project-directory", /opt/keycloak, ps, "-q", "{{ item }}"]
+      register: keycloak_local_containers
+      loop: [db, keycloak]
+      changed_when: false
+
+    - name: Require both original containers and bind their identities
+      ansible.builtin.assert:
+        that: item.stdout is match('^[0-9a-f]{64}$')
+      loop: "{{ keycloak_local_containers.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Record the original database container for readback
+      ansible.builtin.copy:
+        dest: "{{ keycloak_recovery_dir }}/db-id"
+        content: "{{ keycloak_local_containers.results[0].stdout }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Record which edge connectors are active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop: [cloudflared.service, cloudflared-replica.service]
+      register: keycloak_old_connectors
+      changed_when: false
+      failed_when: false
+
+    - name: Preserve the list of active edge connectors
+      ansible.builtin.copy:
+        dest: "{{ keycloak_recovery_dir }}/connectors"
+        content: "{{ keycloak_old_connectors.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | join('\n') }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Require the customer connector to be active before a fresh cutover
+      ansible.builtin.assert:
+        that: keycloak_old_connectors.results[0].rc == 0
+        quiet: true
+
+    - name: Find the installed edge connector units
+      ansible.builtin.command:
+        argv: [systemctl, show, "--property=LoadState", "--value", "{{ item }}"]
+      loop: [cloudflared.service, cloudflared-replica.service]
+      register: keycloak_connector_units
+      changed_when: false
+
+    - name: Require the exact reviewed source before fencing any deployment
+      ansible.builtin.assert:
+        that: keycloak_cutover_source is match('^[0-9a-f]{40}$')
+
+    - name: Fence old gateway source and connector jobs before the local writer is touched
+      ansible.builtin.copy:
+        dest: /var/lib/platform-keycloak/planetscale-source-floor
+        content: "{{ keycloak_cutover_source }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      delegate_to: localhost
+      become: false
+
+    - name: Fence the local database from later role runs
+      ansible.builtin.copy:
+        dest: /etc/arcforge/secrets/keycloak/local-db-hold
+        content: "Customer Keycloak PostgreSQL cutover to the Sydney PlanetScale writer.\n"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+    - name: Prevent automatic restart of the old application and database containers
+      ansible.builtin.command:
+        argv: [docker, update, "--restart=no", "{{ item.stdout }}"]
+      loop: "{{ keycloak_local_containers.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+
+    - name: Disable the original boot path and backup schedule during the copy
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: false
+      loop: [keycloak.service, keycloak-backup.timer]
+
+    - name: Pause the old timer
+      ansible.builtin.systemd_service:
+        name: keycloak-backup.timer
+        state: stopped
+
+    - name: Drain and disable the existing Cloudflare connectors
+      ansible.builtin.systemd_service:
+        name: "{{ item.item }}"
+        state: stopped
+        enabled: false
+      loop: "{{ keycloak_connector_units.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stdout == 'loaded'
+
+    - name: Confirm both original edge connector units are offline
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop: [cloudflared.service, cloudflared-replica.service]
+      register: keycloak_connector_fence
+      failed_when: keycloak_connector_fence.rc not in [3, 4]
+      changed_when: false
+
+    - name: Stop the original Keycloak writer and leave Postgres available for the copy
+      ansible.builtin.command:
+        argv: [docker, stop, "--time", "30", "{{ keycloak_local_containers.results[1].stdout }}"]
+      changed_when: true
+
+    - name: Wait for any previous backup to finish
+      ansible.builtin.command:
+        argv: [systemctl, is-active, keycloak-backup.service]
+      register: keycloak_backup_idle
+      changed_when: false
+      failed_when: keycloak_backup_idle.rc not in [0, 3]
+      until: keycloak_backup_idle.rc == 3 and keycloak_backup_idle.stdout in ['inactive', 'failed']
+      retries: 35
+      delay: 2
+
+    - name: Create the final encrypted R2 backup of local Postgres
+      ansible.builtin.systemd_service:
+        name: keycloak-backup.service
+        state: started
+
+    - name: Restore and compare the frozen tables and sequences
+      ansible.builtin.script:
+        cmd: >-
+          ../../scripts/keycloak/planetscale-copy.py copy
+          {{ keycloak_postgres_image }} {{ keycloak_planetscale_pool_size }}
+        executable: /usr/bin/python3
+      changed_when: true
+
+    - name: Stop the preserved PostgreSQL container
+      ansible.builtin.command:
+        argv: [docker, stop, "--time", "45", "{{ keycloak_local_containers.results[0].stdout }}"]
+      changed_when: true
+
+    - name: Persist the managed writer boundary before starting the new application
+      ansible.builtin.copy:
+        dest: "{{ keycloak_recovery_dir }}/managed-writer"
+        content: "Only the managed database can receive application writes.\n"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+- name: Start both Customer Keycloak hosts on PlanetScale without public traffic
+  hosts: prod-keycloak:prod-keycloak-2
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    keycloak_use_planetscale: true
+    keycloak_private_start: true
+    keycloak_backup_paused: true
+  pre_tasks:
+    - name: Keep the live pair serving when resuming after the backup phase
+      ansible.builtin.meta: end_play
+      when: keycloak_resume_backup_only
+
+    - name: Fence connectors on either node after an interrupted partial start
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        state: stopped
+        enabled: false
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
+  roles:
+    - keycloak
+
+- name: Check that the two hosts see the same cluster and resume the connectors
+  hosts: prod-keycloak:prod-keycloak-2
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Go straight to backup verification on an already serving pair
+      ansible.builtin.meta: end_play
+      when: keycloak_resume_backup_only
+
+    - name: Confirm each private server sees two cluster members
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: cluster-check.yml
+
+    - name: Confirm the old database container is stopped before reopening sign-in
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
+          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+      changed_when: false
+      when: inventory_hostname == 'prod-keycloak'
+
+    - name: Enable the Cloudflare connector after the private checks pass
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Wait for each connector to establish an edge connection
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_connector_ready
+      until: keycloak_connector_ready.status == 200
+      retries: 15
+      delay: 3
+
+    - name: Check the restored public customer issuer
+      ansible.builtin.uri:
+        url: https://accounts.arcforge.au/realms/arcforge/.well-known/openid-configuration
+        status_code: 200
+      register: keycloak_discovery
+      until: keycloak_discovery.json.issuer | default('') == 'https://accounts.arcforge.au/realms/arcforge'
+      retries: 15
+      delay: 4
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+- name: Verify the first PlanetScale backup and resume the nightly schedule
+  hosts: prod-keycloak
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Confirm both managed connectors are ready before closing the cutover
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      delegate_to: "{{ item }}"
+      loop: [prod-keycloak, prod-keycloak-2]
+
+    - name: Confirm both origins are ready before closing the cutover
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 3
+      delegate_to: "{{ item }}"
+      loop: [prod-keycloak, prod-keycloak-2]
+
+    - name: Check both cluster views before closing the cutover
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: cluster-check.yml
+      vars:
+        keycloak_cluster_check_hosts: [prod-keycloak, prod-keycloak-2]
+
+    - name: Make both serving connectors persistent at boot
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        enabled: true
+      delegate_to: "{{ item }}"
+      loop: [prod-keycloak, prod-keycloak-2]
+
+    - name: Start the regular encrypted R2 backup of the managed writer
+      ansible.builtin.command:
+        argv: [systemctl, start, keycloak-backup.service]
+      changed_when: true
+
+    - name: Enable the regular managed database backup timer
+      ansible.builtin.systemd_service:
+        name: keycloak-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: true

@@ -35,6 +35,13 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_production_keycloak_cache_ports_are_peer_only(self) -> None:
+        tag = "tag:keycloak"
+        cluster = {"tcp:7800", "tcp:57800"}
+        grants = [grant for grant in policy()["grants"]
+                  if set(grant["dst"]) & {tag, "*"} and set(grant["ip"]) & (cluster | {"*", "tcp:*"})]
+        self.assertEqual(grants, [{"src": [tag], "dst": [tag], "ip": ["tcp:7800", "tcp:57800"]}])
+
     def test_keycloak_rehearsal_is_only_reachable_from_gateway_ssh(self) -> None:
         grants = policy()["grants"]
         tag = "tag:keycloak-rehearsal"

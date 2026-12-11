@@ -1,9 +1,4 @@
 ---
-- name: Install the PostgreSQL client for rehearsal role checks
-  ansible.builtin.apt:
-    name: postgresql-client-18
-    state: present
-
 - name: Install the rehearsal recovery units
   ansible.builtin.copy:
     src: "{{ item }}"

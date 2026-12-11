@@ -1,0 +1,39 @@
+---
+- name: Read the approved PlanetScale login on the gateway
+  ansible.builtin.set_fact:
+    keycloak_planetscale_login: "{{ (lookup('ansible.builtin.file', keycloak_controller_secrets) | from_json).postgres }}"
+  no_log: true
+
+- name: Check the PlanetScale branch and credentials
+  ansible.builtin.assert:
+    that:
+      - keycloak_planetscale_login.host is match('^aws-ap-southeast-2-[0-9]+[.]pg[.]psdb[.]cloud$')
+      - keycloak_planetscale_login.username is match('^pscale_api_[a-z0-9]+[.]uyuuhs590znj$')
+      - keycloak_planetscale_login.password is match('^[A-Za-z0-9_-]{24,}$')
+    quiet: true
+  no_log: true
+
+- name: Write the PlanetScale client environment (root only)
+  ansible.builtin.copy:
+    dest: "{{ keycloak_secrets_dir }}/planetscale.env"
+    content: |
+      PGHOST={{ keycloak_planetscale_login.host }}
+      PGPORT=5432
+      PGDATABASE=postgres
+      PGUSER={{ keycloak_planetscale_login.username }}
+      PGPASSWORD={{ keycloak_planetscale_login.password }}
+      PGSSLMODE=verify-full
+      PGSSLROOTCERT=/etc/keycloak-db-ca.pem
+      PGSSLNEGOTIATION=direct
+      PGCONNECT_TIMEOUT=10
+      PGTARGETSESSIONATTRS=read-write
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Pull the pinned PostgreSQL client image
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ keycloak_postgres_image }}"]
+  register: keycloak_pg_pull
+  changed_when: "'Downloaded newer image' in keycloak_pg_pull.stdout"

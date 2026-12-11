@@ -99,6 +99,12 @@
 - name: Check the console database copy each day
   ansible.builtin.include_tasks: console-pg-watch.yml
 
+- name: Install the PostgreSQL 18 client for Customer Keycloak
+  ansible.builtin.apt:
+    name: postgresql-client-18
+    state: present
+  when: inventory_hostname == 'prod-forge-gateway'
+
 - name: Recover interrupted Keycloak failover rehearsal leases
   ansible.builtin.include_tasks: keycloak-rehearsal.yml
   when:

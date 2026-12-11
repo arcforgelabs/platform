@@ -67,24 +67,26 @@ class PlatformKeycloakTests(unittest.TestCase):
             self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH", "PLATFORM_TOFU", "PLATFORM_TOFU_JOB"])
             self.assertEqual(kw["env"]["PLATFORM_TOFU"], f"{pk.TOOLS}/sbin/platform-tofu")
 
-    def test_emergency_admin_requires_samuel_and_an_attended_terminal(self):
+    def test_private_jobs_require_samuel_and_an_attended_terminal(self):
         rs, work = self.fake_role_self()
+        private_steps = pk.EMERGENCY_ADMIN_STEPS + pk.POSTGRES_STEPS
         with self.patched(rs, work), mock.patch.object(pk, "run_step", return_value=0) as run:
             for user, tty in (("another-user", True), ("samuel", False)):
                 with mock.patch.dict(pk.os.environ, {"SUDO_USER": user}), mock.patch.object(
                     pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: tty)
                 ):
-                    with self.assertRaises(SystemExit):
-                        pk.main(["master-admin-enroll", SHA])
+                    for step in private_steps:
+                        with self.assertRaises(SystemExit):
+                            pk.main([step, SHA])
             run.assert_not_called()
             with mock.patch.dict(pk.os.environ, {"SUDO_USER": "samuel"}), mock.patch.object(
                 pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)
             ):
-                for step in pk.EMERGENCY_ADMIN_STEPS:
+                for step in private_steps:
                     with self.assertRaises(SystemExit):
                         pk.main([step, "main"])
                     self.assertEqual(pk.main([step, SHA]), 0)
-            self.assertEqual(run.call_args_list, [mock.call(step, SHA) for step in pk.EMERGENCY_ADMIN_STEPS])
+            self.assertEqual(run.call_args_list, [mock.call(step, SHA) for step in private_steps])
 
     def test_the_fetched_tree_is_root_only(self):
         rs, work = self.fake_role_self()
@@ -93,6 +95,27 @@ class PlatformKeycloakTests(unittest.TestCase):
             pk.main(["realm", SHA])
         self.assertEqual(os.stat(os.path.join(work, SHA)).st_mode & 0o777, 0o700)
 
+    def test_postgres_requires_exact_native_ssh_and_workstation_before_checkout(self):
+        rs, work = self.fake_role_self()
+        native = mock.Mock()
+        direct = mock.Mock()
+        load_default = rs.load
+        rs.load = lambda name, path: {
+            "keycloak_native": native, "keycloak_tailnet": direct,
+        }.get(name) or load_default(name, path)
+        checkout = mock.Mock()
+        rs.installed_source = lambda: types.SimpleNamespace(snapshot=mock.Mock(), checkout=checkout)
+        with self.patched(rs, work):
+            native.native_admission.side_effect = ValueError("non-native session")
+            self.assertEqual(pk.run_step("postgres-cutover", SHA), 1)
+            checkout.assert_not_called()
+            native.native_admission.side_effect = None
+            direct.require_tailnet.side_effect = ValueError("unknown workstation")
+            self.assertEqual(pk.run_step("postgres-cutover", SHA), 1)
+            checkout.assert_not_called()
+            native.native_admission.assert_called_with(["postgres-cutover", SHA], keycloak=True)
+            direct.require_tailnet.assert_called_once_with(native, native.native_admission.return_value)
+
     def test_busy_playbook_refuses_connector_job_before_loading_source(self):
         rs, work = self.fake_role_self()
         with self.patched(rs, work), open(pk.PLAYBOOK_LOCK, "a") as existing:
@@ -100,6 +123,17 @@ class PlatformKeycloakTests(unittest.TestCase):
             with mock.patch.object(pk, "run_step") as run:
                 self.assertEqual(pk.main(["connector-failover", SHA]), 1)
             run.assert_not_called()
+
+    def test_postgres_source_fence_refuses_old_playbook_and_single_host_connector(self):
+        rs, work = self.fake_role_self()
+        with open(os.path.join(work, "planetscale-source-floor"), "w", encoding="ascii") as fence:
+            fence.write("b" * 40 + "\n")
+        with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+            self.assertEqual(pk.main(["playbook", SHA]), 1)
+            self.assertEqual(pk.main(["connector-install", "b" * 40]), 1)
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            self.assertEqual(pk.main(["playbook", "b" * 40]), 0)
 
     # Helpers
 

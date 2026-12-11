@@ -11,8 +11,14 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 file="$dir/keycloak-$stamp.dump.age"
 mkdir -p "$dir"
 
+{% if keycloak_use_planetscale | bool %}
+docker run --rm --pull=never --env-file {{ keycloak_secrets_dir }}/planetscale.env \
+  -v /etc/ssl/certs/ca-certificates.crt:/etc/keycloak-db-ca.pem:ro \
+  {{ keycloak_postgres_image }} pg_dump --schema=public --no-owner --no-acl --format=custom \
+{% else %}
 docker compose --project-directory {{ keycloak_dir }} exec -T db \
   pg_dump --username=keycloak --dbname=keycloak --format=custom \
+{% endif %}
   | age --encrypt --recipient {{ keycloak_backup_age_recipient }} >"$file.part"
 mv "$file.part" "$file"
 

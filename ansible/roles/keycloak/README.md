@@ -24,6 +24,52 @@ ansible-playbook playbooks/keycloak.yml --diff
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `arcforge-keycloak-backups` (made by `tofu/bootstrap`) with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. After a good upload it writes `keycloak_backup_last_success_timestamp_seconds` to `/var/lib/arcforge/metrics/keycloak_backup.prom` for the 26-hour alert. The Alloy scrape and the alert rules belong to the Wazuh thread. |
 | `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the master realm and `/admin/` are a 404 on accounts.arcforge.au. |
 
+## Sydney PlanetScale cutover
+
+Run the owner-approved Customer Keycloak gateway jobs at the exact merged
+commit after CI passes and the gateway role is installed. Use the reviewed
+Tailscale apply to grant the two Keycloak nodes TCP 7800 and 57800 for
+encrypted cluster traffic.
+
+Open a fresh native gateway SSH session from an enrolled workstation for
+each PostgreSQL job. The launcher shows the operation and full commit
+before the YubiKey touch. The gateway checks that same command against
+the live SSH and sudo process and the tagged workstation. The local
+recovery job can run with OpenBao unavailable.
+
+1. Create a dedicated PlanetScale login on the Sydney PostgreSQL 18 branch.
+   Enter its direct TLS connection fields at the attended
+   `platform-keycloak postgres-intake SHA` prompt. Use a separate temporary
+   admin login at the `postgres-grant SHA` prompt to grant only CREATE on
+   the public schema. Revoke that temporary login once the grant succeeds.
+   The dedicated login owns the objects it restores and can run Keycloak
+   schema updates.
+2. Run `postgres-prepare SHA`. It builds the idle peer and checks that both
+   hosts can reach the empty database with certificate verification.
+3. Keep an existing Customer Keycloak test session open. Run
+   `postgres-cutover SHA`. Sign-in pauses while the job takes the last
+   encrypted local backup, restores its frozen data, and compares table
+   fingerprints and sequences. The job stops local PostgreSQL, starts both
+   Keycloak nodes and verifies the cluster before resuming the Cloudflare
+   tunnel on both hosts. It then checks the public issuer and uploads an
+   encrypted backup from the new writer to R2.
+4. Run `postgres-verify SHA`. The job stops each Keycloak service in turn
+   and waits for its connector to withdraw automatically. Check a fresh
+   sign-in and the existing session through the public hostname during
+   both checks.
+
+If `postgres-cutover` fails, it attempts local recovery. That recovery
+requires the original hold and only runs before the managed-writer marker.
+Use `postgres-recover SHA` if this recovery was interrupted. Reconcile
+any objects already restored to PlanetScale before a second attempt.
+After the managed-writer marker, run the same cutover job again to recover
+against PlanetScale and preserve later database writes.
+
+After a successful cutover, `platform-keycloak playbook` rolls the two
+managed nodes one at a time. Keep the original PostgreSQL container and
+volume stopped with its automatic restart disabled. Its existing files
+and the final encrypted backup remain available for recovery.
+
 ## Tunnel connector drill
 
 The second connector protects against a connector process stopping. Both

@@ -1,0 +1,174 @@
+---
+- name: Verify Customer Keycloak failover one serving host at a time
+  hosts: prod-keycloak:prod-keycloak-2
+  serial: 1
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require the old extra connector to stay offline
+      ansible.builtin.command:
+        argv: [systemctl, is-active, cloudflared-replica.service]
+      register: keycloak_extra_connector
+      failed_when: keycloak_extra_connector.rc not in [3, 4]
+      changed_when: false
+      delegate_to: prod-keycloak
+
+    - name: Confirm the other host is ready before removing this one
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+      delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
+
+    - name: Confirm the other connector is serving at the edge
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
+
+    - name: Confirm the connector under test is serving at the edge
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+
+    - name: Check sign-in with this host unavailable
+      block:
+        - name: Arm a local recovery timer in case the gateway connection is interrupted
+          ansible.builtin.command:
+            argv:
+              - systemd-run
+              - --unit=keycloak-failover-restore
+              - --on-active=4min
+              - /usr/bin/bash
+              - -c
+              - /usr/bin/systemctl start keycloak.service && /usr/bin/systemctl start cloudflared.service
+          register: keycloak_failover_timer
+          changed_when: true
+
+        - name: Record the live connector and stop its Keycloak origin
+          ansible.builtin.shell:
+            cmd: |
+              set -eu
+              started="$(date +%s.%6N)"
+              supervisor="$(systemctl show cloudflared.service --property=MainPID --value)"
+              connector="$(pgrep -P "$supervisor" -x cloudflared)"
+              curl -fsS --max-time 2 http://127.0.0.1:20241/ready >/dev/null
+              kill -0 "$connector"
+              systemctl stop keycloak.service
+              printf '%s\n%s\n' "$connector" "$started"
+          register: keycloak_live_connector
+          changed_when: true
+
+        - name: Observe the live connector process exit after the origin stops
+          ansible.builtin.wait_for:
+            path: "/proc/{{ keycloak_live_connector.stdout_lines[0] }}"
+            state: absent
+            timeout: 45
+
+        - name: Verify the origin stop preceded withdrawal of that connector
+          ansible.builtin.shell:
+            cmd: |
+              set -o pipefail
+              journalctl --quiet --no-pager --output=json --boot \
+                --unit=keycloak.service --unit=cloudflared.service --since="@{{ keycloak_live_connector.stdout_lines[1] }}" |
+                jq -se --arg withdraw 'Keycloak lost readiness. Withdrawing Cloudflare connector PID {{ keycloak_live_connector.stdout_lines[0] }}. uptime=' '
+                  def event($prefix):
+                    map(.MESSAGE | select(type == "string" and startswith($prefix)) | ltrimstr($prefix) | tonumber) | min;
+                  event("Keycloak managed origin stop requested. uptime=") as $stop |
+                  event($withdraw) as $gone |
+                  $stop != null and $gone != null and $stop < $gone
+                ' >/dev/null
+            executable: /bin/bash
+          changed_when: false
+
+        - name: Wait for the supervisor to withdraw this connector
+          ansible.builtin.uri:
+            url: http://127.0.0.1:20241/ready
+            timeout: 2
+          register: keycloak_connector_gone
+          failed_when: false
+          until: keycloak_connector_gone.status == -1
+          retries: 20
+          delay: 2
+
+        - name: Check the customer issuer through Cloudflare
+          ansible.builtin.uri:
+            url: https://accounts.arcforge.au/realms/arcforge/.well-known/openid-configuration
+            return_content: true
+            status_code: 200
+            timeout: 3
+          register: keycloak_discovery
+          until: keycloak_discovery.json.issuer | default('') == 'https://accounts.arcforge.au/realms/arcforge'
+          retries: 6
+          delay: 3
+          delegate_to: localhost
+          become: false
+
+        - name: Record the operator's live sign-in and existing-session checks
+          ansible.builtin.pause:
+            prompt: >-
+              {{ inventory_hostname }} is offline. Check that a fresh sign-in succeeds
+              and an existing session refreshes without signing in again. Enter
+              verified when both pass, or failed if either fails. The local
+              recovery timer will bring this node back after four minutes.
+          register: keycloak_session_readback
+
+        - name: Verify the test node stayed offline throughout the browser checks
+          ansible.builtin.command:
+            argv: [systemctl, is-active, keycloak.service]
+          register: keycloak_test_node
+          changed_when: false
+          failed_when: keycloak_test_node.rc != 3
+
+        - name: Verify the withdrawn connector did not return early
+          ansible.builtin.uri:
+            url: http://127.0.0.1:20241/ready
+            timeout: 2
+          register: keycloak_test_connector
+          failed_when: keycloak_test_connector.status != -1
+
+        - name: Require explicit browser verification
+          ansible.builtin.assert:
+            that: keycloak_session_readback.user_input | default('') | trim == 'verified'
+            fail_msg: Fresh sign-in and the existing session were not both verified.
+      always:
+        - name: Bring this Keycloak node back
+          ansible.builtin.systemd_service:
+            name: keycloak.service
+            state: started
+
+        - name: Check readiness before resuming its connector
+          ansible.builtin.uri:
+            url: http://127.0.0.1:9000/health/ready
+            status_code: 200
+
+        - name: Bring this Cloudflare connector back
+          ansible.builtin.systemd_service:
+            name: cloudflared.service
+            state: started
+
+        - name: Wait for the connector to return to the edge
+          ansible.builtin.uri:
+            url: http://127.0.0.1:20241/ready
+            status_code: 200
+            timeout: 3
+          register: keycloak_connector_back
+          until: keycloak_connector_back.status == 200
+          retries: 12
+          delay: 3
+
+        - name: Cancel the local recovery timer after service resumes
+          ansible.builtin.systemd_service:
+            name: keycloak-failover-restore.timer
+            state: stopped
+          when: keycloak_failover_timer is succeeded
+
+    - name: Confirm the old database is stopped with the original container preserved
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          db_id="$(cat /var/lib/keycloak-cutover/db-id)"
+          test "$(docker inspect --format='{{ "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" }}' "$db_id")" = 'false no'
+      changed_when: false
+      delegate_to: prod-keycloak

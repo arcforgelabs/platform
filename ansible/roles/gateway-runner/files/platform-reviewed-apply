@@ -85,6 +85,7 @@ Values are never printed. Errors print only their type.
 """
 import contextlib
 from decimal import Decimal
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -2939,8 +2940,17 @@ def main(argv: list[str]) -> int:
     lock = None
     state_lock = None
     target_lock = None
+    keycloak_lock = None
     _JOB = None
     try:
+        if rotation:
+            keycloak_lock = open("/run/platform-keycloak-playbook.lock", "a")
+            try:
+                fcntl.flock(keycloak_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refused("another Customer Keycloak job is running") from None
+            if os.path.exists("/var/lib/platform-keycloak/planetscale-source-floor"):
+                raise Refused("the PlanetScale cutover fenced single-host tunnel rotation")
         approved_profile = installed_provider_source(RS, sha, stack)
         if listing or (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
             RS.require_owner_go("platform-reviewed-apply", owner_args)
@@ -3043,6 +3053,8 @@ def main(argv: list[str]) -> int:
             os.close(state_lock)
         if target_lock is not None:
             os.close(target_lock)
+        if keycloak_lock is not None:
+            keycloak_lock.close()
 
 
 _JOB = None

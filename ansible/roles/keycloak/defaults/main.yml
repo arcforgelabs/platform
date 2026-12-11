@@ -40,6 +40,14 @@ keycloak_build_env:
   KC_FEATURES: user-event-metrics,recovery-codes
   KC_EVENT_METRICS_USER_ENABLED: "true"
 keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
+keycloak_use_planetscale: false
+keycloak_private_start: false
+keycloak_prepare_only: false
+keycloak_run_backup: "{{ inventory_hostname != 'prod-keycloak-2' }}"
+keycloak_local_db_hold: "{{ keycloak_secrets_dir }}/local-db-hold"
+keycloak_cluster_address: ""
+keycloak_planetscale_pool_size: 8
+keycloak_backup_paused: false
 keycloak_swap_size_mb: 2048
 
 # The Arc Forge theme ("arcforge": sign-in pages and sign-in emails). A new release is a pull request that changes these

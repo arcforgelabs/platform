@@ -1,0 +1,39 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+if [ "${1-}" = record-origin-stop ]; then
+  read -r uptime _ </proc/uptime
+  printf 'Keycloak managed origin stop requested. uptime=%s\n' "$uptime"
+  exit 0
+fi
+
+ready() {
+  /usr/bin/curl --noproxy '*' --fail --silent --max-time 2 \
+    http://127.0.0.1:9000/health/ready >/dev/null
+}
+
+until ready; do
+  /usr/bin/sleep 2
+done
+
+/usr/bin/cloudflared --no-autoupdate tunnel --metrics 127.0.0.1:20241 \
+  run --token-file /etc/cloudflared/token &
+connector=$!
+stop_connector() {
+  kill -TERM "$connector" 2>/dev/null || true
+  wait "$connector" || true
+}
+trap 'exit 0' TERM INT
+trap stop_connector EXIT
+
+while kill -0 "$connector" 2>/dev/null; do
+  /usr/bin/sleep 2
+  if ! ready; then
+    read -r uptime _ </proc/uptime
+    printf 'Keycloak lost readiness. Withdrawing Cloudflare connector PID %s. uptime=%s\n' "$connector" "$uptime" >&2
+    exit 1
+  fi
+done
+
+# Have systemd reconnect if the connector exits, even after a clean exit.
+exit 1

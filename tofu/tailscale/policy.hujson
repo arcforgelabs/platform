@@ -292,6 +292,12 @@
       "ip": ["tcp:2222"],
     },
     {
+      // Customer Keycloak cluster data and failure detection stay private.
+      "src": ["tag:keycloak"],
+      "dst": ["tag:keycloak"],
+      "ip": ["tcp:7800", "tcp:57800"],
+    },
+    {
       // Arc on Haven (prod-arc-haven): the stock OpenBao Agent signs in with
       // its machine certificate and reads Arc's keys (platform#220). API only.
       "src": ["tag:openclaw-gateway"],
@@ -633,8 +639,8 @@
     },
     {
       "src": "tag:keycloak",
-      "accept": ["tag:wazuh:1514"],
-      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+      "accept": ["tag:wazuh:1514", "tag:keycloak:7800", "tag:keycloak:57800"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000", "tag:keycloak:5432", "tag:keycloak:2222"],
     },
     {
       // wazuh-1 reaches nothing; customer hosts do not reach it yet.

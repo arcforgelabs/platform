@@ -4,7 +4,9 @@
     that:
       - ansible_distribution == 'Ubuntu'
       - ansible_distribution_release == 'resolute'
-      - inventory_hostname is match('^prod-keycloak(-drill)?$')
+      - inventory_hostname is match('^prod-keycloak(-drill|-2)?$')
+      - inventory_hostname != 'prod-keycloak-2' or keycloak_use_planetscale | bool
+      - not keycloak_prepare_only | bool or (keycloak_private_start | bool and inventory_hostname == 'prod-keycloak-2')
     quiet: true
 
 - name: Base setup
@@ -18,12 +20,15 @@
 
 - name: Admin console on the tailnet
   ansible.builtin.import_tasks: tailnet.yml
+  when: not keycloak_prepare_only | bool
 
 - name: Cloudflare Tunnel connector
   ansible.builtin.import_tasks: cloudflared.yml
 
 - name: Backups to R2
   ansible.builtin.import_tasks: backups.yml
+  when: keycloak_run_backup | bool
 
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml
+  when: not keycloak_prepare_only | bool

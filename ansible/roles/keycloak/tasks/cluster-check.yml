@@ -1,0 +1,16 @@
+---
+- name: Check the latest cluster view has two members
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      docker compose --project-directory /opt/keycloak logs --no-color keycloak |
+        sed -n '/ISPN000094.*Received new cluster view/p' | tail -n 1 |
+        grep -qE '\(2\)'
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ keycloak_cluster_check_hosts | default([inventory_hostname]) }}"
+  register: keycloak_cluster_joined
+  changed_when: false
+  until: keycloak_cluster_joined.rc == 0
+  retries: 15
+  delay: 4
