@@ -16,7 +16,7 @@ variables {
   sentry_enabled = false
 }
 
-run "key_dates_are_warning_email_only" {
+run "only_recorded_expiries_use_the_pager" {
   command = plan
 
   assert {
@@ -25,10 +25,10 @@ run "key_dates_are_warning_email_only" {
       if startswith(r.name, "Key ")
       } == {
       "Key due within 30 days" = "warning"
-      "Key past its date"      = "warning"
+      "Key past its date"      = "{{ if eq $labels.why \"expires\" }}critical{{ else }}warning{{ end }}"
       "Key register not read"  = "high"
     }
-    error_message = "Both key-date reminders are warning (daily email, no page); not read stays high."
+    error_message = "Only an overdue expires label is critical. Upcoming dates are warnings, and a stale register stays high."
   }
 
   assert {
@@ -38,6 +38,17 @@ run "key_dates_are_warning_email_only" {
       if one(p.matcher[*].value) == "warning"
     ]) && length(grafana_contact_point.samuel_high.oncall) == 0 && length(grafana_contact_point.samuel_high.email) == 1
     error_message = "Warning key dates use daily email with no phone integration, even with IRM enabled."
+  }
+
+  assert {
+    condition = anytrue([
+      for p in grafana_notification_policy.root.policy : p.contact_point == grafana_contact_point.samuel_critical.name
+      if one(p.matcher[*].value) == "critical"
+      ]) && strcontains(one([
+        for r in grafana_rule_group.group["security"].rule : jsondecode(r.data[0].model).expr
+        if r.name == "Key past its date"
+    ]), "id, vendor, owner, kind, state, why, date")
+    error_message = "The overdue rule keeps the why label and critical instances use the critical contact point."
   }
 
   assert {

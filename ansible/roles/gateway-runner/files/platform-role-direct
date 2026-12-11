@@ -25,7 +25,7 @@ GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 MODES = {
     "check": ("Rehearse gateway role", "role-check"),
     "tools": ("Update gateway tools only", "tools-run"),
-    GRAFANA_WRITE: ("Approve Grafana key-date reminders to daily email", "2117 grafana-key-dates"),
+    GRAFANA_WRITE: ("Approve Grafana paging for expired keys", "2117 grafana-key-dates"),
     GRAFANA_RECONCILE: ("Read back Grafana key-date reminders", "2117 grafana-key-dates-reconcile"),
     "archive-migrate": ("Apply Console migration 0027 for Archive", "archive-migrate"),
     "archive-migrate-reconcile": ("Read back Console migration 0027", "archive-migrate-reconcile"),

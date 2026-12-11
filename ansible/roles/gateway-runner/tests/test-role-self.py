@@ -996,7 +996,7 @@ class RoleSelfTests(unittest.TestCase):
                     "prod-forge-gateway", recovery_sha)
             with self.assertRaisesRegex(ValueError, "latest unresolved"):
                 prepared(["recover", recovery_sha, "test-grafana", "test-role-recovery"])
-            self.assertIn("Approve Grafana key-date reminders to daily email", "".join(
+            self.assertIn("Approve Grafana paging for expired keys", "".join(
                 call.args[0] for call in open().write.call_args_list if call.args
             ))
             receipt.update(approval_id="synthetic-tools", proof_sha256="d" * 64)

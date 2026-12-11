@@ -1,6 +1,6 @@
 # Key expiry reminders from the secret register (docs/secrets/README.md,
-# Alerts). Key dates are maintenance reminders: warning-level email only,
-# including overdue review and rotation dates. A daily timer on prod-forge-gateway
+# Alerts). Recorded expiries page after the date passes. Upcoming dates and
+# overdue maintenance deadlines use warning email. A daily gateway timer
 # (gateway-runner role, tasks/secret-register.yml) writes one
 # arcforge_secret_next_date_timestamp_seconds series per live or retire row
 # into Alloy's text file folder. Its labels are the row id, vendor, owner,
@@ -33,13 +33,11 @@ locals {
       "gt",
       local.secret_annotations,
     ]
-    # An overdue date is still a maintenance reminder, not proof of an
-    # outage or compromise. Keep it visible and send warning email daily;
-    # never send it to the critical phone escalation chain.
+    # The query groups by why. Route only recorded expiries to the pager.
     "Key past its date" = [
       local.prom,
       "${local.secret_left} <= bool 0",
-      "warning", "5m", "OK",
+      "{{ if eq $labels.why \"expires\" }}critical{{ else }}warning{{ end }}", "5m", "OK",
       "Key {{ $labels.id }} ({{ $labels.vendor }}): {{ $labels.why }} date {{ $labels.date }} has come. Owner: {{ $labels.owner }}",
       "gt",
       local.secret_annotations,

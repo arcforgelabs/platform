@@ -85,11 +85,11 @@ class Units(unittest.TestCase):
         self.assertEqual(parent["ansible.builtin.file"],
                          {"path": "/var/lib/arcforge", "state": "directory", "owner": "root", "group": "alloy", "mode": "0710"})
 
-    def test_timer_is_daily_persistent_and_spread(self):
-        self.assertEqual(setting(TIMER, "OnCalendar"), "daily")
+    def test_timer_refreshes_at_utc_midnight_and_after_register_rollout(self):
+        self.assertEqual(setting(TIMER, "OnCalendar"), "*-*-* 00:00:00 UTC")
         self.assertEqual(setting(TIMER, "Persistent"), "true")
-        self.assertTrue(setting(TIMER, "RandomizedDelaySec"))
-        self.assertTrue(setting(TIMER, "OnActiveSec"))
+        self.assertEqual(setting(TIMER, "RandomizedDelaySec"), "1min")
+        self.assertEqual(setting(TIMER, "OnActiveSec"), "1min")
         self.assertIn("WantedBy=timers.target", TIMER)
 
 
