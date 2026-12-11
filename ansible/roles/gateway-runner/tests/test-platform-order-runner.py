@@ -2219,6 +2219,58 @@ class FixedGrant(unittest.TestCase):
         self.provision()
         self.assertEqual(self.writes, [self.box])
 
+    def test_staff_effect_is_durable_before_apply_and_grant_cannot_move(self):
+        import sqlite3
+        from contextlib import closing
+        self.g.update(staff_request=True, slots={self.box: "Client"}, monthly_usd_cents=4000)
+        self.deps.update(source_sha="a" * 40, admit=lambda: None)
+        original_apply = self.deps["apply"]
+
+        def inspect_and_lose_reply(handle):
+            original_apply(handle)
+            with closing(sqlite3.connect(self.ledger)) as db:
+                effect = db.execute(
+                    """SELECT grant_id,box,effect_id,source_sha,changes_sha256,state_scope,host_address
+                       FROM staff_grant_effects""").fetchone()
+            self.assertEqual(effect[:2], (ORDER_B, self.box))
+            self.assertRegex(effect[2], r"^[a-f0-9]{64}$")
+            self.assertEqual(effect[3], "a" * 40)
+            self.assertRegex(effect[4], r"^[a-f0-9]{64}$")
+            self.assertEqual(effect[5], r.box_state(self.box))
+            self.assertEqual(effect[6], f'module.gateway["{self.box}"].module.host.linode_instance.gateway')
+            raise TimeoutError("provider reply lost")
+
+        self.deps["apply"] = inspect_and_lose_reply
+        with self.assertRaises(TimeoutError):
+            self.provision()
+        with self.assertRaises(r.UncertainGrant):
+            self.provision()
+        self.g["slots"] = {"b22222": "Client"}
+        with self.assertRaisesRegex(Refused, "already has a provider effect"):
+            self.provision("b22222")
+        self.assertEqual(self.writes, [self.box])
+
+    def test_older_staff_reservation_still_blocks_a_new_slot(self):
+        import sqlite3
+        from contextlib import closing
+        self.g.update(staff_request=True, slots={self.box: "Client"}, monthly_usd_cents=4000)
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute("""CREATE TABLE reservations (
+                box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
+                cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
+            db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)",
+                       (self.box, ORDER_B, json.dumps(self.g, sort_keys=True), 2000))
+            db.commit()
+        self.g["slots"] = {"b22222": "Client"}
+        self.deps.update(source_sha="a" * 40, admit=lambda: None)
+        with self.assertRaisesRegex(Refused, "already reserved for another slot"):
+            self.provision("b22222")
+        del self.g["staff_request"]
+        self.deps["admit"] = None
+        with self.assertRaisesRegex(Refused, "already reserved for another slot"):
+            self.provision("b22222")
+        self.assertEqual(self.writes, [])
+
     def test_replay_budget_and_retirement(self):
         mixed = self.provision()
         self.assertEqual(self.provision(), mixed)

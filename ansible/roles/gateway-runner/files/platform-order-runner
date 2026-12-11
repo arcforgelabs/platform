@@ -695,12 +695,14 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes, removed=removed), True
 
 
-def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=(), admit=None):
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply,
+                    setup=(), admit=None, source_sha=None):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
     """
     import fcntl
+    import hashlib
     import sqlite3
     from contextlib import closing
 
@@ -709,6 +711,10 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         raise Refused("unknown reviewed grant")
     account, recipient = g["account"], g["recipient"]
     slots = g["slots"]
+    staff_request = g.get("staff_request", False)
+    if type(staff_request) is not bool or (
+            staff_request and (set(slots) != {box} or admit is None or not source_sha)):
+        raise Refused("a Staff request requires one reviewed slot and a Console binding")
     if not (ACCOUNT_ID.fullmatch(account) and UUID.fullmatch(recipient)
             and BOX_ID.fullmatch(box) and box.startswith("b") and box in slots
             and AGENT_NAME.fullmatch(slots[box]) and g["plan"] == "g6-standard-2"
@@ -740,6 +746,10 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
         db.execute("""CREATE TABLE IF NOT EXISTS reservations
             (box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
              cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS staff_grant_effects
+            (grant_id TEXT PRIMARY KEY, box TEXT NOT NULL UNIQUE,
+             effect_id TEXT NOT NULL UNIQUE, source_sha TEXT NOT NULL, changes_sha256 TEXT NOT NULL,
+             state_scope TEXT NOT NULL, host_address TEXT NOT NULL)""")
         prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
         # 0: uncertain host apply, 1: finished (including old ledgers).
         # 2+: host confirmed, plus the number of completed setup steps.
@@ -762,6 +772,13 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                 raise Refused("provider plan mismatch")
             current()
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM staff_grant_effects WHERE grant_id=?", (grant_id,)).fetchone():
+                raise Refused("Staff grant already has a provider effect reservation")
+            if db.execute(
+                    """SELECT 1 FROM reservations WHERE grant_id=? AND box<>?
+                       AND (? OR json_extract(binding, '$.staff_request') = 1)""",
+                    (grant_id, box, staff_request)).fetchone():
+                raise Refused("Staff grant is already reserved for another slot")
             spent, = db.execute("SELECT COALESCE(SUM(cents),0) FROM reservations WHERE grant_id=?",
                                 (grant_id,)).fetchone()
             if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
@@ -772,6 +789,15 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
                 admit()
                 current()
             db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
+            if staff_request:
+                changes_sha256 = hashlib.sha256(json.dumps(
+                    plan["resource_changes"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                state_scope = box_state(box)
+                host_address = hosts[0]["address"]
+                identity = [grant_id, account, box, source_sha, changes_sha256, state_scope, host_address]
+                effect_id = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+                db.execute("INSERT INTO staff_grant_effects VALUES(?,?,?,?,?,?,?)",
+                           (grant_id, box, effect_id, source_sha, changes_sha256, state_scope, host_address))
             db.commit()
             apply(handle)
             db.execute("UPDATE reservations SET done=2 WHERE box=?", (box,))
@@ -3803,6 +3829,7 @@ def run_fixed_grant(req, dest, sha, deps):
                                reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
+                               source_sha=sha,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
     if staff_api is not None:
