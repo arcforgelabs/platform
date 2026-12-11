@@ -2,6 +2,7 @@
 """Exercise the apply guard without sudo, provider credentials or network."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -31,12 +32,13 @@ def plan():
     ))])
 
 
-class AllowlistCut(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n"):
+class TargetedCuts(unittest.TestCase):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / "tofu" / "github").mkdir(parents=True)
+            (root / args[0]).mkdir(parents=True)
             (root / "plan.json").write_text(json.dumps(data))
+            (root / "replanned.json").write_text(json.dumps(replanned))
             return subprocess.run([
                 "bash", "-c", '''set -euo pipefail
 tmp=$PWD
@@ -51,7 +53,12 @@ load_env() { echo "provider $*"; }
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
 tofu() {
-  if [ "$1" = show ]; then cat "$tmp/plan.json"; else echo "tofu $*"; fi
+  if [ "$1" = show ]; then
+    if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
+  else
+    [[ "$*" != *-replace=* ]] || touch "$tmp/reissued"
+    echo "tofu $*"
+  fi
 }
 workspace=''
 ''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
@@ -148,6 +155,93 @@ workspace=''
                 result = self.run_apply(plan(), stack, SHA, flag)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_keycloak_peer_applies_only_the_saved_sydney_plan(self):
+        host_address = 'linode_instance.peer["prod-keycloak-2"]'
+        key_address = 'tailscale_tailnet_key.peer["prod-keycloak-2"]'
+        args = ("tofu/keycloak-host", SHA, "--keycloak-production-peer-only")
+        firewall = dict(address="linode_firewall.keycloak", change=dict(
+            actions=["no-op"], after=dict(id="12345", disabled=False, inbound_policy="DROP", inbound=[], devices=[]),
+        ))
+        host = dict(address=host_address, change=dict(actions=["create"], before=None, after=dict(
+            label="prod-keycloak-2", region="ap-southeast", type="g6-standard-2", image="linode/ubuntu26.04",
+            firewall_id=12345, tags=["prod", "keycloak", "platform"], backups_enabled=False,
+            authorized_keys=["ssh-ed25519 TEST"],
+        )))
+        key = dict(address=key_address, change=dict(actions=["create"], before=None, after=dict(
+            tags=["tag:keycloak"], reusable=False, ephemeral=False, preauthorized=True,
+            expiry=3600, recreate_if_invalid="never",
+        )))
+        data = dict(resource_changes=[firewall, host, key])
+        good = self.run_apply(data, *args)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn(f"-target={host_address}", good.stdout)
+        self.assertIn("tofu apply -input=false", good.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=50)).isoformat()
+        reused = copy.deepcopy(data)
+        saved_key = dict(key["change"]["after"], invalid=False, expires_at=expiry, key="fake-key")
+        reused["resource_changes"][2]["change"] = dict(actions=["no-op"], after=saved_key)
+        retry = self.run_apply(reused, *args)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("tofu apply", retry.stdout)
+        self.assertNotIn("-replace=", retry.stdout)
+
+        expired = copy.deepcopy(reused)
+        expired_key = expired["resource_changes"][2]["change"]["after"]
+        expired_key["invalid"] = True
+        expired["resource_drift"] = [dict(address=key_address, change=dict(
+            actions=["update"], before=saved_key, after=expired_key,
+        ))]
+        replacement = copy.deepcopy(expired)
+        replacement["resource_changes"][2]["change"] = dict(
+            actions=["delete", "create"], before=expired_key, after=key["change"]["after"],
+        )
+        recovered = self.run_apply(expired, *args, replanned=replacement)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertIn(f"-replace={key_address}", recovered.stdout)
+        self.assertIn("tofu apply", recovered.stdout)
+
+        done = copy.deepcopy(expired)
+        done["resource_changes"][1]["change"]["actions"] = ["no-op"]
+        done["resource_changes"][1]["change"]["after"]["id"] = "123"
+        firewall_after = firewall["change"]["after"]
+        attached = dict(firewall_after, devices=[{"type": "linode", "entity_id": 123}])
+        done["resource_changes"][0]["change"]["after"] = attached
+        done["resource_drift"].append(dict(address="linode_firewall.keycloak", change=dict(
+            actions=["update"], before=firewall_after, after=attached,
+        )))
+        noop = self.run_apply(done, *args)
+        self.assertEqual(noop.returncode, 0, noop.stderr)
+        self.assertIn("already provisioned", noop.stdout)
+        self.assertNotIn("tofu apply", noop.stdout)
+        detached = copy.deepcopy(done)
+        detached["resource_changes"][0]["change"]["after"]["devices"].clear()
+        self.assertNotEqual(self.run_apply(detached, *args).returncode, 0)
+        done["resource_drift"][1]["change"]["before"] = dict(firewall_after, inbound_policy="ACCEPT")
+        self.assertNotEqual(self.run_apply(done, *args).returncode, 0)
+
+        for defect in ("tunnel rotation", "different firewall", "open firewall", "reusable key", "host replacement", "key only"):
+            with self.subTest(defect=defect):
+                bad = copy.deepcopy(data)
+                fw, vm, join = bad["resource_changes"]
+                if defect == "tunnel rotation":
+                    bad["resource_changes"].append(dict(address="cloudflare_zero_trust_tunnel_cloudflared.keycloak", change=dict(actions=["update"])))
+                elif defect == "different firewall":
+                    vm["change"]["after"]["firewall_id"] = 54321
+                elif defect == "open firewall":
+                    fw["change"]["after"]["inbound_policy"] = "ACCEPT"
+                elif defect == "reusable key":
+                    join["change"]["after"]["reusable"] = True
+                elif defect == "host replacement":
+                    vm["change"]["actions"] = ["delete", "create"]
+                else:
+                    bad["resource_changes"].remove(vm)
+                result = self.run_apply(bad, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("floor", result.stdout)
+                self.assertNotIn("tofu apply", result.stdout)
 
 
 if __name__ == "__main__":

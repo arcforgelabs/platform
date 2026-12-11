@@ -111,6 +111,34 @@ class Counts(unittest.TestCase):
                     ra.counts(shown)
         self.assertEqual(ra.counts({"resource_changes": four, "checks": None}), (4, 0))
 
+    def test_tunnel_rotation_targets_the_same_tunnel_before_and_after_apply(self):
+        tunnel = "cloudflare_zero_trust_tunnel_cloudflared.keycloak"
+        settings = dict(id="tunnel-id", account_id="account-id", name="prod-keycloak",
+                        config_src="cloudflare", tunnel_secret=None)
+        update = row(tunnel, ["update"])
+        update["change"].update(before=settings, after=settings, after_unknown={"tunnel_secret": True})
+        initial = plan(row("random_bytes.tunnel_secret", ["create"]), update)
+        initial.update(complete=False, output_changes={"host_secrets": dict(actions=["update"], after_sensitive=True)})
+        changes = [initial, plan()]
+        commands = []
+
+        def tofu(_dest, _stack, *args, **_options):
+            commands.append(args)
+            if args[0] == "show":
+                return types.SimpleNamespace(stdout=json.dumps(changes.pop(0)))
+
+        with patch.object(ra, "tofu", tofu):
+            self.assertEqual(ra.run("tofu/keycloak-host", (1, 1), "test", rotation=True), 0)
+            plans = [args for args in commands if args[0] == "plan"]
+            self.assertEqual(plans, [("plan", "-input=false", "-no-color", "-out=reviewed.tfplan", f"-target={tunnel}")] * 2)
+
+            initial["resource_changes"].append(row('linode_instance.peer["prod-keycloak-2"]', ["create"]))
+            changes.append(initial)
+            commands.clear()
+            with self.assertRaisesRegex(ra.Refused, "update its existing tunnel"):
+                ra.run("tofu/keycloak-host", (1, 1), "test", rotation=True)
+            self.assertNotIn("apply", [args[0] for args in commands])
+
     def test_delete_replace_import_move_and_forget_are_refused(self):
         bad = [row("a.b", ["delete"]), row("a.b", ["delete", "create"]), row("a.b", ["create", "delete"]),
                row("a.b", ["forget"]), row("a.b", ["no-op"], importing={"id": "x"}),
@@ -800,6 +828,14 @@ class PlatformTofuGate(unittest.TestCase):
         for args in cases:
             with self.subTest(args=args):
                 self.assertFalse(self.allowed(*args))
+
+    def test_keycloak_rotation_accepts_only_the_fixed_tunnel_target(self):
+        args = ("plan", "-input=false", "-no-color", "-out=reviewed.tfplan")
+        target = "-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak"
+        self.assertTrue(self.allowed("tofu/keycloak-host", *args, target))
+        self.assertFalse(self.allowed("tofu/console", *args, target))
+        self.assertFalse(self.allowed("tofu/keycloak-host", *args, target, "-destroy"))
+        self.assertFalse(self.allowed("tofu/keycloak-host", *args, "-target=cloudflare_dns_record.accounts"))
 
     def test_customers_is_its_shared_state_or_one_box_state(self):
         # A box's own state passes this gate only for platform-reviewed-apply's

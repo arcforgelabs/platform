@@ -2324,14 +2324,17 @@ def outputs_change(plan: dict) -> bool:
     return any(body.get("actions") not in (["no-op"], None) for body in (plan.get("output_changes") or {}).values())
 
 
-def plan_counts(dest: str, stack: str, *, rotation: bool = False) -> tuple[int, int, bool]:
-    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
+def plan_counts(dest: str, stack: str, *, rotation: bool = False, tunnel_only: bool = False) -> tuple[int, int, bool]:
+    args = ["plan", "-input=false", "-no-color", f"-out={PLAN}"]
+    if rotation or tunnel_only:
+        args.append("-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak")
+    tofu(dest, stack, *args)
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
     if rotation:
         check_keycloak_tunnel_rotation(plan, required=True)
-        if any(plan.get(key) for key in ("errored", "deferred_changes", "action_invocations")) or plan.get("complete") is False:
-            raise Refused("Keycloak token rotation requires a complete saved plan")
+        if any(plan.get(key) for key in ("errored", "deferred_changes", "action_invocations")):
+            raise Refused("Keycloak token rotation requires a valid saved plan for the fixed tunnel target")
         output_changes = plan.get("output_changes") or {}
         changed_outputs = {name for name, body in output_changes.items() if body.get("actions") != ["no-op"]}
         if (changed_outputs != {"host_secrets"}
@@ -2479,7 +2482,7 @@ def run(stack: str, want: tuple[int, int] | None, dest: str, *, rotation: bool =
         raise Applied(f"{refused}; the apply may have changed part of the stack") from None
     print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, no unlisted delete", file=sys.stderr)
     try:
-        after = plan_counts(dest, stack)
+        after = plan_counts(dest, stack, tunnel_only=True) if rotation else plan_counts(dest, stack)
     except Exception as error:
         if rotation:
             raise Applied(f"the token update returned success, but the second plan failed ({type(error).__name__})") from None
@@ -2764,10 +2767,12 @@ def org_setting(call, field: str, value: str) -> int:
     return 0
 
 
-def key_dates_dispatch(argv):
+def key_dates_dispatch(argv, *, direct=None):
     if (len(argv) != 2 or argv[0] not in ("grafana-key-dates", "grafana-key-dates-reconcile")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1]) or os.geteuid() != 0):
         raise SystemExit("fixed key-date mode requires root and exact source")
+    if direct is not None and (direct.mode, direct.sha) != tuple(argv):
+        raise ValueError("direct request differs from the selected key-date operation")
     rs = None
     locks = []
     try:
@@ -2791,7 +2796,17 @@ def key_dates_dispatch(argv):
             rs.not_older(token_tool.github, REPO, token, argv[1],
                          path=os.path.join(APPLIED_DIR, "grafana"),
                          fallback=os.path.join(APPLIED_DIR, "grafana"), shelves="/nonexistent")
-            rs.require_owner_go("platform-reviewed-apply", argv)
+            if direct is None:
+                rs.require_owner_go("platform-reviewed-apply", argv)
+            else:
+                # The stack lock spans this check through the provider's
+                # durable latch. A retained attempt can only be reconciled.
+                if os.path.lexists(os.path.join(module.WORK, "receipt.json")):
+                    print("platform-reviewed-apply: retained key-date receipt; reconcile the original source", file=sys.stderr)
+                    return 1
+                rs.ci_gate_passed(REPO, argv[1])
+                direct.qualify(token_tool.github, REPO, token)
+                direct.authorize("prod-forge-gateway", argv[1])
         result = module.run(rs, root, os.path.realpath(__file__), argv)
         print("platform-reviewed-apply: key-date labels and unchanged security rules verified", file=sys.stderr)
         return result

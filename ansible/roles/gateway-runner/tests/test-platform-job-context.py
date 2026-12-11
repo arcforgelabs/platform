@@ -274,6 +274,20 @@ SHA = {SHA!r}
         with self.assertRaisesRegex(ValueError, "unknown/used plans cannot replay"):
             job._plan_start(apply)
 
+    def test_fixed_keycloak_rotation_admits_only_its_targeted_plan(self):
+        loader = importlib.machinery.SourceFileLoader("rotation_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        job = module.Job.__new__(module.Job)
+        job.owner, job.owner_args, job.sha = str(self.owner), ["keycloak-tunnel-rotate", SHA], SHA
+        job.authority = {"kind": "installed"}
+        base = ["tofu", "tofu/keycloak-host", "plan", "-input=false", "-no-color", "-out=reviewed.tfplan"]
+        env = {"PLATFORM_TOFU_JOB": "reviewed-apply"}
+        job._policy(base + ["-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak"], env)
+        for alternate in ([], ["-target=cloudflare_dns_record.accounts"], ["-destroy"]):
+            with self.assertRaisesRegex(ValueError, "fixed tunnel plan"):
+                job._policy(base + alternate, env)
+
     def test_real_sibling_wrappers_use_registered_provider_children(self):
         # Load each actual wrapper's provider function, not a mocked Job.run.
         # Removing its provider_run integration makes the real tofu shell fail

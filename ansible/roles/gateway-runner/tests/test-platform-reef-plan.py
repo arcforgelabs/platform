@@ -119,6 +119,11 @@ class ReefPlan(unittest.TestCase):
                 "assert not Path('retired-c0test-move.tf').exists()\n"
                 "assert Path('retired-c0test.tf').is_file()\n"
                 "assert args[0] in {'init', 'plan', 'show'}\n"
+                "if args[0] == os.environ.get('FAIL_STAGE'):\n"
+                "    if os.environ.get('FAIL_MOVE'):\n"
+                "        print('Error: Moved resource instances excluded by targeting', file=sys.stderr)\n"
+                "    print('private provider diagnostic', file=sys.stderr)\n"
+                "    sys.exit(1)\n"
                 "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
             )
             tofu.chmod(0o755)
@@ -146,6 +151,7 @@ class ReefPlan(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertFalse(json.loads(result.stdout)["applied"])
+                    reviewed_archive = archive.getvalue()
             calls = [json.loads(line) for line in commands.read_text().splitlines()]
             self.assertEqual([args[0] for args in calls], ["init", "plan", "show"])
             self.assertIn("-lock=false", calls[1])
@@ -153,6 +159,60 @@ class ReefPlan(unittest.TestCase):
                 {arg.removeprefix("-target=") for arg in calls[1] if arg.startswith("-target=")},
                 {row["address"] for row in plan()["resource_changes"]},
             )
+            for stage, reason in (
+                ("init", "OpenTofu initialization failed"),
+                ("plan", "OpenTofu planning failed"),
+                ("move", "a pending state move blocks the selected resources"),
+                ("show", "OpenTofu could not read the saved plan"),
+            ):
+                with self.subTest(stage=stage):
+                    failure = dict(env, FAIL_STAGE="plan" if stage == "move" else stage)
+                    if stage == "move":
+                        failure["FAIL_MOVE"] = "1"
+                    result = subprocess.run(
+                        ["bash", script, "reef-support-plan", "tofu/customers"],
+                        input=reviewed_archive, capture_output=True, env=failure,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr.decode(), f"Reef plan: {reason}\n")
+
+
+class KeycloakTargetPreview(unittest.TestCase):
+    def test_sandbox_only_previews_the_fixed_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            credentials = base / "credentials"
+            credentials.mkdir()
+            (credentials / "provider").write_text("")
+            (credentials / "state-passphrase").write_text("not-a-secret")
+            script = base / "sandbox"
+            script.write_text((FILES / "platform-tofu-sandbox").read_text().replace(
+                "export PATH=/opt/platform-tools/bin:/usr/bin:/bin", f'export PATH="{base}:/usr/bin:/bin"',
+            ))
+            tofu = base / "tofu"
+            tofu.write_text('#!/bin/bash\nprintf "%s\\n" "$*"\n')
+            tofu.chmod(0o755)
+            archive = io.BytesIO()
+            with tarfile.open(fileobj=archive, mode="w") as writer:
+                contents = b"# reviewed test source\n"
+                file = tarfile.TarInfo("tofu/keycloak-host/main.tf")
+                file.size = len(contents)
+                writer.addfile(file, io.BytesIO(contents))
+            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials))
+            for mode, target in (("keycloak-tunnel-plan", "cloudflare_zero_trust_tunnel_cloudflared.keycloak"),
+                                 ("keycloak-peer-plan", 'linode_instance.peer["prod-keycloak-2"]')):
+                with self.subTest(mode=mode):
+                    tool = ["bash", script, mode]
+                    expected = ["init -input=false -lockfile=readonly -no-color",
+                                f"plan -input=false -lock=false -no-color -target={target}"]
+                    result = subprocess.run(tool + ["tofu/keycloak-host"], input=archive.getvalue(), capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.decode().splitlines(), expected)
+                    for bad in (["tofu/customers"], ["tofu/keycloak-host", "drill"]):
+                        refused = subprocess.run(tool + bad, input=archive.getvalue(), capture_output=True, env=env)
+                        self.assertNotEqual(refused.returncode, 0)
+                        self.assertEqual(refused.stdout, b"")
 
 
 if __name__ == "__main__":

@@ -67,9 +67,9 @@ def history(query):
 def archive_status(query, entries):
     names = [name for name, _ in archive_entries(entries)]
     done = history(query)
-    if done not in (names, names[:-1]):
+    expected = done[:len(names)] == names
+    if not expected and done != names[:-1]:
         raise ValueError("Archive migration history differs from its reviewed prefix")
-    expected = done == names
     sql = "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='box_archives';"
     if query(sql)[0]["results"] != [{"present": int(expected)}]:
         raise ValueError("Archive table and migration history disagree")

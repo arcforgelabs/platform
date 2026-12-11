@@ -843,7 +843,8 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        for mode in ("check", "tools", "archive-migrate"):
+        for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
+                     "archive-migrate", "archive-migrate-reconcile"):
             args = [mode, SHA, "review-reef"]
             self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
             self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
@@ -852,6 +853,8 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(migration.account, "samuel-direct-console")
         self.assertEqual(status.account, migration.account)
         for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
+                     ["grafana-key-dates", "main", "review-grafana"],
+                     ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
                      ["check", SHA, "Bad Journal"], ["tools", SHA, "review-reef", "--extra"],
                      ["recover", "tools", SHA, "prior-reef", "review-reef"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
@@ -979,7 +982,23 @@ class RoleSelfTests(unittest.TestCase):
                 call.args[0] for call in open().write.call_args_list if call.args
             ))
             with self.assertRaisesRegex(ValueError, "receipt already consumed"):
-                prepared(["tools", recovery_sha, "test-tools"]).authorize("prod-forge-gateway", recovery_sha)
+                prepared(["grafana-key-dates", recovery_sha, "test-grafana"]).authorize("prod-forge-gateway", recovery_sha)
+            receipt.update(approval_id="synthetic-grafana", proof_sha256="e" * 64)
+            grafana = prepared(["grafana-key-dates", recovery_sha, "test-grafana"])
+            grafana.authorize("prod-forge-gateway", recovery_sha)
+            self.assertEqual(records[-1]["event"], "start")
+            self.assertEqual(records[-1]["command"], "2117 grafana-key-dates " + recovery_sha)
+            self.assertEqual(records[-1]["operation"], "grafana-key-dates")
+            with self.assertRaisesRegex(ValueError, "already used"):
+                prepared(["grafana-key-dates", recovery_sha, "test-grafana"])
+            with self.assertRaisesRegex(ValueError, "receipt already consumed"):
+                prepared(["grafana-key-dates", recovery_sha, "test-grafana-retry"]).authorize(
+                    "prod-forge-gateway", recovery_sha)
+            with self.assertRaisesRegex(ValueError, "latest unresolved"):
+                prepared(["recover", recovery_sha, "test-grafana", "test-role-recovery"])
+            self.assertIn("Approve Grafana key-date reminders to daily email", "".join(
+                call.args[0] for call in open().write.call_args_list if call.args
+            ))
             receipt.update(approval_id="synthetic-tools", proof_sha256="d" * 64)
             tools = prepared(["tools", recovery_sha, "test-tools"])
             tools.authorize("prod-forge-gateway", recovery_sha)
@@ -987,6 +1006,8 @@ class RoleSelfTests(unittest.TestCase):
             self.assertEqual(records[-1]["event"], "start")
             with self.assertRaisesRegex(ValueError, "reconciliation"):
                 prepared(["check", recovery_sha, "test-after-tools"])
+            with self.assertRaisesRegex(ValueError, "prior direct job needs reconciliation"):
+                prepared(["grafana-key-dates", recovery_sha, "test-grafana-after-tools"])
 
     def test_attended_tailnet_path_rejects_other_source_or_interface(self):
         direct = rs.load("direct_net_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

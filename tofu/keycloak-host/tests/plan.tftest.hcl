@@ -36,7 +36,7 @@ variables {
   gateway_ssh_public_key = "ssh-ed25519 AAAATEST operator"
 }
 
-run "one_small_box_in_sydney_closed_to_the_internet" {
+run "primary_and_idle_peer_in_sydney_closed_to_the_internet" {
   command = plan
 
   assert {
@@ -67,6 +67,36 @@ run "one_small_box_in_sydney_closed_to_the_internet" {
   assert {
     condition     = strcontains(base64decode(linode_instance.keycloak.metadata[0].user_data), "--advertise-tags=tag:keycloak") && !strcontains(base64decode(linode_instance.keycloak.metadata[0].user_data), "--ssh")
     error_message = "First boot joins as tag:keycloak with Tailscale SSH off (security#11)."
+  }
+
+  assert {
+    condition = alltrue([for peer in linode_instance.peer : (
+      peer.label == "prod-keycloak-2" && peer.region == linode_instance.keycloak.region &&
+      peer.type == linode_instance.keycloak.type && peer.firewall_id == linode_instance.keycloak.firewall_id &&
+      peer.authorized_keys == linode_instance.keycloak.authorized_keys && !peer.backups_enabled
+    )]) && length(linode_instance.peer) == 1
+    error_message = "Production gets one idle peer in Sydney under the existing firewall and SSH access."
+  }
+
+  assert {
+    condition = alltrue([for key in tailscale_tailnet_key.peer : (
+      !key.reusable && !key.ephemeral && key.preauthorized && key.expiry == 3600 &&
+      key.tags == toset(["tag:keycloak"]) && key.recreate_if_invalid == "never"
+    )]) && length(tailscale_tailnet_key.peer) == 1
+    error_message = "The peer has a dedicated one-time production enrollment key."
+  }
+}
+
+run "drill_uses_only_its_single_host" {
+  command = plan
+
+  variables {
+    label = "prod-keycloak-drill"
+  }
+
+  assert {
+    condition     = length(linode_instance.peer) == 0 && length(tailscale_tailnet_key.peer) == 0
+    error_message = "The drill must not request production peer resources."
   }
 }
 

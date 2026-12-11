@@ -20,11 +20,20 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+target=()
+case "$mode" in
+  keycloak-tunnel-plan) target=('-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak') ;;
+  keycloak-peer-plan) target=('-target=linode_instance.peer["prod-keycloak-2"]') ;;
+esac
+if [ "${#target[@]}" -ne 0 ] && { [ "$stack" != tofu/keycloak-host ] || [ "$#" -ne 2 ]; }; then
+  echo 'Keycloak plan: expected the production host state' >&2
+  exit 2
+fi
 if [ "$mode" = warp-profile-plan ] && { [ "$stack" != tofu/customers ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
   echo 'profile plan: invalid arguments' >&2
   exit 2
@@ -142,14 +151,26 @@ if [ "$mode" = reef-support-plan ]; then
     exit 1
   fi
   mv -- "$move" "$top/c0test-move.tf"
-  if ! tofu init -input=false -lockfile=readonly -no-color >"$top/reef.log" 2>&1 ||
-    ! tofu plan -input=false -lock=false -no-color -out="$top/reef.tfplan" \
+  # Raw diagnostics may contain customer data. Report only the stage and
+  # fixed reasons that tell the operator where to look.
+  if ! tofu init -input=false -lockfile=readonly -no-color >"$top/reef.log" 2>&1; then
+    echo 'Reef plan: OpenTofu initialization failed' >&2
+    exit 1
+  fi
+  if ! tofu plan -input=false -lock=false -no-color -out="$top/reef.tfplan" \
       '-target=cloudflare_zero_trust_access_group.ssh_support[0]' \
       '-target=cloudflare_workers_script.support_ssh[0]' \
       '-target=cloudflare_workers_custom_domain.support_ssh[0]' \
-      '-target=random_bytes.support_ssh_lookup["cw42km"]' >>"$top/reef.log" 2>&1 ||
-    ! tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>>"$top/reef.log"; then
-    echo 'Reef plan: OpenTofu could not produce the selected plan' >&2
+      '-target=random_bytes.support_ssh_lookup["cw42km"]' >"$top/reef.log" 2>&1; then
+    if grep -Fqx 'Error: Moved resource instances excluded by targeting' "$top/reef.log"; then
+      echo 'Reef plan: a pending state move blocks the selected resources' >&2
+    else
+      echo 'Reef plan: OpenTofu planning failed' >&2
+    fi
+    exit 1
+  fi
+  if ! tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>"$top/reef.log"; then
+    echo 'Reef plan: OpenTofu could not read the saved plan' >&2
     exit 1
   fi
   guard="$(dirname -- "$(readlink -f -- "$0")")/platform-reef-plan-check"
@@ -181,4 +202,8 @@ if [ "$mode" = warp-profile-plan ]; then
   echo 'Selected profile plan: one fixed resource, no caller target.'
   exec tofu plan -input=false -lock=false -no-color '-target=cloudflare_zero_trust_device_default_profile.warp[0]'
 fi
-tofu plan -input=false -lock=false -no-color "${refresh[@]}"
+if [ "${#target[@]}" -ne 0 ] && [ "${PLAN_REFRESH:-}" = false ]; then
+  echo 'Keycloak plan needs live refresh' >&2
+  exit 1
+fi
+tofu plan -input=false -lock=false -no-color "${refresh[@]}" "${target[@]}"

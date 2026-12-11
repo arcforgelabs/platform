@@ -61,6 +61,16 @@ class Migrations(unittest.TestCase):
         self.assertIn("box_archives", tables)
         self.assertNotIn("later", tables)
 
+    def test_archive_readback_allows_later_migrations_after_the_reviewed_prefix(self):
+        later = ("9999_future_test.sql", "CREATE TABLE later (id TEXT);")
+        m.apply(self.query, [*self.entries, later])
+        before = self.db.total_changes
+        self.assertTrue(m.archive_status(self.query, self.entries))
+        self.assertEqual(self.db.total_changes, before)
+        self.db.execute("DELETE FROM d1_migrations WHERE name = ?", (m.ARCHIVE_MIGRATION,))
+        with self.assertRaisesRegex(ValueError, "reviewed prefix"):
+            m.archive_status(self.query, self.entries)
+
     def test_legacy_identity_and_immutable_versioned_request(self):
         m.apply(self.query, self.entries[:7])
         self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin) VALUES ('legacy','hash','personal','price_old',1,'https://example.test')")

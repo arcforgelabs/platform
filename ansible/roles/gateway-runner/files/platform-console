@@ -80,6 +80,7 @@ import sys
 import tempfile
 import time
 import os
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -619,6 +620,28 @@ def metronome_values(dest, env, call=None, now=None):
     return 0
 
 
+# Independent of the source selected for this job. The general migrator
+# remains free to advance. These pins protect the narrower approval and
+# the read-only recovery of receipts made with this installed shelf.
+ARCHIVE_MIGRATOR_SHA256 = "11d3c39535e86e25483f869bfccccbb064e2443c1a2971444ef2a242421f62c7"
+ARCHIVE_SQL_SHA256 = "76abbff9ecef8f7d7c06bf7fb5b740e11db329451b4359c80bc5332e24250546"
+ARCHIVE_MANIFEST_PREFIX_SHA256 = "bc8af9b4311d23b29a6a18c221f5063c7844d406ca08eaf4f6e8c450952f0c9b"
+
+
+def verify_archive_migrator(dest):
+    root = Path(dest)
+    executor = root / "scripts/console/migrate.py"
+    migrations = root / "ui/worker/migrations"
+    sql = migrations / "0027_box_archives.sql"
+    manifest = (migrations / "SHA256SUMS").read_bytes()
+    end = re.search(rb"^[0-9a-f]{64}  0027_box_archives\.sql\n", manifest, flags=re.M)
+    if (not end
+            or hashlib.sha256(executor.read_bytes()).hexdigest() != ARCHIVE_MIGRATOR_SHA256
+            or hashlib.sha256(sql.read_bytes()).hexdigest() != ARCHIVE_SQL_SHA256
+            or hashlib.sha256(manifest[:end.end()]).hexdigest() != ARCHIVE_MANIFEST_PREFIX_SHA256):
+        raise ValueError("the Archive migrator or its reviewed SQL differs from the installed approval")
+
+
 MODES = ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values",
          "pg-setup", "pg-count", "pg-copy", "pg-copy-back", "pg-backups", "pg-restore-test", "pg-restore",
          "pg-backup-key", "pg-watch")
@@ -677,6 +700,7 @@ def main(argv, *, direct=None):
         provider_modes = ("stripe-values", "runner-token", "box-status-values", "account-values", "pg-backup-key")
         rs.installed_source().checkout(sha, dest)
         if direct is not None:
+            verify_archive_migrator(dest)
             if direct.mode == "archive-migrate-reconcile":
                 result = run_migrations(rs, dest, locks, "--archive-status")
                 direct.finish_archive_reconciliation(attempt, result)

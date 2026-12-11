@@ -7,8 +7,20 @@ Use the fixed installed route when unrelated stack changes prevent a full apply:
 - `2117 grafana-key-dates SHA` changes only the two existing key-date severity labels to `warning`.
 - `2117 grafana-key-dates-reconcile SHA` reads the retained attempt and live group. It never repeats a write.
 
-Replace `SHA` with the full reviewed main commit. Both routes are Arc/Haven only.
-The write requires its exact hardware wire at the installed owner.
+For Samuel on the enrolled workstation, use the pinned hardware SSH profile
+and the existing Staff Keycloak approval directly on the gateway:
+
+- `sudo -n platform-role-direct grafana-key-dates SHA JOURNAL` asks for a fresh
+  approval showing Grafana daily email, the gateway, the exact commit and journal.
+- `sudo -n platform-role-direct grafana-key-dates-reconcile SHA JOURNAL` reads
+  the existing provider receipt and live rules without starting another write.
+- `sudo -n platform-role-direct status JOURNAL` reads the direct approval receipt.
+
+Replace `SHA` with the full reviewed, CI-passing main commit installed on the
+gateway and `JOURNAL` with the recorded deployment journal. Direct approval
+uses the same fixed provider owner as the Arc/Haven commands. An interrupted
+Grafana write is reconciled through the Grafana owner, never through a full
+gateway role recovery.
 The source must first pass the normal attended installation and activation route.
 The gateway needs the new selector and sudo rule, not just the tool shelf.
 Use the normal full role route if tools-only detects these non-shelf changes.
