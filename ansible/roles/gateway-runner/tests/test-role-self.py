@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -712,11 +713,20 @@ class RoleSelfTests(unittest.TestCase):
                 if os.path.exists(log):
                     os.remove(log)
                 env = {"PATH": f"{self.dest}:/usr/bin:/bin", "RECAP": recap, "CODE": code}
+                before_install = mock.Mock()
                 with mock.patch("sys.stdout", new=io.StringIO()):
-                    result = rs.tools_only("gw", self.dest, env)
+                    result = rs.tools_only("gw", self.dest, env, before_install=before_install)
                 with open(log) as f:
                     self.assertEqual(f.read().splitlines(), ran)
+                self.assertEqual(before_install.call_count, int(len(ran) == 2))
                 self.assertEqual(result, 0 if len(ran) == 2 else 1)
+
+    def test_interrupted_tools_precheck_does_not_start_install(self):
+        before_install = mock.Mock()
+        with mock.patch.object(rs, "run_counted", return_value=(-15, [])) as run:
+            self.assertEqual(rs.tools_only("gw", self.dest, {}, before_install=before_install), -15)
+        run.assert_called_once()
+        before_install.assert_not_called()
 
     def test_resolve_reads_main_once_and_checks_a_commit(self):
         calls = []
@@ -762,48 +772,90 @@ class RoleSelfTests(unittest.TestCase):
             self.assertEqual(check.call_args[0][:2], ("gw", os.path.join(self.dest, "check-" + SHA, "ansible")))
 
     def test_attended_role_checks_exact_target_source_and_approval_before_execution(self):
-        for target, approved in (("prod-forge-gateway", True),
-                                 ("prod-forge-gateway", False), ("other-gateway", True)):
-            with self.subTest(target=target, approved=approved), tempfile.TemporaryDirectory() as work:
-                target_file = os.path.join(work, "target")
-                config_file = os.path.join(work, "runner.json")
-                with open(target_file, "w") as stream:
-                    stream.write(target + "\n")
-                with open(config_file, "w") as stream:
-                    stream.write('{"repo": "arcforgelabs/platform"}')
-                approvals = mock.Mock()
-                if not approved:
-                    approvals.authorize.side_effect = ValueError("denied")
-                with mock.patch.object(rs.os, "geteuid", return_value=0), \
-                        mock.patch.object(rs, "TARGET", target_file), mock.patch.object(rs, "CONFIG", config_file), \
-                        mock.patch.object(rs, "WORK", work), mock.patch.object(rs, "host_lock") as lock, \
-                        mock.patch.object(rs, "require_owner_go") as arc, mock.patch.object(rs, "validate_role_source"), \
-                        mock.patch.object(rs, "record") as record, mock.patch.object(rs, "full_role", return_value=0) as role, \
-                        mock.patch.object(rs, "not_older"), mock.patch.object(rs, "resolve", return_value=SHA) as resolve, \
-                        mock.patch.object(rs, "ci_gate_passed") as ci, mock.patch.object(rs, "unpack"), \
-                        mock.patch.object(rs, "load") as load, mock.patch("sys.stdout", new=io.StringIO()):
-                    result = rs.main([SHA], direct=approvals)
-                lock.assert_called_once_with(rs.ROLE_LOCK)
-                arc.assert_not_called()
-                if target != "prod-forge-gateway":
-                    resolve.assert_not_called()
-                    approvals.qualify.assert_not_called()
-                    approvals.authorize.assert_not_called()
-                else:
-                    self.assertFalse(resolve.call_args.kwargs["trains"])
-                    ci.assert_called_once_with("arcforgelabs/platform", SHA)
-                    self.assertEqual(approvals.mock_calls, [
-                        mock.call.qualify(load.return_value.github, "arcforgelabs/platform", load.return_value.installation_token.return_value),
-                        mock.call.authorize(target, SHA),
-                    ])
-                if target == "prod-forge-gateway" and approved:
-                    self.assertEqual(result, 0)
-                    record.assert_called_once_with(SHA)
-                    self.assertEqual(role.call_args.kwargs["lock_fd"], lock.return_value)
-                else:
-                    self.assertEqual(result, 1)
-                    record.assert_not_called()
-                    role.assert_not_called()
+        for mode in (None, "check", "tools"):
+            for target, approved in (("prod-forge-gateway", True),
+                                     ("prod-forge-gateway", False), ("other-gateway", True)):
+                with self.subTest(mode=mode, target=target, approved=approved), tempfile.TemporaryDirectory() as work:
+                    target_file, config_file = Path(work) / "target", Path(work) / "runner.json"
+                    target_file.write_text(target + "\n")
+                    config_file.write_text('{"repo": "arcforgelabs/platform"}')
+                    approvals = mock.Mock(mode=mode)
+                    if not approved:
+                        approvals.authorize.side_effect = ValueError("denied")
+                    argv = [mode, SHA] if mode else [SHA]
+                    with ExitStack() as stack:
+                        stack.enter_context(mock.patch.multiple(rs, TARGET=target_file, CONFIG=config_file, WORK=work))
+                        stack.enter_context(mock.patch.object(rs.os, "geteuid", return_value=0))
+                        for name in ("validate_role_source", "finish_install", "source_digest", "not_older", "unpack"):
+                            stack.enter_context(mock.patch.object(rs, name))
+                        lock = stack.enter_context(mock.patch.object(rs, "host_lock", side_effect=[3, 4]))
+                        arc = stack.enter_context(mock.patch.object(rs, "require_owner_go"))
+                        record = stack.enter_context(mock.patch.object(rs, "record"))
+                        role = stack.enter_context(mock.patch.object(rs, "full_role", return_value=0))
+                        check = stack.enter_context(mock.patch.object(rs, "check_only", return_value=0))
+                        def install_tools(*args, before_install, **kwargs):
+                            before_install()
+                            return 0
+                        tools = stack.enter_context(mock.patch.object(rs, "tools_only", side_effect=install_tools))
+                        resolve = stack.enter_context(mock.patch.object(rs, "resolve", return_value=SHA))
+                        ci = stack.enter_context(mock.patch.object(rs, "ci_gate_passed"))
+                        load = stack.enter_context(mock.patch.object(rs, "load"))
+                        stack.enter_context(mock.patch("sys.stdout", new=io.StringIO()))
+                        result = rs.main(argv, direct=approvals)
+                    locks = [mock.call(rs.ROLE_LOCK)] if not mode else [
+                        mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True),
+                    ]
+                    self.assertEqual(lock.call_args_list, locks)
+                    arc.assert_not_called()
+                    if target != "prod-forge-gateway":
+                        resolve.assert_not_called()
+                        approvals.qualify.assert_not_called()
+                        approvals.authorize.assert_not_called()
+                    else:
+                        self.assertFalse(resolve.call_args.kwargs["trains"])
+                        ci.assert_called_once_with("arcforgelabs/platform", SHA)
+                        self.assertEqual(approvals.mock_calls, [
+                            mock.call.qualify(load.return_value.github, "arcforgelabs/platform", load.return_value.installation_token.return_value),
+                            mock.call.authorize(target, SHA),
+                        ])
+                    ok = target == "prod-forge-gateway" and approved
+                    self.assertEqual(result, 0 if ok else 1)
+                    if ok and mode != "check":
+                        record.assert_called_once_with(SHA)
+                    else:
+                        record.assert_not_called()
+                    for selected, runner in ((None, role), ("check", check), ("tools", tools)):
+                        if ok and mode == selected:
+                            options = dict(runner.call_args.kwargs)
+                            if mode == "tools":
+                                self.assertTrue(callable(options.pop("before_install")))
+                            self.assertEqual(options, {"lock_fds": (3, 4)} if mode else {"lock_fd": 3})
+                        else:
+                            runner.assert_not_called()
+
+    def test_direct_operation_cannot_change_after_selection(self):
+        cases = ((None, ["check", SHA]), ("check", ["tools", SHA]), ("tools", [SHA]))
+        with mock.patch.object(rs.os, "geteuid", return_value=0), mock.patch.object(rs, "host_lock") as lock:
+            for selected, argv in cases:
+                with self.subTest(selected=selected, argv=argv), self.assertRaisesRegex(ValueError, "selected role operation"):
+                    rs.main(argv, direct=mock.Mock(mode=selected))
+            lock.assert_not_called()
+
+    def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
+        direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        for mode in ("check", "tools"):
+            args = [mode, SHA, "review-reef"]
+            self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
+            self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
+        for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
+                     ["check", SHA, "Bad Journal"], ["tools", SHA, "review-reef", "--extra"],
+                     ["recover", "tools", SHA, "prior-reef", "review-reef"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                direct.parse_request(args)
+        self.assertEqual(direct.parse_request([SHA, "review-reef"]), (SHA, "review-reef", None))
+        self.assertEqual(direct.parse_request(["status", "review-reef"]), ("status", "review-reef", None))
+        self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
+                         (SHA, "review-reef", "prior-reef"))
 
     def test_attended_request_journals_one_consumption_and_refuses_replay(self):
         direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
@@ -881,8 +933,34 @@ class RoleSelfTests(unittest.TestCase):
             staff.login.return_value["approval_id"] = "synthetic-new-bao-id"
             with self.assertRaisesRegex(ValueError, "receipt already consumed"):
                 prepared([recovery_sha, "test-another"]).authorize("prod-forge-gateway", recovery_sha)
-        self.assertEqual(staff.login.call_count, 4)
-        self.assertTrue(staff.login.call_args.kwargs["gateway_role"])
+            self.assertEqual(staff.login.call_count, 4)
+            self.assertTrue(staff.login.call_args.kwargs["gateway_role"])
+            receipt = dict(staff.login.return_value, approval_id="synthetic-check", proof_sha256="c" * 64)
+            def deliver_approval(deliver, **kwargs):
+                self.assertTrue(kwargs["gateway_role"])
+                deliver("https://synthetic.example/approve")
+                return receipt
+
+            staff.login.side_effect = deliver_approval
+            check = prepared(["check", recovery_sha, "test-check"])
+            check.authorize("prod-forge-gateway", recovery_sha)
+            check.rehearsal_finished = True
+            check.finish(1)
+            self.assertEqual(records[-2]["command"], "role-check " + recovery_sha)
+            self.assertEqual(records[-1]["operation"], "check")
+            self.assertEqual(records[-1]["result"], "rehearsal-failed")
+            self.assertIn("Rehearse gateway role", "".join(
+                call.args[0] for call in open().write.call_args_list if call.args
+            ))
+            with self.assertRaisesRegex(ValueError, "receipt already consumed"):
+                prepared(["tools", recovery_sha, "test-tools"]).authorize("prod-forge-gateway", recovery_sha)
+            receipt.update(approval_id="synthetic-tools", proof_sha256="d" * 64)
+            tools = prepared(["tools", recovery_sha, "test-tools"])
+            tools.authorize("prod-forge-gateway", recovery_sha)
+            tools.finish(1)
+            self.assertEqual(records[-1]["event"], "start")
+            with self.assertRaisesRegex(ValueError, "reconciliation"):
+                prepared(["check", recovery_sha, "test-after-tools"])
 
     def test_attended_tailnet_path_rejects_other_source_or_interface(self):
         direct = rs.load("direct_net_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
