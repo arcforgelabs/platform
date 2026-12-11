@@ -31,6 +31,12 @@ commit after CI passes and the gateway role is installed. Use the reviewed
 Tailscale apply to grant the two Keycloak nodes TCP 7800 and 57800 for
 encrypted cluster traffic.
 
+Open a fresh native gateway SSH session from an enrolled workstation for
+each PostgreSQL job. The launcher shows the operation and full commit
+before the YubiKey touch. The gateway checks that same command against
+the live SSH and sudo process and the tagged workstation. The local
+recovery job can run with OpenBao unavailable.
+
 1. Create a dedicated PlanetScale login on the Sydney PostgreSQL 18 branch.
    Enter its direct TLS connection fields at the attended
    `platform-keycloak postgres-intake SHA` prompt. Use a separate temporary

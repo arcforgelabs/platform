@@ -95,6 +95,27 @@ class PlatformKeycloakTests(unittest.TestCase):
             pk.main(["realm", SHA])
         self.assertEqual(os.stat(os.path.join(work, SHA)).st_mode & 0o777, 0o700)
 
+    def test_postgres_requires_exact_native_ssh_and_workstation_before_checkout(self):
+        rs, work = self.fake_role_self()
+        native = mock.Mock()
+        direct = mock.Mock()
+        load_default = rs.load
+        rs.load = lambda name, path: {
+            "keycloak_native": native, "keycloak_tailnet": direct,
+        }.get(name) or load_default(name, path)
+        checkout = mock.Mock()
+        rs.installed_source = lambda: types.SimpleNamespace(snapshot=mock.Mock(), checkout=checkout)
+        with self.patched(rs, work):
+            native.native_admission.side_effect = ValueError("non-native session")
+            self.assertEqual(pk.run_step("postgres-cutover", SHA), 1)
+            checkout.assert_not_called()
+            native.native_admission.side_effect = None
+            direct.require_tailnet.side_effect = ValueError("unknown workstation")
+            self.assertEqual(pk.run_step("postgres-cutover", SHA), 1)
+            checkout.assert_not_called()
+            native.native_admission.assert_called_with(["postgres-cutover", SHA], keycloak=True)
+            direct.require_tailnet.assert_called_once_with(native, native.native_admission.return_value)
+
     def test_busy_playbook_refuses_connector_job_before_loading_source(self):
         rs, work = self.fake_role_self()
         with self.patched(rs, work), open(pk.PLAYBOOK_LOCK, "a") as existing:

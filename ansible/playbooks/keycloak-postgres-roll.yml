@@ -25,9 +25,10 @@
       delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
 
     - name: Check the other connector before draining this host
-      ansible.builtin.command:
-        argv: [systemctl, is-active, cloudflared.service]
-      changed_when: false
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
       delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
 
     - name: Drain this node
@@ -39,7 +40,26 @@
     - keycloak
 
   post_tasks:
+    - name: Check both views after this node rejoins the cluster
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: cluster-check.yml
+      vars:
+        keycloak_cluster_check_hosts:
+          - "{{ inventory_hostname }}"
+          - "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
+
     - name: Rejoin the tunnel after the role verifies the local server
       ansible.builtin.systemd_service:
         name: cloudflared.service
         state: started
+
+    - name: Wait for the rejoined connector to reach the edge
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_roll_connector
+      until: keycloak_roll_connector.status == 200
+      retries: 12
+      delay: 3

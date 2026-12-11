@@ -46,3 +46,4 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not keycloak_backup_paused | bool

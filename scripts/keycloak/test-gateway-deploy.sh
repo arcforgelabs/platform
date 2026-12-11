@@ -170,6 +170,15 @@ if out="$(run playbook)"; then bad "playbook ran with no theme JAR: $out"; else 
 [ -z "$(ls -A "$work/run")" ] && ok "nothing left in /run after a failed fetch" || bad "left in /run: $(ls -A "$work/run")"
 rm "$work/log/fail-fetch"
 
+# A previous prepare may have written valid files on the target hosts.
+# A missing or invalid current OpenBao login must still prevent all cutover tasks.
+if out="$(run postgres-cutover)"; then bad "cutover ran without its OpenBao login"; else ok "cutover refuses a missing login"; fi
+printf '%s\n' '{"host":"fixture","username":"fixture"}' >"$work/kv/keycloak-customer_planetscale"
+if out="$(run postgres-cutover)"; then bad "cutover ran with an incomplete OpenBao login"; else ok "cutover refuses an incomplete login"; fi
+[ ! -s "$work/log/ansible.argv" ] && ok "neither invalid login reached Ansible" || bad "Ansible ran with an invalid login"
+[ -z "$(ls -A "$work/run")" ] && ok "failed PlanetScale staging removed its temporary files" || bad "cutover left staging files"
+rm "$work/kv/keycloak-customer_planetscale"
+
 # Rotation delivery reads exactly one stored version, carries the token in
 # a private file, and fails before the play on another tunnel or CAS refusal.
 token_for() {

@@ -58,6 +58,10 @@ case "$step" in
     exec ansible-playbook playbooks/keycloak-connector.yml --limit prod-keycloak \
       -e "connector_operation=${step#connector-}"
     ;;
+  postgres-recover | postgres-verify)
+    cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
+    exec ansible-playbook "playbooks/keycloak-$step.yml"
+    ;;
 esac
 # Local artifact operations neither read credentials nor contact a provider.
 case "$step" in
@@ -225,17 +229,21 @@ SQL
 
 postgres_playbook() {
   local name="$1" status=0
+  if [ "$name" = prepare ]; then
+    [ ! -f "$MANAGED_STATE" ] || die "the managed database is already live"
+  fi
   if [ "$name" = prepare ] || [ "$name" = cutover ] || [ "$name" = roll ]; then
     stage_playbook
     (
       umask 077
       bao kv get -format=json -mount=secret "$KV/planetscale" 2>/dev/null |
-        jq -e '.data.data | select(keys == ["host","password","username"])' >"$run/postgres.json"
-      jq --slurpfile pg "$run/postgres.json" '.postgres = $pg[0]' "$run/host.json" >"$run/combined.json"
+        jq -e '.data.data | select(keys == ["host","password","username"])' >"$run/postgres.json" || exit 1
+      jq -e --slurpfile pg "$run/postgres.json" 'select(($pg | length) == 1) | .postgres = $pg[0]' \
+        "$run/host.json" >"$run/combined.json"
     ) || die "could not read or stage the dedicated PlanetScale role"
   fi
   (
-    cd "$REPO/ansible"
+    cd "$REPO/ansible" || exit 1
     if [ -n "$run" ]; then
       ansible-playbook "playbooks/keycloak-postgres-$name.yml" \
         -e "keycloak_controller_secrets=$run/combined.json" -e "keycloak_theme_jar=$run/theme.jar"
@@ -701,10 +709,10 @@ case "$step" in
     master_emergency_admin ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;
-  connector-token-check | connector-token-sync) connector-token-sync ;;
+  connector-token-check | connector-token-sync)
+    [ ! -f "$MANAGED_STATE" ] || die "the single-host token job is withdrawn; use a reviewed two-node rotation"
+    connector-token-sync ;;
   postgres-prepare) postgres_playbook prepare ;;
   postgres-cutover) postgres_playbook cutover ;;
-  postgres-recover) postgres_playbook recover ;;
-  postgres-verify) postgres_playbook verify ;;
   *) "$step" ;;
 esac

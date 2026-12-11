@@ -114,6 +114,10 @@ def fetch(rs, ref: str, step: str) -> tuple[str, str]:
     sha = rs.resolve(token_tool.github, repo, token, ref)
     approved = rs.installed_source()
     approved.snapshot(sha)
+    if step in POSTGRES_STEPS:
+        native = rs.load("keycloak_native", f"{TOOLS}/sbin/platform-ordinary-provider")
+        direct = rs.load("keycloak_tailnet", f"{TOOLS}/sbin/platform-role-direct")
+        direct.require_tailnet(native, native.native_admission([step, sha], keycloak=True))
     if rs.operation_requires_go("platform-keycloak", [step, sha]):
         rs.require_owner_go("platform-keycloak", [step, sha])
     os.makedirs(WORK, mode=0o700, exist_ok=True)
