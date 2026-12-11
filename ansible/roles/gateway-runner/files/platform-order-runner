@@ -2897,6 +2897,13 @@ def archive_apply(deps, dest, row, label, operation, original, code, *, before_a
             wait_for_archive_approval(deps, row, binding)
         if before_apply:
             before_apply()
+        if operation == "delete":
+            current = next((item for item in deps["api"].archives()
+                            if isinstance(item, dict) and item.get("id") == row["id"]), {})
+            fields = ("account_id", "box_id", "state", "backup_key", "backup_sha256", "source_server_id")
+            if (current.get("cancel_by") or current.get("resize") or current.get("removal")
+                    or any(current.get(field) != row[field] for field in fields)):
+                raise Wait("the Archive request changed while its backup was checked")
         deps["tofu"](dest, stack, "apply", "-input=false", "-no-color", planfile)
     _, after = saved_plan(deps["tofu"], dest, stack, f'archive-{row["id"]}-after', deps["state"])
     server, remains = archive_host_plan(after, row["box_id"], row["account_id"], label, operation, original)
@@ -3185,6 +3192,8 @@ def read_archive_receipt(box, namespace, server):
             or set(lossless) != {"conversations", "messages", "summaries", "files"}
             or any(type(count) is not int or count < 0 for count in lossless.values())):
         raise Refused("the exact archive has no verified Knowledge and Lossless receipt")
+    if type(evidence.get("worktree_entries")) is not int or evidence["worktree_entries"] < 0:
+        raise Refused("the exact archive has no verified worktree receipt")
     return point, digest
 
 
@@ -3278,7 +3287,7 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
             point, digest = read_archive_receipt(box, namespace, server)
             at_phase("verify-record")
             report(archive_id, state, "verified", point=point, sha256=digest, source_server_id=server)
-            comment(deps["gh"], journal, "The final archive passed Knowledge and Lossless storage verification.")
+            comment(deps["gh"], journal, "The final archive passed Knowledge, Lossless and worktree storage verification.")
             return
 
     if state == "archived":

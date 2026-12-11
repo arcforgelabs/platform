@@ -2660,6 +2660,37 @@ class ArchiveLifecycle(unittest.TestCase):
                                 "delete", self.OLD, INSTALLED_SHA, before_apply=before)
         tofu.assert_not_called()
 
+    def test_archive_receipt_requires_worktree_knowledge_and_lossless_proof(self):
+        namespace = f"archive-{ORDER_B}"
+        evidence = {"result": "ok", "inspection": "storage", "namespace": namespace,
+                    "source_server_id": self.OLD, "point": self.POINT, "sha256": self.DIGEST,
+                    "knowledge_stores": 1, "worktree_entries": 1,
+                    "lossless": {"conversations": 1, "messages": 3, "summaries": 0, "files": 1}}
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "receipt.json"
+            with mock.patch.object(r, "ARCHIVE_RECEIPTS", str(path)):
+                path.write_text(json.dumps(evidence))
+                self.assertEqual(r.read_archive_receipt(self.BOX, namespace, self.OLD),
+                                 (self.POINT, self.DIGEST))
+                for missing in ("worktree_entries", "knowledge_stores", "lossless"):
+                    with self.subTest(missing=missing), self.assertRaises(Refused):
+                        path.write_text(json.dumps({key: value for key, value in evidence.items() if key != missing}))
+                        r.read_archive_receipt(self.BOX, namespace, self.OLD)
+
+    def test_archive_cancellation_during_backup_recheck_prevents_compute_apply(self):
+        row = self.row("verified")
+        tofu = mock.Mock()
+        api = mock.Mock(archives=mock.Mock(return_value=[row]))
+        before = mock.Mock(side_effect=lambda: setattr(api.archives, "return_value", [dict(row, cancel_by=BUYER)]))
+        with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
+              mock.patch.object(r, "archive_plan_offer"),
+              mock.patch.object(r, "wait_for_archive_approval")):
+            with self.assertRaisesRegex(r.Wait, "Archive request changed"):
+                r.archive_apply({"tofu": tofu, "api": api, "state": "/state"}, "checkout",
+                                row, self.LABEL, "delete", self.OLD, INSTALLED_SHA, before_apply=before)
+        before.assert_called_once_with()
+        tofu.assert_not_called()
+
     def test_archive_capture_resolves_the_retained_reader_from_the_job_checkout(self):
         existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n'
         with tempfile.TemporaryDirectory() as dest:
