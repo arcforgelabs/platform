@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scope and sandbox checks for the first shared Reef plan."""
 
+import hashlib
 import io
 import json
 import os
@@ -20,6 +21,15 @@ GUARD = FILES / "platform-reef-plan-check"
 HOST = "support-ssh-auth.arcforge.space"
 WORKER = "arcforge-customer-support-ssh"
 ACCOUNT = "fdc03af65091401927c0557d895df743"
+FIXTURE_ROSTER = '["synthetic-operator@example.test"]'
+
+
+def fixture_guard(directory):
+    approved = runpy.run_path(str(GUARD))["PILOT_ROSTER_DIGEST"]
+    fixture_digest = hashlib.sha256(FIXTURE_ROSTER.encode()).hexdigest()
+    target = directory / GUARD.name
+    target.write_text(GUARD.read_text().replace(approved, fixture_digest))
+    return target
 
 
 def plan():
@@ -177,8 +187,8 @@ class ReefPlan(unittest.TestCase):
             display.write_text(plan_display())
             state.write_text(json.dumps(current_state()))
             saved.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
-            env = dict(os.environ, TF_VAR_support_ssh_members=json.dumps(["samuel@arcforge.au"]))
-            command = [sys.executable, "-I", GUARD, "--saved-evidence", events, display, state, saved]
+            env = dict(os.environ, TF_VAR_support_ssh_members=FIXTURE_ROSTER)
+            command = [sys.executable, "-I", fixture_guard(root), "--saved-evidence", events, display, state, saved]
             result = subprocess.run(command, env=env, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             bundle.write_bytes(result.stdout)
@@ -221,7 +231,7 @@ class ReefPlan(unittest.TestCase):
             credentials.mkdir()
             (credentials / "provider").write_text("")
             (credentials / "state-passphrase").write_text("not-a-secret")
-            (base / GUARD.name).write_bytes(GUARD.read_bytes())
+            guard_script = fixture_guard(base)
             script = base / "sandbox"
             script.write_text((FILES / "platform-tofu-sandbox").read_text().replace(
                 "export PATH=/opt/platform-tools/bin:/usr/bin:/bin", f'export PATH="{base}:/usr/bin:/bin"',
@@ -268,7 +278,7 @@ class ReefPlan(unittest.TestCase):
             encrypted.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
             env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands),
                        FIXTURE=str(fixture), EVENTS=str(events), STATE=str(state), DISPLAY=str(display),
-                       ENCRYPTED=str(encrypted), TF_VAR_support_ssh_members='["samuel@arcforge.au"]')
+                       ENCRYPTED=str(encrypted), TF_VAR_support_ssh_members=FIXTURE_ROSTER)
             for tamper in (False, True):
                 archive = io.BytesIO()
                 with tarfile.open(fileobj=archive, mode="w") as writer:
@@ -318,9 +328,9 @@ class ReefPlan(unittest.TestCase):
             reviewed.mkdir()
             with tarfile.open(fileobj=io.BytesIO(reviewed_archive)) as archive:
                 archive.extractall(reviewed, filter="data")
-            guard = runpy.run_path(str(GUARD))
+            guard = runpy.run_path(str(guard_script))
             fixture_digest = guard["source_digest"](reviewed)
-            (base / GUARD.name).write_text(GUARD.read_text().replace(guard["REEF_SOURCE_DIGEST"], fixture_digest))
+            guard_script.write_text(guard_script.read_text().replace(guard["REEF_SOURCE_DIGEST"], fixture_digest))
             result = subprocess.run(
                 ["bash", script, "reef-support-plan", "tofu/customers"],
                 input=reviewed_archive, capture_output=True, env=dict(env, FAIL_STAGE="show"),
