@@ -10,28 +10,68 @@
     group: root
     mode: "0755"
 
-- name: Stop the Gateway and verify the final offsite recovery point
+- name: Save the original service state and stop the Gateway
   ansible.builtin.command:
-    argv: [/usr/local/bin/openclaw-restore-test, --capture-archive,
-           --namespace, "{{ openclaw_gateway_archive_namespace }}",
-           --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+    argv: [/usr/local/bin/openclaw-restore-test, --prepare-archive,
+           --namespace, "{{ openclaw_gateway_archive_namespace }}"]
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  register: archive_capture
-  failed_when: false
-  changed_when: archive_capture.rc == 0
+  register: archive_preparation
+  changed_when: archive_preparation.rc == 0 and not (archive_preparation.stdout | from_json).verified
 
-- name: Require the verified archive receipt
-  vars:
-    receipt: "{{ archive_capture.stdout | from_json }}"
-  ansible.builtin.assert:
-    that: archive_capture.rc == 0 and receipt.result == 'ok'
-    fail_msg: "{{ receipt.reason | default('The final archive could not be verified.') }}"
+- name: Keep the worktree filesystem read-only until removal or cancellation
+  block:
+    - name: Freeze the worktree filesystem and its boot mount
+      ansible.builtin.command:
+        argv: [/usr/local/bin/openclaw-restore-test, --freeze-archive-worktrees,
+               --namespace, "{{ openclaw_gateway_archive_namespace }}"]
+      become: true
+      become_user: root
+      register: archive_freeze
+      changed_when: archive_freeze.rc == 0 and (archive_freeze.stdout | from_json).changed
 
-- name: Retain the verified receipt on the provisioning gateway
-  ansible.builtin.copy:
-    content: "{{ (archive_capture.stdout | from_json) | combine({'source_server_id': roboforge_instance.stdout}) | to_json }}"
-    dest: "{{ openclaw_gateway_archive_receipt }}"
-    mode: "0600"
-  delegate_to: localhost
+    - name: Capture and verify the final offsite recovery point
+      ansible.builtin.command:
+        argv: [/usr/local/bin/openclaw-restore-test, --capture-archive,
+               --namespace, "{{ openclaw_gateway_archive_namespace }}",
+               --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      register: archive_capture
+      failed_when: false
+      changed_when: archive_capture.rc == 0
+
+    - name: Require the verified archive receipt
+      vars:
+        receipt: "{{ archive_capture.stdout | from_json }}"
+      ansible.builtin.assert:
+        that: archive_capture.rc == 0 and receipt.result == 'ok'
+        fail_msg: "{{ receipt.reason | default('The final archive could not be verified.') }}"
+
+    - name: Retain the verified receipt on the provisioning gateway
+      ansible.builtin.copy:
+        content: "{{ (archive_capture.stdout | from_json) | combine({'source_server_id': roboforge_instance.stdout}) | to_json }}"
+        dest: "{{ openclaw_gateway_archive_receipt }}"
+        mode: "0600"
+      delegate_to: localhost
+  rescue:
+    - name: Restore original service after a failed first capture
+      when: not (archive_preparation.stdout | from_json).verified
+      block:
+        - name: Release the worktree freeze from the failed capture
+          ansible.builtin.import_tasks: archive-thaw.yml
+
+        - name: Resume the Gateway after the disk is writable
+          ansible.builtin.command:
+            argv: [/usr/local/bin/openclaw-restore-test, --resume-archive,
+                   --namespace, "{{ openclaw_gateway_archive_namespace }}"]
+          become: true
+          become_user: "{{ openclaw_gateway_user }}"
+          environment: "{{ openclaw_gateway_env }}"
+          changed_when: true
+
+    - name: Stop the Archive job after capture or recheck fails
+      ansible.builtin.fail:
+        msg: "Archive stopped in {{ ansible_failed_task.name }}. {{ ansible_failed_result.msg | default('') }}"

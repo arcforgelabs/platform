@@ -16,6 +16,9 @@
     group: root
     mode: "0755"
 
+- name: Make the original worktree filesystem writable again
+  ansible.builtin.import_tasks: archive-thaw.yml
+
 - name: Restore the original Gateway service state
   ansible.builtin.command:
     argv: [/usr/local/bin/openclaw-restore-test, --resume-archive,
