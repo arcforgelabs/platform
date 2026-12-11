@@ -54,6 +54,17 @@ data "cloudflare_zero_trust_access_identity_providers" "all" {
 
 locals {
   sign_in = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "oidc" && p.name == "Arc Forge sign-in"])
+
+  # More specific Access destinations take precedence over the legacy
+  # staff /api/high destination. Reuse this app's audience and login policy
+  # for the production pilot's four Archive endpoint destinations.
+  # Access also matches subpaths. The Worker rejects every other /api/high
+  # path under this mode before dispatch, including Archive descendants.
+  # Keep the destinations when new requests close so owners can Unarchive.
+  archive_pilot_access_destinations = var.console_signin ? [] : [
+    for action in ["archive", "archive-ready", "cancel-archive", "unarchive"] :
+    { type = "public", uri = "${var.hostname}/api/high/claws/c235hc/${action}" }
+  ]
 }
 
 resource "cloudflare_zero_trust_access_policy" "signed_in" {
@@ -88,10 +99,10 @@ resource "cloudflare_zero_trust_access_application" "console" {
   # The whole console, or only /api/staff once console_signin is on
   # (signin.tf).
   domain = local.console_access_path
-  destinations = [{
+  destinations = concat([{
     type = "public"
     uri  = local.console_access_path
-  }]
+  }], local.archive_pilot_access_destinations)
 
   allowed_idps              = [local.sign_in]
   auto_redirect_to_identity = true

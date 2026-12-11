@@ -87,6 +87,11 @@ With Cloudflare Access on the whole console, Archive keeps the existing
 Access session and asks for a fresh Keycloak sign-in for the same person and
 box. Set `box_archive_ids` to admit new Archive requests for those boxes.
 Removing a box from the list leaves Cancel Archive and Unarchive available.
+While the whole Console is behind Cloudflare Access, its existing app also
+covers the four Archive endpoints for the pilot box. These use the same login
+policy and audience as the Console. The Worker accepts only the exact Archive
+URLs with fresh Keycloak proof for the box. The staff step-up app keeps its
+existing paths.
 For the initial production pilot, the gateway's `place-key` accepts
 `TF_VAR_box_archive_ids` in `apply/console.env` as `["c235hc"]` to open the
 pilot or `[]` to close it. Apply migration 0027 before the first deployment

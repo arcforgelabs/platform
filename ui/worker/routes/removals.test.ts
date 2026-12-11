@@ -374,6 +374,21 @@ describe('archive and unarchive', () => {
     expect(
       (await call('GET', '/api/high/ready', who, undefined, access)).status
     ).toBe(404)
+    // An Access destination also matches its descendants. The Worker
+    // must reject those and any non-Archive action under the same prefix.
+    for (const path of ['archive/extra', 'archive-ready/extra', 'removal']) {
+      expect(
+        (
+          await call(
+            'POST',
+            `/api/high/claws/cqrs00/${path}`,
+            who,
+            { confirm: 'cqrs00' },
+            access
+          )
+        ).status
+      ).toBe(404)
+    }
     expect(
       (
         await call(
