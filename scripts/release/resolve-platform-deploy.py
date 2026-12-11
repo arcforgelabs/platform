@@ -18,6 +18,7 @@ REPO = "arcforgelabs/platform"
 ENVIRONMENT = "production-release"
 TEAM_ID = 17535378
 CONSOLE = "console-production"
+CHANNELS = {"dev", "beta", "stable"}
 BUNDLE = "tofu/console/bundle"
 PUBLISHER = ".github/workflows/platform-release.yml"
 PUBLICATION_RECORD = "platform-release.json"
@@ -189,16 +190,36 @@ def configured_channel(target, config=None):
     require(target == CONSOLE, "unknown deployment destination")
     config = config or Path(__file__).with_name("deploy-targets.json")
     channel = json.loads(config.read_text(encoding="utf-8"))[target]
-    require(channel in {"beta", "stable"}, "unsupported release channel")
+    require(channel in CHANNELS, "unsupported release channel")
     return channel
 
 
-def resolve(target, *, get=github):
-    channel = configured_channel(target)
-    release = latest_release((item for page in get("releases?per_page=100", pages=True) for item in page), channel)
-    sha, publisher = verify_release(release, get)
+def resolve(target, choice, dev_commit, *, prepared=None, get=github):
+    default = configured_channel(target)
+    channel = default if choice == "configured" else choice
+    require(channel in CHANNELS, "unsupported release channel")
+    require(channel == "dev" or not dev_commit, "a commit can be selected only for dev")
+    if prepared is not None:
+        require(prepared.get("target") == target and prepared.get("channel") == channel,
+                "prepared cut does not match the requested target and channel")
+
+    tag = publisher = None
+    if channel == "dev":
+        sha = dev_commit or os.environ["GITHUB_SHA"]
+        verify_source(sha, "main", get)
+    else:
+        if prepared is None:
+            releases = (item for page in get("releases?per_page=100", pages=True) for item in page)
+            release = latest_release(releases, channel)
+        else:
+            tag = prepared.get("tag")
+            require(isinstance(tag, str) and TAG.fullmatch(tag), "prepared release requires a valid tag")
+            release = latest_release([get(f"releases/tags/{tag}")], channel)
+            require(release["tag_name"] == tag, "the release no longer matches the selected tag")
+        tag = release["tag_name"]
+        sha, publisher = verify_release(release, get)
     return {
-        "target": target, "channel": channel, "tag": release["tag_name"], "source_sha": sha,
+        "target": target, "channel": channel, "tag": tag, "source_sha": sha,
         "bundle_sha256": bundle_digest(sha), "publication_run": publisher,
     }
 
@@ -245,13 +266,14 @@ def write_summary(record):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("### Platform release cut\n\n")
         for key, value in record.items():
-            summary.write(f"- {key}: `{value}`\n")
+            if value is not None:
+                summary.write(f"- {key}: `{value}`\n")
 
 
 def main():
     require(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
             "run from arcforgelabs/platform main only")
-    if sys.argv[1:2] in (["prepare"], ["preflight"], ["confirm"]):
+    if sys.argv[1:2] and sys.argv[1] in {"prepare", "preflight", "confirm"}:
         require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
                 "prepare a new exact cut instead of re-running a confirmation")
     match sys.argv[1:]:
@@ -259,8 +281,8 @@ def main():
             verify_source(sha, branch, github)
         case ["published-beta", train]:
             print(published_beta(train))
-        case ["prepare", target]:
-            record = resolve(target)
+        case ["prepare", target, choice, dev_commit]:
+            record = resolve(target, choice, dev_commit)
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-cut.json"
             output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             write_summary(record)
@@ -270,19 +292,11 @@ def main():
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write(f"environment_id={environment_id}\n")
                 output.write(f"updated_at={updated}\n")
-        case ["confirm", path]:
+        case ["confirm", path, target, choice, dev_commit]:
             record = json.loads(Path(path).read_text(encoding="utf-8"))
-            require(set(record) == {"target", "channel", "tag", "source_sha", "bundle_sha256", "publication_run"},
-                    "unknown fields in the prepared release cut")
-            require(configured_channel(record["target"]) == record["channel"] and TAG.fullmatch(record["tag"]),
-                    "release record does not match the destination configuration")
-            release = github(f"releases/tags/{record['tag']}")
-            require(latest_release([release], record["channel"])["tag_name"] == record["tag"],
-                    "the release no longer matches the selected channel")
-            sha, publisher = verify_release(release)
-            require(sha == record["source_sha"] and publisher == record["publication_run"]
-                    and bundle_digest(sha) == record["bundle_sha256"],
-                    "the selected source or bundle changed")
+            require(isinstance(record, dict), "invalid prepared cut")
+            require(resolve(target, choice, dev_commit, prepared=record) == record,
+                    "the prepared cut or bundle changed")
             environment_id = int(os.environ["PRODUCTION_ENVIRONMENT_ID"])
             require(os.environ["PREPARED_ENVIRONMENT_ID"] == str(environment_id)
                     and os.environ["PREPARED_ENVIRONMENT_UPDATED"] == os.environ["PRODUCTION_ENVIRONMENT_UPDATED"],
@@ -293,7 +307,8 @@ def main():
             output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             write_summary(receipt)
         case _:
-            raise ValueError("expected check-cut SHA BRANCH, published-beta TRAIN, prepare TARGET, preflight or confirm PATH")
+            raise ValueError("expected check-cut SHA BRANCH, published-beta TRAIN, preflight, "
+                             "prepare TARGET CHANNEL DEV_COMMIT or confirm PATH TARGET CHANNEL DEV_COMMIT")
 
 
 if __name__ == "__main__":

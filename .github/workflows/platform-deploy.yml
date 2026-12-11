@@ -1,5 +1,5 @@
 name: Platform Deploy
-run-name: Platform Deploy · ${{ inputs.target }} · ${{ inputs.request_confirmation && 'confirmation' || 'preview' }}
+run-name: Platform Deploy · ${{ inputs.target }} · ${{ inputs.channel }} · ${{ inputs.request_confirmation && 'confirmation' || 'preview' }}
 
 on:
   workflow_dispatch:
@@ -9,6 +9,14 @@ on:
         required: true
         type: choice
         options: [console-production]
+      channel:
+        description: Source channel for this run
+        type: choice
+        options: [configured, dev, beta, stable]
+        default: configured
+      dev_commit:
+        description: Optional full main commit for Dev (otherwise main at dispatch)
+        type: string
       request_confirmation:
         description: Ask production-deployers to confirm the selected release
         type: boolean
@@ -34,11 +42,13 @@ jobs:
       with:
         fetch-depth: 0
         persist-credentials: false
-    - name: Pin the published release
+    - name: Pin the deployment source
       env:
         GH_TOKEN: ${{ github.token }}
         DEPLOY_TARGET: ${{ inputs.target }}
-      run: python3 -I scripts/release/resolve-platform-deploy.py prepare "$DEPLOY_TARGET"
+        DEPLOY_CHANNEL: ${{ inputs.channel }}
+        DEV_COMMIT: ${{ inputs.dev_commit }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py prepare "$DEPLOY_TARGET" "$DEPLOY_CHANNEL" "$DEV_COMMIT"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: platform-release-cut
@@ -86,7 +96,10 @@ jobs:
         PRODUCTION_ENVIRONMENT_UPDATED: ${{ steps.protection.outputs.updated_at }}
         PREPARED_ENVIRONMENT_ID: ${{ needs.resolve.outputs.environment_id }}
         PREPARED_ENVIRONMENT_UPDATED: ${{ needs.resolve.outputs.environment_updated }}
-      run: python3 -I scripts/release/resolve-platform-deploy.py confirm "$RUNNER_TEMP/release-cut/platform-release-cut.json"
+        DEPLOY_TARGET: ${{ inputs.target }}
+        DEPLOY_CHANNEL: ${{ inputs.channel }}
+        DEV_COMMIT: ${{ inputs.dev_commit }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py confirm "$RUNNER_TEMP/release-cut/platform-release-cut.json" "$DEPLOY_TARGET" "$DEPLOY_CHANNEL" "$DEV_COMMIT"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: platform-release-confirmation

@@ -3,7 +3,7 @@ import json
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 
@@ -37,14 +37,52 @@ class ReleaseCutTests(unittest.TestCase):
             tool["latest_release"]([release("v2026.12.10", prerelease=True)], "stable")
 
     def test_only_the_configured_console_is_admitted(self):
-        self.assertIn(tool["configured_channel"]("console-production"), {"stable", "beta"})
+        self.assertIn(tool["configured_channel"]("console-production"), {"dev", "beta", "stable"})
         with TemporaryDirectory() as directory:
             config = Path(directory) / "channels.json"
-            for channel in ("stable", "beta"):
+            for channel in ("dev", "beta", "stable"):
                 config.write_text(f'{{"console-production":"{channel}"}}', encoding="utf-8")
                 self.assertEqual(channel, tool["configured_channel"]("console-production", config))
         with self.assertRaisesRegex(ValueError, "unknown deployment destination"):
             tool["configured_channel"]("gateway")
+
+    def test_dev_uses_the_dispatch_commit_or_an_explicit_reviewed_main_sha(self):
+        resolve = tool["resolve"]
+        dispatch, earlier = "a" * 40, "b" * 40
+        verify = Mock()
+        with patch.dict(resolve.__globals__["os"].environ, {"GITHUB_SHA": dispatch}), patch.dict(resolve.__globals__, {
+            "configured_channel": lambda _: "stable",
+            "bundle_digest": lambda sha: f"bundle:{sha}",
+            "verify_source": verify,
+        }):
+            for explicit, expected in [("", dispatch), (earlier, earlier)]:
+                record = resolve("console-production", "dev", explicit)
+                self.assertEqual({"target": "console-production", "channel": "dev", "tag": None,
+                                  "source_sha": expected, "bundle_sha256": f"bundle:{expected}",
+                                  "publication_run": None}, record)
+                verify.assert_called_with(expected, "main", tool["github"])
+                self.assertEqual(record, resolve("console-production", "dev", explicit, prepared=record))
+            with self.assertRaisesRegex(ValueError, "only for dev"):
+                resolve("console-production", "configured", earlier)
+            with self.assertRaisesRegex(ValueError, "requested target and channel"):
+                resolve("console-production", "stable", "", prepared=record)
+
+    def test_channel_override_keeps_the_exact_published_tag_during_confirmation(self):
+        resolve = tool["resolve"]
+        stable = release("v2026.12.10")
+        beta = release("v2026.12.11-beta.1", prerelease=True)
+        sha = "a" * 40
+        with patch.dict(resolve.__globals__, {
+            "configured_channel": lambda _: "stable",
+            "verify_release": lambda *_: (sha, 123),
+            "bundle_digest": lambda _: "bundle",
+        }):
+            listed = lambda _, **kwargs: [[stable, beta]]
+            self.assertEqual(stable["tag_name"], resolve("console-production", "configured", "", get=listed)["tag"])
+            record = resolve("console-production", "beta", "", get=listed)
+            self.assertEqual(beta["tag_name"], record["tag"])
+            exact = {f"releases/tags/{beta['tag_name']}": beta}.__getitem__
+            self.assertEqual(record, resolve("console-production", "beta", "", prepared=record, get=exact))
 
     def test_required_actions_ci_rejects_conflicting_results(self):
         sha = "a" * 40

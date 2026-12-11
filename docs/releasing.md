@@ -117,25 +117,33 @@ together when both change.
 
 ## Prepare a production Console cut in GitHub
 
-The manual **Platform Deploy** workflow reads the destination’s reviewed
-[channel setting](../scripts/release/deploy-targets.json). The initial
-`console-production` setting is `stable`. For `beta`, a newer final version
-also qualifies, as in OpenClaw. Dev cuts still name a reviewed main commit.
+Run **Platform Deploy** from `main` and choose a destination and channel.
+`configured` uses the reviewed [destination setting](../scripts/release/deploy-targets.json),
+initially `stable` for `console-production`. Choose `dev`, `beta` or `stable`
+in the form to use that channel for one run. Change the setting in a pull
+request to change the default for future runs.
 
-Run from `main`. A preview records the published tag, full SHA, publisher run
-and SHA-256 of the archived Console bundle. New releases carry an attested
-publication record. For a historical release without an attestation, the
-workflow verifies the exact retained publication log. The required CI must
-have passed. The preview makes no deployment request.
+| Channel | Selected source |
+| --- | --- |
+| Dev | The exact `main` commit at dispatch, or the full reviewed `main` SHA entered in `dev_commit`. |
+| Beta | The newest published beta or regular Stable version, as in OpenClaw. |
+| Stable | The newest published regular Stable version. |
+
+A preview records the full SHA and SHA-256 of the archived Console bundle.
+Beta and Stable also record the tag and publisher run. New releases carry
+an attested publication record. For a historical release without an
+attestation, the workflow verifies the exact retained publication log. All
+channels require passing CI. The preview makes no deployment request.
 
 With `request_confirmation` enabled, the workflow first verifies the
 `production-release` environment. The existing `production-deployers` team
 reviews the recorded cut on GitHub. The workflow verifies the environment and
-exact release again after approval, then writes `platform-release-confirmation`.
+exact source again after approval, then writes `platform-release-confirmation`.
 A changed cut or a new attempt needs a new confirmation.
 
-The Console owner checks the successful run, production review and matching
-tag, SHA and bundle before naming that cut in the existing deployment journal.
+The Console owner checks the successful run, production review, matching SHA
+and bundle, and the tag for Beta or Stable before naming that cut in the
+existing deployment journal.
 The GitHub workflow holds no Console credentials. The admitted Console owner
 still checks live eligibility, migrations, the saved plan, its native approval
 and what actually serves. Enable the environment through its GitHub settings
