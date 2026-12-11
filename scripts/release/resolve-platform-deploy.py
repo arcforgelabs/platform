@@ -77,9 +77,10 @@ def published_beta(train, get=github):
 def legacy_publication(release, tag, sha, branch, get):
     # Releases made before publication attestations can use their retained run logs.
     published = release["published_at"]
-    day_before = (datetime.fromisoformat(published) - timedelta(days=1)).date().isoformat()
+    # GitHub allows a run to be retried for 30 days after the original dispatch.
+    oldest_dispatch = (datetime.fromisoformat(published) - timedelta(days=31)).date().isoformat()
     query = urlencode({"branch": "main", "event": "workflow_dispatch",
-                       "created": f"{day_before}..{published[:10]}", "per_page": 100})
+                       "created": f"{oldest_dispatch}..{published[:10]}", "per_page": 100})
     pages = get(f"actions/workflows/platform-release.yml/runs?{query}", pages=True)
     candidates = [candidate for page in pages for candidate in page["workflow_runs"]
                   if candidate.get("path") == PUBLISHER and candidate["created_at"] <= published
@@ -142,14 +143,18 @@ def verify_ci(sha, branch, get):
     require(eligible and all(type(item.get("run_number")) is int for item in eligible),
             "no Platform CI run for the exact source")
     latest = max(eligible, key=lambda item: item["run_number"])
-    run_id, attempt = latest.get("id"), latest.get("run_attempt")
-    require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
-            and latest.get("status") == "completed" and latest.get("conclusion") == "success",
-            "latest Platform CI attempt is missing, incomplete or failed")
-    pages = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", pages=True)
+    run_id = latest.get("id")
+    require(type(run_id) is int and run_id > 0 and latest.get("status") == "completed",
+            "latest Platform CI run is incomplete")
+    # A rerun of unrelated jobs can leave the required gate in an older attempt.
+    pages = get(f"actions/runs/{run_id}/jobs?filter=all&per_page=100", pages=True)
     gates = [job for page in pages for job in page["jobs"] if job.get("name") == "platform/ci-gate"]
-    require(len(gates) == 1 and gates[0].get("head_sha") == sha and gates[0].get("status") == "completed"
-            and gates[0].get("conclusion") == "success", "GitHub Actions platform/ci-gate did not pass")
+    require(gates and all(job.get("head_sha") == sha and type(job.get("run_attempt")) is int
+                          and type(job.get("id")) is int for job in gates),
+            "GitHub Actions platform/ci-gate lacks exact-source evidence")
+    gate = max(gates, key=lambda job: (job["run_attempt"], job["id"]))
+    require(gate.get("status") == "completed" and gate.get("conclusion") == "success",
+            "GitHub Actions platform/ci-gate did not pass")
 
 
 def verify_source(sha, branch, get):

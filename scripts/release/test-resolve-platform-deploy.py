@@ -92,32 +92,35 @@ class ReleaseCutTests(unittest.TestCase):
                 "run_number": 20, "id": 40, "run_attempt": 2}
         runs = [good, {**good, "run_number": 19, "conclusion": "failure"},
                 {**good, "run_number": 21, "head_branch": "feature", "conclusion": "failure"}]
-        gate = {"name": "platform/ci-gate", "head_sha": sha, "status": "completed", "conclusion": "success"}
+        gate = {"name": "platform/ci-gate", "head_sha": sha, "status": "completed", "conclusion": "success",
+                "run_attempt": 1, "id": 41}
+        gates = [gate]
 
         def get(path, *, pages):
             self.assertTrue(pages)
             if path.startswith("actions/workflows/ci.yml/runs?"):
                 return [{"workflow_runs": runs}]
-            self.assertEqual("actions/runs/40/attempts/2/jobs?per_page=100", path)
-            return [{"jobs": [gate]}]
+            self.assertEqual("actions/runs/40/jobs?filter=all&per_page=100", path)
+            return [{"jobs": gates}]
 
         tool["verify_ci"](sha, "main", get)
+        good["conclusion"] = "failure"
+        tool["verify_ci"](sha, "main", get)
         gate["head_sha"] = "b" * 40
+        with self.assertRaisesRegex(ValueError, "lacks exact-source evidence"):
+            tool["verify_ci"](sha, "main", get)
+        gate["head_sha"] = sha
+        gates.append({**gate, "run_attempt": 2, "id": 43, "conclusion": "failure"})
         with self.assertRaisesRegex(ValueError, "platform/ci-gate did not pass"):
             tool["verify_ci"](sha, "main", get)
-        for other in [{"conclusion": "failure"}, {"status": "in_progress"}]:
-            runs.append({**good, "run_number": 22, **other})
-            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
-                tool["verify_ci"](sha, "main", get)
-            runs.pop()
+        gates.pop()
 
-        gate["head_sha"] = sha
         runs[:] = [{**good, "head_branch": "release/2026.12.10"}]
         tool["verify_ci"](sha, "release/2026.12.11", get)
         with self.assertRaisesRegex(ValueError, "no Platform CI run"):
             tool["verify_ci"](sha, "main", get)
         runs.append({**good, "head_branch": "release/2026.12.11", "status": "in_progress"})
-        with self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
+        with self.assertRaisesRegex(ValueError, "latest Platform CI run is incomplete"):
             tool["verify_ci"](sha, "release/2026.12.11", get)
 
     def test_last_published_beta_ignores_other_trains_and_drafts(self):
@@ -181,21 +184,25 @@ class ReleaseCutTests(unittest.TestCase):
         sha = "a" * 40
         tag, branch = "v2026.12.10", "release/2026.12.10"
         published = release(tag)
-        original = {"id": 123, "run_attempt": 1, "path": tool["PUBLISHER"], "conclusion": "success",
-                    "created_at": "2026-12-10T23:58:00Z", "run_started_at": "2026-12-10T23:58:00Z",
+        published_attempt = {"id": 123, "run_attempt": 2, "path": tool["PUBLISHER"], "conclusion": "success",
+                    "created_at": "2026-12-01T23:58:00Z", "run_started_at": "2026-12-10T23:58:00Z",
                     "updated_at": "2026-12-11T00:01:00Z", "head_repository": {"full_name": tool["REPO"]}}
-        rerun = {**original, "run_attempt": 2, "conclusion": "failure",
+        original = {**published_attempt, "run_attempt": 1, "conclusion": "failure",
+                    "run_started_at": "2026-12-01T23:58:00Z", "updated_at": "2026-12-02T00:01:00Z"}
+        rerun = {**published_attempt, "run_attempt": 3, "conclusion": "failure",
                  "run_started_at": "2026-12-11T01:00:00Z", "updated_at": "2026-12-11T01:01:00Z"}
         check = tool["legacy_publication"]
 
         def get(path, *, pages=False):
             if pages:
                 self.assertNotIn("status=success", path)
+                self.assertIn("created=2026-11-10..2026-12-11", path)
                 return [{"workflow_runs": [rerun]}]
-            return {"actions/runs/123/attempts/1": original, "actions/runs/123/attempts/2": rerun}[path]
+            return {"actions/runs/123/attempts/1": original, "actions/runs/123/attempts/2": published_attempt,
+                    "actions/runs/123/attempts/3": rerun}[path]
 
         def run(*args):
-            self.assertEqual(args[-3:], ("--attempt", "1", "--log"))
+            self.assertEqual(args[-3:], ("--attempt", "2", "--log"))
             return f"release\tName the tag\t2026-12-10T23:59:00Z Release {tag} at {sha} on {branch}\n".encode()
 
         with patch.dict(check.__globals__, {"run": run}):
