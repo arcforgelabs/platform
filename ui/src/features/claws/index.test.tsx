@@ -555,7 +555,7 @@ describe('Agents page', () => {
       if (fresh) {
         await expect
           .element(s.getByRole('link', { name: 'Sign in again to continue' }))
-          .toHaveAttribute('href', '/api/high/claws/c7k2mq/archive-ready')
+          .toHaveAttribute('href', '/api/archive/claws/c7k2mq/archive-ready')
         return
       }
       await expect

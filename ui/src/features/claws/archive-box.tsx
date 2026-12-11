@@ -44,7 +44,7 @@ export function ArchiveBox({
     mutationFn: () =>
       sendJson<{ status: 'archiving' | 'unarchiving' | 'archive-cancelling' }>(
         'POST',
-        `/api/high/claws/${encodeURIComponent(claw.name)}/${verb}`,
+        `/api/archive/claws/${encodeURIComponent(claw.name)}/${verb}`,
         { confirm: typed }
       ),
     onSuccess: ({ status }) => {
@@ -103,7 +103,7 @@ export function ArchiveBox({
               {fresh ? (
                 <a
                   className='underline'
-                  href={`/api/high/claws/${encodeURIComponent(claw.name)}/archive-ready`}
+                  href={`/api/archive/claws/${encodeURIComponent(claw.name)}/archive-ready`}
                 >
                   Sign in again to continue
                 </a>

@@ -6,9 +6,9 @@
 # minutes. The Worker checks this app's audience (STEP_UP_AUD) and the
 # security key in amr itself.
 #
-# Customer /api/high never uses this Staff-only password-and-key app.
-# Box deletion requires console_signin: the Worker requests prompt=login
-# through the customer's normal flow and checks the original auth_time.
+# The current Cloudflare Access rollout also covers the legacy /api/high
+# address. Move that address to the Worker when console_signin is on.
+# Archive has its own address and asks for fresh customer sign-in in the Worker.
 #
 # Off: no app, no STEP_UP_AUD, and every staff big action answers 404.
 
@@ -43,11 +43,14 @@ resource "cloudflare_zero_trust_access_policy" "step_up" {
 resource "cloudflare_zero_trust_access_application" "step_up" {
   count = local.step_up
 
-  account_id   = var.account_id
-  type         = "self_hosted"
-  name         = "Platform console staff step-up"
-  domain       = "${var.hostname}/api/staff/high"
-  destinations = [{ type = "public", uri = "${var.hostname}/api/staff/high" }]
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Platform console staff step-up"
+  domain     = "${var.hostname}/api/staff/high"
+  destinations = concat(
+    var.console_signin ? [] : [{ type = "public", uri = "${var.hostname}/api/high" }],
+    [{ type = "public", uri = "${var.hostname}/api/staff/high" }],
+  )
 
   allowed_idps              = [local.step_up_idp]
   auto_redirect_to_identity = true

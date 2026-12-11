@@ -29332,10 +29332,9 @@ __name(sessionOf, "sessionOf");
 
 // worker/routes/archives.ts
 var BOX3 = "[bc][0-9a-hjkmnp-tv-z]{5}";
-var ASK = new RegExp(
-  `^/api/high/claws/(${BOX3})/(archive|unarchive|cancel-archive)$`
-);
-var READY = new RegExp(`^/api/high/claws/(${BOX3})/archive-ready$`);
+var ARCHIVE_PATH = `^/api/(?:archive|high)/claws/(${BOX3})/`;
+var ASK = new RegExp(ARCHIVE_PATH + "(archive|unarchive|cancel-archive)$");
+var READY = new RegExp(ARCHIVE_PATH + "archive-ready$");
 function archiveBoxOnPath(path) {
   return (ASK.exec(path) ?? READY.exec(path))?.[1];
 }
@@ -33570,7 +33569,9 @@ async function handleApi(request, env, deps = {}) {
   const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
   const signIn = signInOn(env);
-  const archiveBox = archiveAccessOn(env) ? archiveBoxOnPath(url.pathname) : void 0;
+  const archiveBox = archiveBoxOnPath(url.pathname);
+  if (archiveBox && !archiveAccessOn(env))
+    return json({ error: "not found" }, 404);
   const staffHigh = url.pathname.startsWith(STEP_UP_PREFIX);
   const staffPath = url.pathname.startsWith("/api/staff/");
   if (!signIn && !archiveBox && url.pathname.startsWith(FRESH_PREFIX))
@@ -33609,7 +33610,7 @@ async function handleApi(request, env, deps = {}) {
     signInCookie = session.cookie;
   }
   identity.stepUp = staffHigh && stepUpFresh(identity);
-  identity.fresh = signIn ? url.pathname.startsWith(FRESH_PREFIX) && freshSignIn(identity) : !!archiveBox && await archiveFresh(request, env, identity.uid, archiveBox);
+  identity.fresh = signIn ? (Boolean(archiveBox) || url.pathname.startsWith(FRESH_PREFIX)) && freshSignIn(identity) : !!archiveBox && await archiveFresh(request, env, identity.uid, archiveBox);
   if (report2)
     return withCookie(
       await handleErrorReport(request, env, deps.fetcher),

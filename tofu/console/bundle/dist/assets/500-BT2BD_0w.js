@@ -1,0 +1,1 @@
+import{_ as e}from"./index-COA9rMxX.js";var t=e;export{t as component};

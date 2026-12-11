@@ -689,7 +689,7 @@ run "export_bucket_bound_when_on" {
   }
 }
 
-run "staff_step_up_on_its_own_path" {
+run "staff_step_up_keeps_both_live_paths_until_console_signin" {
   command = plan
 
   assert {
@@ -698,8 +698,8 @@ run "staff_step_up_on_its_own_path" {
   }
 
   assert {
-    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/staff/high"]
-    error_message = "The Staff-only step-up app never covers the customer /api/high path."
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/high", "platform.arcforge.au/api/staff/high"]
+    error_message = "While console_signin is off, preserve both existing Cloudflare Access destinations."
   }
 
   assert {
@@ -772,6 +772,11 @@ run "archive_step_up_keeps_access_on_the_whole_console" {
   assert {
     condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "CONSOLE_SIGNIN"]) == 0
     error_message = "Archive step-up keeps the existing console Access app and leaves the normal sign-in switch off."
+  }
+
+  assert {
+    condition     = [for d in cloudflare_zero_trust_access_application.step_up[0].destinations : d.uri] == ["platform.arcforge.au/api/high", "platform.arcforge.au/api/staff/high"]
+    error_message = "The Archive pilot preserves both existing Cloudflare Access destinations."
   }
 
   assert {

@@ -351,7 +351,7 @@ describe('archive and unarchive', () => {
       CONSOLE_SIGNIN: undefined,
     }
     const who = person(OWNER)
-    const ready = '/api/high/claws/cqrs00/archive-ready'
+    const ready = '/api/archive/claws/cqrs00/archive-ready'
     const response = await call('GET', ready, who, undefined, access)
     expect(response.status).toBe(302)
     expect(response.headers.get('location')).toBe(
@@ -374,11 +374,15 @@ describe('archive and unarchive', () => {
     expect(
       (await call('GET', '/api/high/ready', who, undefined, access)).status
     ).toBe(404)
+    const unavailable = { ...access, KEYCLOAK_ISSUER: undefined }
+    expect((await call('GET', ready, who, undefined, unavailable)).status).toBe(
+      404
+    )
     expect(
       (
         await call(
           'POST',
-          '/api/high/claws/cqrs00/archive',
+          '/api/archive/claws/cqrs00/archive',
           who,
           { confirm: 'cqrs00' },
           access
@@ -395,7 +399,7 @@ describe('archive and unarchive', () => {
   const archiveAsk = (verb: string, who = person(OWNER), confirm = 'cqrs00') =>
     call(
       'POST',
-      `/api/high/claws/cqrs00/${verb}`,
+      `/api/archive/claws/cqrs00/${verb}`,
       who,
       { confirm },
       archiveEnv()
@@ -426,18 +430,21 @@ describe('archive and unarchive', () => {
   const server = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const sha256 = 'a'.repeat(64)
 
-  it('requires the owner, a fresh sign-in and the exact agent ID', async () => {
-    expect((await archiveAsk('archive', person(ADMIN))).status).toBe(403)
-    expect((await archiveAsk('archive', person(OWNER, 610))).status).toBe(401)
-    expect((await archiveAsk('archive', person(OWNER), 'another')).status).toBe(
-      400
-    )
-    expect(await read()).toBeNull()
-    expect((await archiveAsk('archive')).status).toBe(202)
-    expect((await archiveAsk('archive')).status).toBe(409)
-    // A separate delete request cannot race past a queued archive.
-    expect((await ask(person(OWNER))).status).toBe(409)
-  })
+  it.each(['/api/archive/claws', '/api/high/claws'])(
+    'requires the owner, fresh console sign-in and exact agent ID at %s',
+    async (prefix) => {
+      const askAtPath = (who = person(OWNER), confirm = 'cqrs00') =>
+        call('POST', `${prefix}/cqrs00/archive`, who, { confirm }, archiveEnv())
+      expect((await askAtPath(person(ADMIN))).status).toBe(403)
+      expect((await askAtPath(person(OWNER, 610))).status).toBe(401)
+      expect((await askAtPath(person(OWNER), 'another')).status).toBe(400)
+      expect(await read()).toBeNull()
+      expect((await askAtPath()).status).toBe(202)
+      expect((await askAtPath()).status).toBe(409)
+      // A separate delete request cannot race past a queued archive.
+      expect((await ask(person(OWNER))).status).toBe(409)
+    }
+  )
 
   it('keeps one pinned backup through every provider transition and a restore retry', async () => {
     expect((await archiveAsk('archive')).status).toBe(202)
