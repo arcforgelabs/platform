@@ -3253,7 +3253,7 @@ def archive_step(row, deps, main_sha):
     path = f"{CUSTOMERS}/{account}.yaml"
     existing = blob_at(deps["gh"], path, main_sha).decode()
     with deps["checkout"](code, main_sha) as dest:
-        forms = source_module("customer_archive_forms", approved_form_path(dest))
+        forms = source_module("customer_archive_forms", os.path.join(dest, FORMS))
         rendered, profile = archive_customer(existing, forms, row, archive=not (restoring or cancelling), cancel=cancelling)
         label = f'prod-gw-{box}-{profile.get("instance", "01")}'
         if cancelling:
