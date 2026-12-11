@@ -1,3 +1,5 @@
+import { activateHandoffs } from "./handoff.js";
+
 const fields = [
   ["text", "Text", "text"],
   ["color", "Text color", "color"],
@@ -1073,9 +1075,24 @@ function activate({ request, observe }) {
 
 export default {
   id: "arcforgelabs-robo-local-browser",
-  activate() {
+  activate(host) {
     const bridge = window.__OPENCLAW_ASK_PAGE__;
-    if (window !== window.top || bridge?.version !== 1) return;
-    return activate(bridge);
+    if (window !== window.top) return;
+    const stopToolbar = bridge?.version === 1 ? activate(bridge) : undefined;
+    let stopHandoffs;
+    try {
+      stopHandoffs = activateHandoffs(host, window.__OPENCLAW_NATIVE_BROWSER_AGENT__);
+    } catch (error) {
+      stopToolbar?.();
+      throw error;
+    }
+    if (!stopToolbar && !stopHandoffs) return;
+    return () => {
+      try {
+        stopHandoffs?.();
+      } finally {
+        stopToolbar?.();
+      }
+    };
   },
 };
