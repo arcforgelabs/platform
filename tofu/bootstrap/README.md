@@ -9,6 +9,7 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | `arcforge-website` | The arcforge.au site's build output (`tofu/website`). Here for the same reason as `arcforge-docs`. | None: any website push fills it again. Leads are in D1. |
 | `arcforge-docs` | The docs site's build output (`tofu/docs-site`). Here because making a bucket needs an account-wide R2 right, which no key that stays on the gateway may hold. | None: any docs push fills it again. |
 | `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days while the rule stands. `prevent_destroy` on the bucket and on the lock. |
+| `arcforge-platform-gateway-state-recovery` | Encrypted gateway state copies and their receipts | Private bucket with a whole-bucket 400-day lock and `prevent_destroy` on both resources. Writer and recovery reader use separate bucket-scoped object permissions. |
 | `arcforge-edge-logs` | Cloudflare edge logs that Logpush writes for Wazuh (`tofu/edge-logs`, #191). Here for the same reason as `arcforge-docs`. | None. A lifecycle rule deletes each object after 30 days; Wazuh keeps its own copy. |
 | `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`, #193) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket only) |
 | `arcforge-tailnet-logs` | Tailscale network flow logs, streamed (#194) | R2 bucket lock: 365 days. `prevent_destroy` on the bucket and on the lock. Written by a stream token with object write on this bucket only |
@@ -16,6 +17,18 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | `arcforge-console-pg-backups` | The console database's nightly encrypted copy (#1909, `ui/worker/pg/backup.ts`) | R2 bucket lock: 35 days; then deleted after 40 days (the copies hold customer rows). `prevent_destroy` on the bucket and on the lock. No writer key: the console Worker writes it through its binding (`tofu/console` `console_pg_backups`) |
 
 This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.
+
+### Gateway state recovery archive
+
+The separate archive change is create-only. Before approval, the full
+refreshed bootstrap plan must show exactly two creates, for
+`cloudflare_r2_bucket.gateway_state_recovery` and
+`cloudflare_r2_bucket_lock.gateway_state_recovery`, with no other changes
+or deletes. Stop for unrelated drift or pending bootstrap changes. Keep the
+archive outside the generic rollback below and preserve its retention rule
+and retained objects. Verify private access and arrange the separately
+scoped credentials before enabling
+[state receipt capture](../prod-forge-gateway/README.md#state-change-receipts).
 
 ## Why one bucket and one passphrase per stack
 
