@@ -71,8 +71,9 @@ export default definePluginEntry({
     const turns = new Map();
     const handoffs = new Map();
     const completedByConnection = new WeakMap();
+    const inspectionByConnection = new WeakMap();
 
-    function close(turn, message) {
+    function close(turn, message, handoffOutcome = "cancelled") {
       if (turn.closed) {
         return;
       }
@@ -81,7 +82,7 @@ export default definePluginEntry({
       turn.poll?.(null);
       turn.pending?.finish(null, new Error(message));
       if (handoffs.get(turn.tabId)?.turn === turn) {
-        handoffs.get(turn.tabId).finish("cancelled");
+        handoffs.get(turn.tabId).finish(handoffOutcome);
       }
     }
 
@@ -137,7 +138,7 @@ export default definePluginEntry({
             context.broadcastToConnIds(handoffEvent, notice, new Set([connection.id])),
         };
         setTimeout(() => {
-          close(turn, "The desktop browser turn expired.");
+          close(turn, "The desktop browser turn expired.", "expired");
           turns.delete(id);
         }, turnLifetime).unref();
         turns.set(id, turn);
@@ -278,6 +279,12 @@ export default definePluginEntry({
         throw new Error("Wait for the current local browser action before handing over this tab.");
       }
       for (const bound of boundTurns) bound.needsInspection = true;
+      let tabs = inspectionByConnection.get(turn.connection.signal);
+      if (!tabs) {
+        tabs = new Set();
+        inspectionByConnection.set(turn.connection.signal, tabs);
+      }
+      tabs.add(turn.tabId);
       return new Promise((resolve) => {
         const deadline = Math.min(Date.now() + handoffTimeout, turn.expiresAt);
         const notice = {
@@ -353,7 +360,8 @@ export default definePluginEntry({
           if (action.kind === "handoff") {
             return requestHandoff(turn, callId, action.reason, signal);
           }
-          if (turn.needsInspection && action.kind !== "inspect") {
+          const inspectionTabs = inspectionByConnection.get(turn.connection.signal);
+          if ((turn.needsInspection || inspectionTabs?.has(turn.tabId)) && action.kind !== "inspect") {
             throw new Error("Inspect the tab after the user returns control.");
           }
           if (turn.pending) {
@@ -386,7 +394,10 @@ export default definePluginEntry({
           if (reply?.ok !== true) {
             throw new Error(typeof reply?.error === "string" ? reply.error : "The local browser action failed.");
           }
-          if (action.kind === "inspect") turn.needsInspection = false;
+          if (action.kind === "inspect") {
+            turn.needsInspection = false;
+            inspectionTabs?.delete(turn.tabId);
+          }
           return result(action.kind === "inspect" ? { page: reply.page } : { ok: true });
         },
       }),

@@ -136,6 +136,14 @@ test("keeps completed handoffs with their own inline invocation and originating 
     payload: { id: pending.id, outcome: "completed" }, ids: new Set([desktop.connId]),
   });
   await assert.rejects(sameTab.execute("overlap", click), /Inspect the tab/);
+  const newTurn = await start("original-tab", "after-handoff");
+  const newRunId = runId;
+  await assert.rejects(newTurn.execute("after-handoff", click), /Inspect the tab/);
+  const inspected = newTurn.execute("fresh-inspection", { kind: "inspect" });
+  const command = await request("poll", { runId: newRunId });
+  request("claim", { runId: newRunId, id: command.id });
+  request("reply", { runId: newRunId, id: command.id, result: { ok: true, page: {} } });
+  await inspected;
   request("close", { runId: firstRunId });
   const receipt = { ...pending, state: "completed" };
   assert.deepEqual(request("handoff.list"), [receipt]);

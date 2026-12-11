@@ -26,9 +26,9 @@ and ends if the chat run is stopped or the desktop disconnects.
 The card can show one frozen frame of the visible WebKit tab. The full preview
 clears when you open the tab. After you return control, the card folds into a
 row with a small thumbnail from that preview, when available. The transcript
-keeps the completed result with the response that requested it. Select the row
-on the originating desktop connection to open the original tab. If the tab has
-closed, the row shows **Tab closed**.
+keeps the completed result with the response that requested it. For recent
+handoffs, select the row on the originating desktop connection to open the
+original tab. If the tab has closed, the row shows **Tab closed**.
 
 ## Ask Agent
 
