@@ -60,7 +60,9 @@ stays in a file on the gateway.
 
 ## Provision the second production host
 
-Use `platform-tofu apply tofu/keycloak-host FULL_SHA --keycloak-production-peer-only`
+Inspect `platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only`
+from the reviewed source through the read-only sandbox. Then use
+`platform-tofu apply tofu/keycloak-host FULL_SHA --keycloak-production-peer-only`
 through the installed ordinary gateway route. The saved plan may create the
 second host and its one-time enrollment key using the existing closed
 firewall. A retry can verify a valid key or replace an invalid or expiring
@@ -77,8 +79,9 @@ the same tunnel, DNS, ingress, Keycloak server and database.
    healthy original connector. Run `keycloak-connector-token-check SHA`.
    It must confirm the saved token, OpenBao and the original connector agree
    without writing or restarting anything.
-2. Inspect the saved keycloak-host plan under the existing reviewed apply
-   workflow. For first adoption, accept exactly the creation of the 32-byte
+2. Inspect `platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only`
+   using the reviewed source. The apply checks the saved plan for the same
+   target. For first adoption, accept exactly the creation of the 32-byte
    random value and the tunnel's in-place secret update. Refuse any replacement,
    deletion, or unrelated changes. The provider uses the existing tunnel ID.
    Do not manually disconnect the old connector at Cloudflare.

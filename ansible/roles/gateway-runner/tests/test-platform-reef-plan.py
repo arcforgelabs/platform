@@ -155,5 +155,42 @@ class ReefPlan(unittest.TestCase):
             )
 
 
+class KeycloakTargetPreview(unittest.TestCase):
+    def test_sandbox_only_previews_the_fixed_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            credentials = base / "credentials"
+            credentials.mkdir()
+            (credentials / "provider").write_text("")
+            (credentials / "state-passphrase").write_text("not-a-secret")
+            script = base / "sandbox"
+            script.write_text((FILES / "platform-tofu-sandbox").read_text().replace(
+                "export PATH=/opt/platform-tools/bin:/usr/bin:/bin", f'export PATH="{base}:/usr/bin:/bin"',
+            ))
+            tofu = base / "tofu"
+            tofu.write_text('#!/bin/bash\nprintf "%s\\n" "$*"\n')
+            tofu.chmod(0o755)
+            archive = io.BytesIO()
+            with tarfile.open(fileobj=archive, mode="w") as writer:
+                contents = b"# reviewed test source\n"
+                file = tarfile.TarInfo("tofu/keycloak-host/main.tf")
+                file.size = len(contents)
+                writer.addfile(file, io.BytesIO(contents))
+            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials))
+            for mode, target in (("keycloak-tunnel-plan", "cloudflare_zero_trust_tunnel_cloudflared.keycloak"),
+                                 ("keycloak-peer-plan", 'linode_instance.peer["prod-keycloak-2"]')):
+                with self.subTest(mode=mode):
+                    tool = ["bash", script, mode]
+                    expected = ["init -input=false -lockfile=readonly -no-color",
+                                f"plan -input=false -lock=false -no-color -target={target}"]
+                    result = subprocess.run(tool + ["tofu/keycloak-host"], input=archive.getvalue(), capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.decode().splitlines(), expected)
+                    for bad in (["tofu/customers"], ["tofu/keycloak-host", "drill"]):
+                        refused = subprocess.run(tool + bad, input=archive.getvalue(), capture_output=True, env=env)
+                        self.assertNotEqual(refused.returncode, 0)
+                        self.assertEqual(refused.stdout, b"")
+
+
 if __name__ == "__main__":
     unittest.main()

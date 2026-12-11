@@ -161,7 +161,7 @@ workspace=''
         key_address = 'tailscale_tailnet_key.peer["prod-keycloak-2"]'
         args = ("tofu/keycloak-host", SHA, "--keycloak-production-peer-only")
         firewall = dict(address="linode_firewall.keycloak", change=dict(
-            actions=["no-op"], after=dict(id="12345", inbound_policy="DROP", inbound=[]),
+            actions=["no-op"], after=dict(id="12345", disabled=False, inbound_policy="DROP", inbound=[], devices=[]),
         ))
         host = dict(address=host_address, change=dict(actions=["create"], before=None, after=dict(
             label="prod-keycloak-2", region="ap-southeast", type="g6-standard-2", image="linode/ubuntu26.04",
@@ -205,14 +205,20 @@ workspace=''
 
         done = copy.deepcopy(expired)
         done["resource_changes"][1]["change"]["actions"] = ["no-op"]
+        done["resource_changes"][1]["change"]["after"]["id"] = "123"
         firewall_after = firewall["change"]["after"]
+        attached = dict(firewall_after, devices=[{"type": "linode", "entity_id": 123}])
+        done["resource_changes"][0]["change"]["after"] = attached
         done["resource_drift"].append(dict(address="linode_firewall.keycloak", change=dict(
-            actions=["update"], before=firewall_after, after=dict(firewall_after, devices=[{"id": 1}]),
+            actions=["update"], before=firewall_after, after=attached,
         )))
         noop = self.run_apply(done, *args)
         self.assertEqual(noop.returncode, 0, noop.stderr)
         self.assertIn("already provisioned", noop.stdout)
         self.assertNotIn("tofu apply", noop.stdout)
+        detached = copy.deepcopy(done)
+        detached["resource_changes"][0]["change"]["after"]["devices"].clear()
+        self.assertNotEqual(self.run_apply(detached, *args).returncode, 0)
         done["resource_drift"][1]["change"]["before"] = dict(firewall_after, inbound_policy="ACCEPT")
         self.assertNotEqual(self.run_apply(done, *args).returncode, 0)
 

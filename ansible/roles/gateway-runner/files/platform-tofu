@@ -5,6 +5,8 @@
 #                                             checkout
 #   platform-tofu plan tofu/customers --reef-support-only
 #                                             preview the four Reef additions
+#   platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only
+#   platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
@@ -284,9 +286,13 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 plan() {
   local what=plan stack="${1:-}" name src
   if [ $# -ne 1 ]; then
-    [ $# -eq 2 ] && [ "$stack" = tofu/customers ] &&
-      [ "$2" = --reef-support-only ] && [ -z "$workspace" ] || usage
-    what=reef-support-plan
+    [ $# -eq 2 ] && [ -z "$workspace" ] || usage
+    case "$stack:$2" in
+      tofu/customers:--reef-support-only) what=reef-support-plan ;;
+      tofu/keycloak-host:--keycloak-tunnel-only) what=keycloak-tunnel-plan ;;
+      tofu/keycloak-host:--keycloak-production-peer-only) what=keycloak-peer-plan ;;
+      *) usage ;;
+    esac
   fi
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
@@ -2170,9 +2176,15 @@ for row in plan.get("resource_changes", []):
     rows[address] = change
 
 vm, fw, auth = (rows[address] for address in (host, firewall, key))
-if fw["actions"] != ["no-op"] or fw["after"]["inbound_policy"] != "DROP" or fw["after"]["inbound"] != []:
+rules = fw["after"]
+if (fw["actions"] != ["no-op"] or rules["disabled"] is not False
+        or rules["inbound_policy"] != "DROP" or rules["inbound"] != []):
     refuse()
 if vm["actions"] == auth["actions"] == ["no-op"]:
+    peer_id = vm["after"]["id"]
+    if not peer_id or not any(device["type"] == "linode" and str(device["entity_id"]) == str(peer_id)
+                              for device in rules["devices"]):
+        refuse()
     print("present")
     sys.exit(0)
 if plan.get("applyable") is False or vm["actions"] != ["create"] or vm["before"] is not None:
@@ -2180,7 +2192,7 @@ if plan.get("applyable") is False or vm["actions"] != ["create"] or vm["before"]
 vm = vm["after"]
 if (vm["label"] != "prod-keycloak-2" or vm["region"] != "ap-southeast"
         or vm["type"] != "g6-standard-2" or vm["image"] != "linode/ubuntu26.04"
-        or not fw["after"]["id"] or str(vm["firewall_id"]) != str(fw["after"]["id"])
+        or not rules["id"] or str(vm["firewall_id"]) != str(rules["id"])
         or set(vm["tags"]) != {"prod", "keycloak", "platform"}
         or vm["backups_enabled"] is not False or len(vm["authorized_keys"]) != 1
         or not settings_match(auth["after"])):
