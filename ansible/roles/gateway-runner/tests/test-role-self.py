@@ -910,7 +910,7 @@ class RoleSelfTests(unittest.TestCase):
                 native.native_admission.assert_called_with(["status", journal], direct_role=True)
                 command, = run.call_args.args
                 self.assertEqual(command[0], "/usr/bin/journalctl")
-                self.assertIn("--unit=platform-archive-runner.service", command)
+                self.assertIn("_SYSTEMD_UNIT=platform-archive-runner.service", command)
                 self.assertIn("--lines=1", command)
                 self.assertIn(f"--grep=^{marker}", command)
             run.return_value = mock.Mock(stdout="", stderr="", returncode=1)

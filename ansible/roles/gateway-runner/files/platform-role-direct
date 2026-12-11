@@ -113,9 +113,9 @@ def archive_stop_status(native, request_id):
     marker = f"platform-order-runner: archive {request_id} stopped: "
     try:
         result = subprocess.run([
-            journalctl, "--quiet", "--no-pager", "--unit=platform-archive-runner.service",
+            journalctl, "--quiet", "--no-pager",
             "--since=-30 days", "--case-sensitive=yes", "--lines=1", "--output=cat",
-            f"--grep=^{marker}",
+            f"--grep=^{marker}", "_SYSTEMD_UNIT=platform-archive-runner.service",
         ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}, timeout=8)
     except subprocess.TimeoutExpired:
