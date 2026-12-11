@@ -27,8 +27,9 @@ import yaml
 ROLE = Path(__file__).resolve().parents[1]
 REPO = ROLE.parents[2]
 DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-SHELF = DEFAULTS["platform_shelf_tools"] + [
+DECLARED_SHELF = DEFAULTS["platform_shelf_tools"] + [
     dict(item, dir="sbin", mode="0755") for item in DEFAULTS["platform_mint_scripts"]]
+SHELF = [item for item in DECLARED_SHELF if item["dest"] != "platform-keycloak-rehearsal"]
 PLAIN = set(DEFAULTS["platform_shelf_plain"])
 A, B = "a" * 40, "b" * 40
 NO_SKIP = os.environ.get("PLATFORM_TEST_NO_SKIP") == "1"
@@ -242,17 +243,18 @@ class ShelfIdentity(unittest.TestCase):
         name: gateway-runner
         tasks_from: name-shelf
     - ansible.builtin.copy:
-        content: '{{ {"shelf": platform_shelf} | to_json }}'
+        content: '{{ {"shelf": platform_shelf, "tools": platform_shelf_all | map(attribute="dest") | list} | to_json }}'
         dest: '{{ result_file }}'
         mode: '0600'
 """)
 
-    def name_shelf(self, check=False):
+    def name_shelf(self, check=False, extra=None):
         self.result.unlink(missing_ok=True)
         values = dict(platform_repo_root=str(self.source),
                       platform_tools_dir=str(self.root / "tools"),
                       platform_shelf_tools=[self.item], platform_mint_scripts=[],
                       result_file=str(self.result))
+        values.update(extra or {})
         env = dict(os.environ, ANSIBLE_CONFIG=str(self.config),
                    ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
@@ -276,6 +278,17 @@ class ShelfIdentity(unittest.TestCase):
         done = self.name_shelf()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(json.loads(self.result.read_text())["shelf"], self.expected(data))
+
+    def test_the_rehearsal_runner_needs_its_own_opt_in(self):
+        self.asset.write_text("#!/bin/sh\ntrue\n")
+        rehearsal = "platform-keycloak-rehearsal"
+        mint = [dict(src="tool", dest=rehearsal)]
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                done = self.name_shelf(extra=dict(
+                    platform_mint_scripts=mint, platform_keycloak_rehearsal_enabled=enabled))
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(rehearsal in json.loads(self.result.read_text())["tools"], enabled)
 
     def test_binary_identity_uses_exact_bytes_and_changes_with_them(self):
         names = []
@@ -335,7 +348,7 @@ class ShelfList(unittest.TestCase):
     def test_every_tool_a_caller_names_is_on_the_shelf(self):
         # A script's own-shelf paths, the unit files and the sudo rules. A tool
         # missing from the list would leave a link that points at nothing.
-        on_shelf = {(sub(item), item["dest"]) for item in SHELF}
+        on_shelf = {(sub(item), item["dest"]) for item in DECLARED_SHELF}
         plain = {("libexec/platform-runner", "platform-operator-command"), ("sbin", "platform-device-pickup"),
                  ("libexec/platform-runner", "platform-secret-register")}
         sources = [p for p in (ROLE / "files").glob("platform-*") if p.is_file()]

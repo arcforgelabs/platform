@@ -267,6 +267,8 @@ platform_shelf_plain: [platform-role-self, platform-github-token, platform-plan-
 
 # The key mint scripts, on the tool shelf (above), root-owned, so sudo never
 # runs a file an operator can change.
+# Install the hosted sign-in rehearsal only in its own reviewed rollout.
+platform_keycloak_rehearsal_enabled: false
 platform_mint_scripts:
   - src: ansible/roles/gateway-runner/files/platform-octopool
     dest: platform-octopool
