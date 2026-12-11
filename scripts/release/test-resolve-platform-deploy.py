@@ -84,27 +84,45 @@ class ReleaseCutTests(unittest.TestCase):
             exact = {f"releases/tags/{beta['tag_name']}": beta}.__getitem__
             self.assertEqual(record, resolve("console-production", "beta", "", prepared=record, get=exact))
 
-    def test_required_actions_ci_rejects_conflicting_results(self):
+    def test_only_the_latest_ci_attempt_for_the_exact_branch_can_admit_a_cut(self):
         sha = "a" * 40
-        good = {"head_sha": sha, "status": "completed", "conclusion": "success",
-                "app": {"slug": "github-actions"}, "id": 20, "check_suite": {"id": 10}}
+        good = {"head_sha": sha, "head_branch": "main", "path": tool["CI_WORKFLOW"], "event": "push",
+                "head_repository": {"full_name": tool["REPO"]}, "status": "completed", "conclusion": "success",
+                "run_number": 20, "id": 40, "run_attempt": 2}
+        runs = [good, {**good, "run_number": 19, "conclusion": "failure"},
+                {**good, "run_number": 21, "head_branch": "feature", "conclusion": "failure"}]
+        gate = {"name": "platform/ci-gate", "head_sha": sha, "status": "completed", "conclusion": "success"}
 
-        def result(*checks):
-            return lambda _, **kwargs: [{"check_runs": [check]} for check in checks]
+        def get(path, *, pages):
+            self.assertTrue(pages)
+            if path.startswith("actions/workflows/ci.yml/runs?"):
+                return [{"workflow_runs": runs}]
+            self.assertEqual("actions/runs/40/attempts/2/jobs?per_page=100", path)
+            return [{"jobs": [gate]}]
 
-        tool["verify_ci"](sha, result(good, {**good, "id": 19, "conclusion": "failure"}))
+        tool["verify_ci"](sha, "main", get)
+        gate["head_sha"] = "b" * 40
+        with self.assertRaisesRegex(ValueError, "platform/ci-gate did not pass"):
+            tool["verify_ci"](sha, "main", get)
         for other in [{"conclusion": "failure"}, {"status": "in_progress"}]:
+            runs.append({**good, "run_number": 22, **other})
             with self.subTest(other=other), self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
-                tool["verify_ci"](sha, result(good, {**good, "check_suite": {"id": 11}, **other}))
-        with self.assertRaisesRegex(ValueError, "incomplete suite evidence"):
-            tool["verify_ci"](sha, result({**good, "head_sha": "b" * 40}))
+                tool["verify_ci"](sha, "main", get)
+            runs.pop()
 
     def test_last_published_beta_ignores_other_trains_and_drafts(self):
         most_recent = release("v2026.12.10-beta.2", prerelease=True)
         entries = [most_recent, release("v2026.12.10-beta.3", draft=True, prerelease=True),
                    release("v2026.12.11-beta.5", prerelease=True)]
-        self.assertEqual(most_recent["tag_name"], tool["published_beta"](
-            "2026.12.10", lambda _, **kwargs: [entries]))
+        lookup = tool["published_beta"]
+        get = lambda _, **kwargs: [entries]
+        verify = Mock(return_value=("a" * 40, 123))
+        with patch.dict(lookup.__globals__, {"verify_release": verify}):
+            self.assertEqual("a" * 40, lookup("2026.12.10", get))
+            verify.assert_called_once_with(most_recent, get)
+            verify.side_effect = ValueError("no publication evidence")
+            with self.assertRaisesRegex(ValueError, "no publication evidence"):
+                lookup("2026.12.10", get)
 
     def test_release_branch_rejects_a_commit_without_a_reviewed_main_pick(self):
         sha = "a" * 40

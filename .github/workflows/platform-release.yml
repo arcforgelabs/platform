@@ -41,8 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
-      checks: read
       attestations: write
       id-token: write
     env:
@@ -82,9 +82,8 @@ jobs:
           target="$(git rev-parse "origin/$from^{commit}")"
         fi
         if [ "$KIND" = stable ]; then
-          latest_beta="$(python3 -I scripts/release/resolve-platform-deploy.py published-beta "$TRAIN")"
-          [ "$(git cat-file -t "refs/tags/$latest_beta")" = tag ] || { echo "stable needs an annotated beta tag"; exit 1; }
-          [ "$(git rev-parse "refs/tags/$latest_beta^{commit}")" = "$target" ] || { echo "publish the changed head as a beta first"; exit 1; }
+          latest_beta_sha="$(python3 -I scripts/release/resolve-platform-deploy.py published-beta "$TRAIN")"
+          [ "$latest_beta_sha" = "$target" ] || { echo "publish the changed head as a beta first"; exit 1; }
         fi
         source_branch="$branch"
         case "$KIND" in

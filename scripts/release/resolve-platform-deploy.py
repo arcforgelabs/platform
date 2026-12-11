@@ -21,6 +21,7 @@ CONSOLE = "console-production"
 CHANNELS = {"dev", "beta", "stable"}
 BUNDLE = "tofu/console/bundle"
 PUBLISHER = ".github/workflows/platform-release.yml"
+CI_WORKFLOW = ".github/workflows/ci.yml"
 PUBLICATION_RECORD = "platform-release.json"
 TAG = re.compile(r"v([0-9]{4})[.]([1-9][0-9]?)[.]([1-9][0-9]*)(?:-beta[.]([1-9][0-9]*))?")
 SHA = r"[0-9a-f]{40}"
@@ -66,7 +67,8 @@ def published_beta(train, get=github):
     prefix = f"v{train}-beta."
     releases = (item for page in get("releases?per_page=100", pages=True) for item in page
                 if item.get("tag_name", "").startswith(prefix))
-    return latest_release(releases, "beta")["tag_name"]
+    sha, _ = verify_release(latest_release(releases, "beta"), get)
+    return sha
 
 
 def legacy_publication(release, tag, sha, branch, get):
@@ -114,29 +116,34 @@ def attested_publication(tag, sha, branch, get):
     return run_id
 
 
-def verify_ci(sha, get):
-    pages = get(f"commits/{sha}/check-runs?check_name=platform%2Fci-gate&filter=all&per_page=100", pages=True)
-    latest = {}
-    for check in (item for page in pages for item in page["check_runs"]):
-        if check.get("app", {}).get("slug") != "github-actions":
-            continue
-        suite = check.get("check_suite", {}).get("id")
-        check_id = check.get("id")
-        require(type(suite) is int and type(check_id) is int and check.get("head_sha") == sha,
-                "GitHub Actions platform/ci-gate has incomplete suite evidence")
-        if suite not in latest or check_id > latest[suite]["id"]:
-            latest[suite] = check
-    require(latest and all(check.get("status") == "completed" and check.get("conclusion") == "success"
-                           for check in latest.values()),
-            "GitHub Actions platform/ci-gate is missing, incomplete or failed")
+def verify_ci(sha, branch, get):
+    query = urlencode({"head_sha": sha, "branch": branch, "per_page": 100})
+    pages = get(f"actions/workflows/ci.yml/runs?{query}", pages=True)
+    runs = [item for page in pages for item in page["workflow_runs"]
+            if item.get("path") == CI_WORKFLOW and item.get("head_sha") == sha
+            and item.get("head_branch") == branch and item.get("event") in {"push", "workflow_dispatch"}
+            and item.get("head_repository", {}).get("full_name") == REPO]
+    require(runs and all(type(item.get("run_number")) is int for item in runs),
+            "no Platform CI run for the exact source")
+    latest = max(runs, key=lambda item: item["run_number"])
+    run_id, attempt = latest.get("id"), latest.get("run_attempt")
+    require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
+            and latest.get("status") == "completed" and latest.get("conclusion") == "success",
+            "latest Platform CI attempt is missing, incomplete or failed")
+    pages = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", pages=True)
+    gates = [job for page in pages for job in page["jobs"] if job.get("name") == "platform/ci-gate"]
+    require(len(gates) == 1 and gates[0].get("head_sha") == sha and gates[0].get("status") == "completed"
+            and gates[0].get("conclusion") == "success", "GitHub Actions platform/ci-gate did not pass")
 
 
 def verify_source(sha, branch, get):
     require(re.fullmatch(SHA, sha) and (branch == "main" or re.fullmatch(
         r"release/[0-9]{4}[.][1-9][0-9]?[.][1-9][0-9]*", branch)), "invalid release source or branch")
     run("git", "merge-base", "--is-ancestor", sha, f"refs/remotes/origin/{branch}")
+    ci_branch = "main"
     if get(f"compare/{sha}...main?per_page=1").get("status") not in {"identical", "ahead"}:
         require(branch != "main", "release source no longer belongs to main")
+        ci_branch = branch
         script = Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files/platform-role-self"
         owner = runpy.run_path(str(script))
 
@@ -149,7 +156,7 @@ def verify_source(sha, branch, get):
             owner["reviewed_train_picks"](read, REPO, "", branch)
         except owner["Refused"] as error:
             raise ValueError(str(error)) from None
-    verify_ci(sha, get)
+    verify_ci(sha, ci_branch, get)
 
 
 def verify_release(release, get=github):

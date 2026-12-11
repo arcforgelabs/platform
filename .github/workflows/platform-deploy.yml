@@ -33,7 +33,6 @@ jobs:
       actions: read
       attestations: read
       contents: read
-      checks: read
     outputs:
       environment_id: ${{ steps.protection.outputs.environment_id }}
       environment_updated: ${{ steps.protection.outputs.updated_at }}
@@ -73,7 +72,6 @@ jobs:
     permissions:
       actions: read
       attestations: read
-      checks: read
       contents: read
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
