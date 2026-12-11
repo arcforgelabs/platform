@@ -902,8 +902,14 @@ class RoleSelfTests(unittest.TestCase):
               mock.patch.object(direct.subprocess, "run") as run):
             for reason, expected in (
                     ("the standing minter could not preview a replacement backup key", "backup-minter-preview-failed"),
+                    ("Keycloak request failed; nothing deployed", "owner-lookup-unavailable"),
+                    ("the archive request must come from an account Owner", "owner-check-failed"),
                     ("tofu plan in tofu/customers@box-c235hc exited 2", "provider-plan-failed"),
-                    ("platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
+                    ("the tofu/customers@box-c235hc plan cannot be read", "provider-plan-unreadable"),
+                    ("unsupported code and data pair: private fixture path", "unsupported-customer-file"),
+                    ("[capture] platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
+                    ("[source-plan] fixture log data", "archive-source-plan-failed"),
+                    ("[unknown-label] fixture log data", "unclassified-stop"),
                     ("fixture log data", "unclassified-stop")):
                 run.return_value = mock.Mock(stdout=marker + reason + "\n", stderr="", returncode=0)
                 with self.subTest(reason=reason), mock.patch("builtins.print") as output:
