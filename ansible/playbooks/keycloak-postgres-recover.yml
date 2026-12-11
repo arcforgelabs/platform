@@ -1,0 +1,90 @@
+---
+- name: Restore the local Customer Keycloak service before the managed writer starts
+  hosts: prod-keycloak
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    keycloak_recovery_dir: /var/lib/keycloak-cutover
+  tasks:
+    - name: Check the recovery boundary
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/arcforge/secrets/keycloak/local-db-hold
+        - "{{ keycloak_recovery_dir }}/managed-writer"
+      register: keycloak_recovery
+
+    - name: Authorize local recovery only before managed writes
+      ansible.builtin.assert:
+        that:
+          - keycloak_recovery.results[0].stat.isreg | default(false)
+          - not keycloak_recovery.results[1].stat.exists
+        fail_msg: The managed writer may have accepted data. Recover it before changing database authority.
+
+    - name: Restore the original deployment files from the root-only copy
+      ansible.builtin.copy:
+        src: "{{ keycloak_recovery_dir }}/{{ item.file }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { file: compose.yaml, dest: /opt/keycloak/compose.yaml, mode: "0644" }
+        - { file: keycloak.env, dest: /etc/arcforge/secrets/keycloak/keycloak.env, mode: "0600" }
+        - { file: keycloak.service, dest: /etc/systemd/system/keycloak.service, mode: "0644" }
+      no_log: true
+
+    - name: Verify the original connector list for this recovery
+      ansible.builtin.slurp:
+        src: "{{ keycloak_recovery_dir }}/connectors"
+      register: keycloak_saved_connectors
+
+    - name: Require a known list of original connector units
+      ansible.builtin.assert:
+        that:
+          - keycloak_connectors | length > 0
+          - keycloak_connectors | difference(['cloudflared.service', 'cloudflared-replica.service']) | length == 0
+      vars:
+        keycloak_connectors: "{{ (keycloak_saved_connectors.content | b64decode).splitlines() | reject('equalto', '') | list }}"
+
+    - name: Bring up the original local Keycloak and database
+      ansible.builtin.command:
+        argv: [docker, compose, "--project-directory", /opt/keycloak, up, "-d", "--wait", "--wait-timeout", "300"]
+      changed_when: true
+
+    - name: Find the restored original services
+      ansible.builtin.command:
+        argv: [docker, compose, "--project-directory", /opt/keycloak, ps, "-q", "{{ item }}"]
+      loop: [db, keycloak]
+      register: keycloak_recovered_containers
+      changed_when: false
+      failed_when: keycloak_recovered_containers.stdout is not match('^[0-9a-f]{64}$')
+
+    - name: Restore the original container restart policies
+      ansible.builtin.command:
+        argv: [docker, update, "--restart=unless-stopped", "{{ item.stdout }}"]
+      loop: "{{ keycloak_recovered_containers.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+
+    - name: Restore the Keycloak boot and backup schedule
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      loop: [keycloak.service, keycloak-backup.timer]
+
+    - name: Restore the original public connectors
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: "{{ (keycloak_saved_connectors.content | b64decode).splitlines() | reject('equalto', '') | list }}"
+
+    - name: Release the hold once the original service is healthy
+      ansible.builtin.file:
+        path: /etc/arcforge/secrets/keycloak/local-db-hold
+        state: absent

@@ -39,6 +39,12 @@ Steps (tofu/keycloak-host/README.md, "Apply"):
     master-frontend        set the master browser sign-in origin to the private host
     master-admin-enroll    prepare the named emergency account in an attended terminal
     master-admin-activate  verify passkey enrollment and grant the master admin role
+    postgres-intake    save the Sydney application login to OpenBao
+    postgres-grant     grant that login CREATE on the Sydney branch's public schema
+    postgres-prepare   stage the idle peer and check the empty writer
+    postgres-cutover   move the production database and start the two nodes
+    postgres-recover   recover the old writer before managed writes are enabled
+    postgres-verify    verify public failover with each node stopped in turn
 
 Each step is scripts/keycloak/gateway-deploy.sh <step>. An operator on
 prod-forge-gateway has no root shell, and only root signs in to OpenBao
@@ -79,6 +85,7 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 EMERGENCY_ADMIN_STEPS = ("master-admin-enroll", "master-admin-activate")
 CONNECTOR_STEPS = ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync")
+POSTGRES_STEPS = ("postgres-intake", "postgres-grant", "postgres-prepare", "postgres-cutover", "postgres-recover", "postgres-verify")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 
@@ -90,9 +97,9 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in STEPS + CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS or not REF.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in STEPS + CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS or not REF.fullmatch(argv[1]):
         raise SystemExit(__doc__.split("\n\n")[1])
-    if argv[0] in CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS and argv[1] == "main":
+    if argv[0] in CONNECTOR_STEPS + EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS and argv[1] == "main":
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -140,11 +147,11 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if step in EMERGENCY_ADMIN_STEPS and (os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty()):
-        raise SystemExit("emergency admin enrollment requires Samuel's attended hardware operator session")
+    if step in EMERGENCY_ADMIN_STEPS + POSTGRES_STEPS and (os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty()):
+        raise SystemExit("this Customer Keycloak job requires Samuel's attended hardware operator session")
     # The normal playbook can restart the original connector. Serialize it
     # with connector installation and the one-at-a-time stop test.
-    serialized = step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS)
+    serialized = step in ("playbook", *CONNECTOR_STEPS, *EMERGENCY_ADMIN_STEPS, *POSTGRES_STEPS)
     with (open(PLAYBOOK_LOCK, "a") if serialized else nullcontext()) as lock:
         if serialized:
             try:

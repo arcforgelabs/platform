@@ -48,3 +48,4 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not keycloak_private_start | bool

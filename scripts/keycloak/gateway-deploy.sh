@@ -19,7 +19,7 @@
 #   master-frontend: private browser sign-in origin for master
 #
 # The keys live in OpenBao at secret/keycloak-customer/{tunnel,admin-client,
-# r2-backup,management-client} (kv-v2). The gateway reads them at deploy; the box never calls
+# r2-backup,management-client,planetscale} (kv-v2). The gateway reads them at deploy; the box never calls
 # OpenBao. mint-token --openbao-path keycloak-customer/r2-backup (#658) mints
 # the R2 key, with fields r2_access_key_id and r2_secret_access_key. A key is written
 # with check-and-set 0, so a second run never overwrites it. Values move
@@ -32,6 +32,7 @@
 KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
+MANAGED_STATE=/var/lib/platform-keycloak/planetscale-live
 # platform-tofu apply runs one named commit of main (#1306 step 1b), not this
 # tree. platform-keycloak unpacks this tree in a folder named by its commit,
 # so the apply runs the same commit as this script.
@@ -42,16 +43,17 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify) ;; *) usage ;; esac
 
 need_root
 # The two connector jobs use the token already on prod-keycloak.
 # They need no OpenBao lookup or theme download.
 case "$step" in
   connector-install | connector-failover)
+    [ ! -f "$MANAGED_STATE" ] || die "use postgres-verify for the two-host production deployment"
     cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
     exec ansible-playbook playbooks/keycloak-connector.yml --limit prod-keycloak \
       -e "connector_operation=${step#connector-}"
@@ -139,7 +141,7 @@ connector-token-sync() {
   )
 }
 
-playbook() {
+stage_playbook() {
   local f
   for f in tunnel admin-client r2-backup; do has "$f" || die "no secret/$KV/$f; run the keys step first"; done
   run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
@@ -159,9 +161,98 @@ playbook() {
   # read-only token, checked against the role's pin, copied to the box.
   "$FETCH_THEME" "$REPO/ansible/roles/keycloak/defaults/main.yml" "$run/theme.jar" ||
     die "could not fetch the pinned theme JAR; nothing changed on the box"
+}
+
+playbook() {
+  if [ -f "$MANAGED_STATE" ]; then
+    postgres_playbook roll
+    return
+  fi
+  stage_playbook
   (cd "$REPO/ansible" && ansible-playbook playbooks/keycloak.yml --diff \
     -e "keycloak_theme_jar=$run/theme.jar" \
     -e "keycloak_controller_secrets=$run/host.json")
+}
+
+postgres-intake() {
+  local host username password
+  [ -t 0 ] || die "use the attended hardware terminal"
+  read -rs -p 'PlanetScale direct Sydney endpoint: ' host && printf '\n' || die 'connection entry cancelled'
+  read -rs -p 'PlanetScale role username: ' username && printf '\n' || die 'connection entry cancelled'
+  read -rs -p 'PlanetScale role password: ' password && printf '\n' || die 'connection entry cancelled'
+  [[ "$host" =~ ^aws-ap-southeast-2-[0-9]+[.]pg[.]psdb[.]cloud$ &&
+     "$username" =~ ^pscale_api_[a-z0-9]+[.]uyuuhs590znj$ &&
+     "$password" =~ ^[A-Za-z0-9_-]{24,}$ ]] || die "connection is not for the direct Sydney Keycloak branch"
+  # printf is a Bash builtin. No password is put in another process's argv.
+  printf '%s\n' "$host" "$username" "$password" |
+    jq -Rn '[inputs] | {host:.[0],username:.[1],password:.[2]}' |
+    bao kv put -mount=secret -cas=0 "$KV/planetscale" - >/dev/null 2>&1 ||
+      die "OpenBao did not accept a new login at the fixed path"
+  say "Saved the production Keycloak login in OpenBao"
+}
+
+postgres-grant() {
+  local host username admin password client=/usr/lib/postgresql/18/bin/psql
+  [ -t 0 ] || die "use the attended hardware terminal"
+  [ ! -f "$MANAGED_STATE" ] || die "the managed writer is already live"
+  [ -x "$client" ] || die "the PostgreSQL 18 client is missing from the installed gateway"
+  host="$(field planetscale host)" && username="$(field planetscale username)" ||
+    die "save the dedicated application login first"
+  [[ "$host" =~ ^aws-ap-southeast-2-[0-9]+[.]pg[.]psdb[.]cloud$ &&
+     "$username" =~ ^pscale_api_[a-z0-9]+[.]uyuuhs590znj$ ]] ||
+    die "the saved credentials are not for the Sydney Keycloak branch"
+  read -rs -p 'Temporary PlanetScale administrative role username: ' admin && printf '\n' || die 'grant cancelled'
+  read -rs -p 'Temporary PlanetScale administrative role password: ' password && printf '\n' || die 'grant cancelled'
+  [[ "$admin" =~ ^pscale_api_[a-z0-9]+[.]uyuuhs590znj$ && "$admin" != "$username" &&
+     "$password" =~ ^[A-Za-z0-9_-]{24,}$ ]] || die "use a separate temporary admin login for the same branch"
+  # Run only the schema grant, under the schema owner's identity. Keep the
+  # temporary password in the environment of this one process.
+  PGHOST="$host" PGPORT=5432 PGDATABASE=postgres PGUSER="$admin" PGPASSWORD="$password" \
+    PGSSLMODE=verify-full PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt PGSSLNEGOTIATION=direct \
+    PGCONNECT_TIMEOUT=10 PGTARGETSESSIONATTRS=read-write \
+    "$client" -Xq -v ON_ERROR_STOP=1 --set="keycloak_role=${username%%.*}" >/dev/null 2>&1 <<'SQL' ||
+BEGIN;
+SET LOCAL ROLE postgres;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '15s';
+GRANT CREATE ON SCHEMA public TO :"keycloak_role";
+SELECT 1 / CASE WHEN has_schema_privilege(:'keycloak_role', 'public', 'CREATE') THEN 1 ELSE 0 END;
+COMMIT;
+SQL
+    die "PlanetScale did not accept the public schema grant"
+  say "Granted the dedicated login CREATE on the public schema"
+}
+
+postgres_playbook() {
+  local name="$1" status=0
+  if [ "$name" = prepare ] || [ "$name" = cutover ] || [ "$name" = roll ]; then
+    stage_playbook
+    (
+      umask 077
+      bao kv get -format=json -mount=secret "$KV/planetscale" 2>/dev/null |
+        jq -e '.data.data | select(keys == ["host","password","username"])' >"$run/postgres.json"
+      jq --slurpfile pg "$run/postgres.json" '.postgres = $pg[0]' "$run/host.json" >"$run/combined.json"
+    ) || die "could not read or stage the dedicated PlanetScale role"
+  fi
+  (
+    cd "$REPO/ansible"
+    if [ -n "$run" ]; then
+      ansible-playbook "playbooks/keycloak-postgres-$name.yml" \
+        -e "keycloak_controller_secrets=$run/combined.json" -e "keycloak_theme_jar=$run/theme.jar"
+    else
+      ansible-playbook "playbooks/keycloak-postgres-$name.yml"
+    fi
+  ) || status=$?
+  if [ "$status" -ne 0 ]; then
+    if [ "$name" = cutover ]; then
+      say "Cutover interrupted; checking whether the original writer can safely resume"
+      postgres_playbook recover || say "Local recovery did not run or did not complete; reconcile the writer boundary in the journal"
+    fi
+    return "$status"
+  fi
+  if [ "$name" = cutover ]; then
+    (umask 077; printf '%s\n' "$COMMIT" >"$MANAGED_STATE.new"; mv -f "$MANAGED_STATE.new" "$MANAGED_STATE")
+  fi
 }
 
 # Explicit provider variables override the legacy KEYCLOAK_* env entries.
@@ -611,5 +702,9 @@ case "$step" in
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;
   connector-token-check | connector-token-sync) connector-token-sync ;;
+  postgres-prepare) postgres_playbook prepare ;;
+  postgres-cutover) postgres_playbook cutover ;;
+  postgres-recover) postgres_playbook recover ;;
+  postgres-verify) postgres_playbook verify ;;
   *) "$step" ;;
 esac

@@ -45,6 +45,7 @@
   delegate_to: localhost
   become: false
   check_mode: false
+  when: not keycloak_private_start | bool
   tags: [checks]
 
 - name: The admin console is a 404 on the public address
@@ -55,4 +56,5 @@
   delegate_to: localhost
   become: false
   check_mode: false
+  when: not keycloak_private_start | bool
   tags: [checks]

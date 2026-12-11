@@ -1,0 +1,45 @@
+---
+- name: Roll the managed Customer Keycloak nodes through the existing playbook job
+  hosts: prod-keycloak:prod-keycloak-2
+  serial: 1
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    keycloak_use_planetscale: true
+    keycloak_private_start: true
+  pre_tasks:
+    - name: Check the managed database boundary on the original host
+      ansible.builtin.stat:
+        path: /var/lib/keycloak-cutover/managed-writer
+      register: keycloak_managed_hold
+      delegate_to: prod-keycloak
+
+    - name: Require the managed writer before changing either host
+      ansible.builtin.assert:
+        that: keycloak_managed_hold.stat.isreg | default(false)
+
+    - name: Check the other host before draining this host
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+      delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
+
+    - name: Check the other connector before draining this host
+      ansible.builtin.command:
+        argv: [systemctl, is-active, cloudflared.service]
+      changed_when: false
+      delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
+
+    - name: Drain this node
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        state: stopped
+
+  roles:
+    - keycloak
+
+  post_tasks:
+    - name: Rejoin the tunnel after the role verifies the local server
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        state: started

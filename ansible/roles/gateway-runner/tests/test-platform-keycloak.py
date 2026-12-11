@@ -67,24 +67,26 @@ class PlatformKeycloakTests(unittest.TestCase):
             self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH", "PLATFORM_TOFU", "PLATFORM_TOFU_JOB"])
             self.assertEqual(kw["env"]["PLATFORM_TOFU"], f"{pk.TOOLS}/sbin/platform-tofu")
 
-    def test_emergency_admin_requires_samuel_and_an_attended_terminal(self):
+    def test_private_jobs_require_samuel_and_an_attended_terminal(self):
         rs, work = self.fake_role_self()
+        private_steps = pk.EMERGENCY_ADMIN_STEPS + pk.POSTGRES_STEPS
         with self.patched(rs, work), mock.patch.object(pk, "run_step", return_value=0) as run:
             for user, tty in (("another-user", True), ("samuel", False)):
                 with mock.patch.dict(pk.os.environ, {"SUDO_USER": user}), mock.patch.object(
                     pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: tty)
                 ):
-                    with self.assertRaises(SystemExit):
-                        pk.main(["master-admin-enroll", SHA])
+                    for step in private_steps:
+                        with self.assertRaises(SystemExit):
+                            pk.main([step, SHA])
             run.assert_not_called()
             with mock.patch.dict(pk.os.environ, {"SUDO_USER": "samuel"}), mock.patch.object(
                 pk.sys, "stdin", types.SimpleNamespace(isatty=lambda: True)
             ):
-                for step in pk.EMERGENCY_ADMIN_STEPS:
+                for step in private_steps:
                     with self.assertRaises(SystemExit):
                         pk.main([step, "main"])
                     self.assertEqual(pk.main([step, SHA]), 0)
-            self.assertEqual(run.call_args_list, [mock.call(step, SHA) for step in pk.EMERGENCY_ADMIN_STEPS])
+            self.assertEqual(run.call_args_list, [mock.call(step, SHA) for step in private_steps])
 
     def test_the_fetched_tree_is_root_only(self):
         rs, work = self.fake_role_self()

@@ -1,0 +1,31 @@
+---
+- name: Prepare the idle Customer Keycloak peer
+  hosts: keycloak_peer
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    keycloak_use_planetscale: true
+    keycloak_private_start: true
+    keycloak_prepare_only: true
+  roles:
+    - keycloak
+
+- name: Verify the empty PlanetScale writer from both Sydney hosts
+  hosts: prod-keycloak:prod-keycloak-2
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Install the managed database client
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: planetscale-client.yml
+        public: true
+
+    - name: Check the pinned TLS PostgreSQL connection
+      ansible.builtin.script:
+        cmd: >-
+          ../../scripts/keycloak/planetscale-copy.py
+          {{ 'peer' if inventory_hostname == 'prod-keycloak-2' else 'preflight' }}
+          {{ keycloak_postgres_image }} {{ keycloak_planetscale_pool_size }}
+        executable: /usr/bin/python3
+      changed_when: false

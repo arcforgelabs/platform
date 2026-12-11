@@ -2,6 +2,7 @@
 name: keycloak
 
 services:
+{% if not keycloak_use_planetscale | bool %}
   db:
     image: {{ keycloak_postgres_image }}
     restart: unless-stopped
@@ -17,6 +18,7 @@ services:
       test: ["CMD", "pg_isready", "-U", "keycloak", "-d", "keycloak"]
       interval: 10s
       retries: 6
+{% endif %}
 
   keycloak:
     # Built on the box by the role (Containerfile), never pulled.
@@ -34,16 +36,24 @@ services:
       retries: 3
       start_period: 120s
       start_interval: 1s
+{% if not keycloak_use_planetscale | bool %}
     depends_on:
       db:
         condition: service_healthy
+{% endif %}
     environment:
       # The build options, as baked into the image (keycloak_build_env).
 {% for k, v in keycloak_build_env.items() %}
       {{ k }}: "{{ v }}"
 {% endfor %}
+{% if keycloak_use_planetscale | bool %}
+      KC_CACHE_EMBEDDED_MTLS_ENABLED: "true"
+      KC_CACHE_EMBEDDED_NETWORK_EXTERNAL_ADDRESS: "{{ keycloak_cluster_address }}"
+      KC_DB_POOL_MAX_SIZE: "{{ keycloak_planetscale_pool_size }}"
+{% else %}
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
       KC_DB_USERNAME: keycloak
+{% endif %}
       # The public front end and the tailnet-only admin console.
       KC_HOSTNAME: https://{{ keycloak_hostname }}
       KC_HOSTNAME_ADMIN: https://{{ keycloak_admin_hostname }}
@@ -67,14 +77,26 @@ services:
       # Loopback only: cloudflared and tailscale serve are the only callers.
       - 127.0.0.1:8080:8080
       - 127.0.0.1:9000:9000
+{% if keycloak_use_planetscale | bool %}
+      - "{{ keycloak_cluster_address }}:7800:7800"
+      - "{{ keycloak_cluster_address }}:57800:57800"
+{% endif %}
+{% if keycloak_use_planetscale | bool %}
+    volumes:
+      - /etc/ssl/certs/ca-certificates.crt:/etc/keycloak-db-ca.pem:ro
+    networks: [egress]
+{% else %}
     networks: [internal, egress]
 
 volumes:
   db: {}
+{% endif %}
 
 networks:
+{% if not keycloak_use_planetscale | bool %}
   # The database has no route out.
   internal:
     internal: true
+{% endif %}
   # Keycloak sends mail through the Google Workspace relay.
   egress: {}

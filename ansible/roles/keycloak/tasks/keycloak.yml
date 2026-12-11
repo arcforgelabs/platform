@@ -91,8 +91,8 @@
       Type=oneshot
       RemainAfterExit=true
       WorkingDirectory={{ keycloak_dir }}
-      ExecStart=/usr/bin/docker compose up -d --wait --remove-orphans
-      ExecStop=/usr/bin/docker compose down
+      ExecStart=/usr/bin/docker compose up -d --wait{{ '' if keycloak_use_planetscale | bool else ' --remove-orphans' }}
+      ExecStop=/usr/bin/docker compose {{ 'stop keycloak' if keycloak_use_planetscale | bool else 'down' }}
       TimeoutStartSec=300
 
       [Install]
@@ -108,6 +108,7 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not keycloak_prepare_only | bool
 
 - name: Run the handlers now
   ansible.builtin.meta: flush_handlers
@@ -121,10 +122,13 @@
 # database too.
 - name: Swap the containers that changed
   ansible.builtin.command:
-    argv: [docker, compose, up, --detach, --wait, --wait-timeout, "300", --remove-orphans]
+    argv: >-
+      {{ ['docker', 'compose', 'up', '--detach', '--wait', '--wait-timeout', '300'] +
+         ([] if keycloak_use_planetscale | bool else ['--remove-orphans']) }}
     chdir: "{{ keycloak_dir }}"
   register: keycloak_swap
   changed_when: keycloak_swap.stderr is search('Recreate|Creat|Starting')
+  when: not keycloak_prepare_only | bool
 
 # The folder of the old theme mount. The container no longer reads it.
 - name: Remove the old theme mount folder
