@@ -23,6 +23,7 @@ test("grants the admitted turn access to only its own desktop connection", async
   const methods = new Map();
   let createTool;
   plugin.register({
+    session: { controls: { registerControlUiDescriptor() {} } },
     registerGatewayMethod: (name, handler) => methods.set(name, handler),
     registerTool: factory => { createTool = factory; },
   });
@@ -74,4 +75,78 @@ test("grants the admitted turn access to only its own desktop connection", async
   assert.throws(() => request("claim", { runId, id: action.id }), /no longer pending/);
   request("close", { runId });
   await assert.rejects(tool.execute("call", { kind: "inspect" }), /no local browser tab/);
+});
+
+test("keeps completed handoffs with their own inline invocation and originating connection", async () => {
+  const methods = new Map();
+  const events = [];
+  let toolFactory;
+  let runId;
+  plugin.register({
+    session: { controls: { registerControlUiDescriptor(descriptor) {
+      assert.equal(descriptor.id, "browser-handoff");
+      assert.equal(descriptor.surface, "inline");
+    } } },
+    inlineView: (viewId, payload, options) => ({
+      details: { pluginInlineView: { viewId, payload, ...options } },
+    }),
+    registerGatewayMethod: (name, handle) => methods.set(name, handle),
+    registerTool: factory => { toolFactory = factory; },
+  });
+  const desktop = { connId: "desktop", connectionSignal: new AbortController().signal };
+  const other = { connId: "other", connectionSignal: new AbortController().signal };
+  const sessionKey = "agent:main:desktop";
+  const request = (method, params, client = desktop) =>
+    methods.get("robo-local-browser." + method)({
+      client, params,
+      context: { broadcastToConnIds: (_name, payload, ids) => events.push({ payload, ids }) },
+      respond: (ok, payload) => { assert.ok(ok); runId = payload.runId; },
+    });
+
+  assert.deepEqual(request("handoff.list"), []);
+  const start = async (tabId) => {
+    await request("send", { chat: { sessionKey, idempotencyKey: tabId, message: "Use this tab" }, tabId });
+    return toolFactory({ runId, sessionKey });
+  };
+  const first = await start("original-tab");
+  const waiting = first.execute("call", { kind: "handoff", reason: "sign-in" });
+  const [pending] = request("handoff.list");
+  assert.equal(pending.tabId, "original-tab");
+  assert.equal(pending.toolCallId, "call");
+  assert.deepEqual(events.at(-1), { payload: pending, ids: new Set([desktop.connId]) });
+  assert.deepEqual(request("handoff.list", {}, other), []);
+  const resolution = { runId, id: pending.id, outcome: "completed" };
+  assert.throws(() => request("handoff.resolve", resolution, other), /turn is closed/);
+  request("handoff.resolve", resolution);
+  assert.deepEqual((await waiting).details, {
+    status: "completed",
+    inspectBeforeActing: true,
+    pluginInlineView: {
+      viewId: "browser-handoff",
+      payload: { id: pending.id },
+      version: 1,
+      summary: "Browser control returned",
+    },
+  });
+  assert.deepEqual(events.at(-1), {
+    payload: { id: pending.id, outcome: "completed" }, ids: new Set([desktop.connId]),
+  });
+  request("close", { runId });
+  const receipt = { ...pending, state: "completed" };
+  assert.deepEqual(request("handoff.list"), [receipt]);
+  assert.deepEqual(request("handoff.list", {}, other), []);
+
+  const second = await start("second-tab");
+  const skipped = second.execute("call", { kind: "handoff", reason: "verification" });
+  const [, secondPending] = request("handoff.list");
+  request("handoff.resolve", { runId, id: secondPending.id, outcome: "skipped" });
+  assert.deepEqual((await skipped).details, { status: "skipped" });
+  assert.deepEqual(request("handoff.list"), [receipt]);
+
+  const next = await start("latest-tab");
+  const finished = next.execute("call", { kind: "handoff", reason: "other" });
+  const [, latest] = request("handoff.list");
+  request("handoff.resolve", { runId, id: latest.id, outcome: "completed" });
+  await finished;
+  assert.deepEqual(request("handoff.list"), [receipt, { ...latest, state: "completed" }]);
 });

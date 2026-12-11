@@ -9,6 +9,7 @@
     "gatewayMethodDispatch": ["authenticated-request"]
   },
   "toolMetadata": { "local_browser": { "optional": true } },
+  "uiCapabilities": ["inline"],
   "controlUi": { "entry": "dist/control-ui/ask-page.js", "styles": ["dist/control-ui/ask-page.css"] },
   "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
 }
