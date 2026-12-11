@@ -23,7 +23,7 @@ trap stop_connector EXIT
 while kill -0 "$connector" 2>/dev/null; do
   /usr/bin/sleep 2
   if ! ready; then
-    echo "Keycloak lost readiness. Withdrawing this Cloudflare connector." >&2
+    printf 'Keycloak lost readiness. Withdrawing Cloudflare connector PID %s.\n' "$connector" >&2
     exit 1
   fi
 done
