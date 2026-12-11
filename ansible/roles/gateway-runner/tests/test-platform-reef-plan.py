@@ -74,6 +74,20 @@ def plan_events():
     ]
 
 
+def plan_display():
+    lines = []
+    for resource in plan()["resource_changes"]:
+        lines.append(f'  # {resource["address"]} will be created\n')
+        for name, value in resource["change"]["after"].items():
+            lines.append(f"      + {name} = {json.dumps(value)}\n")
+        lines.append("    }\n")
+    return "".join(lines)
+
+
+def current_state(outputs=None):
+    return {"version": 4, "serial": 23, "lineage": "fixture", "outputs": outputs or {}}
+
+
 class ReefPlan(unittest.TestCase):
     def test_reports_only_reef_additions(self):
         result = check(plan())
@@ -149,6 +163,57 @@ class ReefPlan(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                 self.assertNotIn("private", result.stdout + result.stderr)
 
+    def test_saved_review_checks_values_and_retains_only_the_exact_ciphertext(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            events = root / "events"
+            display = root / "display"
+            state = root / "state"
+            saved = root / "plan"
+            bundle = root / "bundle"
+            output = root / "retained"
+            output.mkdir(mode=0o700)
+            events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
+            display.write_text(plan_display())
+            state.write_text(json.dumps(current_state()))
+            saved.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
+            env = dict(os.environ, TF_VAR_support_ssh_members=json.dumps(["samuel@arcforge.au"]))
+            command = [sys.executable, "-I", GUARD, "--saved-evidence", events, display, state, saved]
+            result = subprocess.run(command, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle.write_bytes(result.stdout)
+            keep = [sys.executable, "-I", GUARD, "--retain-evidence", bundle, output, "a" * 40]
+            result = subprocess.run(keep, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual((output / "plan").read_bytes(), saved.read_bytes())
+            receipt = json.loads((output / "receipt.json").read_text())
+            self.assertFalse(receipt["approved"])
+            self.assertFalse(receipt["applied"])
+            self.assertEqual(len(receipt["create"]), 4)
+
+            bundle.write_bytes(bundle.read_bytes() + b"changed")
+            self.assertNotEqual(subprocess.run(keep, capture_output=True).returncode, 0)
+            for case in ("other-domain", "existing-lookup", "other-roster", "other-box-list"):
+                with self.subTest(case=case):
+                    display.write_text(plan_display())
+                    state.write_text(json.dumps(current_state()))
+                    fail_env = env.copy()
+                    if case == "other-domain":
+                        display.write_text(display.read_text().replace(HOST, "other.example"))
+                    elif case == "existing-lookup":
+                        state.write_text(json.dumps(current_state({"support_ssh_lookup": {
+                            "value": {"another-box": "private"}, "sensitive": True,
+                        }})))
+                    elif case == "other-roster":
+                        fail_env["TF_VAR_support_ssh_members"] = '["other@example.test"]'
+                    else:
+                        fail_env["TF_VAR_support_ssh_roster_file"] = "other-boxes.json"
+                    result = subprocess.run(command, env=fail_env, capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertNotIn(b"private", result.stderr)
+
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
@@ -170,14 +235,24 @@ class ReefPlan(unittest.TestCase):
                 "with open(os.environ['COMMANDS'], 'a') as out: out.write(json.dumps(args) + '\\n')\n"
                 "assert not Path('retired-c0test-move.tf').exists()\n"
                 "assert Path('retired-c0test.tf').is_file()\n"
-                "assert args[0] in {'init', 'plan', 'show'}\n"
+                "assert args[0] in {'init', 'plan', 'show', 'state'}\n"
                 "if args[0] == os.environ.get('FAIL_STAGE'):\n"
                 "    if os.environ.get('FAIL_MOVE'):\n"
                 "        print(json.dumps({'diagnostic': {'summary': 'Moved resource instances excluded by targeting'}}, separators=(',', ':')))\n"
                 "    print('private provider diagnostic', file=sys.stderr)\n"
                 "    sys.exit(1)\n"
-                "if args[0] == 'plan': print(Path(os.environ['EVENTS']).read_text(), end='')\n"
-                "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
+                "if args == ['state', 'pull']:\n"
+                "    state = json.loads(Path(os.environ['STATE']).read_text())\n"
+                "    if Path(os.environ['COMMANDS']).read_text().count('[\"state\", \"pull\"]') > 1 and os.environ.get('DRIFT'):\n"
+                "        state['serial'] += 1\n"
+                "    print(json.dumps(state))\n"
+                "if args[0] == 'plan':\n"
+                "    filename = next(arg[5:] for arg in args if arg.startswith('-out='))\n"
+                "    Path(filename).write_text(Path(os.environ['ENCRYPTED']).read_text())\n"
+                "    print(Path(os.environ['EVENTS']).read_text(), end='')\n"
+                "if args[0] == 'show':\n"
+                "    fixture = 'DISPLAY' if args[1] == '-no-color' else 'FIXTURE'\n"
+                "    print(Path(os.environ[fixture]).read_text(), end='')\n"
             )
             tofu.chmod(0o755)
             fixture = base / "fixture.json"
@@ -185,8 +260,15 @@ class ReefPlan(unittest.TestCase):
             events = base / "events.jsonl"
             events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
             commands = base / "commands.jsonl"
+            state = base / "state.json"
+            state.write_text(json.dumps(current_state()))
+            display = base / "display"
+            display.write_text(plan_display())
+            encrypted = base / "encrypted"
+            encrypted.write_text(json.dumps({"encryption_version": "v0", "meta": {}, "encrypted_data": "fixture"}))
             env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands),
-                       FIXTURE=str(fixture), EVENTS=str(events))
+                       FIXTURE=str(fixture), EVENTS=str(events), STATE=str(state), DISPLAY=str(display),
+                       ENCRYPTED=str(encrypted), TF_VAR_support_ssh_members='["samuel@arcforge.au"]')
             for tamper in (False, True):
                 archive = io.BytesIO()
                 with tarfile.open(fileobj=archive, mode="w") as writer:
@@ -246,6 +328,25 @@ class ReefPlan(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(json.loads(result.stdout)["apply_ready"])
             self.assertEqual(result.stderr, b"")
+            for drift in (False, True):
+                with self.subTest(drift=drift):
+                    commands.write_text("")
+                    result = subprocess.run(
+                        ["bash", script, "reef-support-save", "tofu/customers"],
+                        input=reviewed_archive, capture_output=True, env=dict(env, DRIFT="1" if drift else ""),
+                    )
+                    calls = [json.loads(line)[0] for line in commands.read_text().splitlines()]
+                    if drift:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn(b"shared state changed", result.stderr)
+                        self.assertEqual(calls, ["init", "state", "plan", "state"])
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        receipt, _, ciphertext = result.stdout.partition(b"\n")
+                        self.assertEqual(len(json.loads(receipt)["create"]), 4)
+                        self.assertEqual(ciphertext, encrypted.read_bytes())
+                        self.assertEqual(calls, ["init", "state", "plan", "state", "show"])
 
 
 class KeycloakTargetPreview(unittest.TestCase):

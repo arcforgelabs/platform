@@ -300,6 +300,14 @@ report the same run's four actions from OpenTofu's structured progress log.
 That receipt says `actions-only` and `apply_ready: false`. Check the saved
 plan's resource settings and fresh lookup credential before any apply.
 
+For the initial Reef setup, `sudo -n platform-tofu plan tofu/customers --reef-support-save`
+from Samuel's gateway account and the same reviewed checkout checks the four
+actions and their public settings in the saved file. It also confirms the
+approved roster input and absence of an existing lookup. The gateway keeps the encrypted file in root custody
+and prints its SHA-256 with the shared state fingerprint. The receipt shows
+`approved: false` and `applied: false`. Use a separate plan-bound approval
+before any write.
+
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot
