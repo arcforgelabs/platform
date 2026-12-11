@@ -40,15 +40,20 @@
           register: keycloak_failover_timer
           changed_when: true
 
-        - name: Stop this Cloudflare connector
-          ansible.builtin.systemd_service:
-            name: cloudflared.service
-            state: stopped
-
         - name: Stop this Keycloak node
           ansible.builtin.systemd_service:
             name: keycloak.service
             state: stopped
+
+        - name: Wait for the supervisor to withdraw this connector
+          ansible.builtin.uri:
+            url: http://127.0.0.1:20241/ready
+            timeout: 2
+          register: keycloak_connector_gone
+          failed_when: false
+          until: keycloak_connector_gone.status == -1
+          retries: 20
+          delay: 2
 
         - name: Check the customer issuer through Cloudflare
           ansible.builtin.uri:
@@ -74,11 +79,17 @@
 
         - name: Verify the test node stayed offline throughout the browser checks
           ansible.builtin.command:
-            argv: [systemctl, is-active, "{{ item }}"]
-          loop: [cloudflared.service, keycloak.service]
+            argv: [systemctl, is-active, keycloak.service]
           register: keycloak_test_node
           changed_when: false
           failed_when: keycloak_test_node.rc != 3
+
+        - name: Verify the withdrawn connector did not return early
+          ansible.builtin.uri:
+            url: http://127.0.0.1:20241/ready
+            timeout: 2
+          register: keycloak_test_connector
+          failed_when: keycloak_test_connector.status != -1
 
         - name: Require explicit browser verification
           ansible.builtin.assert:

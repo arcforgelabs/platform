@@ -53,9 +53,10 @@ recovery job can run with OpenBao unavailable.
    Keycloak nodes and verifies the cluster before resuming the Cloudflare
    tunnel on both hosts. It then checks the public issuer and uploads an
    encrypted backup from the new writer to R2.
-4. Run `postgres-verify SHA`. The job takes each Keycloak service and its tunnel
-   connector offline in turn. Check a fresh sign-in and the existing session
-   through the public hostname during both checks.
+4. Run `postgres-verify SHA`. The job stops each Keycloak service in turn
+   and waits for its connector to withdraw automatically. Check a fresh
+   sign-in and the existing session through the public hostname during
+   both checks.
 
 If `postgres-cutover` fails, it attempts local recovery. That recovery
 requires the original hold and only runs before the managed-writer marker.

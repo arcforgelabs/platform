@@ -86,11 +86,20 @@
       After=docker.service network-online.target
       Requires=docker.service
       Wants=network-online.target
+      {% if keycloak_use_planetscale | bool %}
+      Wants=tailscaled.service
+      After=tailscaled.service
+      {% endif %}
 
       [Service]
       Type=oneshot
       RemainAfterExit=true
       WorkingDirectory={{ keycloak_dir }}
+      {% if keycloak_use_planetscale | bool %}
+      ExecStartPre=/usr/bin/bash -c 'until /usr/bin/tailscale ip -4 | /usr/bin/grep -Fxq {{ keycloak_cluster_address }}; do /usr/bin/sleep 2; done'
+      Restart=on-failure
+      RestartSec=5
+      {% endif %}
       ExecStart=/usr/bin/docker compose up -d --wait{{ '' if keycloak_use_planetscale | bool else ' --remove-orphans' }}
       ExecStop=/usr/bin/docker compose {{ 'stop keycloak' if keycloak_use_planetscale | bool else 'down' }}
       TimeoutStartSec=300

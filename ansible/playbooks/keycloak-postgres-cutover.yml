@@ -49,11 +49,20 @@
 
     - name: Keep a healthy serving pair online during backup retry
       ansible.builtin.set_fact:
+        keycloak_resume_healthy: >-
+          {{ (keycloak_resume_connector.status | default(0) == 200)
+             and (keycloak_resume_origin.status | default(0) == 200) }}
+
+    - name: Keep the healthy node online if its peer needs a rolling repair
+      ansible.builtin.assert:
+        that: hostvars['prod-keycloak'].keycloak_resume_healthy == hostvars['prod-keycloak-2'].keycloak_resume_healthy
+        fail_msg: One managed node is still serving. Repair the drained node with the rolling playbook before resuming cutover.
+      run_once: true
+
+    - name: Set backup-only mode for the healthy pair
+      ansible.builtin.set_fact:
         keycloak_resume_backup_only: >-
-          {{ (hostvars['prod-keycloak'].keycloak_resume_connector.status | default(0) == 200)
-             and (hostvars['prod-keycloak-2'].keycloak_resume_connector.status | default(0) == 200)
-             and (hostvars['prod-keycloak'].keycloak_resume_origin.status | default(0) == 200)
-             and (hostvars['prod-keycloak-2'].keycloak_resume_origin.status | default(0) == 200) }}
+          {{ hostvars['prod-keycloak'].keycloak_resume_healthy and hostvars['prod-keycloak-2'].keycloak_resume_healthy }}
 
 - name: Verify the idle peer before interrupting production traffic
   hosts: keycloak_peer
@@ -119,6 +128,26 @@
       ansible.builtin.assert:
         that: not keycloak_hold.stat.exists
         fail_msg: Reconcile the current cutover using the gateway journal first.
+
+    - name: Read the exact tunnel and R2 credentials already installed on the serving host
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/cloudflared/token
+        - /etc/arcforge/secrets/keycloak/r2.env
+      register: keycloak_live_credentials
+      no_log: true
+
+    - name: Require OpenBao's staged tunnel and R2 credentials to match the working versions
+      ansible.builtin.assert:
+        that:
+          - (keycloak_live_credentials.results[0].content | b64decode | trim) == keycloak_staged.tunnel_token
+          - ('R2_ACCESS_KEY_ID=' ~ keycloak_staged.r2_access_key_id) in keycloak_live_r2
+          - ('R2_SECRET_ACCESS_KEY=' ~ keycloak_staged.r2_secret_access_key) in keycloak_live_r2
+      vars:
+        keycloak_staged: "{{ lookup('ansible.builtin.file', keycloak_controller_secrets) | from_json }}"
+        keycloak_live_r2: "{{ (keycloak_live_credentials.results[1].content | b64decode).splitlines() }}"
+      no_log: true
 
     - name: Make a root-only recovery directory
       ansible.builtin.file:

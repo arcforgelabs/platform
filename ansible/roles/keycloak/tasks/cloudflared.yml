@@ -18,6 +18,16 @@
   no_log: true
   notify: Restart cloudflared
 
+- name: Install the managed connector readiness supervisor
+  ansible.builtin.copy:
+    src: cloudflared-origin-ready
+    dest: /usr/local/sbin/keycloak-cloudflared
+    owner: root
+    group: root
+    mode: "0755"
+  when: keycloak_use_planetscale | bool
+  notify: Restart cloudflared
+
 # The token is read from the file, so it never shows in the process list.
 # The ingress rules live in Cloudflare (tofu/keycloak-host): only /realms/
 # and /resources/ reach the box.
@@ -31,7 +41,11 @@
       Wants=network-online.target
 
       [Service]
-      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel{% if keycloak_use_planetscale | bool %} --metrics 127.0.0.1:20241{% endif %} run --token-file /etc/cloudflared/token
+      {% if keycloak_use_planetscale | bool %}
+      ExecStart=/usr/local/sbin/keycloak-cloudflared
+      {% else %}
+      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/token
+      {% endif %}
       Restart=on-failure
       RestartSec=5
 
