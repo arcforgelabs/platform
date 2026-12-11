@@ -70,6 +70,10 @@ beforeEach(async () => {
     db.prepare('DELETE FROM agent_appearance'),
     db.prepare('DELETE FROM box_wanted_state'),
     db.prepare('DELETE FROM box_reported_state'),
+    db.prepare('DELETE FROM box_connectors'),
+    db.prepare(
+      "INSERT INTO box_connectors (client_id, box_id, created_at) VALUES ('quarry.access', 'cqrs00', 1)"
+    ),
     db.prepare(
       "INSERT INTO agent_appearance (box_id, account_id, palette, style, mascot) VALUES ('cqrs00', 'cqrs00', 'blue', 'pixel', 'cat')"
     ),
@@ -100,6 +104,7 @@ const env = (): Env =>
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
     CONSOLE_ORIGIN: ORIGIN,
+    CONNECTOR_ACCESS_AUD: 'connector-aud',
     CHECKOUT_DB: db,
   }) as unknown as Env
 
@@ -224,7 +229,7 @@ describe('PUT /api/claws/:box/label', () => {
   it('keeps the active name until OpenClaw reports and follows a later rename on the Gateway', async () => {
     const data = d1Data(db).system()
     const show = async () =>
-      (await readAgentNames(data, ['cqrs00'])).get('cqrs00')
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
     await db
       .prepare('UPDATE agent_appearance SET label = ? WHERE box_id = ?')
       .bind('Earlier label', 'cqrs00')
@@ -255,6 +260,8 @@ describe('PUT /api/claws/:box/label', () => {
     )
     expect(await show()).toEqual({ label: 'Barnacle' })
     expect(await wanted()).toEqual({ 'agent.name': 'Barnacle' })
+    await keepReport(data, 'cqrs00', report, 3)
+    expect(await show()).toEqual({ label: 'Barnacle' })
 
     const account = await handleApi(
       new Request(`${ORIGIN}/api/accounts/cqrs00/boxes`),
@@ -282,9 +289,50 @@ describe('PUT /api/claws/:box/label', () => {
         fields: { 'agent.name': 'Barnacle' },
         results: { 'agent.name': 'kept' },
       },
-      3
+      4
     )
     expect(await wanted()).toEqual({ 'agent.name': 'Tidepool' })
+  })
+
+  it('waits for a current report even if the old report already showed the requested name', async () => {
+    const data = d1Data(db).system()
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        contract: 1,
+        applied_version: 0,
+        fields: { 'agent.name': 'Barnacle' },
+        results: {},
+        status: { openclaw: '2026.12.1', connector: '0.2.0' },
+      },
+      1
+    )
+    const res = await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
+    expect(await res.json()).toEqual({ label: 'Barnacle', pending: true })
+    expect(await readAgentNames(data, ['cqrs00'], true)).toEqual(
+      new Map([
+        [
+          'cqrs00',
+          {
+            label: 'Barnacle',
+            nameUpdate: { target: 'Barnacle', state: 'pending' },
+          },
+        ],
+      ])
+    )
+  })
+
+  it('keeps the Platform name editable until the Gateway enrolls', async () => {
+    await db.prepare('DELETE FROM box_connectors').run()
+    const res = await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
+    expect(await res.json()).toEqual({
+      label: 'Clawdia',
+      pending: false,
+      platformOnly: true,
+    })
+    expect(await label()).toBe('Clawdia')
+    expect(await wanted()).toEqual({})
   })
 
   it('refuses a member, a long name, and control or invisible characters', async () => {

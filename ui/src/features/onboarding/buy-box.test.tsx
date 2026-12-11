@@ -9,11 +9,51 @@ const me = {
 }
 
 afterEach(() => {
+  sessionStorage.removeItem('purchase-intent')
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
 describe('Create an agent', () => {
+  it('recovers a named checkout after a lost admission response', async () => {
+    const request = '627b9681-2038-41f5-a9c4-7149cb02e752'
+    sessionStorage.setItem(
+      'purchase-intent',
+      JSON.stringify({
+        selection: JSON.stringify(['c7k2mq', 'personal', null, 'Barnacle']),
+        request,
+      })
+    )
+    const send = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/session')) return Response.json({ state: 'complete' })
+      if (init?.method === 'POST')
+        return Response.json({
+          order_id: '0b0e7d3c-1111-4222-8333-444455556666',
+        })
+      return Response.json({
+        products: [{ sku: 'personal', label: 'Personal' }],
+      })
+    })
+    vi.stubGlobal('fetch', send)
+    const screen = await renderRoute('/accounts/c7k2mq/buy', { me })
+    await expect
+      .element(screen.getByLabelText('Agent name (optional)'))
+      .toHaveValue('Barnacle')
+    await screen.getByRole('button', { name: 'Continue to payment' }).click()
+    await expect
+      .poll(
+        () =>
+          send.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body
+      )
+      .toBe(
+        JSON.stringify({
+          sku: 'personal',
+          agent_name: 'Barnacle',
+          request_id: request,
+        })
+      )
+  })
+
   it.each(['', 'Clawdia'])(
     'opens a durable order with optional agent name %j',
     async (name) => {

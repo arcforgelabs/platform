@@ -1263,25 +1263,26 @@ async function inChunks(values2, ask3) {
   return out;
 }
 __name(inChunks, "inChunks");
-async function readAgentNames(db, boxes) {
+async function readAgentNames(db, boxes, connectorEnabled) {
   const rows2 = await inChunks(
     boxes,
     (part) => db.prepare(
       `WITH boxes(box_id) AS (VALUES ${part.map(() => "(?)").join(", ")})
          SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
-                w.version, r.applied_version
+                w.version, w.updated_by, r.applied_version
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
-         LEFT JOIN box_wanted_state w ON w.box_id = boxes.box_id
-         LEFT JOIN box_reported_state r ON r.box_id = boxes.box_id`
-    ).bind(...part).all()
+         LEFT JOIN box_connectors c ON c.box_id = boxes.box_id AND ? = 1
+         LEFT JOIN box_wanted_state w ON w.box_id = c.box_id
+         LEFT JOIN box_reported_state r ON r.box_id = c.box_id`
+    ).bind(...part, Number(connectorEnabled)).all()
   );
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
       const active = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active === wanted ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : read2(row.results) === "failed" ? "failed" : void 0;
+      const state = !wanted || active === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
@@ -1293,7 +1294,7 @@ async function readAgentNames(db, boxes) {
   );
 }
 __name(readAgentNames, "readAgentNames");
-async function withAppearances(db, claws, records) {
+async function withAppearances(db, claws, records, connectorEnabled = false) {
   if (!db || claws.length === 0) return claws;
   const names2 = claws.map((c) => c.name);
   const select2 = /* @__PURE__ */ __name(async () => ({
@@ -1364,7 +1365,7 @@ async function withAppearances(db, claws, records) {
   const appearances = new Map(
     saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
   );
-  const labels = await readAgentNames(db, names2);
+  const labels = await readAgentNames(db, names2, connectorEnabled);
   return claws.map((claw) => {
     const name = labels.get(claw.name);
     return {
@@ -26213,9 +26214,11 @@ async function keepReport(db, boxId, report2, now) {
   const wanted = await readWanted(db, boxId);
   if (report2.applied_version > (wanted?.version ?? 0))
     throw new StaleError("applied a version the console never wrote");
-  await db.prepare(
+  if (report2.applied_version < (wanted?.version ?? 0)) return;
+  const stored = await db.prepare(
     `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ? WHERE COALESCE(
+         (SELECT version FROM box_wanted_state WHERE box_id = ?), 0) = ?
        ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
          fields = excluded.fields, results = excluded.results,
          status = excluded.status, reported_at = excluded.reported_at
@@ -26226,9 +26229,11 @@ async function keepReport(db, boxId, report2, now) {
     JSON.stringify(report2.fields),
     JSON.stringify(report2.results),
     JSON.stringify(report2.status),
-    now
+    now,
+    boxId,
+    report2.applied_version
   ).run();
-  if (!wanted || report2.applied_version !== wanted.version) return;
+  if (!stored.meta.changes || !wanted) return;
   const adopt = {};
   for (const [name, result] of Object.entries(report2.results)) {
     if (result !== "kept" || ownerOf(name) !== "user") continue;
@@ -28953,7 +28958,13 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
         400
       );
     const target = label || record.label || record.name;
-    const before = await readReported(db, record.name);
+    const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record.name).first();
+    if (!enrolled) {
+      const saved = await db.prepare("UPDATE agent_appearance SET label = ? WHERE box_id = ?").bind(label || null, record.name).run();
+      if (!saved.meta.changes) return json({ error: "not found" }, 404);
+      await audit(ctx, record.account, "box.label", record.name);
+      return json({ label: target, pending: false, platformOnly: true });
+    }
     try {
       await changeWanted(
         db,
@@ -28974,10 +28985,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
       throw e;
     }
     await audit(ctx, record.account, "box.label", record.name);
-    return json({
-      label: target,
-      pending: before?.fields["agent.name"] !== target
-    });
+    return json({ label: target, pending: true });
   }
   const mascot = one.mascot;
   if (typeof mascot !== "string" || !names.has(mascot))
@@ -30267,7 +30275,8 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
         ),
         db ? readAgentNames(
           db,
-          records.map((r) => r.name)
+          records.map((r) => r.name),
+          Boolean(ctx.connectorEnabled)
         ) : void 0
       ]);
       const me = ctx.identity.uid;
@@ -33779,6 +33788,7 @@ async function routeApi(request, env, url, identity, deps) {
     identity,
     dir,
     data,
+    connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -33887,7 +33897,8 @@ async function builtIn(url, env, ctx) {
             const box3 = live.get(c.name);
             return box3 ? { ...c, status: box3.status, checks: box3.checks } : c;
           }),
-          records
+          records,
+          ctx.connectorEnabled
         )
       });
     }

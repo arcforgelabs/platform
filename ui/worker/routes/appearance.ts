@@ -12,7 +12,7 @@ import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import { ContractError, parseChange } from '../connector/contract'
-import { changeWanted, readReported, StaleError } from '../connector/store'
+import { changeWanted, StaleError } from '../connector/store'
 import { json, type Route } from './context'
 
 const PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/
@@ -69,7 +69,22 @@ export const handleAppearance: Route = async (request, ctx) => {
         400
       )
     const target = label || record.label || record.name
-    const before = await readReported(db, record.name)
+    const enrolled =
+      ctx.connectorEnabled &&
+      (await db
+        .prepare('SELECT 1 FROM box_connectors WHERE box_id = ?')
+        .bind(record.name)
+        .first())
+    if (!enrolled) {
+      // The old console-only edit remains available until enrollment.
+      const saved = await db
+        .prepare('UPDATE agent_appearance SET label = ? WHERE box_id = ?')
+        .bind(label || null, record.name)
+        .run()
+      if (!saved.meta.changes) return json({ error: 'not found' }, 404)
+      await audit(ctx, record.account!, 'box.label', record.name)
+      return json({ label: target, pending: false, platformOnly: true })
+    }
     try {
       await changeWanted(
         db,
@@ -90,10 +105,7 @@ export const handleAppearance: Route = async (request, ctx) => {
       throw e
     }
     await audit(ctx, record.account!, 'box.label', record.name)
-    return json({
-      label: target,
-      pending: before?.fields['agent.name'] !== target,
-    })
+    return json({ label: target, pending: true })
   }
   const mascot = one.mascot
   if (typeof mascot !== 'string' || !names.has(mascot))

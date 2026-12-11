@@ -80,7 +80,8 @@ their saved roster or import record.
 Owners and admins can edit the name on the Agents card. Platform shows the
 current name while the Gateway applies the request. On a Gateway with the
 Arc Forge connector enrolled, a name saved in OpenClaw also updates the
-Platform card and account's agent list. In OpenClaw chat, ask to change this
+Platform card and account's agent list. Until enrollment, the card edits
+the Platform name. In OpenClaw chat, ask to change this
 agent's display name and approve the saved change if OpenClaw asks.
 Settings → Agents → Overview → Identity is the direct OpenClaw editor.
 

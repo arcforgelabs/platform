@@ -8,6 +8,13 @@
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   register: openclaw_gateway_config_raw
 
+- name: Check for a pending first display name
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}/.arcforge-name-pending"
+    get_checksum: false
+  register: openclaw_gateway_name_pending
+  when: openclaw_gateway_profile == 'customer'
+
 - name: Give a newly onboarded customer agent its display name
   vars:
     initial: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
@@ -21,10 +28,12 @@
   environment: "{{ openclaw_gateway_env }}"
   when:
     - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_name_pending.stat.exists
     - openclaw_gateway_agent_id == 'main'
-    - openclaw_gateway_imported_agent.content is not defined
+    - openclaw_gateway_imported_agent.content | default('') | b64decode | trim is not match('^[a-z0-9][a-z0-9_-]{0,63}$')
     - initial.gateway.auth.mode | default('') == 'token'
     - (primary.identity | default({})).name is not defined
+    - primary.name | default('main') == 'main'
   register: openclaw_gateway_identity_seed
 
 - name: Re-read the config after setting the display name
@@ -39,6 +48,14 @@
     openclaw_gateway_config_raw: "{{ openclaw_gateway_seeded_raw }}"
   when: openclaw_gateway_seeded_raw.content is defined
   no_log: true
+
+- name: Clear the first display name marker
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.arcforge-name-pending"
+    state: absent
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_name_pending.stat.exists
 
 # Box settings (defaults/main.yml, openclaw_gateway_enforced_settings): only
 # the enforced settings are set on every run; every other recommended setting

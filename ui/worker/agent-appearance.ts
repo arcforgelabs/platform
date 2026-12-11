@@ -33,23 +33,29 @@ type NameRow = {
   wanted: string | null
   reported: string | null
   results: string | null
+  updated_by: string | null
   version: number | null
   applied_version: number | null
 }
 
-export async function readAgentNames(db: ConsoleDb, boxes: string[]) {
+export async function readAgentNames(
+  db: ConsoleDb,
+  boxes: string[],
+  connectorEnabled: boolean
+) {
   const rows = await inChunks(boxes, (part) =>
     db
       .prepare(
         `WITH boxes(box_id) AS (VALUES ${part.map(() => '(?)').join(', ')})
          SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
-                w.version, r.applied_version
+                w.version, w.updated_by, r.applied_version
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
-         LEFT JOIN box_wanted_state w ON w.box_id = boxes.box_id
-         LEFT JOIN box_reported_state r ON r.box_id = boxes.box_id`
+         LEFT JOIN box_connectors c ON c.box_id = boxes.box_id AND ? = 1
+         LEFT JOIN box_wanted_state w ON w.box_id = c.box_id
+         LEFT JOIN box_reported_state r ON r.box_id = c.box_id`
       )
-      .bind(...part)
+      .bind(...part, Number(connectorEnabled))
       .all<NameRow>()
   )
   return new Map(
@@ -61,11 +67,11 @@ export async function readAgentNames(db: ConsoleDb, boxes: string[]) {
       const active = read(row.reported)
       const wanted = read(row.wanted)
       const state =
-        !wanted || active === wanted
+        !wanted || (active === wanted && row.updated_by === 'box')
           ? undefined
           : (row.version ?? 0) > (row.applied_version ?? 0)
             ? 'pending'
-            : read(row.results) === 'failed'
+            : active !== wanted && read(row.results) === 'failed'
               ? 'failed'
               : undefined
       return [
@@ -87,7 +93,8 @@ export async function readAgentNames(db: ConsoleDb, boxes: string[]) {
 export async function withAppearances(
   db: ConsoleDb | undefined,
   claws: Claw[],
-  records: ClawRecord[]
+  records: ClawRecord[],
+  connectorEnabled = false
 ): Promise<Claw[]> {
   if (!db || claws.length === 0) return claws
   const names = claws.map((c) => c.name)
@@ -174,7 +181,7 @@ export async function withAppearances(
   const appearances = new Map(
     saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
   )
-  const labels = await readAgentNames(db, names)
+  const labels = await readAgentNames(db, names, connectorEnabled)
   return claws
     .map((claw) => {
       const name = labels.get(claw.name)

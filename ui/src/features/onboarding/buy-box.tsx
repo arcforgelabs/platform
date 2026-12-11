@@ -11,7 +11,7 @@ import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { readPurchaseIntent } from './purchase-intent'
+import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
 
 // A$ with cents only when there are cents: A$865, A$951.50.
 function aud(v: number) {
@@ -45,9 +45,10 @@ const TERMS = 'https://arcforge.au/terms'
 export function BuyBox({ account }: { account?: string }) {
   const navigate = useNavigate()
   const products = useProducts(account)
-  const [picked, setPicked] = useState('')
-  const [name, setName] = useState('')
-  const [agentName, setAgentName] = useState('')
+  const [saved] = useState(() => readPurchaseSelection(account))
+  const [picked, setPicked] = useState(saved?.sku ?? '')
+  const [name, setName] = useState(saved?.accountName ?? '')
+  const [agentName, setAgentName] = useState(saved?.agentName ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -55,7 +56,11 @@ export function BuyBox({ account }: { account?: string }) {
   // the console matches the pricing page; other plans are "Notify me" there).
   const list = (products.data ?? []).filter((p) => p.on_sale !== false)
   // One plan on sale is chosen already.
-  const sku = picked || (list.length === 1 ? list[0].sku : '')
+  const sku = list.some((p) => p.sku === picked)
+    ? picked
+    : list.length === 1
+      ? list[0].sku
+      : ''
   const priced = list.some((p) => p.price_aud_month != null)
   const notConnected =
     products.error instanceof ApiError && products.error.status === 404

@@ -12,12 +12,18 @@ function useRename(claw: Claw) {
   return useMutation({
     mutationFn: async (label: string) => {
       const saved = demo
-        ? { label: label.trim() || claw.name, pending: false }
-        : await sendJson<{ label: string; pending: boolean }>(
-            'PUT',
-            `/api/claws/${encodeURIComponent(claw.name)}/label`,
-            { label: label.trim() || null }
-          )
+        ? {
+            label: label.trim() || claw.name,
+            pending: false,
+            platformOnly: true,
+          }
+        : await sendJson<{
+            label: string
+            pending: boolean
+            platformOnly?: boolean
+          }>('PUT', `/api/claws/${encodeURIComponent(claw.name)}/label`, {
+            label: label.trim() || null,
+          })
       client.setQueryData<Claw[]>(['claws'], (all) =>
         all?.map((c) =>
           c.name !== claw.name
@@ -34,7 +40,9 @@ function useRename(claw: Claw) {
       toast.success(
         saved.pending
           ? 'Name change queued for OpenClaw.'
-          : `Name saved as ${saved.label}.`
+          : saved.platformOnly
+            ? `Platform name saved as ${saved.label}.`
+            : `Name saved as ${saved.label}.`
       ),
     onError: (e: Error) => toast.error(e.message),
   })

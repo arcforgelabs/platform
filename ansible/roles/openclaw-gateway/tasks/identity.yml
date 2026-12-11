@@ -130,7 +130,9 @@
 
 - name: Set the agent and CLI
   ansible.builtin.set_fact:
-    openclaw_gateway_agent_id: "{{ openclaw_gateway_identity.agent_id | default('main') }}"
+    openclaw_gateway_agent_id: >-
+      {{ openclaw_gateway_identity.agent_id | default('main')
+         if openclaw_gateway_profile == 'customer' else openclaw_gateway_identity.agent_id }}
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
 
 # The import job records the archive's agent ID outside the state folder.
@@ -174,7 +176,11 @@
       {%- set bound = config.gateway.roles.definitions.member.agents | default([]) -%}
       {%- set assigned = (roster | selectattr('id', 'equalto', bound[0]) | list)
           if bound is sequence and bound is not string and bound | length == 1 else [] -%}
-      {{ (assigned or defaults or roster or [{'id': 'main'}])[0].id }}
+      {%- set legacy_id = (openclaw_gateway_identity.agent_name | trim | lower
+          | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64] -%}
+      {%- set existing_id = openclaw_gateway_identity.agent_id | default(legacy_id) -%}
+      {%- set existing = roster | selectattr('id', 'equalto', existing_id) | list -%}
+      {{ (assigned or existing or defaults or roster or [{'id': 'main'}])[0].id }}
   when: openclaw_gateway_roster_raw.content is defined
   no_log: true
 

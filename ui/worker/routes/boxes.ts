@@ -153,7 +153,8 @@ export const handleBoxes: Route = async (request, ctx) => {
         db
           ? readAgentNames(
               db,
-              records.map((r) => r.name)
+              records.map((r) => r.name),
+              Boolean(ctx.connectorEnabled)
             )
           : undefined,
       ])

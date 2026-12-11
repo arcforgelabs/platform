@@ -129,10 +129,14 @@ export async function keepReport(
   const wanted = await readWanted(db, boxId)
   if (report.applied_version > (wanted?.version ?? 0))
     throw new StaleError('applied a version the console never wrote')
-  await db
+  // An older report can arrive after the box's rename has already been
+  // adopted as a new version. Acknowledge it without rolling back the name.
+  if (report.applied_version < (wanted?.version ?? 0)) return
+  const stored = await db
     .prepare(
       `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ? WHERE COALESCE(
+         (SELECT version FROM box_wanted_state WHERE box_id = ?), 0) = ?
        ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
          fields = excluded.fields, results = excluded.results,
          status = excluded.status, reported_at = excluded.reported_at
@@ -144,10 +148,12 @@ export async function keepReport(
       JSON.stringify(report.fields),
       JSON.stringify(report.results),
       JSON.stringify(report.status),
-      now
+      now,
+      boxId,
+      report.applied_version
     )
     .run()
-  if (!wanted || report.applied_version !== wanted.version) return
+  if (!stored.meta.changes || !wanted) return
   const adopt: Partial<Record<FieldName, Fields[FieldName] | null>> = {}
   for (const [name, result] of Object.entries(report.results) as [
     FieldName,
