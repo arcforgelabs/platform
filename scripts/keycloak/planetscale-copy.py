@@ -87,11 +87,13 @@ def manifest(prefix):
 
 
 def preflight(target, pool_size, *, peer=False):
+    # pg_stat_ssl describes the backend's connection. psql reports the TLS
+    # session established by this client with the PlanetScale endpoint.
+    connection = run(command(target, "env", "LC_ALL=C", "psql", "-XAtw", "-c", r"\conninfo"))
+    if b"SSL Connection|true" not in connection.splitlines():
+        raise Refused("the PostgreSQL client did not negotiate TLS with PlanetScale")
     if value(target, "SELECT current_setting('server_version_num')::int / 10000") != "18":
         raise Refused("the PlanetScale writer is not PostgreSQL 18")
-    tls = value(target, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-    if tls != "t":
-        raise Refused("the PlanetScale connection is not encrypted")
     if value(target, "SELECT has_schema_privilege(current_user, 'public', 'CREATE')") != "t":
         raise Refused("the production login cannot create the Keycloak schema objects")
     available = value(target, """
