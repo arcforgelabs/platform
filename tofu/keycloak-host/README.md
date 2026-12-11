@@ -61,9 +61,11 @@ stays in a file on the gateway.
 ## Provision the second production host
 
 Use `platform-tofu apply tofu/keycloak-host FULL_SHA --keycloak-production-peer-only`
-through the installed ordinary gateway route. The saved plan must create only
-the second host and its one-time enrollment key, using the existing closed
-firewall. This keeps the provision separate from the tunnel rotation below.
+through the installed ordinary gateway route. The saved plan may create the
+second host and its one-time enrollment key using the existing closed
+firewall. A retry can verify a valid key or replace an invalid or expiring
+key for a host which has yet to be created. This keeps provisioning separate
+from the tunnel rotation below.
 
 ## Single connector token rotation
 

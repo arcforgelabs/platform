@@ -2,6 +2,7 @@
 """Exercise the apply guard without sudo, provider credentials or network."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -32,11 +33,12 @@ def plan():
 
 
 class TargetedCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n"):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / args[0]).mkdir(parents=True)
             (root / "plan.json").write_text(json.dumps(data))
+            (root / "replanned.json").write_text(json.dumps(replanned))
             return subprocess.run([
                 "bash", "-c", '''set -euo pipefail
 tmp=$PWD
@@ -51,7 +53,12 @@ load_env() { echo "provider $*"; }
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
 tofu() {
-  if [ "$1" = show ]; then cat "$tmp/plan.json"; else echo "tofu $*"; fi
+  if [ "$1" = show ]; then
+    if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
+  else
+    [[ "$*" != *-replace=* ]] || touch "$tmp/reissued"
+    echo "tofu $*"
+  fi
 }
 workspace=''
 ''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
@@ -171,6 +178,43 @@ workspace=''
         self.assertIn(f"-target={host_address}", good.stdout)
         self.assertIn("tofu apply -input=false", good.stdout)
         self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=50)).isoformat()
+        reused = copy.deepcopy(data)
+        saved_key = dict(key["change"]["after"], invalid=False, expires_at=expiry, key="fake-key")
+        reused["resource_changes"][2]["change"] = dict(actions=["no-op"], after=saved_key)
+        retry = self.run_apply(reused, *args)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("tofu apply", retry.stdout)
+        self.assertNotIn("-replace=", retry.stdout)
+
+        expired = copy.deepcopy(reused)
+        expired_key = expired["resource_changes"][2]["change"]["after"]
+        expired_key["invalid"] = True
+        expired["resource_drift"] = [dict(address=key_address, change=dict(
+            actions=["update"], before=saved_key, after=expired_key,
+        ))]
+        replacement = copy.deepcopy(expired)
+        replacement["resource_changes"][2]["change"] = dict(
+            actions=["delete", "create"], before=expired_key, after=key["change"]["after"],
+        )
+        recovered = self.run_apply(expired, *args, replanned=replacement)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertIn(f"-replace={key_address}", recovered.stdout)
+        self.assertIn("tofu apply", recovered.stdout)
+
+        done = copy.deepcopy(expired)
+        done["resource_changes"][1]["change"]["actions"] = ["no-op"]
+        firewall_after = firewall["change"]["after"]
+        done["resource_drift"].append(dict(address="linode_firewall.keycloak", change=dict(
+            actions=["update"], before=firewall_after, after=dict(firewall_after, devices=[{"id": 1}]),
+        )))
+        noop = self.run_apply(done, *args)
+        self.assertEqual(noop.returncode, 0, noop.stderr)
+        self.assertIn("already provisioned", noop.stdout)
+        self.assertNotIn("tofu apply", noop.stdout)
+        done["resource_drift"][1]["change"]["before"] = dict(firewall_after, inbound_policy="ACCEPT")
+        self.assertNotEqual(self.run_apply(done, *args).returncode, 0)
 
         for defect in ("tunnel rotation", "different firewall", "open firewall", "reusable key", "host replacement", "key only"):
             with self.subTest(defect=defect):

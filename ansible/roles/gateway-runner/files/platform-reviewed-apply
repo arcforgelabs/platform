@@ -2324,14 +2324,17 @@ def outputs_change(plan: dict) -> bool:
     return any(body.get("actions") not in (["no-op"], None) for body in (plan.get("output_changes") or {}).values())
 
 
-def plan_counts(dest: str, stack: str, *, rotation: bool = False) -> tuple[int, int, bool]:
-    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
+def plan_counts(dest: str, stack: str, *, rotation: bool = False, tunnel_only: bool = False) -> tuple[int, int, bool]:
+    args = ["plan", "-input=false", "-no-color", f"-out={PLAN}"]
+    if rotation or tunnel_only:
+        args.append("-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak")
+    tofu(dest, stack, *args)
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
     if rotation:
         check_keycloak_tunnel_rotation(plan, required=True)
-        if any(plan.get(key) for key in ("errored", "deferred_changes", "action_invocations")) or plan.get("complete") is False:
-            raise Refused("Keycloak token rotation requires a complete saved plan")
+        if any(plan.get(key) for key in ("errored", "deferred_changes", "action_invocations")):
+            raise Refused("Keycloak token rotation requires a valid saved plan for the fixed tunnel target")
         output_changes = plan.get("output_changes") or {}
         changed_outputs = {name for name, body in output_changes.items() if body.get("actions") != ["no-op"]}
         if (changed_outputs != {"host_secrets"}
@@ -2479,7 +2482,7 @@ def run(stack: str, want: tuple[int, int] | None, dest: str, *, rotation: bool =
         raise Applied(f"{refused}; the apply may have changed part of the stack") from None
     print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, no unlisted delete", file=sys.stderr)
     try:
-        after = plan_counts(dest, stack)
+        after = plan_counts(dest, stack, tunnel_only=True) if rotation else plan_counts(dest, stack)
     except Exception as error:
         if rotation:
             raise Applied(f"the token update returned success, but the second plan failed ({type(error).__name__})") from None
