@@ -2110,7 +2110,7 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
           for row in json.load(sys.stdin).get("resource_changes", [])))
 ' <"$tmp/archive-plan.json"
   )" || die "cannot read the customer plan"
-  [ "$affected" = True ] || return 0
+  [ "$affected" = True ] || [ "$action" = preview ] || [ "$action" = approve ] || return 0
   trusted "$LIBEXEC/platform-order-runner"
   "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
 }
@@ -2139,23 +2139,28 @@ apply() {
   cd "$stack"
   tofu init -input=false -lockfile=readonly
   box_state
+  if [ "$name" = customers ] && [ -n "$workspace" ]; then
+    trusted "$LIBEXEC/platform-order-runner"
+    archive="$("$LIBEXEC/platform-order-runner" archive-plan pending "$workspace" - </dev/null)" ||
+      die "the saved archive plan is unavailable"
+    if [ -n "$archive" ]; then
+      archive_plan_gate preview "$archive" || die "the archive plan was refused"
+      read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
+      [ "$answer" = yes ] || die "archive plan not approved"
+      archive_plan_gate approve "$archive" || die "the archive plan was refused"
+      printf '%s\n' "Platform will recheck the backup and apply this plan."
+      return
+    fi
+  fi
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   if [ "$name" = customers ]; then
-    archive="$(archive_plan_gate preview "$tmp/tfplan")" || die "the archive plan was refused"
+    archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
   fi
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   elif [ -n "$check" ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
-  fi
-  if [ -n "$archive" ]; then
-    printf '%s\n' "$archive"
-    read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
-    [ "$answer" = yes ] || die "archive plan not approved"
-    archive_plan_gate approve "$tmp/tfplan" || die "the archive plan was refused"
-    printf '%s\n' "Platform will recheck the backup and apply this plan."
-    return
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"

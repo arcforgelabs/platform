@@ -2686,6 +2686,23 @@ class ArchiveLifecycle(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
                 r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan"])
 
+    def test_only_the_runners_saved_plan_can_be_approved(self):
+        plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
+            "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
+        with (tempfile.TemporaryDirectory() as state,
+              mock.patch.object(r, "STATE", state),
+              mock.patch.object(r, "verified_archive_for_box", return_value=self.row("verified")),
+              mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
+              mock.patch.object(r.sys, "stdin", io.StringIO(json.dumps(plan)))):
+            saved = os.path.join(state, f"archive-{ORDER_B}-delete.tfplan")
+            approval = r.archive_approval_path(state, ORDER_B)
+            with self.assertRaisesRegex(Refused, "differs from the saved Archive"):
+                r.archive_plan_gate(["approve", f"box-{self.BOX}", os.path.join(state, "new.tfplan")])
+            self.assertFalse(os.path.exists(approval))
+            r.sys.stdin.seek(0)
+            r.archive_plan_gate(["approve", f"box-{self.BOX}", saved])
+            self.assertTrue(r.archive_plan_approved(approval, plan))
+
     def test_rebuild_activates_the_archive_point_from_the_record(self):
         row = self.row("restoring")
         existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n    archive: "{ORDER_B}"\n'
@@ -2693,7 +2710,9 @@ class ArchiveLifecycle(unittest.TestCase):
         checkout.return_value.__enter__.return_value = str(REPO)
         gateway, key, report = mock.Mock(), mock.Mock(), mock.Mock()
         deps = {"api": mock.Mock(report_archive=report), "owner": mock.Mock(return_value=True),
-                "cut": mock.Mock(return_value=INSTALLED_SHA), "checkout": checkout, "gh": mock.Mock(),
+                "archive_source": mock.Mock(return_value=INSTALLED_SHA),
+                "cut": mock.Mock(side_effect=AssertionError("Archive used the new-order cut")),
+                "checkout": checkout, "gh": mock.Mock(),
                 "archive_gateway": gateway, "archive_key": key}
         main, data = "a" * 40, "b" * 40
         with (mock.patch.object(r, "blob_at", return_value=existing.encode()),
@@ -2703,6 +2722,7 @@ class ArchiveLifecycle(unittest.TestCase):
               mock.patch.object(r, "archive_journal", return_value=123, create=True),
               mock.patch.object(r, "comment")):
             r.archive_step(row, deps, main)
+        self.assertEqual(checkout.call_args_list, [mock.call(INSTALLED_SHA, main), mock.call(INSTALLED_SHA, data)])
         key.assert_called_once_with(self.BOX, INSTALLED_SHA)
         gateway.assert_called_once_with("archive-restore", self.BOX, INSTALLED_SHA, data,
                                         f"archive-{ORDER_B}:{self.POINT}:{self.DIGEST}")
