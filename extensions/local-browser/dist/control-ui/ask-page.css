@@ -598,7 +598,7 @@
   display: none;
 }
 
-.chat-bubble:has(.oc-handoff-slot > .oc-handoff) .chat-text {
+.chat-bubble[data-message-id^="plugin-view:"]:has(.oc-handoff-slot > .oc-handoff) .chat-text {
   display: none;
 }
 
@@ -829,7 +829,7 @@
   font-weight: 500;
 }
 
-.oc-handoff-reopen:hover:not(:disabled) {
+.oc-handoff-reopen:not(.oc-handoff-static):hover:not(:disabled) {
   background: color-mix(in srgb, var(--text, #f1f2f5) 7%, transparent);
 }
 
@@ -837,7 +837,7 @@
   outline-offset: -2px;
 }
 
-.oc-handoff-reopen:disabled {
+.oc-handoff-static, .oc-handoff-reopen:disabled {
   opacity: 1;
   cursor: default;
 }

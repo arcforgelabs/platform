@@ -49,7 +49,21 @@ async function openTab(request, native, sameSession, current) {
 
 async function isPresented(request, native) {
   const reply = await native.dispatch({ type: "agent-target", sessionKey: request.sessionKey });
-  return reply?.ok && reply.tabId === request.tabId;
+  return reply?.ok && reply.tabId === request.tabId && Boolean(tabFor(request));
+}
+
+function renderSummary(reopen = false) {
+  const row = reopen ? button("", "oc-handoff-reopen") :
+    element("div", "oc-handoff-button oc-handoff-reopen oc-handoff-static");
+  const thumb = element("span", "oc-handoff-thumbnail");
+  thumb.setAttribute("aria-hidden", "true");
+  const thumbIcon = element("span", "oc-handoff-icon");
+  thumb.append(thumbIcon);
+  const label = element("span", "oc-handoff-label");
+  const browser = element("span", "oc-handoff-browser", "WebKit");
+  label.append(element("strong", "oc-handoff-title", "Browser control returned"), browser);
+  row.append(thumb, label);
+  return { row, thumb, thumbIcon, browser };
 }
 
 function renderCard(request, { host, native, sameSession, current, refresh }) {
@@ -98,21 +112,15 @@ function renderCard(request, { host, native, sameSession, current, refresh }) {
   const summary = element("div", "oc-handoff-fold oc-handoff-completed");
   summary.inert = true;
   const summaryContent = element("div", "oc-handoff-clip");
-  const reopen = button("", "oc-handoff-reopen");
-  const thumb = element("span", "oc-handoff-thumbnail");
-  thumb.setAttribute("aria-hidden", "true");
-  const thumbIcon = element("span", "oc-handoff-icon");
+  const { row: reopen, thumb, thumbIcon, browser } = renderSummary(true);
   const thumbnail = document.createElement("canvas");
   thumbnail.width = 60;
   thumbnail.height = 40;
   thumbnail.hidden = true;
-  thumb.append(thumbIcon, thumbnail);
-  const summaryLabel = element("span", "oc-handoff-label");
-  const browser = element("span", "oc-handoff-browser", "WebKit");
-  summaryLabel.append(element("strong", "oc-handoff-title", "Browser control returned"), browser);
+  thumb.append(thumbnail);
   const arrow = element("span", "oc-handoff-arrow");
   arrow.setAttribute("aria-hidden", "true");
-  reopen.append(thumb, summaryLabel, arrow);
+  reopen.append(arrow);
   summaryContent.append(reopen);
   summary.append(summaryContent);
   card.append(pending, summary, status);
@@ -122,7 +130,8 @@ function renderCard(request, { host, native, sameSession, current, refresh }) {
   let completed = false;
   let busy = false;
   let restoreAfterReturn = false;
-  const mounted = () => current() && card.isConnected;
+  const mounted = () => current() && card.isConnected &&
+    (completed || !(Date.now() >= request.deadline));
 
   function clearPreview() {
     captureCleared = true;
@@ -286,7 +295,9 @@ export function activateHandoffs(host, native) {
         [...group.querySelectorAll("[data-message-id]")].some(message =>
           message.dataset.messageId.includes(`:${request.toolCallId}:`) &&
           message.dataset.messageId.includes(request.runId)));
-      const group = call ?? groups.at(-1);
+      // The host can fold all tool activity into one assistant turn frame.
+      const group = call ?? groups.find(group =>
+        group.dataset.chatRowKey.startsWith(`agent-run:[${JSON.stringify(request.runId)},`));
       const body = group?.querySelector(":scope > .chat-group-messages");
       if (body) return body;
     }
@@ -302,12 +313,16 @@ export function activateHandoffs(host, native) {
         visible(slot.closest(".chat-bubble") ?? slot.parentElement ?? slot))?.[0];
       const target = inline ?? liveTurn(request);
       if (target && card.parentNode !== target) {
-        target.append(card);
+        if (inline) inline.replaceChildren(card);
+        else target.append(card);
         entry.updateAvailability();
         void entry.capturePreview();
       } else if (!target) {
         card.remove();
       }
+    }
+    for (const [slot, { fallback }] of slots) {
+      if (!slot.firstElementChild) slot.append(fallback);
     }
     if (!cards.size && watching) {
       observer.disconnect();
@@ -346,22 +361,43 @@ export function activateHandoffs(host, native) {
     mount();
   }
 
-  function refresh() {
+  function refresh(retry = true) {
     const sequence = ++generation;
     if (!connected || disposed) return;
     void host.request(rpcPrefix + "list").then(requests => {
       if (sequence === generation && !disposed && Array.isArray(requests)) update(requests);
-    }).catch(() => {});
+    }).catch(() => {
+      if (retry && sequence === generation && !disposed) {
+        setTimeout(() => { if (sequence === generation && !disposed) refresh(false); }, 500);
+      }
+    });
   }
 
-  const stopEvent = host.onEvent(eventName, refresh);
+  const stopEvent = host.onEvent(eventName, (event) => {
+    const entry = cards.get(event?.id);
+    if (entry && event?.outcome === "completed") {
+      entry.showCompleted();
+    } else if (entry && ["skipped", "cancelled", "expired"].includes(event?.outcome)) {
+      entry.clearPreview();
+      entry.card.remove();
+      cards.delete(event.id);
+      mount();
+    }
+    refresh();
+  });
   const stopInline = host.ui?.registerInlineView?.({
     id: handoffView,
     version: 1,
     mount(container, { props }) {
       const slot = element("div", "oc-handoff-slot");
+      const fallback = element("section", "oc-handoff");
+      fallback.dataset.state = "completed";
+      fallback.setAttribute("aria-label", "Completed browser handoff");
+      fallback.append(renderSummary().row);
       container.append(slot);
-      slots.set(slot, { id: props.payload?.id, sessionKey: props.sessionKey, toolCallId: props.toolCallId });
+      slots.set(slot, {
+        id: props.payload?.id, sessionKey: props.sessionKey, toolCallId: props.toolCallId, fallback,
+      });
       mount();
       return () => {
         slots.delete(slot);

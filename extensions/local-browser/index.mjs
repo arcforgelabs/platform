@@ -129,6 +129,7 @@ export default definePluginEntry({
           connection,
           sessionKey: chat.sessionKey,
           tabId,
+          needsInspection: handoffs.has(tabId),
           disconnect,
           closed: false,
           expiresAt: Date.now() + turnLifetime,

@@ -1079,11 +1079,20 @@ export default {
     const bridge = window.__OPENCLAW_ASK_PAGE__;
     if (window !== window.top) return;
     const stopToolbar = bridge?.version === 1 ? activate(bridge) : undefined;
-    const stopHandoffs = activateHandoffs(host, window.__OPENCLAW_NATIVE_BROWSER_AGENT__);
+    let stopHandoffs;
+    try {
+      stopHandoffs = activateHandoffs(host, window.__OPENCLAW_NATIVE_BROWSER_AGENT__);
+    } catch (error) {
+      stopToolbar?.();
+      throw error;
+    }
     if (!stopToolbar && !stopHandoffs) return;
     return () => {
-      stopHandoffs?.();
-      stopToolbar?.();
+      try {
+        stopHandoffs?.();
+      } finally {
+        stopToolbar?.();
+      }
     };
   },
 };

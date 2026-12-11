@@ -104,18 +104,22 @@ test("keeps completed handoffs with their own inline invocation and originating 
     });
 
   assert.deepEqual(request("handoff.list"), []);
-  const start = async (tabId) => {
-    await request("send", { chat: { sessionKey, idempotencyKey: tabId, message: "Use this tab" }, tabId });
+  const start = async (tabId, idempotencyKey = tabId) => {
+    await request("send", { chat: { sessionKey, idempotencyKey, message: "Use this tab" }, tabId });
     return toolFactory({ runId, sessionKey });
   };
   const first = await start("original-tab");
+  const firstRunId = runId;
   const waiting = first.execute("call", { kind: "handoff", reason: "sign-in" });
   const [pending] = request("handoff.list");
   assert.equal(pending.tabId, "original-tab");
   assert.equal(pending.toolCallId, "call");
   assert.deepEqual(events.at(-1), { payload: pending, ids: new Set([desktop.connId]) });
   assert.deepEqual(request("handoff.list", {}, other), []);
-  const resolution = { runId, id: pending.id, outcome: "completed" };
+  const sameTab = await start("original-tab", "other-turn");
+  const click = { kind: "click", x: 2, y: 3 };
+  await assert.rejects(sameTab.execute("overlap", click), /user has control/);
+  const resolution = { runId: firstRunId, id: pending.id, outcome: "completed" };
   assert.throws(() => request("handoff.resolve", resolution, other), /turn is closed/);
   request("handoff.resolve", resolution);
   assert.deepEqual((await waiting).details, {
@@ -131,7 +135,8 @@ test("keeps completed handoffs with their own inline invocation and originating 
   assert.deepEqual(events.at(-1), {
     payload: { id: pending.id, outcome: "completed" }, ids: new Set([desktop.connId]),
   });
-  request("close", { runId });
+  await assert.rejects(sameTab.execute("overlap", click), /Inspect the tab/);
+  request("close", { runId: firstRunId });
   const receipt = { ...pending, state: "completed" };
   assert.deepEqual(request("handoff.list"), [receipt]);
   assert.deepEqual(request("handoff.list", {}, other), []);
