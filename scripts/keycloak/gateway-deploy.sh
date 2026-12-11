@@ -49,6 +49,14 @@ step="$1"
 case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify) ;; *) usage ;; esac
 
 need_root
+# Keep this exact bash invocation in place until the gateway has attached
+# its lifetime guardian and handed over the terminal. Some steps exec
+# Ansible immediately and would otherwise race the guardian's startup.
+if [ -n "${PLATFORM_JOB_CONTEXT:-}" ]; then
+  /usr/local/libexec/platform-runner/platform-job-context check "$$" ||
+    die "the gateway did not admit the Keycloak job"
+fi
+
 # The two connector jobs use the token already on prod-keycloak.
 # They need no OpenBao lookup or theme download.
 case "$step" in
