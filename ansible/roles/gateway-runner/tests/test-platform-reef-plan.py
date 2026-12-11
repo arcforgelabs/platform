@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -58,6 +59,21 @@ def check(value):
     )
 
 
+def plan_events():
+    return [
+        {"type": "version", "tofu": "1.13.1", "ui": "1.2"},
+        *[
+            {"type": "planned_change", "change": {"resource": {"addr": resource["address"]}, "action": "create"}}
+            for resource in plan()["resource_changes"]
+        ],
+        {"type": "change_summary",
+         "changes": {"add": 4, "change": 0, "import": 0, "remove": 0, "forget": 0, "operation": "plan"}},
+        {"type": "outputs", "outputs": {"support_ssh_lookup": {"action": "update", "sensitive": True}}},
+        {"type": "diagnostic",
+         "diagnostic": {"severity": "warning", "summary": "Resource targeting is in effect", "detail": "private"}},
+    ]
+
+
 class ReefPlan(unittest.TestCase):
     def test_reports_only_reef_additions(self):
         result = check(plan())
@@ -97,6 +113,42 @@ class ReefPlan(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
+    def test_action_summary_refuses_extra_work_and_never_covers_an_apply(self):
+        for case in ("clean", "move", "import", "drift", "extra", "forget", "output", "warning", "missing"):
+            with self.subTest(case=case):
+                events = plan_events()
+                if case == "move":
+                    events[1]["change"]["previous_resource"] = {"addr": "another_box"}
+                elif case == "import":
+                    events[1]["change"]["importing"] = {"id": "private"}
+                elif case == "drift":
+                    events.insert(1, {"type": "resource_drift"})
+                elif case == "extra":
+                    events[1]["change"]["resource"]["addr"] = "another_box"
+                elif case == "forget":
+                    events[-3]["changes"]["forget"] = 1
+                elif case == "output":
+                    events[-2]["outputs"]["gateways"] = {"action": "update"}
+                elif case == "warning":
+                    events[-1]["diagnostic"]["summary"] = "Check block assertion failed"
+                elif case == "missing":
+                    events.pop(-2)
+                result = subprocess.run(
+                    [sys.executable, "-I", GUARD, "--actions-only"],
+                    input="".join(json.dumps(e) + "\n" for e in events), text=True, capture_output=True,
+                )
+                if case == "clean":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    receipt = json.loads(result.stdout)
+                    self.assertEqual(receipt["evidence"], "actions-only")
+                    self.assertEqual(len(receipt["create"]), 4)
+                    self.assertFalse(receipt["apply_ready"])
+                    self.assertFalse(receipt["applied"])
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                self.assertNotIn("private", result.stdout + result.stderr)
+
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
@@ -121,16 +173,20 @@ class ReefPlan(unittest.TestCase):
                 "assert args[0] in {'init', 'plan', 'show'}\n"
                 "if args[0] == os.environ.get('FAIL_STAGE'):\n"
                 "    if os.environ.get('FAIL_MOVE'):\n"
-                "        print('Error: Moved resource instances excluded by targeting', file=sys.stderr)\n"
+                "        print(json.dumps({'diagnostic': {'summary': 'Moved resource instances excluded by targeting'}}, separators=(',', ':')))\n"
                 "    print('private provider diagnostic', file=sys.stderr)\n"
                 "    sys.exit(1)\n"
+                "if args[0] == 'plan': print(Path(os.environ['EVENTS']).read_text(), end='')\n"
                 "if args[0] == 'show': print(Path(os.environ['FIXTURE']).read_text())\n"
             )
             tofu.chmod(0o755)
             fixture = base / "fixture.json"
             fixture.write_text(json.dumps(plan()))
+            events = base / "events.jsonl"
+            events.write_text("".join(json.dumps(event) + "\n" for event in plan_events()))
             commands = base / "commands.jsonl"
-            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands), FIXTURE=str(fixture))
+            env = dict(os.environ, CREDENTIALS_DIRECTORY=str(credentials), COMMANDS=str(commands),
+                       FIXTURE=str(fixture), EVENTS=str(events))
             for tamper in (False, True):
                 archive = io.BytesIO()
                 with tarfile.open(fileobj=archive, mode="w") as writer:
@@ -176,6 +232,20 @@ class ReefPlan(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, b"")
                     self.assertEqual(result.stderr.decode(), f"Reef plan: {reason}\n")
+            reviewed = base / "reviewed"
+            reviewed.mkdir()
+            with tarfile.open(fileobj=io.BytesIO(reviewed_archive)) as archive:
+                archive.extractall(reviewed, filter="data")
+            guard = runpy.run_path(str(GUARD))
+            fixture_digest = guard["source_digest"](reviewed)
+            (base / GUARD.name).write_text(GUARD.read_text().replace(guard["REEF_SOURCE_DIGEST"], fixture_digest))
+            result = subprocess.run(
+                ["bash", script, "reef-support-plan", "tofu/customers"],
+                input=reviewed_archive, capture_output=True, env=dict(env, FAIL_STAGE="show"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(json.loads(result.stdout)["apply_ready"])
+            self.assertEqual(result.stderr, b"")
 
 
 class KeycloakTargetPreview(unittest.TestCase):
