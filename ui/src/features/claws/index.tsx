@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import {
   Cable,
   ChevronDown,
@@ -32,6 +32,7 @@ import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
 import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
+import { ArchiveBox } from './archive-box'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
 import { EmptyAgents } from './empty-agents'
@@ -51,7 +52,8 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
-  const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
+  const { backup, tool, undo } = useSearch({ from: '/_authenticated/agents' })
+  const navigate = useNavigate({ from: '/agents' })
   const query = useClaws()
   const { data: accounts } = useAccounts()
   const [search, setSearch] = useState('')
@@ -59,6 +61,21 @@ export function Claws() {
   const [filter, setFilter] = useState<Filter>('all')
   const [pairOpen, setPairOpen] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
+  const archive = undo
+    ? query.data?.find(
+        (claw) =>
+          claw.archiveId === undo &&
+          accounts?.some(
+            (account) => account.id === claw.account && account.role === 'owner'
+          )
+      )
+    : undefined
+  const canCancel =
+    archive?.archive === 'archiving' ||
+    archive?.archive === 'archive-blocked' ||
+    archive?.archive === 'archive-cancel-blocked'
+  const canUnarchive =
+    archive?.archive === 'archived' || archive?.archive === 'restore-blocked'
 
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
@@ -79,6 +96,16 @@ export function Claws() {
 
   return (
     <Page title='Agents'>
+      {archive && (canCancel || canUnarchive) && (
+        <ArchiveBox
+          claw={archive}
+          cancelling={canCancel}
+          open
+          onOpenChange={(next) => {
+            if (!next) void navigate({ search: {}, replace: true })
+          }}
+        />
+      )}
       <TwoStepNudge />
       <CollectionToolbar
         search={search}

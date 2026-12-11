@@ -1,7 +1,7 @@
 import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -554,7 +554,11 @@ describe('Agents page', () => {
       )
       if (fresh) {
         await expect
-          .element(s.getByRole('link', { name: 'Sign in again to continue' }))
+          .element(
+            s.getByRole('link', {
+              name: 'Sign in with a passkey or a two-step code',
+            })
+          )
           .toHaveAttribute('href', '/api/high/claws/c7k2mq/archive-ready')
         return
       }
@@ -563,6 +567,45 @@ describe('Agents page', () => {
         .toBeVisible()
     }
   )
+
+  it('keeps the agent open during the undo window and links its notification to that request', async () => {
+    await page.viewport(1000, 800)
+    const archiveId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const agent: Claw = {
+      ...claws[0],
+      name: 'c7k2mq',
+      account: 'c7k2mq',
+      archive: 'archiving',
+      archiveId,
+      archiveStartsAt: Date.now() + 30 * 60_000,
+    }
+    const s = await renderRoute('/agents', {
+      claws: [agent],
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        secondStep: true,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await expect
+      .element(s.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Notifications (1)' }).click()
+    const undo = s.getByRole('menuitem', {
+      name: 'Cancel archive for Acme assistant',
+    })
+    await expect
+      .element(undo)
+      .toHaveAttribute('href', `/agents?undo=${archiveId}`)
+    await undo.click()
+    await expect
+      .element(
+        s.getByRole('dialog', { name: 'Cancel archive for Acme assistant' })
+      )
+      .toBeVisible()
+  })
 
   it('shows no Delete box to an Admin', async () => {
     const box: Claw[] = [{ ...claws[0], name: 'c7k2mq', account: 'c7k2mq' }]

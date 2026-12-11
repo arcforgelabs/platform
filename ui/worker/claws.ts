@@ -16,6 +16,8 @@ export type ClawRecord = {
 }
 
 export type Claw = {
+  archiveId?: string
+  archiveStartsAt?: number
   archive?:
     | 'available'
     | 'archiving'

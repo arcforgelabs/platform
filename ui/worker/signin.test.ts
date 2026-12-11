@@ -228,6 +228,22 @@ describe('Archive step-up with Cloudflare Access', () => {
     ))!
     expect(cookiesOf(mismatch)['__Host-af-archive']).toBeUndefined()
 
+    const passwordOnly = tokenEndpoint(
+      ok({
+        id_token: await idToken({
+          nonce: authorize.searchParams.get('nonce'),
+          amr: ['pwd'],
+        }),
+      })
+    )
+    const noSecondStep = (await handleSignIn(
+      callback,
+      archiveAccessEnv,
+      { now: T0, keys, ...passwordOnly },
+      access
+    ))!
+    expect(cookiesOf(noSecondStep)['__Host-af-archive']).toBeUndefined()
+
     const endpoint = tokenEndpoint(
       ok({
         id_token: await idToken({ nonce: authorize.searchParams.get('nonce') }),

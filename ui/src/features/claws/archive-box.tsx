@@ -24,7 +24,7 @@ export function ArchiveBox({
   cancelling?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCloseAutoFocus: (event: Event) => void
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   const [typed, setTyped] = useState('')
   const client = useQueryClient()
@@ -42,15 +42,28 @@ export function ArchiveBox({
       : 'Archive'
   const request = useMutation({
     mutationFn: () =>
-      sendJson<{ status: 'archiving' | 'unarchiving' | 'archive-cancelling' }>(
-        'POST',
-        `/api/high/claws/${encodeURIComponent(claw.name)}/${verb}`,
-        { confirm: typed }
-      ),
-    onSuccess: ({ status }) => {
+      sendJson<{
+        status: 'archiving' | 'unarchiving' | 'archive-cancelling' | 'available'
+        archiveId?: string
+        archiveStartsAt?: number
+      }>('POST', `/api/high/claws/${encodeURIComponent(claw.name)}/${verb}`, {
+        confirm: typed,
+        archiveId: claw.archiveId,
+      }),
+    onSuccess: ({ status, archiveId, archiveStartsAt }) => {
       client.setQueryData<Claw[]>(['claws'], (current) =>
         current?.map((box) =>
-          box.name === claw.name ? { ...box, archive: status } : box
+          box.name === claw.name
+            ? {
+                ...box,
+                archive: status,
+                archiveId:
+                  status === 'available'
+                    ? undefined
+                    : (archiveId ?? box.archiveId),
+                archiveStartsAt,
+              }
+            : box
         )
       )
       onOpenChange(false)
@@ -82,10 +95,12 @@ export function ArchiveBox({
           </DialogTitle>
           <DialogDescription>
             {cancelling
-              ? 'Platform will resume this agent if its original server is still available.'
+              ? 'Platform keeps your agent running if the backup has yet to start. If the backup has started, Platform will resume your agent if the server is still available.'
               : restoring
                 ? 'Platform will rebuild the server and restore the backup saved when you archived this agent.'
-                : 'Platform will verify a backup, including Knowledge and Lossless, before removing the server. The agent stays in Platform while it is archived.'}
+                : claw.archive === 'archive-blocked'
+                  ? 'Platform will try the backup again. It checks for Knowledge and Lossless before removing the server.'
+                  : 'Your agent stays running for 30 minutes. During that time, you can cancel the archive right away. After that, Platform checks the backup for Knowledge and Lossless before removing the server.'}
           </DialogDescription>
         </DialogHeader>
         <div className='grid gap-2'>
@@ -103,9 +118,9 @@ export function ArchiveBox({
               {fresh ? (
                 <a
                   className='underline'
-                  href={`/api/high/claws/${encodeURIComponent(claw.name)}/archive-ready`}
+                  href={`/api/high/claws/${encodeURIComponent(claw.name)}/archive-ready${(cancelling || restoring) && claw.archiveId ? `?undo=${claw.archiveId}` : ''}`}
                 >
-                  Sign in again to continue
+                  Sign in with a passkey or a two-step code
                 </a>
               ) : request.error instanceof TypeError ? (
                 WRITE_OUTCOME_UNKNOWN

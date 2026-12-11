@@ -29,6 +29,8 @@ export type Me = {
 }
 
 export type Claw = {
+  archiveId?: string
+  archiveStartsAt?: number
   archive?:
     | 'available'
     | 'archiving'
