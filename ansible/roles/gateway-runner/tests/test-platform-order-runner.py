@@ -2660,6 +2660,33 @@ class ArchiveLifecycle(unittest.TestCase):
                                 "delete", self.OLD, INSTALLED_SHA, before_apply=before)
         tofu.assert_not_called()
 
+    def test_archive_capture_resolves_the_retained_reader_from_the_job_checkout(self):
+        existing = valid_customer() + f'    order: "{ORDER_A}"\n    build: team-server\n'
+        with tempfile.TemporaryDirectory() as dest:
+            mark_installed(dest)
+            candidate = Path(dest, r.FORMS)
+            candidate.parent.mkdir(parents=True)
+            candidate.write_text('raise AssertionError("executed customer job copy")\n')
+            deps = {
+                "owner": mock.Mock(return_value=True),
+                "archive_source": mock.Mock(return_value=INSTALLED_SHA),
+                "checkout": mock.Mock(return_value=contextlib.nullcontext(dest)),
+                "archive_ready": mock.Mock(),
+                "archive_gateway": mock.Mock(),
+                "gh": mock.Mock(),
+                "api": mock.Mock(),
+            }
+            with (mock.patch.object(r, "blob_at", return_value=existing.encode()),
+                  mock.patch.object(r, "archive_journal", return_value=123),
+                  mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, False)),
+                  mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
+                  mock.patch.object(r, "comment")):
+                r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
+            deps["archive_gateway"].assert_called_once_with(
+                "archive-capture", self.BOX, INSTALLED_SHA, INSTALLED_SHA, f"archive-{ORDER_B}")
+            deps["api"].report_archive.assert_called_once_with(
+                ORDER_B, "requested", "verified", point=self.POINT, sha256=self.DIGEST, source_server_id=self.OLD)
+
     def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         with (tempfile.TemporaryDirectory() as state,
