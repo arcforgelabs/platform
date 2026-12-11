@@ -16,7 +16,9 @@ Local pairings stay separate from managed boxes. Account members can see the ent
 
 ## Open in browser
 
-The console stack can provision one named pilot from an existing account, pairing ID and Owner. The pilot needs a DNS zone separate from the console and Cloud dashboards. Cloudflare Access protects its public Worker address. The Worker checks the Access app's audience, matches the Owner and reads the current account role before it admits a browser. A Workers VPC Service fixes the private origin to port 18789 on the home tunnel's loopback interface. The tunnel has no public ingress.
+The console stack can provision one named pilot from an existing account, pairing ID and Owner. It gives the pilot one exact address, `<pairing-id>-local.arcforge.space`, in the same DNS zone as Cloud agents. Its own Cloudflare Access app protects that address. The Worker checks the Access app's audience, matches the Owner and reads the current account role before it admits a browser. A Workers VPC Service fixes the private origin to port 18789 on the home tunnel's loopback interface. The tunnel has no public ingress.
+
+Cloud and Local agent addresses share a browser site. The Worker blocks foreign origins on Local requests and strips Gateway response cookies, site-data reset headers and cross-origin access grants. The first pilot uses the account Owner’s own Gateway. Check real cookie scope, direct-link denial and cross-origin reads, writes and chat upgrades in both directions between the Local and Cloud hosts before expanding access.
 
 The Owner enables or pauses access on the card. Each change advances a revision. An older card cannot supersede a newer decision. A signed local RPC report and a separate Worker probe of the private tunnel's `/readyz` must both be fresh. Reports for a previous revision cannot restore a paused route. Open in browser redirects from the card only while both checks are fresh. The card removes Open when its server-supplied freshness expires, even if updates stop arriving, and keeps the last good check in view.
 
@@ -24,12 +26,12 @@ The Worker terminates both sides of the chat WebSocket. It stops forwarding at a
 
 ### Pilot setup and acceptance
 
-1. Apply the additive migration to the active console database through the approved console route. Provision the isolated pilot binding from reviewed source. Use the console stack's sensitive output to place the tunnel token and report token in private files through the approved secret channel. The report file holds only `report_id` and `report_secret`.
+1. Apply the additive migration to the active console database through the approved console route. Provision the exact pilot address from reviewed source. Use the console stack's sensitive output to place the tunnel token and report token in private files through the approved secret channel. The report file holds only `report_id` and `report_secret`.
 2. Start the dedicated bound tunnel in WSL2 with QUIC. Keep OpenClaw on loopback port 18789. Add the exact HTTPS pilot origin to the Gateway's allowed Control UI origins and trust only the exact loopback proxy address. The Worker rebuilds forwarding headers using the Cloudflare edge address so the Gateway recognizes remote clients. Keep Gateway authentication and device admission enabled and confirm the local desktop works.
 3. Schedule the shipped `arcforge-local-ready.mjs` with the same Linux service user and OpenClaw CLI profile that paired the Gateway. Run it every 15 seconds with the account ID, pairing ID and absolute path to the report file. Use the existing local pairing key.
 4. Enable remote access on the paired card. From another network, use **Open in browser** and verify sign-in, chat, an attachment and reconnect after a socket lease ends. Confirm the private service supports WebSocket upgrades and the active socket stops within 60 seconds after pause, role removal or Disconnect. Test direct URL denial, tunnel loss, sleep and wake. Verify the local desktop continues to work.
 
-Keep the pilot binding unset until the operator authorizes the hosted tests. The console gateway needs an admitted way to set the pilot input and deliver the two scoped credentials to the paired machine. Apply through the existing console job once the isolated zone and credential handoff are in place. Workers VPC is a beta service. A local Worker fixture exercises the socket upgrade, relay and cutoff. The hosted test still needs to prove the Cloudflare path and reconnect behavior.
+The pilot input uses compact JSON with the fields `account`, `id` and `owner`, in that order. Review the exact existing pairing and Owner with the plan. The `place-key` validator is scoped to the console plan and apply files. The installed operator entry point still needs a pilot placement route. Set the input to `null` to remove the binding with a reviewed apply. The console still needs Cloudflare permissions for the agent zone and a private handoff for the two credentials the PC uses. A local Workers fixture exercises the socket upgrade, relay and cutoff. The hosted test still needs to prove the Cloudflare path and reconnect behavior.
 
 ## Explicit exclusions
 

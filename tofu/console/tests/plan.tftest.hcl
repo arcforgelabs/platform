@@ -203,10 +203,9 @@ run "self_hosted_pilot_has_only_a_private_origin" {
     keycloak_access_client_secret = "synthetic"
     console_pg_setup              = false
     self_hosted_pilot = {
-      account   = "cabcde"
-      id        = "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b"
-      owner     = "owner@example.test"
-      zone_name = "pilot.example.test"
+      account = "cabcde"
+      id      = "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b"
+      owner   = "owner@example.test"
     }
   }
 
@@ -222,7 +221,8 @@ run "self_hosted_pilot_has_only_a_private_origin" {
 
   assert {
     condition = (
-      cloudflare_workers_custom_domain.self_hosted["pilot"].hostname == cloudflare_zero_trust_access_application.self_hosted_owner["pilot"].domain &&
+      cloudflare_workers_custom_domain.self_hosted["pilot"].hostname == "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b-local.arcforge.space" &&
+      cloudflare_zero_trust_access_application.self_hosted_owner["pilot"].domain == cloudflare_workers_custom_domain.self_hosted["pilot"].hostname &&
       one(cloudflare_zero_trust_access_policy.self_hosted_owner["pilot"].include).email.email == "owner@example.test" &&
       cloudflare_zero_trust_access_policy.self_hosted_report["pilot"].decision == "non_identity"
     )

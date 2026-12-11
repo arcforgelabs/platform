@@ -118,7 +118,7 @@ function reportRequest(at: number, key = privateKey) {
   })
 }
 
-const browser = (identity = owner) =>
+const browser = (identity = owner, requestOrigin?: string) =>
   openSelfHostedBrowser(
     new Request(`https://${hostname}/dashboard`, {
       headers: {
@@ -126,6 +126,7 @@ const browser = (identity = owner) =>
         'cf-connecting-ip': '192.0.2.20',
         'x-real-ip': '127.0.0.1',
         'x-forwarded-for': '127.0.0.1',
+        ...(requestOrigin ? { origin: requestOrigin } : {}),
       },
     }),
     flags,
@@ -204,6 +205,9 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
     expect((await call(`/${id}/open`)).status).toBe(302)
     expect((await call(`/${id}/open`, 'GET', member)).status).toBe(403)
     expect((await browser(member)).status).toBe(403)
+    expect((await browser(owner, 'https://other.example.test')).status).toBe(
+      403
+    )
     origin.mockImplementationOnce(async (upstream: Request) => {
       expect(upstream.url).toBe(`http://${hostname}/dashboard`)
       expect(upstream.headers.has('cookie')).toBe(false)
@@ -211,11 +215,18 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
       expect(upstream.headers.get('x-forwarded-for')).toBe('192.0.2.20')
       expect(upstream.headers.get('x-forwarded-proto')).toBe('https')
       return new Response('Gateway UI', {
-        headers: { 'Set-Cookie': 'CF_Authorization=upstream' },
+        headers: {
+          'Set-Cookie': 'CF_Authorization=upstream',
+          'Clear-Site-Data': '"cookies"',
+          'Access-Control-Allow-Credentials': 'true',
+        },
       })
     })
     const page = await browser()
     expect(page.headers.has('set-cookie')).toBe(false)
+    expect(page.headers.has('clear-site-data')).toBe(false)
+    expect(page.headers.has('access-control-allow-credentials')).toBe(false)
+    expect(page.headers.get('cross-origin-opener-policy')).toBe('same-origin')
     expect(await page.text()).toBe('Gateway UI')
     clock.mockReturnValue(at + 48_000)
     expect((await call(`/${id}/open`)).status).toBe(409)

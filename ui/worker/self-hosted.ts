@@ -366,9 +366,10 @@ export async function openSelfHostedBrowser(
     return denied(403)
 
   const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-  if (upgrade || !['GET', 'HEAD'].includes(request.method)) {
-    if (request.headers.get('origin') !== url.origin) return denied(403)
-  }
+  const origin = request.headers.get('origin')
+  const requiresOrigin = upgrade || !['GET', 'HEAD'].includes(request.method)
+  if ((origin !== null || requiresOrigin) && origin !== url.origin)
+    return denied(403)
   if (upgrade && (!ctx || request.method !== 'GET')) return denied(503)
   const clientIp = request.headers.get('cf-connecting-ip')
   if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403)
@@ -381,7 +382,13 @@ export async function openSelfHostedBrowser(
     return denied(502)
   }
   const headers = new Headers(upstream.headers)
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith('access-control-')) headers.delete(name)
+  }
   headers.delete('set-cookie')
+  headers.delete('clear-site-data')
+  headers.set('cross-origin-opener-policy', 'same-origin')
+  headers.set('origin-agent-cluster', '?1')
   headers.set('cache-control', 'no-store')
   headers.set('referrer-policy', 'no-referrer')
   if (upgrade) {

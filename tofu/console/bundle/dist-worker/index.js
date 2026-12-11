@@ -31071,9 +31071,10 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   if (row?.remote_owner !== access.uid || !remoteReadyFor(row) || await dir.roleOf(pilot.account, access.uid) !== "owner")
     return denied(403);
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-  if (upgrade || !["GET", "HEAD"].includes(request.method)) {
-    if (request.headers.get("origin") !== url.origin) return denied(403);
-  }
+  const origin = request.headers.get("origin");
+  const requiresOrigin = upgrade || !["GET", "HEAD"].includes(request.method);
+  if ((origin !== null || requiresOrigin) && origin !== url.origin)
+    return denied(403);
   if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
   const clientIp = request.headers.get("cf-connecting-ip");
   if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
@@ -31086,7 +31087,13 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
     return denied(502);
   }
   const headers2 = new Headers(upstream.headers);
+  for (const name of [...headers2.keys()]) {
+    if (name.startsWith("access-control-")) headers2.delete(name);
+  }
   headers2.delete("set-cookie");
+  headers2.delete("clear-site-data");
+  headers2.set("cross-origin-opener-policy", "same-origin");
+  headers2.set("origin-agent-cluster", "?1");
   headers2.set("cache-control", "no-store");
   headers2.set("referrer-policy", "no-referrer");
   if (upgrade) {
