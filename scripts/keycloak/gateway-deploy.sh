@@ -32,7 +32,7 @@
 KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
-MANAGED_STATE=/var/lib/platform-keycloak/planetscale-live
+MANAGED_STATE=/var/lib/platform-keycloak/planetscale-source-floor
 # platform-tofu apply runs one named commit of main (#1306 step 1b), not this
 # tree. platform-keycloak unpacks this tree in a folder named by its commit,
 # so the apply runs the same commit as this script.
@@ -234,6 +234,11 @@ postgres_playbook() {
   fi
   if [ "$name" = prepare ] || [ "$name" = cutover ] || [ "$name" = roll ]; then
     stage_playbook
+    jq -e '
+      def secret: type == "string" and length > 0 and . != "null";
+      (.tunnel_token | secret) and (.admin_client_secret | secret and length >= 32)
+      and (.r2_access_key_id | secret) and (.r2_secret_access_key | secret)
+    ' "$run/host.json" >/dev/null || die "incomplete Keycloak secrets; no production work ran"
     (
       umask 077
       bao kv get -format=json -mount=secret "$KV/planetscale" 2>/dev/null |
@@ -244,9 +249,10 @@ postgres_playbook() {
   fi
   (
     cd "$REPO/ansible" || exit 1
-    if [ -n "$run" ]; then
+    if [ "$name" != recover ]; then
       ansible-playbook "playbooks/keycloak-postgres-$name.yml" \
-        -e "keycloak_controller_secrets=$run/combined.json" -e "keycloak_theme_jar=$run/theme.jar"
+        -e "keycloak_controller_secrets=$run/combined.json" -e "keycloak_theme_jar=$run/theme.jar" \
+        -e "keycloak_cutover_source=$COMMIT"
     else
       ansible-playbook "playbooks/keycloak-postgres-$name.yml"
     fi
@@ -257,9 +263,6 @@ postgres_playbook() {
       postgres_playbook recover || say "Local recovery did not run or did not complete; reconcile the writer boundary in the journal"
     fi
     return "$status"
-  fi
-  if [ "$name" = cutover ]; then
-    (umask 077; printf '%s\n' "$COMMIT" >"$MANAGED_STATE.new"; mv -f "$MANAGED_STATE.new" "$MANAGED_STATE")
   fi
 }
 

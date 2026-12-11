@@ -45,9 +45,10 @@ def function(text, name, replacement):
 
 
 def stub_native_admission(source):
-    signature = "def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False):"
-    if source.count(signature) != 1:
+    signatures = re.findall(r"^def native_admission\([^\n]*\):$", source, re.MULTILINE)
+    if len(signatures) != 1:
         raise AssertionError("Expected exactly one native admission definition in fixture source")
+    signature = signatures[0]
     stub = signature + "\n    return  # fixture native SSH/sudo boundary only"
     replaced = source.replace(signature, stub, 1)
     if replaced.count(stub) != 1:

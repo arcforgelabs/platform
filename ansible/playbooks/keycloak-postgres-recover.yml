@@ -17,9 +17,24 @@
     - name: Authorize local recovery only before managed writes
       ansible.builtin.assert:
         that:
-          - keycloak_recovery.results[0].stat.isreg | default(false)
           - not keycloak_recovery.results[1].stat.exists
         fail_msg: The managed writer may have accepted data. Recover it before changing database authority.
+
+    - name: Clear the gateway fence if the original deployment was never interrupted
+      ansible.builtin.file:
+        path: /var/lib/platform-keycloak/planetscale-source-floor
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: not keycloak_recovery.results[0].stat.exists
+
+    - name: Finish when there is no local recovery to make
+      ansible.builtin.meta: end_play
+      when: not keycloak_recovery.results[0].stat.exists
+
+    - name: Require the original database hold
+      ansible.builtin.assert:
+        that: keycloak_recovery.results[0].stat.isreg | default(false)
 
     - name: Restore the original deployment files from the root-only copy
       ansible.builtin.copy:
@@ -88,3 +103,10 @@
       ansible.builtin.file:
         path: /etc/arcforge/secrets/keycloak/local-db-hold
         state: absent
+
+    - name: Release the gateway fence after local recovery completes
+      ansible.builtin.file:
+        path: /var/lib/platform-keycloak/planetscale-source-floor
+        state: absent
+      delegate_to: localhost
+      become: false

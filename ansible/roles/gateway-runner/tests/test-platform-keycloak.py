@@ -124,6 +124,17 @@ class PlatformKeycloakTests(unittest.TestCase):
                 self.assertEqual(pk.main(["connector-failover", SHA]), 1)
             run.assert_not_called()
 
+    def test_postgres_source_fence_refuses_old_playbook_and_single_host_connector(self):
+        rs, work = self.fake_role_self()
+        with open(os.path.join(work, "planetscale-source-floor"), "w", encoding="ascii") as fence:
+            fence.write("b" * 40 + "\n")
+        with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+            self.assertEqual(pk.main(["playbook", SHA]), 1)
+            self.assertEqual(pk.main(["connector-install", "b" * 40]), 1)
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            self.assertEqual(pk.main(["playbook", "b" * 40]), 0)
+
     # Helpers
 
     def fake_role_self(self, on_main_status="identical"):

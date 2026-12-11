@@ -1,6 +1,45 @@
 ---
-- name: Roll the managed Customer Keycloak nodes through the existing playbook job
+- name: Build a rolling order that repairs a drained node first
   hosts: prod-keycloak:prod-keycloak-2
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Check which edge connections are ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_edge_probe
+      failed_when: false
+
+    - name: Check which origins are ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_origin_probe
+      failed_when: false
+
+    - name: Record whether this node can serve sign-in
+      ansible.builtin.set_fact:
+        keycloak_serving: "{{ keycloak_edge_probe.status | default(0) == 200 and keycloak_origin_probe.status | default(0) == 200 }}"
+
+    - name: Require at least one healthy origin before rolling
+      ansible.builtin.assert:
+        that: hostvars['prod-keycloak'].keycloak_serving or hostvars['prod-keycloak-2'].keycloak_serving
+      run_once: true
+
+    - name: Place any unhealthy origin first
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: keycloak_roll_order
+      loop: >-
+        {{ ansible_play_hosts | map('extract', hostvars) | sort(attribute='keycloak_serving')
+           | map(attribute='inventory_hostname') | list }}
+      changed_when: false
+
+- name: Roll the managed Customer Keycloak nodes through the existing playbook job
+  hosts: keycloak_roll_order
   serial: 1
   gather_facts: true
   any_errors_fatal: true
@@ -53,6 +92,7 @@
       ansible.builtin.systemd_service:
         name: cloudflared.service
         state: started
+        daemon_reload: true
 
     - name: Wait for the rejoined connector to reach the edge
       ansible.builtin.uri:

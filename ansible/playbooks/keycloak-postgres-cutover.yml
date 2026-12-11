@@ -38,11 +38,22 @@
       failed_when: false
       when: hostvars['prod-keycloak'].keycloak_managed_serving.stat.exists
 
+    - name: Query the Keycloak origin behind the connector
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
+        status_code: 200
+        timeout: 3
+      register: keycloak_resume_origin
+      failed_when: false
+      when: hostvars['prod-keycloak'].keycloak_managed_serving.stat.exists
+
     - name: Keep a healthy serving pair online during backup retry
       ansible.builtin.set_fact:
         keycloak_resume_backup_only: >-
           {{ (hostvars['prod-keycloak'].keycloak_resume_connector.status | default(0) == 200)
-             and (hostvars['prod-keycloak-2'].keycloak_resume_connector.status | default(0) == 200) }}
+             and (hostvars['prod-keycloak-2'].keycloak_resume_connector.status | default(0) == 200)
+             and (hostvars['prod-keycloak'].keycloak_resume_origin.status | default(0) == 200)
+             and (hostvars['prod-keycloak-2'].keycloak_resume_origin.status | default(0) == 200) }}
 
 - name: Verify the idle peer before interrupting production traffic
   hosts: keycloak_peer
@@ -180,6 +191,21 @@
       loop: [cloudflared.service, cloudflared-replica.service]
       register: keycloak_connector_units
       changed_when: false
+
+    - name: Require the exact reviewed source before fencing any deployment
+      ansible.builtin.assert:
+        that: keycloak_cutover_source is match('^[0-9a-f]{40}$')
+
+    - name: Fence old gateway source and connector jobs before the local writer is touched
+      ansible.builtin.copy:
+        dest: /var/lib/platform-keycloak/planetscale-source-floor
+        content: "{{ keycloak_cutover_source }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      delegate_to: localhost
+      become: false
 
     - name: Fence the local database from later role runs
       ansible.builtin.copy:
@@ -360,6 +386,14 @@
     - name: Confirm both managed connectors are ready before closing the cutover
       ansible.builtin.uri:
         url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+      delegate_to: "{{ item }}"
+      loop: [prod-keycloak, prod-keycloak-2]
+
+    - name: Confirm both origins are ready before closing the cutover
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/health/ready
         status_code: 200
         timeout: 3
       delegate_to: "{{ item }}"
