@@ -101,6 +101,9 @@
       RestartSec=5
       {% endif %}
       ExecStart=/usr/bin/docker compose up -d --wait{{ '' if keycloak_use_planetscale | bool else ' --remove-orphans' }}
+      {% if keycloak_use_planetscale | bool %}
+      ExecStop=/usr/bin/echo Keycloak managed origin stop requested.
+      {% endif %}
       ExecStop=/usr/bin/docker compose {{ 'stop keycloak' if keycloak_use_planetscale | bool else 'down' }}
       TimeoutStartSec=300
 

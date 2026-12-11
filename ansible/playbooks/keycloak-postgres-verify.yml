@@ -50,7 +50,7 @@
           ansible.builtin.shell:
             cmd: |
               set -eu
-              started="$(date +%s)"
+              started="$(date +%s.%6N)"
               supervisor="$(systemctl show cloudflared.service --property=MainPID --value)"
               connector="$(pgrep -P "$supervisor" -x cloudflared)"
               curl -fsS --max-time 2 http://127.0.0.1:20241/ready >/dev/null
@@ -66,12 +66,18 @@
             state: absent
             timeout: 45
 
-        - name: Verify the supervisor withdrew that connector on origin health failure
+        - name: Verify the origin stop preceded withdrawal of that connector
           ansible.builtin.shell:
             cmd: |
               set -o pipefail
-              journalctl --quiet --no-pager --output=cat --unit=cloudflared.service --since="@{{ keycloak_live_connector.stdout_lines[1] }}" |
-                grep -Fx 'Keycloak lost readiness. Withdrawing Cloudflare connector PID {{ keycloak_live_connector.stdout_lines[0] }}.' >/dev/null
+              journalctl --quiet --no-pager --output=json --boot \
+                --unit=keycloak.service --unit=cloudflared.service --since="@{{ keycloak_live_connector.stdout_lines[1] }}" |
+                jq -se --arg withdraw 'Keycloak lost readiness. Withdrawing Cloudflare connector PID {{ keycloak_live_connector.stdout_lines[0] }}.' '
+                  def event($message): map(select(.MESSAGE == $message) | (.__MONOTONIC_TIMESTAMP | tonumber)) | first;
+                  event("Keycloak managed origin stop requested.") as $stop |
+                  event($withdraw) as $gone |
+                  $stop != null and $gone != null and $stop < $gone
+                ' >/dev/null
             executable: /bin/bash
           changed_when: false
 
