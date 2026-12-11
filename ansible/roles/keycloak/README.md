@@ -1,8 +1,9 @@
 # keycloak
 
-The inside of `prod-keycloak`: the Arc Forge sign-in.
-`tofu/keycloak-host` builds the box first; `tofu/keycloak` configures the
-realm after this role has run.
+The role runs Customer Keycloak on `prod-keycloak` and `prod-keycloak-2`.
+Both nodes use the Sydney PlanetScale writer. `tofu/keycloak-host` builds
+the nodes and `tofu/keycloak` configures the realm. See the
+[current and historical architecture](../../../docs/architecture/maps/customer-keycloak.html).
 
 Run it on prod-forge-gateway from a copy of a merged commit. It reaches the
 box over the tailnet as `arcforge`, port 2222 (grant `tag:gateway` to
@@ -17,8 +18,8 @@ ansible-playbook playbooks/keycloak.yml --diff
 | Tasks | What |
 |---|---|
 | `base.yml` | Docker and Compose from Ubuntu, age, unattended upgrades, 2 GB swap. |
-| `secrets.yml` | Reads the gateway's root-only key file (`keycloak_controller_secrets`; `platform-keycloak playbook` makes it from OpenBao for the run only) with `no_log`. Makes the database password on the box, once; it never leaves the box. Writes `keycloak.env`, `postgres.env` and `r2.env` in `/etc/arcforge/secrets/keycloak/`, root 0600. |
-| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) is checked against `keycloak_theme_sha256` and baked, with the build options (`keycloak_build_env`), into an optimized image `arcforge-keycloak:<base digest>-theme-<version>` that the role builds on the box (`build/Containerfile`, `kc.sh build`) while the old container still serves. The container starts with `start --optimized`, so it does not rebuild at start. It comes from the private platform release `accounts-theme-v<version>` (`keycloak_theme_version`, now 0.5.3): `platform-keycloak playbook` fetches it on the gateway with a `contents=read` App token (`scripts/keycloak/fetch-theme.py`) and the role copies it. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
+| `secrets.yml` | Reads the gateway's root-only `keycloak_controller_secrets` file with `no_log`. The gateway gets the dedicated PlanetScale login from OpenBao for the deployment. The role writes root-only environment files for Keycloak and R2. The original local mode generated its own PostgreSQL password on the host. |
+| `keycloak.yml` | `/opt/keycloak/compose.yaml` runs Keycloak 26.8.1 by digest on Ubuntu 26.04. The two live hosts connect to PlanetScale PostgreSQL 18.7 over TLS with certificate and hostname verification. The original design ran PostgreSQL 18.4 on a private Docker network. Keycloak listens on 127.0.0.1 with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) is checked against `keycloak_theme_sha256` and baked, with the build options (`keycloak_build_env`), into an optimized image `arcforge-keycloak:<base digest>-theme-<version>` that the role builds on the box (`build/Containerfile`, `kc.sh build`) while the old container still serves. The container starts with `start --optimized`, so it does not rebuild at start. It comes from the private platform release `accounts-theme-v<version>` (`keycloak_theme_version`, now 0.5.3): `platform-keycloak playbook` fetches it on the gateway with a `contents=read` App token (`scripts/keycloak/fetch-theme.py`) and the role copies it. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
 | `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `arcforge-keycloak-backups` (made by `tofu/bootstrap`) with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. After a good upload it writes `keycloak_backup_last_success_timestamp_seconds` to `/var/lib/arcforge/metrics/keycloak_backup.prom` for the 26-hour alert. The Alloy scrape and the alert rules belong to the Wazuh thread. |
@@ -66,13 +67,25 @@ After the managed-writer marker, run the same cutover job again to recover
 against PlanetScale and preserve later database writes.
 
 After a successful cutover, `platform-keycloak playbook` rolls the two
-managed nodes one at a time. Keep the original PostgreSQL container and
-volume stopped with its automatic restart disabled. Its existing files
-and the final encrypted backup remain available for recovery.
+managed nodes one at a time. The local PostgreSQL container stays stopped
+with automatic restart disabled through the recovery hold. After the owner
+approves removal, run `platform-keycloak postgres-retire SHA`. The job checks
+the final R2 archive against the matching local encrypted copy and confirms
+both origins and connectors are ready. It then removes the original
+container and its Docker volume. Run the job while the matching local
+backup is still within the seven-copy retention window. It preserves the
+managed-writer fence, the encrypted archive, and a local retirement receipt.
+The cutover and failover checks accept either a stopped local database or a
+verified retirement receipt.
 
-## Tunnel connector drill
+## Historical single-host connector drill
 
-The second connector protects against a connector process stopping. Both
+Before the PlanetScale cutover, a second connector protected against a
+connector process stopping. The live two-host deployment uses the
+`postgres-verify` procedure above. The gateway fences the old connector jobs
+once the PlanetScale writer is live.
+
+The original drill used two connectors on one host. Both
 connectors use the same Keycloak host and the existing tunnel token. The
 second connector runs in its own container and reaches the loopback origin.
 
@@ -93,26 +106,21 @@ mount reads the new file.
 
 ## Restarts
 
-A change to the theme, the Keycloak image, the compose file or an env file
-swaps only the Keycloak container (`docker compose up -d --wait`, a task that
-runs every time and does nothing when nothing changed); PostgreSQL keeps
-running, and sign-in sessions stay in the database. `--wait` waits for the
-Keycloak healthcheck (HTTP 200 from `/health/ready`). The image is built
-only on the box (`pull_policy: never`): if it is lost, for example after a
-manual `docker image prune -a`, run the playbook again to build it. New sign-ins stop
-only for the swap: about 9 seconds in a local proof (25 November 2026), down
-from about 29 seconds with the old in-place rebuild and a full
-`compose down`; production measured 57 and 68 seconds the old way. Built
-images of earlier pins are removed after the swap. Realm settings change
-through `tofu/keycloak` with no restart at all.
+For a change to the theme, image, compose file or environment, the gateway
+rolls one Keycloak host at a time. It waits for `/health/ready` before the
+host's connector returns. Requests continue through the other host, and
+persistent sessions stay in PlanetScale. The image is built on the host
+and the role can rebuild it if it was pruned. Realm settings go through
+`tofu/keycloak` without a service restart.
 
 ## Restore drill
 
-A backup counts only once a restore has proved it. Before the first customer
-account: on the gateway, download the newest dump from R2, `age -d` it with
-the gateway key, start a scratch PostgreSQL 18.4, `pg_restore` into it, and
-check that the realm `arcforge` and its clients are there. Record it on the
-Deploy record.
+Download the intended encrypted R2 archive on the gateway. Decrypt it
+with the gateway age key and restore it into an isolated PostgreSQL 18
+database with `pg_restore`. Check the `arcforge` realm and its clients.
+Record which archive passed on the Deploy record. With production on
+PlanetScale, use a separate database for the drill to keep the live
+writer available.
 
 ## Patching
 

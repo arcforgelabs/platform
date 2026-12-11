@@ -43,10 +43,10 @@ tofu_apply() { # <stack>
 }
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|master-frontend|master-admin-enroll|master-admin-activate|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite|connector-install|connector-failover|connector-token-check|connector-token-sync|postgres-intake|postgres-grant|postgres-prepare|postgres-cutover|postgres-recover|postgres-verify|postgres-retire"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | master-frontend | master-admin-enroll | master-admin-activate | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite | connector-install | connector-failover | connector-token-check | connector-token-sync | postgres-intake | postgres-grant | postgres-prepare | postgres-cutover | postgres-recover | postgres-verify | postgres-retire) ;; *) usage ;; esac
 
 need_root
 # Keep this exact bash invocation in place until the gateway has attached
@@ -69,6 +69,16 @@ case "$step" in
   postgres-recover | postgres-verify)
     cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
     exec ansible-playbook "playbooks/keycloak-$step.yml"
+    ;;
+  postgres-retire)
+    [[ -f "$MANAGED_STATE" ]] || die "the gateway has no managed-writer source floor"
+    need_tools age age-keygen ansible-playbook
+    need_gateway_key
+    retire_run="$(mktemp -d "$RUN_DIR/keycloak-retire.XXXXXX")"
+    trap 'rm -f -- "$retire_run/legacy.dump.age"; rmdir -- "$retire_run"' EXIT
+    cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
+    ansible-playbook playbooks/keycloak-postgres-retire.yml -e "keycloak_retire_run=$retire_run"
+    exit
     ;;
 esac
 # Local artifact operations neither read credentials nor contact a provider.

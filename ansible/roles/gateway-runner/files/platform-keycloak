@@ -45,6 +45,7 @@ Steps (tofu/keycloak-host/README.md, "Apply"):
     postgres-cutover   move the production database and start the two nodes
     postgres-recover   recover the old writer before managed writes are enabled
     postgres-verify    verify public failover with each node stopped in turn
+    postgres-retire    remove the frozen local PostgreSQL container and volume
 
 Each step is scripts/keycloak/gateway-deploy.sh <step>. An operator on
 prod-forge-gateway has no root shell, and only root signs in to OpenBao
@@ -86,7 +87,7 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "bootstrap-regrant", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "master-frontend", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 EMERGENCY_ADMIN_STEPS = ("master-admin-enroll", "master-admin-activate")
 CONNECTOR_STEPS = ("connector-install", "connector-failover", "connector-token-check", "connector-token-sync")
-POSTGRES_STEPS = ("postgres-intake", "postgres-grant", "postgres-prepare", "postgres-cutover", "postgres-recover", "postgres-verify")
+POSTGRES_STEPS = ("postgres-intake", "postgres-grant", "postgres-prepare", "postgres-cutover", "postgres-recover", "postgres-verify", "postgres-retire")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 

@@ -1,16 +1,34 @@
 # Keycloak host stack
 
-The box that runs the Arc Forge sign-in. Samuel chose
-Keycloak, self-hosted, on 26 October 2026. One job on one
-Linode: Keycloak and its own PostgreSQL. The realm itself is
-[`tofu/keycloak`](../keycloak/README.md); the inside of the box is
-[`ansible/roles/keycloak`](../../ansible/roles/keycloak/README.md).
+Two Sydney Linodes run Arc Forge customer sign-in. Cloudflare Tunnel sends
+requests to both hosts. They share `arcforge-keycloak`, a PostgreSQL 18.7
+database on PlanetScale in Sydney. The public issuer kept its original address.
+See the [current and historical designs](../../docs/architecture/maps/customer-keycloak.html),
+the [`tofu/keycloak` realm](../keycloak/README.md), and the
+[`ansible/roles/keycloak` runbook](../../ansible/roles/keycloak/README.md).
+
+## Current route
+
+```text
+accounts.arcforge.au -> Cloudflare Tunnel -> prod-keycloak   -> Sydney PlanetScale
+                                         -> prod-keycloak-2 -> Sydney PlanetScale
+```
+
+The two hosts exchange encrypted cluster traffic over Tailscale. Each host has
+its own Cloudflare connector. If a Keycloak service stops, its connector
+withdraws so the other host can serve sign-in. The live failover checks passed
+in both directions on 11 December 2026. See [#1877](https://github.com/arcforgelabs/platform/issues/1877).
+
+## Original route
+
+The original design ran self-hosted Keycloak and PostgreSQL 18.4 on one Sydney
+Linode. Arc Forge kept the final encrypted copy of that database in Cloudflare R2.
 
 ```text
 person   -> accounts.arcforge.au (Cloudflare, proxied)
          -> Cloudflare Tunnel: only ^/realms/arcforge/ and ^/resources/, else 404
          -> Keycloak 127.0.0.1:8080 -> PostgreSQL (docker network, no route out)
-operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
+operator, gateway -> tailnet (tag:keycloak, 443 and 2222)
          -> tailscale serve https://prod-keycloak.tail652898.ts.net
          -> admin console and admin API
 ```
@@ -18,7 +36,7 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | Resource | What it is |
 |---|---|
 | `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 26.04 LTS (latest LTS rule). Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
-| `linode_instance.peer["prod-keycloak-2"]` | The second Sydney 4GB host for the managed PostgreSQL migration. First boot joins the existing `tag:keycloak` tailnet using its own one-time key. The Keycloak service and tunnel connector start in a separate deployment. |
+| `linode_instance.peer["prod-keycloak-2"]` | The second Sydney 4GB host serves customer sign-in. First boot joins the existing `tag:keycloak` tailnet using its own one-time key. Ansible manages Keycloak and the Cloudflare connector. |
 | `linode_firewall.keycloak` | Drops every inbound packet. cloudflared and Tailscale dial out. Attached when the box is made. |
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
