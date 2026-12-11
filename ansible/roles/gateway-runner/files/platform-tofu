@@ -2218,6 +2218,39 @@ elif auth["actions"] != ["create"] or auth["before"] is not None:
 ' "$1"
 }
 
+# Called with the state's existing lock, before planning or prompting.
+gateway_state_receipt() {
+  [ "$1" = tofu/prod-forge-gateway ] && [ -z "$workspace" ] || return 0
+  if [ -e "$APPLIED_DIR/gateway-state-receipt" ] || [ -L "$APPLIED_DIR/gateway-state-receipt" ]; then
+    die "prior gateway state capture unresolved; reconcile without applying"
+  fi
+  if [ -e "$SECRETS/gateway-state-receipt.json" ] || [ -L "$SECRETS/gateway-state-receipt.json" ]; then
+    local helper="$LIBEXEC/platform-gateway-state-receipt"
+    trusted "$helper"
+    printf '%s\n' "$helper"
+  fi
+}
+
+# Call only after approval of the saved plan, holding the same stack lock.
+apply_saved_plan() {
+  local sha="$1" state_receipt="$2" status
+  if [ -n "$state_receipt" ]; then
+    "$state_receipt" prepare "$sha"
+  fi
+  applied_commit "$sha"
+  tofu apply -input=false "$tmp/tfplan" || {
+    status=$?
+    if [ -n "$state_receipt" ]; then
+      echo "platform-tofu: apply failed; reconcile state receipt before retrying" >&2
+    fi
+    return "$status"
+  }
+  if [ -n "$state_receipt" ]; then
+    "$state_receipt" finish ||
+      die "apply succeeded but state receipt is unresolved; reconcile without applying again"
+  fi
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
@@ -2238,11 +2271,12 @@ apply() {
       *) usage ;;
     esac
   fi
-  local stack="$1" sha="$2" name answer archive review nonce
+  local stack="$1" sha="$2" name answer archive review nonce state_receipt
   name="$(stack_name "$stack")"
   main_commit "$sha"
   root_only
   lock "$name"
+  state_receipt="$(gateway_state_receipt "$stack")"
   main_source "$sha" "$stack"
   load_env apply "$name"
   cd "$stack"
@@ -2294,8 +2328,7 @@ apply() {
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${peer_state:-initial}")" || die "$check refused"
     [ -z "$verified" ] || die "enrollment changed; replan"
   fi
-  applied_commit "$sha"
-  tofu apply -input=false "$tmp/tfplan"
+  apply_saved_plan "$sha" "$state_receipt"
   if [ -n "$preflight" ]; then
     leak_guard_preflight verify || die "apply returned success but live verification failed; reconcile before retry"
   fi
@@ -2307,7 +2340,7 @@ apply() {
 # (sudoers-operators.j2); "tofu" stays root-shell only.
 destroy_target() {
   [ $# -eq 3 ] || usage
-  local stack="$1" address="$2" sha="$3" name answer
+  local stack="$1" address="$2" sha="$3" name answer state_receipt
   name="$(stack_name "$stack")"
   # Module calls may come first, each with an optional ["key"]
   # (module.gateway["c0test"].module.host.linode_instance.gateway, #996).
@@ -2319,6 +2352,7 @@ destroy_target() {
   main_commit "$sha"
   root_only
   lock "$name"
+  state_receipt="$(gateway_state_receipt "$stack")"
   main_source "$sha" "$stack"
   load_env apply "$name"
   cd "$stack"
@@ -2338,8 +2372,7 @@ if changes != [(sys.argv[1], ["delete"])]:
 ' "$address" || exit 1
   read -r -p "Destroy $address in $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not destroyed"
-  applied_commit "$sha"
-  tofu apply -input=false "$tmp/tfplan"
+  apply_saved_plan "$sha" "$state_receipt"
 }
 
 raw() {

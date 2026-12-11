@@ -1,0 +1,294 @@
+#!/usr/bin/python3 -I
+"""Archive the exact ciphertext and receipt for a completed gateway state write."""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+ENDPOINT = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
+STATE_BUCKET = "arcforge-platform-tfstate-prod-forge-gateway"
+ARCHIVE_BUCKET = "arcforge-platform-gateway-state-recovery"
+CONFIG = Path("/etc/arcforge/secrets/platform/gateway-state-receipt.json")
+PENDING = Path("/var/lib/platform-tofu-applied/gateway-state-receipt")
+KEY = "terraform.tfstate"
+MAX_BYTES = 4 * 1024 * 1024
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+# Keep this local-only configuration aligned with the reviewed stack encryption.
+LOCAL_CONFIG = '''variable "state_passphrase" {
+  type      = string
+  sensitive = true
+}
+terraform {
+  encryption {
+    key_provider "pbkdf2" "state" {
+      passphrase = var.state_passphrase
+    }
+    method "aes_gcm" "state" {
+      keys = key_provider.pbkdf2.state
+    }
+    state {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+  }
+}
+'''
+
+
+class CaptureError(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise CaptureError(message)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def digest(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def write_durable(path, data):
+    with path.open("xb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_dir(path.parent)
+
+
+def sync_dir(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class R2:
+    def __init__(self, endpoint, bucket, access, secret):
+        require(re.fullmatch("[a-fA-F0-9]{32}", access) and re.fullmatch("[a-fA-F0-9]{64}", secret),
+                "invalid R2 credential format")
+        self.bucket = bucket
+        self.base = f"{endpoint}/{bucket}"
+        self.proto = "=https" if endpoint.startswith("https:") else "=http"
+        self.auth = f'user = "{access}:{secret}"\n'.encode()
+
+    def request(self, method, key, condition=None, body=None):
+        # Credentials go through stdin only. Disable ambient curl settings and proxies.
+        with tempfile.TemporaryDirectory(prefix="r2-receipt-") as name:
+            header = Path(name) / "headers"
+            output = Path(name) / "body"
+            output.touch()
+            args = ["/usr/bin/curl", "-q", "--config", "-", "--silent", "--noproxy", "*",
+                    "--proto", self.proto, "--max-time", "40", "--max-filesize", str(MAX_BYTES),
+                    "--aws-sigv4", "aws:amz:auto:s3", "--dump-header", str(header),
+                    "--write-out", "%{http_code}", "--output", str(output),
+                    "--header", "Expect:"]
+            args.extend(["--head"] if method == "HEAD" else ["--request", method])
+            if condition:
+                args.extend(["--header", condition])
+            if body is not None:
+                upload = Path(name) / "upload"
+                upload.write_bytes(body)
+                args.extend(["--upload-file", str(upload)])
+            url = f"{self.base}/{key}" if key else self.base
+            result = subprocess.run(args + [url], input=self.auth, env=ENV,
+                                    capture_output=True, timeout=45, check=False)
+            require(result.returncode == 0, "R2 transport did not confirm the request")
+            status = int(result.stdout)
+            headers = header.read_text(encoding="ascii")
+            values = re.findall(r"^etag:\s*(\"[^\r\n\"]+\")\s*$", headers, re.I | re.M)
+            return status, values[-1] if values else None, output.read_bytes()
+
+    def snapshot(self):
+        code, tag, _ = self.request("HEAD", KEY)
+        require(code == 200 and tag is not None, "gateway state object or ETag is unavailable")
+        code, actual, body = self.request("GET", KEY, f"If-Match: {tag}")
+        require(code == 200 and actual == tag, "gateway state changed during conditional readback")
+        return tag, body
+
+    def create_verified(self, key, body):
+        try:
+            code, _, _ = self.request("PUT", key, "If-None-Match: *", body)
+        except (CaptureError, subprocess.TimeoutExpired):
+            # A lost response could have followed a committed PUT. Observe the same key.
+            code = None
+        require(code in (None, 200, 201, 204, 412), "archive refused create-only write")
+        observed, _, content = self.request("GET", key)
+        require(observed == 200 and content == body, "archive readback missing or differs; reconcile without applying")
+
+
+def snapshot_metadata(body, decrypt):
+    envelope = json.loads(body)
+    require(envelope.get("encryption_version") == "v0"
+            and isinstance(envelope.get("encrypted_data"), str)
+            and envelope["encrypted_data"], "gateway state is not an encrypted OpenTofu snapshot")
+    plain = decrypt(body)
+    lineage, serial = plain.get("lineage"), plain.get("serial")
+    require(isinstance(lineage, str) and str(uuid.UUID(lineage)) == lineage
+            and type(serial) is int and serial >= 0
+            and lineage == envelope.get("lineage") and serial == envelope.get("serial"),
+            "decrypted identity does not match the state envelope")
+    return {"lineage": lineage, "serial": serial, "sha256": digest(body), "size": len(body)}
+
+
+def decrypt_local(body, tofu="/opt/platform-tools/bin/tofu"):
+    # The only state on disk here is the already-encrypted copy.
+    with tempfile.TemporaryDirectory(prefix="gateway-state-local-") as name:
+        root = Path(name)
+        (root / "main.tf").write_text(LOCAL_CONFIG, encoding="utf-8")
+        (root / KEY).write_bytes(body)
+        result = subprocess.run(
+            [tofu, f"-chdir={root}", "state", "pull", "-no-color"],
+            env={**ENV, "TF_IN_AUTOMATION": "1", "TF_CLI_CONFIG_FILE": "/dev/null",
+                 "TF_VAR_state_passphrase": os.environ["TF_VAR_state_passphrase"]},
+            capture_output=True, timeout=35, check=False,
+        )
+        require(result.returncode == 0, "local OpenTofu decryption failed")
+        return json.loads(result.stdout)
+
+
+def check_backend(path):
+    backend = json.loads(path.read_bytes())["backend"]
+    config = backend["config"]
+    require(backend["type"] == "s3" and config["bucket"] == STATE_BUCKET
+            and config["key"] == KEY and config["endpoints"]["s3"] == ENDPOINT
+            and config["region"] == "auto" and config["use_lockfile"] is True,
+            "initialized OpenTofu backend does not match the gateway state source")
+
+
+def prepare(pending, source, commit, decrypt):
+    require(not os.path.lexists(pending), "prior gateway state capture unresolved; reconcile before applying")
+    require(re.fullmatch("[0-9a-f]{40}", commit), "expected an exact reviewed source")
+    tag, body = source.snapshot()
+    intent = {"id": uuid.uuid4().hex, "source": commit, "started_at": now(),
+              "prior_state": {**snapshot_metadata(body, decrypt), "etag": tag}}
+    with tempfile.TemporaryDirectory(prefix=f"{pending.name}-intent-", dir=pending.parent) as name:
+        staging = Path(name) / "intent"
+        staging.mkdir(mode=0o700)
+        write_durable(staging / "intent.json", canonical(intent))
+        staging.rename(pending)
+    sync_dir(pending.parent)
+    return intent["id"]
+
+
+def complete(pending, identity):
+    # An atomic rename clears the hold only after the archive was verified.
+    finished = pending.with_name(f"{pending.name}-done-{identity}")
+    pending.rename(finished)
+    sync_dir(finished.parent)
+    shutil.rmtree(finished, ignore_errors=True)
+
+
+def archive_key(state):
+    return f'states/{state["lineage"]}/{state["serial"]}/{state["sha256"]}.tfstate'
+
+
+def finish(pending, source, archive, decrypt):
+    intent = json.loads((pending / "intent.json").read_bytes())
+    tag, body = source.snapshot()
+    prior = intent["prior_state"]
+    if digest(body) == prior["sha256"]:
+        complete(pending, intent["id"])
+        return {"result": "state-unchanged", "id": intent["id"]}
+    state = snapshot_metadata(body, decrypt)
+    require(state["lineage"] == prior["lineage"] and state["serial"] > prior["serial"],
+            "gateway state lineage or generation is unexpected; reconcile without applying")
+    receipt = {**intent, "schema": 1, "result": "observed-after-successful-apply", "captured_at": now(),
+               "writer": "prod-forge-gateway/platform-tofu",
+               "state": {**state, "bucket": source.bucket, "key": KEY, "etag": tag},
+               "archive": {"bucket": archive.bucket, "key": archive_key(state)}}
+    bundle = pending / "staging"
+    bundle.mkdir(mode=0o700)
+    write_durable(bundle / "state.tfstate", body)
+    write_durable(bundle / "receipt.json", canonical(receipt))
+    bundle.rename(pending / "captured")
+    sync_dir(pending)
+    return publish(pending, archive)
+
+
+def publish(pending, archive):
+    bundle = pending / "captured"
+    body = (bundle / "state.tfstate").read_bytes()
+    manifest = (bundle / "receipt.json").read_bytes()
+    receipt = json.loads(manifest)
+    intent = json.loads((pending / "intent.json").read_bytes())
+    identity = intent["id"]
+    require(re.fullmatch("[0-9a-f]{32}", identity)
+            and all(receipt.get(field) == intent[field] for field in ("id", "source", "started_at", "prior_state")),
+            "captured receipt does not belong to the pending intent")
+    state = receipt["state"]
+    require(digest(body) == state["sha256"] and len(body) == state["size"]
+            and state["lineage"] == intent["prior_state"]["lineage"]
+            and type(state["serial"]) is int and state["serial"] > intent["prior_state"]["serial"],
+            "captured ciphertext or identity differs from the pending receipt")
+    object_key = archive_key(state)
+    require(receipt["archive"] == {"bucket": archive.bucket, "key": object_key},
+            "captured receipt points outside the expected archive location")
+    archive.create_verified(object_key, body)
+    key = f"receipts/{identity}.json"
+    archive.create_verified(key, manifest)
+    complete(pending, receipt["id"])
+    return {"result": "receipt-verified", "receipt_key": key, "serial": receipt["state"]["serial"]}
+
+
+def archive_client():
+    fd = os.open(CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+                and info.st_size <= 4096, "expected a root-only archive credential file")
+        config = json.load(stream)
+    require(set(config) == {"access_key_id", "secret_access_key"}, "unexpected archive credential fields")
+    return R2(ENDPOINT, ARCHIVE_BUCKET, config["access_key_id"], config["secret_access_key"])
+
+
+def main():
+    require(os.geteuid() == 0 and len(sys.argv) > 1, "expected the installed root owner")
+    os.umask(0o077)
+    archive = archive_client()
+    # Reconciliation can publish an already captured bundle. It cannot read live
+    # state with new credentials or start an apply.
+    if sys.argv[1:] == ["publish-pending"]:
+        with Path("/run/platform-tofu/prod-forge-gateway.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            print(canonical(publish(PENDING, archive)).decode().strip())
+        return
+    source = R2(ENDPOINT, STATE_BUCKET, os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"])
+    if len(sys.argv) == 3 and sys.argv[1] == "prepare":
+        check_backend(Path(".terraform/terraform.tfstate"))
+        require(archive.request("HEAD", "")[0] == 200, "receipt archive bucket is unavailable")
+        identity = prepare(PENDING, source, sys.argv[2], decrypt_local)
+        print(f"Gateway state receipt capture ID {identity}", flush=True)
+    elif sys.argv[1:] == ["finish"]:
+        print(canonical(finish(PENDING, source, archive, decrypt_local)).decode().strip())
+    else:
+        raise CaptureError("unexpected receipt operation")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except CaptureError as error:
+        sys.exit(f"Gateway state receipt: {error}")
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        sys.exit("Gateway state receipt unavailable. Preserve the pending record and reconcile without applying.")
