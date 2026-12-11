@@ -25,6 +25,7 @@
       PGSSLMODE=verify-full
       PGSSLROOTCERT=/etc/keycloak-db-ca.pem
       PGSSLNEGOTIATION=direct
+      PGGSSENCMODE=disable
       PGCONNECT_TIMEOUT=10
       PGTARGETSESSIONATTRS=read-write
     owner: root
