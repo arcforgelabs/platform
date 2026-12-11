@@ -78,9 +78,14 @@ managed-writer fence, the encrypted archive, and a local retirement receipt.
 The cutover and failover checks accept either a stopped local database or a
 verified retirement receipt.
 
-## Tunnel connector drill
+## Historical single-host connector drill
 
-The second connector protects against a connector process stopping. Both
+Before the PlanetScale cutover, a second connector protected against a
+connector process stopping. The live two-host deployment uses the
+`postgres-verify` procedure above. The gateway fences the old connector jobs
+once the PlanetScale writer is live.
+
+The original drill used two connectors on one host. Both
 connectors use the same Keycloak host and the existing tunnel token. The
 second connector runs in its own container and reaches the loopback origin.
 
@@ -101,26 +106,21 @@ mount reads the new file.
 
 ## Restarts
 
-A change to the theme, the Keycloak image, the compose file or an env file
-swaps only the Keycloak container (`docker compose up -d --wait`, a task that
-runs every time and does nothing when nothing changed); PostgreSQL keeps
-running, and sign-in sessions stay in the database. `--wait` waits for the
-Keycloak healthcheck (HTTP 200 from `/health/ready`). The image is built
-only on the box (`pull_policy: never`): if it is lost, for example after a
-manual `docker image prune -a`, run the playbook again to build it. New sign-ins stop
-only for the swap: about 9 seconds in a local proof (25 November 2026), down
-from about 29 seconds with the old in-place rebuild and a full
-`compose down`; production measured 57 and 68 seconds the old way. Built
-images of earlier pins are removed after the swap. Realm settings change
-through `tofu/keycloak` with no restart at all.
+For a change to the theme, image, compose file or environment, the gateway
+rolls one Keycloak host at a time. It waits for `/health/ready` before the
+host's connector returns. Requests continue through the other host, and
+persistent sessions stay in PlanetScale. The image is built on the host
+and the role can rebuild it if it was pruned. Realm settings go through
+`tofu/keycloak` without a service restart.
 
 ## Restore drill
 
-A backup counts only once a restore has proved it. Before the first customer
-account: on the gateway, download the newest dump from R2, `age -d` it with
-the gateway key, start a scratch PostgreSQL 18.4, `pg_restore` into it, and
-check that the realm `arcforge` and its clients are there. Record it on the
-Deploy record.
+Download the intended encrypted R2 archive on the gateway. Decrypt it
+with the gateway age key and restore it into an isolated PostgreSQL 18
+database with `pg_restore`. Check the `arcforge` realm and its clients.
+Record which archive passed on the Deploy record. With production on
+PlanetScale, use a separate database for the drill to keep the live
+writer available.
 
 ## Patching
 

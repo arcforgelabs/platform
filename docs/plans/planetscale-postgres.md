@@ -15,7 +15,7 @@ The separate console migration is tracked under
 go-live milestone. Account switching and workspaces remain in V1
 ([#1871](https://github.com/arcforgelabs/platform/issues/1871)).
 
-## Target
+## Original V0 design
 
 ```
 Browser ── Cloudflare Access ── console Worker ── Hyperdrive ──┐
@@ -114,27 +114,18 @@ YubiKey approval link.
 | 1 | Schema, roles, RLS, the database door (`db.ts`), tests. This plan. Steps 1 and 2 are one PR (#1910). | None |
 | 2 | Every console query goes through `data.ts` and `db.ts`, with `forAccount()` or `system()`. A guard test (`worker/data.test.ts`) fails any other use of the bindings. The worker tests run on D1 and on Postgres (`worker-pg` project); `worker/pg/statements.test.ts` prepares every console statement on Postgres. SQLite-only SQL (`json_each`, `INSERT OR IGNORE`, loose `GROUP BY`) made portable. | None (D1 stays) |
 | 3 | OpenTofu (`tofu/console/postgres.tf`): two flags, `console_pg_setup` (admin Hyperdrive config with Cloudflare-managed PlanetScale credentials, and the two login passwords as Worker secrets) and `console_pg` (the two login Hyperdrive configs). Passwords are `random_password` in state: no person sees one. Runner API `pg/setup` and `pg/copy` (`ui/worker/pg/setup.ts`), called by the gateway jobs `console-pg-setup`, `console-pg-count`, `console-pg-copy` and (rollback) `console-pg-copy-back`. A third flag, `console_write_freeze`, makes the console read-only for the copy (writes answer 503). Login passwords reach Postgres only as SCRAM verifiers. Register rows. | None until applied |
-| 4 | Console: the Worker's nightly copy (`ui/worker/pg/backup.ts`, `tofu/console/backups.tf`, flag `console_pg_backups`). At 16:30 UTC it reads every table as the system scope in one REPEATABLE READ READ ONLY transaction, gzips it, encrypts it with AES-256-GCM (`PG_BACKUP_KEY` from state; the object name is bound in), writes it to R2 `arcforge-console-pg-backups` (tofu/bootstrap: 35-day lock, deleted after 40 days), and reads it back to check every table's count and checksum. A failure is a Worker error report. No new login, box or install. Runner API `pg/backups` (the newest copies) and `pg/restore`: write false is the restore test (temporary tables, always rolled back), write true loads an empty database after `console-pg-setup`. Keycloak's own nightly `pg_dump` moves to PlanetScale in step 6 (its box already has the timer, age and the R2 key). | None until applied |
+| 4 | Console: the Worker's nightly copy (`ui/worker/pg/backup.ts`, `tofu/console/backups.tf`, flag `console_pg_backups`). At 16:30 UTC it reads every table as the system scope in one REPEATABLE READ READ ONLY transaction, gzips it, encrypts it with AES-256-GCM (`PG_BACKUP_KEY` from state; the object name is bound in), writes it to R2 `arcforge-console-pg-backups` (tofu/bootstrap: 35-day lock, deleted after 40 days), and reads it back to check every table's count and checksum. A failure is a Worker error report. No new login, box or install. Runner API `pg/backups` (the newest copies) and `pg/restore`: write false is the restore test (temporary tables, always rolled back), write true loads an empty database after `console-pg-setup`. Keycloak now takes its own nightly `pg_dump` from PlanetScale and sends the encrypted archive to its R2 bucket. | None until applied |
 | 5 | Done in step 3: `pg/copy` replaces the Postgres rows with D1's in one transaction, compares row counts and a checksum per table, and sets the identity sequences past the highest copied id. | — |
-| 6 | Keycloak: role reads its database from OpenBao (PlanetScale), cluster cache over the existing tailnet (JGroups mTLS, two cache ports between Keycloak nodes), second box in `tofu/keycloak-host`, cloudflared on both, rolling restart. | None until applied |
+| 6 | Customer Keycloak production cutover completed on 11 December 2026. The gateway reads the database login from OpenBao. The two Sydney nodes use the shared writer, cluster over Tailscale and each run a Cloudflare connector. | Applied and failover verified |
 
-## Samuel's one sitting
+## Console provider setup
 
-Cloudflare bills PlanetScale through a one-time account link. Prepared first,
-then asked once, with every value filled in:
+Cloudflare bills through its linked PlanetScale account. The console plan
+uses its own `arcforge-console` database on a Sydney HA PS-5 cluster. Check
+the existing database and its connection roles before applying the console
+gateway steps below. See [#1909](https://github.com/arcforgelabs/platform/issues/1909).
 
-1. Cloudflare dashboard, Storage and databases, Postgres and MySQL
-   (Hyperdrive), **Create PlanetScale database**. This links the accounts.
-2. Database `arcforge-console`, region AWS Sydney (`aws-ap-southeast-2`),
-   cluster PS-5 with high availability. Then `arcforge-keycloak` the same
-   way.
-3. In PlanetScale, a service token with database admin rights for the two
-   databases, sent straight to OpenBao by the gateway intake route (never
-   pasted in chat).
-
-Everything after that is gateway jobs.
-
-## Cutover (journal)
+## Console cutover journal
 
 1. Apply with `console_pg_setup = true` (and `planetscale_organization`).
    Then `console-pg-setup`, `console-pg-count`. Each prints counts only.
