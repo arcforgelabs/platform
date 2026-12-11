@@ -20,11 +20,20 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+target=()
+case "$mode" in
+  keycloak-tunnel-plan) target=('-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak') ;;
+  keycloak-peer-plan) target=('-target=linode_instance.peer["prod-keycloak-2"]') ;;
+esac
+if [ "${#target[@]}" -ne 0 ] && { [ "$stack" != tofu/keycloak-host ] || [ "$#" -ne 2 ]; }; then
+  echo 'Keycloak plan: expected the production host state' >&2
+  exit 2
+fi
 if [ "$mode" = warp-profile-plan ] && { [ "$stack" != tofu/customers ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
   echo 'profile plan: invalid arguments' >&2
   exit 2
@@ -181,4 +190,8 @@ if [ "$mode" = warp-profile-plan ]; then
   echo 'Selected profile plan: one fixed resource, no caller target.'
   exec tofu plan -input=false -lock=false -no-color '-target=cloudflare_zero_trust_device_default_profile.warp[0]'
 fi
-tofu plan -input=false -lock=false -no-color "${refresh[@]}"
+if [ "${#target[@]}" -ne 0 ] && [ "${PLAN_REFRESH:-}" = false ]; then
+  echo 'Keycloak plan needs live refresh' >&2
+  exit 1
+fi
+tofu plan -input=false -lock=false -no-color "${refresh[@]}" "${target[@]}"

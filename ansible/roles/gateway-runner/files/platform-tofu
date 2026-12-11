@@ -5,6 +5,8 @@
 #                                             checkout
 #   platform-tofu plan tofu/customers --reef-support-only
 #                                             preview the four Reef additions
+#   platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only
+#   platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
@@ -16,6 +18,8 @@
 #                                             apply only the pinned ClawHub entry
 #   platform-tofu apply tofu/github <main commit> --leak-guard-only
 #                                             create only the protected environment
+#   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
+#                                             provision the idle Sydney peer
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
@@ -283,9 +287,13 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 plan() {
   local what=plan stack="${1:-}" name src
   if [ $# -ne 1 ]; then
-    [ $# -eq 2 ] && [ "$stack" = tofu/customers ] &&
-      [ "$2" = --reef-support-only ] && [ -z "$workspace" ] || usage
-    what=reef-support-plan
+    [ $# -eq 2 ] && [ -z "$workspace" ] || usage
+    case "$stack:$2" in
+      tofu/customers:--reef-support-only) what=reef-support-plan ;;
+      tofu/keycloak-host:--keycloak-tunnel-only) what=keycloak-tunnel-plan ;;
+      tofu/keycloak-host:--keycloak-production-peer-only) what=keycloak-peer-plan ;;
+      *) usage ;;
+    esac
   fi
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
@@ -380,6 +388,9 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0
   [[ "$*" =~ ^plan\ -input=false\ -no-color\ -out=${plan}$ ]] && return 0
+  if [ "$stack" = tofu/keycloak-host ] && [ -z "${workspace:-}" ]; then
+    [[ "$*" = 'plan -input=false -no-color -out=reviewed.tfplan -target=cloudflare_zero_trust_tunnel_cloudflared.keycloak' ]] && return 0
+  fi
   if [ "${PLATFORM_TOFU_PROFILE:-}" = console-list-b2ka0z ] && [ "$stack" = tofu/console ] && [ -z "${workspace:-}" ]; then
     [[ "$*" = 'plan -input=false -no-color -out=reviewed.tfplan -var-file=console-listing.tfvars.json -target=cloudflare_workers_kv.claws' ]] && return 0
   fi
@@ -2122,8 +2133,93 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
   "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" "$source" "" <"$tmp/archive-plan.json"
 }
 
+# The production peer shares the current firewall. Provisioning it must not
+# apply the separate tunnel secret rotation or change either sign-in route.
+check_keycloak_production_peer_plan() {
+  python3 -I -c '
+from datetime import datetime, timedelta, timezone
+import json, sys
+
+def refuse():
+    sys.exit("platform-tofu: expected only the idle production Keycloak peer; nothing applied")
+
+plan = json.load(sys.stdin)
+if (plan.get("errored") or plan.get("deferred_changes") or plan.get("action_invocations")
+        or any(check["status"] in ("fail", "error") for check in plan.get("checks") or [])
+        or any(change["actions"] != ["no-op"] for change in plan.get("output_changes", {}).values())):
+    refuse()
+
+host = "linode_instance.peer[\"prod-keycloak-2\"]"
+key = "tailscale_tailnet_key.peer[\"prod-keycloak-2\"]"
+firewall = "linode_firewall.keycloak"
+def settings_match(auth):
+    return (auth["tags"] == ["tag:keycloak"] and auth["reusable"] is False
+            and auth["ephemeral"] is False and auth["preauthorized"] is True
+            and auth["expiry"] == 3600 and auth["recreate_if_invalid"] == "never")
+
+def key_expiring(auth):
+    return (auth["invalid"] is True or datetime.fromisoformat(auth["expires_at"])
+            <= datetime.now(timezone.utc) + timedelta(minutes=10))
+
+for row in plan.get("resource_drift", []):
+    allowed = {key: {"invalid"}, firewall: {"devices", "linodes", "updated"}}.get(row["address"])
+    change = row["change"]
+    if not allowed or change["actions"] != ["update"]:
+        refuse()
+    before, after = change["before"], change["after"]
+    if {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)} - allowed:
+        refuse()
+
+rows = {}
+for row in plan.get("resource_changes", []):
+    address, change = row["address"], row["change"]
+    if ("previous_address" in row or row.get("deposed") is not None
+            or "importing" in change or "generated_config" in change):
+        refuse()
+    if address not in (host, key, firewall) and change["actions"] != ["no-op"]:
+        refuse()
+    if address in rows:
+        refuse()
+    rows[address] = change
+
+vm, fw, auth = (rows[address] for address in (host, firewall, key))
+rules = fw["after"]
+if (fw["actions"] != ["no-op"] or rules["disabled"] is not False
+        or rules["inbound_policy"] != "DROP" or rules["inbound"] != []):
+    refuse()
+if vm["actions"] == auth["actions"] == ["no-op"]:
+    peer_id = vm["after"]["id"]
+    if not peer_id or not any(device["type"] == "linode" and str(device["entity_id"]) == str(peer_id)
+                              for device in rules["devices"]):
+        refuse()
+    print("present")
+    sys.exit(0)
+if plan.get("applyable") is False or vm["actions"] != ["create"] or vm["before"] is not None:
+    refuse()
+vm = vm["after"]
+if (vm["label"] != "prod-keycloak-2" or vm["region"] != "ap-southeast"
+        or vm["type"] != "g6-standard-2" or vm["image"] != "linode/ubuntu26.04"
+        or not rules["id"] or str(vm["firewall_id"]) != str(rules["id"])
+        or set(vm["tags"]) != {"prod", "keycloak", "platform"}
+        or vm["backups_enabled"] is not False or len(vm["authorized_keys"]) != 1
+        or not settings_match(auth["after"])):
+    refuse()
+if sys.argv[1] == "reissue":
+    if (auth["actions"] != ["delete", "create"] or not settings_match(auth["before"])
+            or not key_expiring(auth["before"])):
+        refuse()
+elif auth["actions"] == ["no-op"]:
+    if key_expiring(auth["after"]):
+        print("reissue")
+    elif not auth["after"].get("key"):
+        refuse()
+elif auth["actions"] != ["create"] or auth["before"] is not None:
+    refuse()
+' "$1"
+}
+
 apply() {
-  local target=() check= preflight= archive_only=0
+  local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] || usage
     case "$1:$3" in
@@ -2136,6 +2232,9 @@ apply() {
       tofu/github:--leak-guard-only)
         target=(-target=github_repository_environment_deployment_policy.leak_guard_main)
         check=check_leak_guard_plan ;;
+      tofu/keycloak-host:--keycloak-production-peer-only)
+        target=('-target=linode_instance.peer["prod-keycloak-2"]')
+        check=check_keycloak_production_peer_plan ;;
       *) usage ;;
     esac
   fi
@@ -2173,14 +2272,27 @@ apply() {
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
-  elif [ -n "$check" ]; then
+  elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ "$check" = check_keycloak_production_peer_plan ]; then
+    peer_state="$(tofu show -json "$tmp/tfplan" | "$check" initial)" || die "$check refused"
+    case "$peer_state" in
+      present) printf '%s\n' 'The production peer is already provisioned.'; return ;;
+      reissue)
+        tofu plan -input=false "${target[@]}" '-replace=tailscale_tailnet_key.peer["prod-keycloak-2"]' -out="$tmp/tfplan"
+        tofu show -json "$tmp/tfplan" | "$check" reissue || die "$check refused"
+        ;;
+    esac
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
   # Check again under the stack lock; confirmation can take time.
   if [ -n "$preflight" ]; then
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  fi
+  if [ "$check" = check_keycloak_production_peer_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${peer_state:-initial}")" || die "$check refused"
+    [ -z "$verified" ] || die "enrollment changed; replan"
   fi
   applied_commit "$sha"
   tofu apply -input=false "$tmp/tfplan"

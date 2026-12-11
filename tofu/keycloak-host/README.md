@@ -18,6 +18,7 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | Resource | What it is |
 |---|---|
 | `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 26.04 LTS (latest LTS rule). Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
+| `linode_instance.peer["prod-keycloak-2"]` | The second Sydney 4GB host for the managed PostgreSQL migration. First boot joins the existing `tag:keycloak` tailnet using its own one-time key. The Keycloak service and tunnel connector start in a separate deployment. |
 | `linode_firewall.keycloak` | Drops every inbound packet. cloudflared and Tailscale dial out. Attached when the box is made. |
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
@@ -57,6 +58,17 @@ platform-keycloak keys` copies it to OpenBao once, at
 The gateway reads the three at deploy; the box never calls OpenBao. No key
 stays in a file on the gateway.
 
+## Provision the second production host
+
+Inspect `platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only`
+from the reviewed source through the read-only sandbox. Then use
+`platform-tofu apply tofu/keycloak-host FULL_SHA --keycloak-production-peer-only`
+through the installed ordinary gateway route. The saved plan may create the
+second host and its one-time enrollment key using the existing closed
+firewall. A retry can verify a valid key or replace an invalid or expiring
+key for a host which has yet to be created. This keeps provisioning separate
+from the tunnel rotation below.
+
 ## Single connector token rotation
 
 Use this path when the owner accepts a short break in customer sign-in.
@@ -67,8 +79,9 @@ the same tunnel, DNS, ingress, Keycloak server and database.
    healthy original connector. Run `keycloak-connector-token-check SHA`.
    It must confirm the saved token, OpenBao and the original connector agree
    without writing or restarting anything.
-2. Inspect the saved keycloak-host plan under the existing reviewed apply
-   workflow. For first adoption, accept exactly the creation of the 32-byte
+2. Inspect `platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only`
+   using the reviewed source. The apply checks the saved plan for the same
+   target. For first adoption, accept exactly the creation of the 32-byte
    random value and the tunnel's in-place secret update. Refuse any replacement,
    deletion, or unrelated changes. The provider uses the existing tunnel ID.
    Do not manually disconnect the old connector at Cloudflare.

@@ -518,6 +518,14 @@ class Job:
                         raise ValueError("listing child differs from its fixed selected-plan flow")
                     if args[2:] == commands[2] and "tofu/console/console-listing.tfvars.json" not in self._baseline:
                         raise ValueError("listing child needs a bound preservation input")
+                elif self.owner_args == ["keycloak-tunnel-rotate", self.sha]:
+                    commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan",
+                                 "-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak"],
+                                ["show", "-json", "reviewed.tfplan"],
+                                ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+                    if env.get("PLATFORM_TOFU_PROFILE") or args[2:] not in commands:
+                        raise ValueError("Keycloak rotation child differs from its fixed tunnel plan")
                 elif env.get("PLATFORM_TOFU_PROFILE"):
                     if (self._reset_mode() not in ("c0test-reset-plan", "c0test-reset")
                             or env["PLATFORM_TOFU_PROFILE"] != "c0test-exact-proof"):
