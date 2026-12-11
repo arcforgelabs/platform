@@ -17,17 +17,16 @@ A merge never deploys and never releases.
 
 ## Who uses which channel
 
-Samuel decided on 11 November 2026:
-
 | Who | Channel |
 | --- | --- |
-| Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
-| Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
+| Arc Forge's production Console, once release confirmation is enabled | **Stable**, the initial setting for the Console. See [Prepare a production Console cut](#prepare-a-production-console-cut-in-github). |
+| Arc Forge's other infrastructure, including the gateway, sign-in and payments | **Dev**: a chosen `main` commit. |
+| Customers who sign in to Arc Forge services | The version Arc Forge has deployed to that service. |
 | New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a journal names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
-Beta and stable tags are for outside users. A beta tag that names a `main`
-commit may also be the promoted cut for orders. Arc Forge cuts them by hand, when the features deserve one.
+Arc Forge cuts beta and stable tags by hand when the features deserve one. A
+beta tag that names a `main` commit may also be the promoted cut for orders.
 Upstream says the moving head of `main` must not run production. Our dev
 channel is never the moving head: each deploy names one commit.
 
@@ -145,8 +144,8 @@ automatic enforcement by the installed owner need their own acceptance.
 
 ## Dev deploys
 
-A Platform deploy is a dev deploy by default: an operator picks a reviewed `main`
-commit and runs the existing gateway command with a journal
+For targets using the dev channel, an operator picks a reviewed `main` commit
+and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
 The gateway may take a beta or stable tag in its place
 ([The gateway on a channel](#the-gateway-on-a-channel)).
