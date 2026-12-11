@@ -29,7 +29,7 @@ The Worker terminates both sides of the chat WebSocket. It stops forwarding at a
 3. Schedule the shipped `arcforge-local-ready.mjs` with the same Linux service user and OpenClaw CLI profile that paired the Gateway. Run it every 15 seconds with the account ID, pairing ID and absolute path to the report file. Use the existing local pairing key.
 4. Enable remote access on the paired card. From another network, use **Open in browser** and verify sign-in, chat, an attachment and reconnect after a socket lease ends. Confirm the private service supports WebSocket upgrades and the active socket stops within 60 seconds after pause, role removal or Disconnect. Test direct URL denial, tunnel loss, sleep and wake. Verify the local desktop continues to work.
 
-Keep the pilot binding unset until the operator authorizes the hosted tests. Workers VPC is a beta service. A local fixture proves the trust checks and socket cutoff logic. It does not prove provider acceptance, live Access behavior or the experience of reconnecting during chat.
+Keep the pilot binding unset until the operator authorizes the hosted tests. The console gateway needs an admitted way to set the pilot input and deliver the two scoped credentials to the paired machine. Apply through the existing console job once the isolated zone and credential handoff are in place. Workers VPC is a beta service. A local Worker fixture exercises the socket upgrade, relay and cutoff. The hosted test still needs to prove the Cloudflare path and reconnect behavior.
 
 ## Explicit exclusions
 
@@ -44,4 +44,4 @@ The Worker boundary tests use Miniflare D1 and generated Ed25519 keys. They cove
 
 ## Release and live proof
 
-The pairing proof in #1580 uses Samuel’s Windows PC and existing account. The usable pilot adds the main Agents card, Open in browser and connection status. Opt-in telemetry and managed migration follow separately.
+The pairing proof in #1580 uses the pilot Owner’s Windows PC and existing account. The usable pilot adds the main Agents card, Open in browser and connection status. Opt-in telemetry and managed migration follow separately.
