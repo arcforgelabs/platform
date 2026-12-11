@@ -6,6 +6,21 @@ import type { ConsoleDb } from './db'
 const palettes = Object.keys(shellColors)
 const mascots = Object.keys(mascotSprites)
 
+export async function savePlatformLabel(
+  db: ConsoleDb,
+  box: string,
+  account: string,
+  label: string | null
+) {
+  await db
+    .prepare(
+      `INSERT INTO agent_appearance (box_id, account_id, palette, label)
+       VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO UPDATE SET label = excluded.label`
+    )
+    .bind(box, account, palettes[0], label)
+    .run()
+}
+
 type StoredAppearance = {
   box_id: string
   style: 'lobster' | 'pixel'

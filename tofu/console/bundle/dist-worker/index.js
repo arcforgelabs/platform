@@ -1254,6 +1254,13 @@ var shell_colors_default = {
 // worker/agent-appearance.ts
 var palettes = Object.keys(shell_colors_default);
 var mascots = Object.keys(mascots_default);
+async function savePlatformLabel(db, box3, account2, label) {
+  await db.prepare(
+    `INSERT INTO agent_appearance (box_id, account_id, palette, label)
+       VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO UPDATE SET label = excluded.label`
+  ).bind(box3, account2, palettes[0], label).run();
+}
+__name(savePlatformLabel, "savePlatformLabel");
 var PART = 90;
 var marks = /* @__PURE__ */ __name((part) => part.map(() => "?").join(", "), "marks");
 async function inChunks(values2, ask3) {
@@ -26214,26 +26221,26 @@ async function keepReport(db, boxId, report2, now) {
   const wanted = await readWanted(db, boxId);
   if (report2.applied_version > (wanted?.version ?? 0))
     throw new StaleError("applied a version the console never wrote");
-  if (report2.applied_version < (wanted?.version ?? 0)) return;
   const stored = await db.prepare(
     `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
-       SELECT ?, ?, ?, ?, ?, ? WHERE COALESCE(
-         (SELECT version FROM box_wanted_state WHERE box_id = ?), 0) = ?
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
          fields = excluded.fields, results = excluded.results,
          status = excluded.status, reported_at = excluded.reported_at
-       WHERE box_reported_state.applied_version <= excluded.applied_version`
+       WHERE box_reported_state.applied_version < excluded.applied_version
+          OR (box_reported_state.applied_version = excluded.applied_version
+              AND COALESCE((SELECT version FROM box_wanted_state
+                            WHERE box_id = excluded.box_id), 0) = excluded.applied_version)`
   ).bind(
     boxId,
     report2.applied_version,
     JSON.stringify(report2.fields),
     JSON.stringify(report2.results),
     JSON.stringify(report2.status),
-    now,
-    boxId,
-    report2.applied_version
+    now
   ).run();
-  if (!stored.meta.changes || !wanted) return;
+  if (!stored.meta.changes || !wanted || report2.applied_version !== wanted.version)
+    return;
   const adopt = {};
   for (const [name, result] of Object.entries(report2.results)) {
     if (result !== "kept" || ownerOf(name) !== "user") continue;
@@ -28960,8 +28967,7 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
     const target = label || record.label || record.name;
     const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record.name).first();
     if (!enrolled) {
-      const saved = await db.prepare("UPDATE agent_appearance SET label = ? WHERE box_id = ?").bind(label || null, record.name).run();
-      if (!saved.meta.changes) return json({ error: "not found" }, 404);
+      await savePlatformLabel(db, record.name, record.account, label || null);
       await audit(ctx, record.account, "box.label", record.name);
       return json({ label: target, pending: false, platformOnly: true });
     }

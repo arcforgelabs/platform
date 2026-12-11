@@ -8,6 +8,7 @@
 // The Worker gives each box a mascot when it is first listed
 // (agent-appearance.ts); this changes that saved choice.
 import mascotSprites from '../../src/components/mascots.json'
+import { savePlatformLabel } from '../agent-appearance'
 import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
@@ -77,11 +78,7 @@ export const handleAppearance: Route = async (request, ctx) => {
         .first())
     if (!enrolled) {
       // The old console-only edit remains available until enrollment.
-      const saved = await db
-        .prepare('UPDATE agent_appearance SET label = ? WHERE box_id = ?')
-        .bind(label || null, record.name)
-        .run()
-      if (!saved.meta.changes) return json({ error: 'not found' }, 404)
+      await savePlatformLabel(db, record.name, record.account!, label || null)
       await audit(ctx, record.account!, 'box.label', record.name)
       return json({ label: target, pending: false, platformOnly: true })
     }

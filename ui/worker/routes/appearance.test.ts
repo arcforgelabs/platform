@@ -323,8 +323,11 @@ describe('PUT /api/claws/:box/label', () => {
     )
   })
 
-  it('keeps the Platform name editable until the Gateway enrolls', async () => {
-    await db.prepare('DELETE FROM box_connectors').run()
+  it('saves a Platform name even without an enrollment or appearance row', async () => {
+    await db.batch([
+      db.prepare('DELETE FROM box_connectors'),
+      db.prepare('DELETE FROM agent_appearance'),
+    ])
     const res = await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
     expect(await res.json()).toEqual({
       label: 'Clawdia',
@@ -333,6 +336,37 @@ describe('PUT /api/claws/:box/label', () => {
     })
     expect(await label()).toBe('Clawdia')
     expect(await wanted()).toEqual({})
+  })
+
+  it('shows a newer observed name while waiting for the next requested name', async () => {
+    const data = d1Data(db).system()
+    const observed = {
+      contract: 1,
+      applied_version: 0,
+      fields: { 'agent.name': 'Reef' },
+      results: {},
+      status: { openclaw: '2026.12.1', connector: '0.2.0' },
+    } as const
+    await keepReport(data, 'cqrs00', observed, 1)
+    await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
+    await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...observed,
+        applied_version: 1,
+        fields: { 'agent.name': 'Clawdia' },
+        results: { 'agent.name': 'applied' },
+      },
+      2
+    )
+    expect(
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
+    ).toEqual({
+      label: 'Clawdia',
+      nameUpdate: { target: 'Barnacle', state: 'pending' },
+    })
   })
 
   it('refuses a member, a long name, and control or invisible characters', async () => {

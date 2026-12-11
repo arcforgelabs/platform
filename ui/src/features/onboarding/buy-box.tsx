@@ -55,41 +55,47 @@ export function BuyBox({ account }: { account?: string }) {
   // Only plans whose buy button works are listed (Samuel, 16 Nov 2026:
   // the console matches the pricing page; other plans are "Notify me" there).
   const list = (products.data ?? []).filter((p) => p.on_sale !== false)
-  // One plan on sale is chosen already.
+  // A fresh checkout preselects the sole plan. The buyer explicitly chooses
+  // any replacement for a retired plan from a saved checkout.
   const sku = list.some((p) => p.sku === picked)
     ? picked
-    : list.length === 1
+    : list.length === 1 && !saved?.sku
       ? list[0].sku
       : ''
   const priced = list.some((p) => p.price_aud_month != null)
+  const canResume =
+    saved?.sku && products.isSuccess && !list.some((p) => p.sku === saved.sku)
   const notConnected =
     products.error instanceof ApiError && products.error.status === 404
 
-  async function pay(e: React.FormEvent) {
-    e.preventDefault()
+  async function pay(resume = false) {
     setError('')
     setBusy(true)
     try {
       // Store only the purchase intent/UUID, never a Stripe client secret.
       // A lost admission response and a reload reuse this same request.
-      const chosenName = agentName.trim()
+      const order =
+        resume && saved ? saved : { sku, accountName: name, agentName }
+      const chosenName = order.agentName.trim()
       const selection = JSON.stringify([
         account ?? null,
-        sku,
-        account ? null : name.trim(),
+        order.sku,
+        account ? null : order.accountName.trim(),
         ...(chosenName ? [chosenName] : []),
       ])
-      const saved = readPurchaseIntent()
+      const previous = readPurchaseIntent()
+      if (resume && previous?.selection !== selection)
+        throw new AccountError(409, 'This checkout is no longer available.')
       const intent =
-        saved?.selection === selection
-          ? saved
+        previous?.selection === selection
+          ? previous
           : { selection, request: crypto.randomUUID() }
       sessionStorage.setItem('purchase-intent', JSON.stringify(intent))
       const { order_id } = intent.order_id
         ? { order_id: intent.order_id }
         : await startOrder(account, {
-            sku,
-            ...(!account ? { account_name: name } : {}),
+            sku: order.sku,
+            ...(!account ? { account_name: order.accountName } : {}),
             ...(chosenName ? { agent_name: chosenName } : {}),
             request_id: intent.request,
           })
@@ -117,7 +123,13 @@ export function BuyBox({ account }: { account?: string }) {
 
   return (
     <main id='content' className='flex flex-1 justify-center p-4 sm:p-8'>
-      <form className='flex w-full max-w-sm flex-col gap-4' onSubmit={pay}>
+      <form
+        className='flex w-full max-w-sm flex-col gap-4'
+        onSubmit={(e) => {
+          e.preventDefault()
+          void pay()
+        }}
+      >
         <h1 className='text-xl font-semibold'>Create an agent</h1>
         {notConnected ? (
           <p className='text-sm text-muted-foreground'>
@@ -237,6 +249,16 @@ export function BuyBox({ account }: { account?: string }) {
             >
               Continue to payment
             </Button>
+            {canResume && (
+              <Button
+                type='button'
+                variant='outline'
+                disabled={busy}
+                onClick={() => void pay(true)}
+              >
+                Resume previous checkout
+              </Button>
+            )}
             {priced && (
               <p className='text-center text-xs text-muted-foreground'>
                 Billed monthly. By continuing you agree to the{' '}
