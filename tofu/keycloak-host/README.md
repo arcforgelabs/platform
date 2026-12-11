@@ -22,7 +22,13 @@ in both directions on 11 December 2026. See [#1877](https://github.com/arcforgel
 ## Original route
 
 The original design ran self-hosted Keycloak and PostgreSQL 18.4 on one Sydney
-Linode. Arc Forge kept the final encrypted copy of that database in Cloudflare R2.
+Linode. On 11 December 2026, the gateway verified both live nodes, removed
+the stopped PostgreSQL container and its Docker volume, and confirmed both
+were gone. The volume on `prod-keycloak` had 97.7 MiB allocated.
+
+The team verified recovery by restoring a current PlanetScale backup to
+an isolated Sydney branch. The earlier pre-cutover recovery point was
+waived after the gateway could not decrypt its R2 archive.
 
 ```text
 person   -> accounts.arcforge.au (Cloudflare, proxied)

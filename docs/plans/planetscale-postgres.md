@@ -10,6 +10,11 @@ host's Keycloak service was offline. See
 [#1877](https://github.com/arcforgelabs/platform/issues/1877) and the
 [operator runbook](../../ansible/roles/keycloak/README.md).
 
+The team restored a current PlanetScale backup to a temporary Sydney branch
+and checked the Keycloak tables. On 11 December 2026 the gateway then checked
+both live nodes and confirmed removal of the original stopped PostgreSQL
+container and volume on `prod-keycloak`. The former volume had 97.7 MiB allocated.
+
 The separate console migration is tracked under
 [#1909](https://github.com/arcforgelabs/platform/issues/1909) in the V0
 go-live milestone. Account switching and workspaces remain in V1
