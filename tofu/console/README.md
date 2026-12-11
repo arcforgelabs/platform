@@ -96,10 +96,11 @@ gateway's archive plan guard before opening the pilot.
 Archive and Unarchive use the gateway's active, verified source with the
 current customer file. They do not require a new order cut. Once Platform has
 verified the backup and prepared the compute plan, use
-`platform-tofu apply tofu/customers@box-c235hc <installed gateway SHA>`.
-The gateway shows the original server and the recovery point from Platform's
-saved plan. The approval applies to that plan only. Platform checks the
-backup again before it removes the original server.
+`platform-tofu apply tofu/customers@box-c235hc <installed gateway SHA> --approve-archive`.
+The gateway shows the original server, the recovery point, and the source and
+hash of the saved plan. The runner keeps that plan open for up to ten minutes.
+If the plan expires, review the new plan. Platform checks the backup again
+before it removes the original server.
 
 Error reports (optional):
 

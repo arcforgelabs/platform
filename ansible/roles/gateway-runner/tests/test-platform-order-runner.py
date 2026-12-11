@@ -5,6 +5,7 @@ Gate: an order builds at most one box, the runner writes and reads only its
 own canonical file, a plan that changes anything but the new box is refused,
 and the runner does not run while any gate is missing.
 """
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -2652,27 +2653,24 @@ class ArchiveLifecycle(unittest.TestCase):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         before = mock.Mock(side_effect=Refused("the recovery point differs"))
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
-              mock.patch.object(r, "archive_plan_approved", return_value=True)):
+              mock.patch.object(r, "archive_plan_offer"),
+              mock.patch.object(r, "wait_for_archive_approval")):
             with self.assertRaisesRegex(Refused, "recovery point"):
                 r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", row, self.LABEL,
-                                "delete", self.OLD, before_apply=before)
-        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+                                "delete", self.OLD, INSTALLED_SHA, before_apply=before)
+        tofu.assert_not_called()
 
     def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
+              mock.patch.object(r, "archive_plan_offer"),
               mock.patch.object(r, "archive_plan_approved", return_value=False)):
-            with self.assertRaisesRegex(r.Wait, "awaits approval"):
-                r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", self.row("verified"),
-                                self.LABEL, "delete", self.OLD)
-        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
-
-    def test_approval_matches_plan_content_across_two_live_jobs(self):
-        change = self.host_change("delete")
-        plan = {"resource_changes": [change], "timestamp": "morning"}
-        digest = r.archive_plan_digest(plan)
-        self.assertEqual(r.archive_plan_digest({**plan, "timestamp": "afternoon"}), digest)
-        self.assertNotEqual(r.archive_plan_digest({**plan, "resource_changes": []}), digest)
+            deps = {"tofu": tofu, "state": "/state", "clock": mock.Mock(side_effect=[0, 601]),
+                    "sleep": mock.Mock()}
+            with self.assertRaisesRegex(r.Wait, "approval window ended"):
+                r.archive_apply(deps, "checkout", self.row("verified"),
+                                self.LABEL, "delete", self.OLD, INSTALLED_SHA)
+        tofu.assert_not_called()
 
     def test_replacement_minter_probe_satisfies_the_installed_address_contract(self):
         minter = load("archive_fixture_minter", REPO / "scripts/cloudflare/mint-token")
@@ -2684,24 +2682,43 @@ class ArchiveLifecycle(unittest.TestCase):
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
         with mock.patch.object(r.json, "load", return_value=plan):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
-                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan"])
+                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", ""])
 
     def test_only_the_runners_saved_plan_can_be_approved(self):
         plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
+
+        def binary_binding(path, source):
+            return {"source": source, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()}
+
         with (tempfile.TemporaryDirectory() as state,
               mock.patch.object(r, "STATE", state),
+              mock.patch.object(r, "archive_plan_binding", side_effect=binary_binding),
               mock.patch.object(r, "verified_archive_for_box", return_value=self.row("verified")),
               mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
               mock.patch.object(r.sys, "stdin", io.StringIO(json.dumps(plan)))):
             saved = os.path.join(state, f"archive-{ORDER_B}-delete.tfplan")
             approval = r.archive_approval_path(state, ORDER_B)
+            stack = f"box-{self.BOX}"
             with self.assertRaisesRegex(Refused, "differs from the saved Archive"):
-                r.archive_plan_gate(["approve", f"box-{self.BOX}", os.path.join(state, "new.tfplan")])
+                r.archive_plan_gate(["approve", stack, os.path.join(state, "new.tfplan"), INSTALLED_SHA])
             self.assertFalse(os.path.exists(approval))
-            r.sys.stdin.seek(0)
-            r.archive_plan_gate(["approve", f"box-{self.BOX}", saved])
-            self.assertTrue(r.archive_plan_approved(approval, plan))
+            Path(saved).write_bytes(b"first generated plan")
+            with r.archive_plan_offer(saved, INSTALLED_SHA) as first:
+                r.sys.stdin.seek(0)
+                with self.assertRaisesRegex(Refused, "installed source differ"):
+                    r.archive_plan_gate(["approve", stack, saved, "a" * 40])
+                r.sys.stdin.seek(0)
+                r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA])
+                self.assertTrue(r.archive_plan_approved(approval, first))
+                Path(saved).write_bytes(b"changed binary, same rendered plan")
+                r.sys.stdin.seek(0)
+                with self.assertRaisesRegex(Refused, "plan bytes"):
+                    r.archive_plan_gate(["check", stack, saved, INSTALLED_SHA])
+            self.assertFalse(os.path.exists(saved + ".json"))
+            Path(saved).write_bytes(b"first generated plan")
+            with r.archive_plan_offer(saved, INSTALLED_SHA) as later:
+                self.assertFalse(r.archive_plan_approved(approval, later))
 
     def test_rebuild_activates_the_archive_point_from_the_record(self):
         row = self.row("restoring")

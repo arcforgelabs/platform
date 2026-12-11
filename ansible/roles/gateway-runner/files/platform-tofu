@@ -8,6 +8,7 @@
 #   platform-tofu retire-state              root-only saved retirement read;
 #                                             no argument or provider refresh
 #   platform-tofu apply tofu/<stack> <main commit>
+#   platform-tofu apply tofu/customers@box-<id> <installed commit> --approve-archive
 #                                             internal registered child only:
 #                                             plan, ask, apply, from that commit
 #                                             of main, never from the checkout
@@ -2101,7 +2102,7 @@ LEAK_GUARD_APPLY_RECEIPT
 }
 
 archive_plan_gate() {
-  local action="$1" planfile="$2" affected
+  local action="$1" planfile="$2" source="${3:-}" affected
   tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
   affected="$(
     python3 -I -c '
@@ -2111,19 +2112,23 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
 ' <"$tmp/archive-plan.json"
   )" || die "cannot read the customer plan"
   [ "$affected" = True ] || [ "$action" = preview ] || [ "$action" = approve ] || return 0
+  if [ "$action" = check ]; then source="$(<../../.platform-approved-source)"; fi
   trusted "$LIBEXEC/platform-order-runner"
-  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
+  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" "$source" <"$tmp/archive-plan.json"
 }
 
 apply() {
-  local target=() check= preflight=
+  local target=() check= preflight= archive_only=0
   if [ $# -ne 2 ]; then
-    [ $# -eq 3 ] && [ "$1" = tofu/github ] || usage
-    case "$3" in
-      --clawhub-allowlist-only)
+    [ $# -eq 3 ] || usage
+    case "$1:$3" in
+      tofu/customers:--approve-archive)
+        [ -n "$workspace" ] || usage
+        archive_only=1 ;;
+      tofu/github:--clawhub-allowlist-only)
         target=(-target=github_actions_repository_permissions.platform)
         check=check_clawhub_plan ;;
-      --leak-guard-only)
+      tofu/github:--leak-guard-only)
         target=(-target=github_repository_environment_deployment_policy.leak_guard_main)
         check=check_leak_guard_plan ;;
       *) usage ;;
@@ -2139,18 +2144,16 @@ apply() {
   cd "$stack"
   tofu init -input=false -lockfile=readonly
   box_state
-  if [ "$name" = customers ] && [ -n "$workspace" ]; then
+  if [ "$archive_only" = 1 ]; then
     trusted "$LIBEXEC/platform-order-runner"
-    archive="$("$LIBEXEC/platform-order-runner" archive-plan pending "$workspace" - </dev/null)" ||
+    archive="$("$LIBEXEC/platform-order-runner" archive-plan pending "$workspace" - "$sha" </dev/null)" ||
       die "the saved archive plan is unavailable"
-    if [ -n "$archive" ]; then
-      archive_plan_gate preview "$archive" || die "the archive plan was refused"
-      read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
-      [ "$answer" = yes ] || die "archive plan not approved"
-      archive_plan_gate approve "$archive" || die "the archive plan was refused"
-      printf '%s\n' "Platform will recheck the backup and apply this plan."
-      return
-    fi
+    archive_plan_gate preview "$archive" "$sha" || die "the archive plan was refused"
+    read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
+    [ "$answer" = yes ] || die "archive plan not approved"
+    archive_plan_gate approve "$archive" "$sha" || die "the archive plan was refused"
+    printf '%s\n' "Platform will recheck the backup and apply this plan."
+    return
   fi
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   if [ "$name" = customers ]; then

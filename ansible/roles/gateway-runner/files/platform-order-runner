@@ -2885,21 +2885,23 @@ def archive_cut_plan(deps, dest, row, label, operation, original=None):
     return stack, planfile, server, needs_apply
 
 
-def archive_apply(deps, dest, row, label, operation, original, *, before_apply=None):
+def archive_apply(deps, dest, row, label, operation, original, code, *, before_apply=None):
     stack, planfile, server, needs_apply = archive_cut_plan(deps, dest, row, label, operation, original)
-    if needs_apply:
+    if not needs_apply:
+        return server
+    with contextlib.ExitStack() as review:
         if operation == "delete":
-            approval = archive_approval_path(deps["state"], row["id"])
-            current_plan = json.loads(deps["tofu"](dest, stack, "show", "-json", planfile, out=True))
-            if not archive_plan_approved(approval, current_plan):
-                raise Wait("the Archive compute plan awaits approval on the provisioning gateway")
+            # Keep this live source/state job and its original plan while the
+            # operator reviews. A later job must produce and show its own plan.
+            binding = review.enter_context(archive_plan_offer(planfile, code))
+            wait_for_archive_approval(deps, row, binding)
         if before_apply:
             before_apply()
         deps["tofu"](dest, stack, "apply", "-input=false", "-no-color", planfile)
-        _, after = saved_plan(deps["tofu"], dest, stack, f'archive-{row["id"]}-after', deps["state"])
-        server, remains = archive_host_plan(after, row["box_id"], row["account_id"], label, operation, original)
-        if remains:
-            raise Refused("the archive plan did not converge")
+    _, after = saved_plan(deps["tofu"], dest, stack, f'archive-{row["id"]}-after', deps["state"])
+    server, remains = archive_host_plan(after, row["box_id"], row["account_id"], label, operation, original)
+    if remains:
+        raise Refused("the archive plan did not converge")
     return server
 
 
@@ -2907,16 +2909,61 @@ def archive_approval_path(state, archive_id):
     return os.path.join(state, f"archive-{archive_id}-approval.json")
 
 
-def archive_plan_digest(plan):
-    # The provider child can only apply a file from its own live job. Match
-    # the full shown plan content across jobs, omitting the generation time.
+def archive_plan_binding(planfile, code):
     import hashlib
 
-    selected = {name: value for name, value in plan.items() if name != "timestamp"}
-    return hashlib.sha256(json.dumps(selected, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    parent = os.lstat(os.path.dirname(planfile))
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise Refused("the Archive plan folder has unsafe custody")
+    with open(planfile, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        item = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(item.st_mode) or item.st_uid != 0 or item.st_mode & 0o077
+                or item.st_nlink != 1 or item.st_size > 64 * 1024 * 1024):
+            raise Refused("the Archive plan file has unsafe custody")
+        return {"source": code, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
 
-def archive_plan_approved(path, plan):
+def archive_write_json(path, value):
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False) as pending:
+        try:
+            json.dump(value, pending)
+            pending.flush()
+            os.fsync(pending.fileno())
+            os.replace(pending.name, path)
+        finally:
+            if os.path.exists(pending.name):
+                os.unlink(pending.name)
+
+
+@contextlib.contextmanager
+def archive_plan_offer(planfile, source):
+    import secrets
+
+    offer = planfile + ".json"
+    binding = {**archive_plan_binding(planfile, source), "nonce": secrets.token_hex(16)}
+    archive_write_json(offer, binding)
+    try:
+        yield binding
+    finally:
+        os.unlink(offer)
+
+
+def archive_plan_offered(planfile, source):
+    try:
+        with open(planfile + ".json") as stream:
+            offer = json.load(stream)
+    except FileNotFoundError:
+        raise Refused("Platform does not have a live Archive plan for approval") from None
+    actual = archive_plan_binding(planfile, source)
+    if (not isinstance(offer, dict) or not re.fullmatch(r"[0-9a-f]{32}", offer.get("nonce", ""))
+            or offer != {**actual, "nonce": offer["nonce"]}):
+        raise Refused("the Archive plan bytes or installed source differ from the offered plan")
+    return offer
+
+
+def archive_plan_approved(path, binding):
     if os.path.islink(path):
         raise Refused("the Archive plan approval has unsafe custody")
     try:
@@ -2924,8 +2971,20 @@ def archive_plan_approved(path, plan):
             approval = json.load(stream)
     except FileNotFoundError:
         return False
-    return (approval.get("sha256") == archive_plan_digest(plan)
+    return (all(approval.get(name) == value for name, value in binding.items())
             and type(approval.get("at")) is int and 0 <= time.time() - approval["at"] < 2 * 3600)
+
+
+def wait_for_archive_approval(deps, row, binding):
+    approval = archive_approval_path(deps["state"], row["id"])
+    clock, sleep = deps["clock"], deps["sleep"]
+    until = clock() + 10 * 60
+    print(f'platform-order-runner: archive {row["box_id"]} awaits exact plan approval', flush=True)
+    while not archive_plan_approved(approval, binding):
+        remaining = until - clock()
+        if remaining <= 0:
+            raise Wait("the Archive plan approval window ended")
+        sleep(min(5, remaining))
 
 
 def archive_deletions(plan):
@@ -2945,13 +3004,11 @@ def archive_deletions(plan):
             yield box, row
 
 
-def verified_archive_for_box(box, *, required=True):
+def verified_archive_for_box(box):
     with open(RUNNER_API_TOKEN) as stream:
         api = RunnerAPI(json.load(stream))
     records = [row for row in api.archives()
                if row["box_id"] == box and row["state"] == "verified" and not row.get("cancel_by")]
-    if not records and not required:
-        return None
     if len(records) != 1:
         raise Refused("the plan has no pending verified Platform archive")
     row, = records
@@ -2961,33 +3018,23 @@ def verified_archive_for_box(box, *, required=True):
     return row
 
 
-def archive_ready_plan(workspace):
+def archive_ready_plan(workspace, source):
     box = workspace.removeprefix("box-")
     if workspace == box or not BOX_ID.fullmatch(box):
-        return
-    if not os.path.lexists(f"/var/lib/platform-customer-gateway/{box}/archive-hold"):
-        return
-    row = verified_archive_for_box(box, required=False)
-    if row is None:
-        return
+        raise Refused("the Archive plan must use its box's own state")
+    row = verified_archive_for_box(box)
     planfile = os.path.join(STATE, f'archive-{row["id"]}-delete.tfplan')
-    parent = os.lstat(STATE)
-    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
-        raise Refused("the Archive plan folder has unsafe custody")
-    try:
-        item = os.lstat(planfile)
-    except FileNotFoundError:
-        raise Refused("Platform has yet to save the exact Archive plan") from None
-    if not stat.S_ISREG(item.st_mode) or item.st_uid != 0 or item.st_mode & 0o077 or item.st_nlink != 1:
-        raise Refused("the Archive plan file has unsafe custody")
+    archive_plan_offered(planfile, source)
     print(planfile)
 
 
 def archive_plan_gate(argv):
     """Admit the exact plan an operator saw. The runner does the apply after re-verification."""
-    action, workspace, planfile = argv
+    action, workspace, planfile, source = argv
+    if action != "reject" and not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise Refused("the Archive plan requires its exact installed source")
     if action == "pending":
-        return archive_ready_plan(workspace)
+        return archive_ready_plan(workspace, source)
     plan = json.load(sys.stdin)
     deletions = list(archive_deletions(plan))
     if not deletions:
@@ -3011,24 +3058,16 @@ def archive_plan_gate(argv):
     point = read_archive_receipt(box, f"archive-{ident}", server)
     if point != (row["backup_key"], row["backup_sha256"]):
         raise Refused("the operator plan names a different recovery point")
+    binding = archive_plan_offered(planfile, source)
     approval = archive_approval_path(STATE, ident)
     if action == "check":
-        if not archive_plan_approved(approval, plan):
+        if not archive_plan_approved(approval, binding):
             raise Refused("the runner is not applying the exact operator-approved archive plan")
     elif action == "preview":
         print(f"Archive {box}: remove {label} after rechecking recovery point {point[0]}.")
+        print(f'Installed source {source}\nSaved plan SHA-256 {binding["sha256"]}')
     elif action == "approve":
-        import tempfile
-
-        with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as pending:
-            try:
-                json.dump({"sha256": archive_plan_digest(plan), "at": int(time.time())}, pending)
-                pending.flush()
-                os.fsync(pending.fileno())
-                os.replace(pending.name, approval)
-            finally:
-                if os.path.exists(pending.name):
-                    os.unlink(pending.name)
+        archive_write_json(approval, {**binding, "at": int(time.time())})
 
 
 def read_archive_receipt(box, namespace, server):
@@ -3167,7 +3206,7 @@ def archive_step(row, deps, main_sha):
             raise Refused("the final recovery point changed while compute removal was pending")
 
     with deps["checkout"](code, data_sha) as dest:
-        archive_apply(deps, dest, row, label, operation, server,
+        archive_apply(deps, dest, row, label, operation, server, code,
                       before_apply=None if restoring else reconfirm)
     if restoring:
         deps["archive_key"](box, code)
@@ -3924,7 +3963,7 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
-    if (len(argv) == 5 and argv[1] == "archive-plan" and os.geteuid() == 0
+    if (len(argv) == 6 and argv[1] == "archive-plan" and os.geteuid() == 0
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:
             archive_plan_gate(argv[2:])
