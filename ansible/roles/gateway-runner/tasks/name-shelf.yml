@@ -6,7 +6,7 @@
          + (platform_shelf_mint_scripts | map('combine', {'dir': 'sbin', 'mode': '0755'}) | list) }}
   vars:
     platform_shelf_mint_scripts: >-
-      {{ platform_mint_scripts if platform_keycloak_rehearsal_enabled | bool else
+      {{ platform_mint_scripts if platform_keycloak_rehearsal_enabled is sameas true else
          (platform_mint_scripts | rejectattr('dest', 'equalto', 'platform-keycloak-rehearsal') | list) }}
 
 - name: Name this role run's tool shelf by its tools

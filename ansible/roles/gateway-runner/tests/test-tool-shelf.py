@@ -283,12 +283,12 @@ class ShelfIdentity(unittest.TestCase):
         self.asset.write_text("#!/bin/sh\ntrue\n")
         rehearsal = "platform-keycloak-rehearsal"
         mint = [dict(src="tool", dest=rehearsal)]
-        for enabled in (False, True):
+        for enabled in (False, "false", True):
             with self.subTest(enabled=enabled):
                 done = self.name_shelf(extra=dict(
                     platform_mint_scripts=mint, platform_keycloak_rehearsal_enabled=enabled))
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-                self.assertEqual(rehearsal in json.loads(self.result.read_text())["tools"], enabled)
+                self.assertEqual(rehearsal in json.loads(self.result.read_text())["tools"], enabled is True)
 
     def test_binary_identity_uses_exact_bytes_and_changes_with_them(self):
         names = []

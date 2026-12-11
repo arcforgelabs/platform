@@ -38,6 +38,7 @@ class RehearsalPolicy(unittest.TestCase):
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
         for host, enabled, offered in [
             ("prod-forge-gateway", False, False),
+            ("prod-forge-gateway", "false", False),
             ("prod-forge-gateway", True, True),
             ("prod-forge-gateway-next", True, False),
         ]:

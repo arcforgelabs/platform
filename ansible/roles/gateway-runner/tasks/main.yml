@@ -103,7 +103,7 @@
   ansible.builtin.include_tasks: keycloak-rehearsal.yml
   when:
     - inventory_hostname == 'prod-forge-gateway'
-    - platform_keycloak_rehearsal_enabled | bool
+    - platform_keycloak_rehearsal_enabled is sameas true
 
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
