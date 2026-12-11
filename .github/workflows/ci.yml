@@ -993,6 +993,9 @@ jobs:
     - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
+    - name: Gateway state receipt transaction
+      if: matrix.part == 'base'
+      run: python3 -BI ansible/roles/gateway-runner/tests/test-gateway-state-receipt.py
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
       if: matrix.part == 'base'
       run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py

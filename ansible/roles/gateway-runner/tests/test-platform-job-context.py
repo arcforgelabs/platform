@@ -1086,6 +1086,48 @@ if __name__ == "__main__":
                 self.clear_pipeline_events()
                 self.assert_pipeline_admitted(self.pipeline_run(mode, registered=True), mode, kept=True)
 
+    def test_gateway_receipt_wraps_approved_writes_under_stack_lock(self):
+        self.ordinary_pipeline_fixture()
+        stack = "prod-forge-gateway"
+        put(self.tree / "tofu" / stack / "source-marker", SHA)
+        self.refresh_installed_fixture_source()
+        for folder, suffix in (("secrets/apply", ".env"), ("config/tofu-state", ".sops.yaml")):
+            directory = self.base / folder
+            shutil.copyfile(directory / ("console" + suffix), directory / (stack + suffix))
+            (directory / (stack + suffix)).chmod(0o600)
+        put(self.base / "secrets/gateway-state-receipt.json", "{}\n")
+        pending = self.base / "applied/gateway-state-receipt"
+        put(self.lib / "platform-gateway-state-receipt", f'''#!/usr/bin/python3
+import fcntl, json, sys
+from pathlib import Path
+with open({str(self.locks / (stack + ".lock"))!r}, "rb") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("receipt helper called outside stack lock")
+with open({str(self.events)!r}, "a") as out:
+    out.write(json.dumps({{"argv": sys.argv[1:]}}) + chr(10))
+''')
+        for mode in ("apply", "destroy-target"):
+            with self.subTest(mode=mode):
+                self.clear_pipeline_events()
+                declined = self.pipeline_run(mode, answer="no", stack="tofu/" + stack)
+                self.assertNotEqual(declined.returncode, 0)
+                self.assertFalse({"prepare", "apply", "finish"} & {row["argv"][0] for row in self.rows()})
+                self.clear_pipeline_events()
+                result = self.pipeline_run(mode, stack="tofu/" + stack)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([row["argv"][0] for row in self.rows()][-3:], ["prepare", "apply", "finish"])
+                self.clear_pipeline_events()
+                pending.mkdir()
+                try:
+                    self.assert_pipeline_stopped(self.pipeline_run(mode, stack="tofu/" + stack),
+                                                 "prior gateway state capture unresolved")
+                finally:
+                    pending.rmdir()
+
     def test_ordinary_pipeline_state_floor_before_credentials(self):
         self.ordinary_pipeline_fixture()
         floor = self.base / "applied/console"; floor.parent.mkdir(mode=0o700)
