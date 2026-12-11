@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Review the initial shared Reef OpenTofu plan."""
 
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -131,10 +132,59 @@ def review_display(display):
     require(values == RESOURCES, "Saved Reef plan has missing or unexpected public settings")
 
 
-def verify_plan_inputs(state, variables):
+def state_fingerprint(path):
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "Saved Reef state contains duplicate keys")
+        return result
+
+    def nonfinite(_):
+        raise ValueError("Saved Reef state contains a non-finite number")
+
+    def sort_checks(rows, *fields):
+        require(isinstance(rows, list), "Saved Reef state has invalid check results")
+        identities = set()
+        for row in rows:
+            identity = tuple(row[field] for field in fields)
+            require(all(isinstance(value, str) and value for value in identity)
+                    and identity not in identities, "Saved Reef state has invalid check identities")
+            identities.add(identity)
+        rows.sort(key=lambda row: tuple(row[field] for field in fields))
+
+    def canonical(value):
+        if isinstance(value, dict):
+            return ["object", [[key, canonical(value[key])] for key in sorted(value)]]
+        if isinstance(value, list):
+            return ["array", [canonical(item) for item in value]]
+        if isinstance(value, Decimal):
+            sign, digits, exponent = value.as_tuple()
+            digits = list(digits)
+            while len(digits) > 1 and digits[-1] == 0:
+                digits.pop()
+                exponent += 1
+            return ["number", sign, digits, exponent]
+        return ["scalar", value]
+
+    # Follow the existing environment plan guard. OpenTofu serializes these
+    # two check arrays from maps. Every state value and other array stays bound.
+    state = json.loads(Path(path).read_bytes(), object_pairs_hook=unique, parse_int=Decimal,
+                       parse_float=Decimal, parse_constant=nonfinite)
+    require(isinstance(state, dict), "Reef plan could not identify the shared state")
+    serial = state.get("serial")
     require(state.get("version") == 4 and isinstance(state.get("lineage"), str) and bool(state["lineage"])
-            and type(state.get("serial")) is int and state["serial"] >= 0,
+            and isinstance(serial, Decimal) and serial >= 0 and serial == serial.to_integral_value(),
             "Reef plan could not identify the shared state")
+    checks = state.get("check_results")
+    if checks is not None:
+        sort_checks(checks, "object_kind", "config_addr")
+        for check in checks:
+            if check.get("objects") is not None:
+                sort_checks(check["objects"], "object_addr")
+    encoded = json.dumps(canonical(state), separators=(",", ":")).encode()
+    return state, hashlib.sha256(encoded).hexdigest()
+
+
+def verify_plan_inputs(state, variables):
     outputs = state["outputs"]
     lookup = outputs.get("support_ssh_lookup")
     require("support_ssh_lookup" not in outputs or (isinstance(lookup, dict)
@@ -157,19 +207,21 @@ def check_encrypted_plan(plan):
             "Saved Reef plan is not encrypted")
 
 
-def saved_evidence(events_path, display_path, state_path, plan_path):
+def saved_evidence(events_path, display_path, state_path, after_state_path, plan_path):
     with Path(events_path).open() as events:
         names = review_events(events)
     with Path(display_path).open() as display:
         review_display(display)
-    state_bytes = Path(state_path).read_bytes()
-    verify_plan_inputs(json.loads(state_bytes), os.environ)
+    state, state_digest = state_fingerprint(state_path)
+    require(state_digest == state_fingerprint(after_state_path)[1],
+            "The shared state changed during Reef planning")
+    verify_plan_inputs(state, os.environ)
     with Path(plan_path).open("rb") as saved:
         plan = saved.read(MAX_PLAN_BYTES + 1)
     check_encrypted_plan(plan)
     receipt = {
         "box": "cw42km", "source": REEF_SOURCE, "create": names, "update": 0, "delete": 0,
-        "state_sha256": hashlib.sha256(state_bytes).hexdigest(), "plan_sha256": hashlib.sha256(plan).hexdigest(),
+        "state_sha256": state_digest, "plan_sha256": hashlib.sha256(plan).hexdigest(),
         "approved": False, "applied": False,
     }
     sys.stdout.buffer.write(json.dumps(receipt, sort_keys=True).encode() + b"\n" + plan)
@@ -248,7 +300,7 @@ if __name__ == "__main__":
     try:
         if len(args) == 2 and args[0] == "--match-source":
             sys.exit(0 if source_digest(Path(args[1])) == REEF_SOURCE_DIGEST else 1)
-        if len(args) == 5 and args[0] == "--saved-evidence":
+        if len(args) == 6 and args[0] == "--saved-evidence":
             saved_evidence(*args[1:])
             sys.exit(0)
         if len(args) == 4 and args[0] == "--retain-evidence":
