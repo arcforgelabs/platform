@@ -11,6 +11,10 @@ import {
 } from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
+import {
+  type SelfHostedGateway,
+  useSelfHostedGateways,
+} from '@/lib/local-gateways-api'
 import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -33,12 +37,15 @@ import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
 import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
-import { ClawList } from './claw-list'
 import { EmptyAgents } from './empty-agents'
+import { SelfHostedCard } from './self-hosted-card'
 import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
 type Filter = 'all' | 'online' | 'offline' | 'unknown'
+type Agent =
+  | { kind: 'native'; id: string; claw: Claw }
+  | { kind: 'self-hosted'; id: string; gateway: SelfHostedGateway }
 const VIEW_KEY = 'agents-view'
 
 function savedView(): View {
@@ -54,6 +61,9 @@ export function Claws() {
   const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
   const query = useClaws()
   const { data: accounts } = useAccounts()
+  const selfHosted = useSelfHostedGateways(
+    backup || tool === 'import' ? [] : (accounts ?? [])
+  )
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>(savedView)
   const [filter, setFilter] = useState<Filter>('all')
@@ -152,10 +162,17 @@ export function Claws() {
           onOpenChange={setPairOpen}
         />
       )}
+      {selfHosted.error && (
+        <p role='alert' className='mb-4 text-sm text-destructive'>
+          Could not load all Self-hosted agents.
+        </p>
+      )}
       <QueryView query={query} what='The agent list'>
         {(claws) => (
           <Agents
             claws={claws}
+            selfHosted={selfHosted.gateways}
+            pending={selfHosted.pending}
             search={search}
             view={view}
             filter={filter}
@@ -197,27 +214,68 @@ function ViewTab({
 
 function Agents({
   claws,
+  selfHosted,
+  pending,
   search,
   view,
   filter,
   onFilter,
 }: {
   claws: Claw[]
+  selfHosted: SelfHostedGateway[]
+  pending: boolean
   search: string
   view: View
   filter: Filter
   onFilter: (f: Filter) => void
 }) {
-  if (claws.length === 0) return <EmptyAgents />
-  const found = claws.filter((c) =>
-    matches(search, c.label, c.name, new URL(c.url).host)
+  const agents: Agent[] = [
+    ...claws.map((claw): Agent => ({
+      kind: 'native',
+      id: `native:${claw.account ?? ''}:${claw.name}`,
+      claw,
+    })),
+    ...selfHosted.map((gateway): Agent => ({
+      kind: 'self-hosted',
+      id: `self-hosted:${gateway.account}:${gateway.id}`,
+      gateway,
+    })),
+  ]
+  if (!agents.length)
+    return pending ? (
+      <p role='status'>Loading Self-hosted agents…</p>
+    ) : (
+      <EmptyAgents />
+    )
+  const found = agents.filter((agent) =>
+    agent.kind === 'native'
+      ? matches(
+          search,
+          agent.claw.label,
+          agent.claw.name,
+          new URL(agent.claw.url).host
+        )
+      : matches(search, agent.gateway.name, agent.gateway.accountName)
   )
-  const online = found.filter((c) => c.status === 'online').length
   // An agent with no status has not reported one: not offline, but
   // Unknown (Samuel, 25 Nov 2026: All 2 with Online 0 and Offline 0).
-  const stateOf = (c: Claw): Filter =>
-    !c.status ? 'unknown' : c.status === 'online' ? 'online' : 'offline'
+  const stateOf = (agent: Agent): Filter => {
+    if (agent.kind === 'self-hosted') {
+      if (agent.gateway.remote?.status === 'ready') return 'online'
+      if (agent.gateway.remote?.status === 'unavailable') return 'offline'
+      return 'unknown'
+    }
+    const status = agent.claw.status
+    return !status ? 'unknown' : status === 'online' ? 'online' : 'offline'
+  }
   const shown = found.filter((c) => filter === 'all' || stateOf(c) === filter)
+  const row = view === 'list'
+  const renderAgent = (agent: Agent) =>
+    agent.kind === 'native' ? (
+      <ClawCard claw={agent.claw} layout={row ? 'row' : 'poster'} />
+    ) : (
+      <SelfHostedCard gateway={agent.gateway} row={row} />
+    )
   return (
     <>
       <StatusChips
@@ -225,7 +283,7 @@ function Agents({
         onFilter={onFilter}
         counts={{
           all: found.length,
-          online,
+          online: found.filter((c) => stateOf(c) === 'online').length,
           offline: found.filter((c) => stateOf(c) === 'offline').length,
           unknown: found.filter((c) => stateOf(c) === 'unknown').length,
         }}
@@ -242,12 +300,18 @@ function Agents({
               : `No agents are ${filter} now`
           }
         />
-      ) : view === 'list' ? (
-        <ClawList claws={shown} />
+      ) : row ? (
+        <ul aria-label='Agents' className='space-y-3'>
+          {shown.map((agent) => (
+            <li key={agent.id}>{renderAgent(agent)}</li>
+          ))}
+        </ul>
       ) : (
         <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
-          {shown.map((claw) => (
-            <ClawCard key={claw.name} claw={claw} />
+          {shown.map((agent) => (
+            <div key={agent.id} className='[&>*]:h-full'>
+              {renderAgent(agent)}
+            </div>
           ))}
         </div>
       )}

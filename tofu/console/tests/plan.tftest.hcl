@@ -190,6 +190,46 @@ run "account_routes_with_their_bindings" {
   }
 }
 
+run "self_hosted_pilot_has_only_a_private_origin" {
+  command = plan
+
+  variables {
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "synthetic"
+    keycloak_access_client_id     = "synthetic"
+    keycloak_access_client_secret = "synthetic"
+    console_pg_setup              = false
+    self_hosted_pilot = {
+      account   = "cabcde"
+      id        = "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b"
+      owner     = "owner@example.test"
+      zone_name = "pilot.example.test"
+    }
+  }
+
+  assert {
+    condition = (
+      cloudflare_connectivity_directory_service.self_hosted["pilot"].host.ipv4 == "127.0.0.1" &&
+      cloudflare_connectivity_directory_service.self_hosted["pilot"].http_port == 18789 &&
+      one(cloudflare_zero_trust_tunnel_cloudflared_config.self_hosted["pilot"].config.ingress).service == "http_status:404" &&
+      one([for binding in cloudflare_workers_script.console["console"].bindings : binding.type if binding.name == "SELF_HOSTED_ORIGIN"]) == "vpc_service"
+    )
+    error_message = "The Worker reaches only the pilot's private loopback origin; the tunnel has no public ingress."
+  }
+
+  assert {
+    condition = (
+      cloudflare_workers_custom_domain.self_hosted["pilot"].hostname == cloudflare_zero_trust_access_application.self_hosted_owner["pilot"].domain &&
+      one(cloudflare_zero_trust_access_policy.self_hosted_owner["pilot"].include).email.email == "owner@example.test" &&
+      cloudflare_zero_trust_access_policy.self_hosted_report["pilot"].decision == "non_identity"
+    )
+    error_message = "The public Worker hostname is Owner-only and the report uses a separate machine policy."
+  }
+}
+
 run "staff_account_only_with_the_account_routes" {
   command = plan
   variables {

@@ -1,10 +1,10 @@
-# Local Gateway enrollment (first release)
+# Self-hosted Gateway enrollment
 
-**Status:** implementation candidate; not deployed. Follow-on to [the design review](https://github.com/arcforgelabs/platform/pull/1581) and [issue #1580](https://github.com/arcforgelabs/platform/issues/1580).
+The pairing pilot appears in [issue #1580](https://github.com/arcforgelabs/platform/issues/1580). This plan follows the [design review](https://github.com/arcforgelabs/platform/pull/1581).
 
 ## Customer choice
 
-The Create agent page offers **Cloud (Recommended)** and **Local**. Cloud keeps the existing tier and managed-box purchase flow. Local pairs a Gateway the customer already runs on Linux. Pairing does not purchase, provision, back up, move, open remotely, or manage the machine.
+The Create agent page offers **Native** and **Self-hosted**. Native uses the managed purchase flow. Self-hosted pairs a Gateway the account Owner runs on Linux. The main Agents Cards and List views read the account's existing paired entries alongside its Native agents.
 
 Local enrollment currently requires an existing Arc Forge account with an Owner. It does not make a new customer account. Decide separately whether a Local-only account or subscription tier should be available to new signups; do not manufacture a paid order or grant to get past this boundary.
 
@@ -12,11 +12,27 @@ Local enrollment currently requires an existing Arc Forge account with an Owner.
 
 An account Owner creates a five-minute pairing request from the authenticated console. On the Linux machine, the OpenClaw service user runs the downloaded helper. It first requires a successful local `openclaw gateway status --require-rpc`, then creates or reuses a private Ed25519 key in `~/.arcforge-local/connector.pem` and signs the account, pairing ID, and display name. The Owner submits the public proof through the same authenticated account. The Worker rechecks the Owner role, verifies the signature, and atomically accepts the pairing once. One active Gateway cannot reuse another pairing's public key.
 
-Local pairings are stored separately from managed boxes. Account members can read the paired name; only Owners can pair or disconnect. A Local entry is labelled **Paired**, not Online or Healthy: this first cut has no heartbeat. Disconnect revokes the Arc Forge registry entry only. It does not touch the local Gateway, its data, its network access, or any Cloudflare configuration.
+Self-hosted pairings stay separate from managed boxes. Account members can see the entry. Owners can pair or disconnect. Disconnect revokes the account record and blocks new remote access.
+
+## Open in browser
+
+The console stack can provision one named pilot from an existing account, pairing ID and Owner. The pilot needs a DNS zone separate from the console and Native dashboards. Cloudflare Access protects its public Worker address. The Worker checks the Access app's audience, matches the Owner and reads the current account role before it admits a browser. A Workers VPC Service fixes the private origin to port 18789 on the home tunnel's loopback interface. The tunnel has no public ingress.
+
+The Owner enables or pauses access on the card. Each change advances a revision. An older card cannot supersede a newer decision. A signed local RPC report and a separate Worker probe of the private tunnel's `/readyz` must both be fresh. Reports for a previous revision cannot restore a paused route. Open in browser redirects from the card only while both checks are fresh. The card removes Open when its server-supplied freshness expires, even if updates stop arriving, and keeps the last good check in view.
+
+The Worker terminates both sides of the chat WebSocket. It stops forwarding at a fixed deadline at most 25 seconds from the start of admission. Every later upgrade passes Access and the live Platform grant check again. This puts the cutoff at the trusted edge. A reconnect continues to use OpenClaw's own dashboard and Gateway authentication.
+
+### Pilot setup and acceptance
+
+1. Apply the additive migration to the active console database through the approved console route. Provision the isolated pilot binding from reviewed source. Use the console stack's sensitive output to place the tunnel token and report token in private files through the approved secret channel. The report file holds only `report_id` and `report_secret`.
+2. Start the dedicated bound tunnel in WSL2 with QUIC. Keep OpenClaw on loopback port 18789. Add the exact HTTPS pilot origin to the Gateway's allowed Control UI origins and trust only the exact loopback proxy address. The Worker rebuilds forwarding headers using the Cloudflare edge address so the Gateway recognizes remote clients. Keep Gateway authentication and device admission enabled and confirm the local desktop works.
+3. Schedule the shipped `arcforge-local-ready.mjs` with the same Linux service user and OpenClaw CLI profile that paired the Gateway. Run it every 15 seconds with the account ID, pairing ID and absolute path to the report file. Use the existing local pairing key.
+4. Enable remote access on the paired card. From another network, use **Open in browser** and verify sign-in, chat, an attachment and reconnect after a socket lease ends. Confirm the private service supports WebSocket upgrades and the active socket stops within 60 seconds after pause, role removal or Disconnect. Test direct URL denial, tunnel loss, sleep and wake. Verify the local desktop continues to work.
+
+Keep the pilot binding unset until the operator authorizes the hosted tests. Workers VPC is a beta service. A local fixture proves the trust checks and socket cutoff logic. It does not prove provider acceptance, live Access behavior or the experience of reconnecting during chat.
 
 ## Explicit exclusions
 
-- No browser **Open** link or remote network route.
 - No Arc Forge SSH, shell, desktop, fleet identity, update, support, or backup authority.
 - No remote configuration of Gateway authentication.
 - No state export, migration, managed host reservation, checkout or Stripe call.
@@ -28,4 +44,4 @@ The Worker boundary tests use Miniflare D1 and generated Ed25519 keys. They cove
 
 ## Release and live proof
 
-Before the real Arc Gateway is enrolled, merge the reviewed source, apply the D1 migration through the admitted production route, deploy the matching console bundle with a Deploy record, and confirm the deployed build hash. Then pair `prod-arc-haven` from the `deploy` service account after checking the exact helper hash against reviewed source. Verify the Arc entry appears as **Paired** in the intended account, that its local Gateway still answers RPC, and that the existing local access is unchanged. Do not claim remote access; it is not part of this first release.
+The pairing proof in #1580 uses Samuel’s Windows PC and existing account. The usable pilot adds the main Agents card, Open in browser and connection status. Opt-in telemetry and managed migration follow separately.

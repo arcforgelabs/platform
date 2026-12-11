@@ -1,45 +1,131 @@
 import { ACCOUNT_ID } from '../access'
 import { authorize } from '../authz'
+import { verifyLocalProof } from '../local-gateway-proof'
+import {
+  ENROLLMENT_ID,
+  changeRemote,
+  pilotRow,
+  remoteReadyFor,
+} from '../self-hosted'
 import { json, type Route } from './context'
 
 const route =
-  /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/
-
-function decode(value: string, size: number) {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('invalid encoding')
-  const bytes = Uint8Array.from(
-    atob(value.replaceAll('-', '+').replaceAll('_', '/')),
-    (char) => char.charCodeAt(0)
-  )
-  if (
-    bytes.length !== size ||
-    btoa(String.fromCharCode(...bytes))
-      .replaceAll('+', '-')
-      .replaceAll('/', '_')
-      .replace(/=+$/, '') !== value
-  )
-    throw new Error('invalid encoding')
-  return bytes
-}
+  /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36})(?:\/(remote|open))?)?$/
 
 export const handleLocalGateways: Route = async (request, ctx) => {
   const match = route.exec(ctx.url.pathname)
   if (!match) return null
-  const [, account, id] = match
+  const [, account, id, action] = match
   const { data, dir, identity } = ctx
-  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account))
+  if (
+    !data ||
+    !dir ||
+    !identity.uid ||
+    !ACCOUNT_ID.test(account) ||
+    (id && !ENROLLMENT_ID.test(id))
+  )
     return json({ error: 'not found' }, 404)
+  const pilot = ctx.selfHosted?.account === account ? ctx.selfHosted : undefined
+  const eligible = pilot && identity.email.toLowerCase() === pilot.email
+
+  if (action) {
+    if (!pilot || pilot.id !== id) return json({ error: 'not found' }, 404)
+    await authorize(dir, identity, account, 'local-gateways.manage')
+    const db = await data.forAccount(account)
+    if (action === 'open' && request.method === 'GET') {
+      const row = await pilotRow(db, pilot)
+      if (
+        !eligible ||
+        row?.remote_owner !== identity.uid ||
+        !remoteReadyFor(row)
+      )
+        return json({ error: 'Remote access is unavailable.' }, 409)
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `https://${pilot.hostname}/`,
+          'cache-control': 'no-store',
+        },
+      })
+    }
+    if (action === 'remote' && request.method === 'PUT') {
+      const body: unknown = await request.json().catch(() => null)
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('enabled' in body) ||
+        typeof body.enabled !== 'boolean' ||
+        !('revision' in body) ||
+        typeof body.revision !== 'number' ||
+        !Number.isSafeInteger(body.revision) ||
+        body.revision < 0
+      )
+        return json({ error: 'Send an enabled setting and revision.' }, 400)
+      if (body.enabled && !eligible)
+        return json(
+          { error: 'This Gateway is set up for a different Owner.' },
+          403
+        )
+      const result = await changeRemote(
+        db,
+        pilot,
+        body.enabled ? identity.uid : null,
+        body.revision
+      )
+      if (result === 'missing') return json({ error: 'not found' }, 404)
+      if (result === 'conflict')
+        return json(
+          { error: 'Remote access changed. Check its status and try again.' },
+          409
+        )
+      return json({ enabled: body.enabled })
+    }
+    return json({ error: 'method not allowed' }, 405)
+  }
 
   if (request.method === 'GET' && !id) {
-    await authorize(dir, identity, account, 'boxes.read')
+    const role = await authorize(dir, identity, account, 'boxes.read')
     const db = await data.forAccount(account)
     const { results } = await db
       .prepare(
         'SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC'
       )
       .bind(account)
-      .all()
-    return json(results)
+      .all<{ id: string; name: string; paired_at: number }>()
+    if (!pilot || !results.some((gateway) => gateway.id === pilot.id))
+      return json(results)
+    const row = await pilotRow(db, pilot)
+    if (!row) return json(results.filter((gateway) => gateway.id !== pilot.id))
+    const readyForMs = remoteReadyFor(row)
+    return json(
+      results.map((gateway) =>
+        gateway.id === pilot.id
+          ? {
+              ...gateway,
+              remote: {
+                status: row.remote_owner
+                  ? readyForMs > 0
+                    ? 'ready'
+                    : 'unavailable'
+                  : row.remote_changed_at
+                    ? 'paused'
+                    : 'disabled',
+                lastSeen: row.remote_seen_at,
+                revision: row.remote_revision,
+                readyForMs,
+                canManage:
+                  role === 'owner' && Boolean(eligible || row.remote_owner),
+                canOpen:
+                  readyForMs > 0 &&
+                  eligible &&
+                  role === 'owner' &&
+                  row.remote_owner === identity.uid,
+                enabled: !!row.remote_owner,
+              },
+            }
+          : gateway
+      )
+    )
   }
   if (request.method === 'POST' && !id) {
     await authorize(dir, identity, account, 'local-gateways.manage')
@@ -77,23 +163,13 @@ export const handleLocalGateways: Route = async (request, ctx) => {
         return json({ error: 'Invalid pairing response.' }, 400)
       key = proof.key
       name = proof.name
-      const publicKey = await crypto.subtle.importKey(
-        'raw',
-        decode(key, 32),
-        'Ed25519',
-        false,
-        ['verify']
-      )
-      const challenge = new TextEncoder().encode(
-        JSON.stringify(['arcforge-local-v1', account, id, name])
-      )
       if (
-        !(await crypto.subtle.verify(
-          'Ed25519',
-          publicKey,
-          decode(proof.signature, 64),
-          challenge
-        ))
+        !(await verifyLocalProof(key, proof.signature, [
+          'arcforge-local-v1',
+          account,
+          id,
+          name,
+        ]))
       )
         return json({ error: 'Invalid pairing response.' }, 400)
     } catch {

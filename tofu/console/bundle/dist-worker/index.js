@@ -27551,6 +27551,18 @@ GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
 GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
   UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
 `
+  },
+  {
+    version: 4,
+    d1: ["0028"],
+    sql: `
+ALTER TABLE local_gateways ADD COLUMN remote_owner TEXT;
+ALTER TABLE local_gateways ADD COLUMN remote_revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE local_gateways ADD COLUMN remote_changed_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
+`
   }
 ];
 
@@ -30795,9 +30807,8 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
-// worker/routes/local-gateways.ts
-var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
-function decode2(value, size2) {
+// worker/local-gateway-proof.ts
+function decodeProof(value, size2) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
   const bytes = Uint8Array.from(
     atob(value.replaceAll("-", "+").replaceAll("_", "/")),
@@ -30807,21 +30818,378 @@ function decode2(value, size2) {
     throw new Error("invalid encoding");
   return bytes;
 }
-__name(decode2, "decode");
+__name(decodeProof, "decodeProof");
+async function verifyLocalProof(key, signature, fields) {
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      decodeProof(key, 32),
+      "Ed25519",
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify(
+      "Ed25519",
+      publicKey,
+      decodeProof(signature, 64),
+      new TextEncoder().encode(JSON.stringify(fields))
+    );
+  } catch {
+    return false;
+  }
+}
+__name(verifyLocalProof, "verifyLocalProof");
+
+// worker/self-hosted.ts
+var ENROLLMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var SELF_HOSTED_REPORT = "/api/self-hosted/report";
+var FRESH_MS = 45e3;
+var REPORT_AGE_MS = 12e3;
+var SOCKET_LEASE_MS = 25e3;
+function selfHostedPilot(env) {
+  if (!env.SELF_HOSTED_PILOT || !env.SELF_HOSTED_ORIGIN || !env.SELF_HOSTED_REPORT_AUD || !env.SELF_HOSTED_REPORT_CLIENT_ID)
+    return;
+  try {
+    const value = JSON.parse(env.SELF_HOSTED_PILOT);
+    const { account: account2, id, hostname, audience, email } = value;
+    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id !== "string" || !ENROLLMENT_ID.test(id) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
+      return;
+    return {
+      account: account2,
+      id,
+      hostname,
+      audience,
+      email: email.toLowerCase(),
+      origin: env.SELF_HOSTED_ORIGIN,
+      reportAudience: env.SELF_HOSTED_REPORT_AUD,
+      reportClientId: env.SELF_HOSTED_REPORT_CLIENT_ID
+    };
+  } catch {
+    return;
+  }
+}
+__name(selfHostedPilot, "selfHostedPilot");
+function remoteReadyFor(row, now = Date.now()) {
+  const { remote_owner, rpc_seen_at, tunnel_seen_at } = row;
+  if (!remote_owner || rpc_seen_at === null || tunnel_seen_at === null || rpc_seen_at > now || tunnel_seen_at > now)
+    return 0;
+  return Math.max(0, Math.min(rpc_seen_at, tunnel_seen_at) + FRESH_MS - now);
+}
+__name(remoteReadyFor, "remoteReadyFor");
+function pilotRow(db, pilot) {
+  return db.prepare(
+    `SELECT connector_key, remote_owner, remote_revision, remote_changed_at,
+       rpc_seen_at, tunnel_seen_at, remote_seen_at FROM local_gateways
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL`
+  ).bind(pilot.account, pilot.id).first();
+}
+__name(pilotRow, "pilotRow");
+async function changeRemote(db, pilot, owner2, revision) {
+  const result = await db.prepare(
+    `UPDATE local_gateways SET remote_owner = ?, remote_revision = remote_revision + 1,
+       remote_changed_at = ?, rpc_seen_at = NULL, tunnel_seen_at = NULL
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL
+       AND remote_revision = ? AND remote_owner IS DISTINCT FROM ?`
+  ).bind(owner2, Date.now(), pilot.account, pilot.id, revision, owner2).run();
+  if (result.meta.changes) return "ok";
+  const row = await pilotRow(db, pilot);
+  if (!row) return "missing";
+  return row.remote_owner === owner2 && (row.remote_revision === revision || row.remote_revision === revision + 1) ? "ok" : "conflict";
+}
+__name(changeRemote, "changeRemote");
+function denied(status2 = 404) {
+  return new Response(null, {
+    status: status2,
+    headers: { "cache-control": "no-store" }
+  });
+}
+__name(denied, "denied");
+async function readReport(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+  let body8 = "";
+  let size2 = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size2 += chunk.value.byteLength;
+      if (size2 > 1024) {
+        void reader.cancel().catch(() => void 0);
+        return null;
+      }
+      body8 += decoder2.decode(chunk.value, { stream: true });
+    }
+    const value = JSON.parse(body8 + decoder2.decode());
+    if (typeof value.at === "number" && Number.isSafeInteger(value.at) && typeof value.signature === "string" && value.signature.length === 86)
+      return { at: value.at, signature: value.signature };
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+  return null;
+}
+__name(readReport, "readReport");
+async function reportSelfHosted(request, env, data, verify2 = verifyService) {
+  const pilot = selfHostedPilot(env);
+  if (!pilot || !data || request.method !== "POST") return denied();
+  try {
+    await verify2(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: pilot.reportAudience,
+      clientId: pilot.reportClientId
+    });
+  } catch {
+    return denied(403);
+  }
+  const report2 = await readReport(request);
+  const now = Date.now();
+  if (!report2 || report2.at <= now - REPORT_AGE_MS || report2.at > now)
+    return json({ error: "Invalid or expired Gateway report." }, 400);
+  const db = await data.forAccount(pilot.account);
+  const row = await pilotRow(db, pilot);
+  if (!row?.remote_owner || row.remote_changed_at === null || report2.at <= row.remote_changed_at || row.rpc_seen_at !== null && report2.at <= row.rpc_seen_at)
+    return denied();
+  if (!await verifyLocalProof(row.connector_key, report2.signature, [
+    "arcforge-local-ready-v1",
+    pilot.account,
+    pilot.id,
+    report2.at
+  ]))
+    return denied(403);
+  let tunnelSeen = null;
+  try {
+    const reachable = await pilot.origin.fetch("http://127.0.0.1/readyz", {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(3500)
+    });
+    if (reachable.status === 200) tunnelSeen = Date.now();
+    void reachable.body?.cancel().catch(() => void 0);
+  } catch {
+  }
+  const result = await db.prepare(
+    `UPDATE local_gateways SET rpc_seen_at = ?, tunnel_seen_at = ?,
+       remote_seen_at = COALESCE(?, remote_seen_at)
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL
+       AND remote_revision = ? AND remote_owner IS NOT NULL
+       AND (rpc_seen_at IS NULL OR rpc_seen_at < ?)`
+  ).bind(
+    report2.at,
+    tunnelSeen,
+    tunnelSeen,
+    pilot.account,
+    pilot.id,
+    row.remote_revision,
+    report2.at
+  ).run();
+  return result.meta.changes ? denied(204) : denied();
+}
+__name(reportSelfHosted, "reportSelfHosted");
+function privateRequest(request, publicHostname, clientIp) {
+  const url = new URL(request.url);
+  const origin = new URL(`http://${publicHostname}`);
+  origin.pathname = url.pathname;
+  origin.search = url.search;
+  const headers2 = new Headers(request.headers);
+  for (const name of [...headers2.keys()]) {
+    if (name === "host" || name === "cookie" || name === "forwarded" || name === "x-real-ip" || name.startsWith("cf-") || name.startsWith("x-forwarded-"))
+      headers2.delete(name);
+  }
+  headers2.set("x-forwarded-for", clientIp);
+  headers2.set("x-forwarded-host", publicHostname);
+  headers2.set("x-forwarded-proto", "https");
+  return new Request(origin, {
+    method: request.method,
+    headers: headers2,
+    body: request.body,
+    redirect: "manual",
+    signal: AbortSignal.timeout(SOCKET_LEASE_MS)
+  });
+}
+__name(privateRequest, "privateRequest");
+function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
+  const [client, edge] = Object.values(new WebSocketPair());
+  edge.binaryType = "arraybuffer";
+  upstream.binaryType = "arraybuffer";
+  edge.accept();
+  upstream.accept();
+  const deadline = Date.now() + leaseMs;
+  const expiry = new Promise((done2) => {
+    let closed = false;
+    const timer2 = setTimeout(close, leaseMs);
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer2);
+      for (const socket of [edge, upstream]) {
+        try {
+          socket.close(1001, "Reconnect through Platform");
+        } catch {
+        }
+      }
+      done2();
+    }
+    __name(close, "close");
+    for (const [source, destination] of [
+      [edge, upstream],
+      [upstream, edge]
+    ]) {
+      source.addEventListener("message", ({ data }) => {
+        if (closed || Date.now() >= deadline) return close();
+        try {
+          destination.send(data);
+        } catch {
+          close();
+        }
+      });
+      source.addEventListener("close", close, { once: true });
+      source.addEventListener("error", close, { once: true });
+    }
+  });
+  waitUntil(expiry);
+  return client;
+}
+__name(leasedSocket, "leasedSocket");
+async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
+  const began = Date.now();
+  const pilot = selfHostedPilot(env);
+  const url = new URL(request.url);
+  if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
+    return denied();
+  const access = await verify2(request, {
+    teamDomain: env.ACCESS_TEAM_DOMAIN,
+    audience: pilot.audience
+  }).catch((error) => {
+    if (error instanceof AccessError) return null;
+    throw error;
+  });
+  if (!access?.uid || access.email !== pilot.email) return denied(403);
+  const row = await pilotRow(await data.forAccount(pilot.account), pilot);
+  if (row?.remote_owner !== access.uid || !remoteReadyFor(row) || await dir.roleOf(pilot.account, access.uid) !== "owner")
+    return denied(403);
+  const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  if (upgrade || !["GET", "HEAD"].includes(request.method)) {
+    if (request.headers.get("origin") !== url.origin) return denied(403);
+  }
+  if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
+  const clientIp = request.headers.get("cf-connecting-ip");
+  if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
+  let upstream;
+  try {
+    upstream = await pilot.origin.fetch(
+      privateRequest(request, pilot.hostname, clientIp)
+    );
+  } catch {
+    return denied(502);
+  }
+  const headers2 = new Headers(upstream.headers);
+  headers2.delete("set-cookie");
+  headers2.set("cache-control", "no-store");
+  headers2.set("referrer-policy", "no-referrer");
+  if (upgrade) {
+    const remaining = SOCKET_LEASE_MS - (Date.now() - began);
+    if (upstream.status !== 101 || !upstream.webSocket || !ctx || remaining <= 0) {
+      if (upstream.webSocket) {
+        upstream.webSocket.accept();
+        upstream.webSocket.close(1001, "Reconnect through Platform");
+      }
+      void upstream.body?.cancel().catch(() => void 0);
+      return denied(502);
+    }
+    headers2.delete("sec-websocket-accept");
+    const webSocket = leasedSocket(
+      upstream.webSocket,
+      ctx.waitUntil.bind(ctx),
+      remaining
+    );
+    return new Response(null, { status: 101, webSocket, headers: headers2 });
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: headers2 });
+}
+__name(openSelfHostedBrowser, "openSelfHostedBrowser");
+
+// worker/routes/local-gateways.ts
+var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36})(?:\/(remote|open))?)?$/;
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
-  const [, account2, id] = match;
+  const [, account2, id, action2] = match;
   const { data, dir, identity } = ctx;
-  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2))
+  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2) || id && !ENROLLMENT_ID.test(id))
     return json({ error: "not found" }, 404);
+  const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
+  const eligible = pilot && identity.email.toLowerCase() === pilot.email;
+  if (action2) {
+    if (!pilot || pilot.id !== id) return json({ error: "not found" }, 404);
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const db = await data.forAccount(account2);
+    if (action2 === "open" && request.method === "GET") {
+      const row = await pilotRow(db, pilot);
+      if (!eligible || row?.remote_owner !== identity.uid || !remoteReadyFor(row))
+        return json({ error: "Remote access is unavailable." }, 409);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `https://${pilot.hostname}/`,
+          "cache-control": "no-store"
+        }
+      });
+    }
+    if (action2 === "remote" && request.method === "PUT") {
+      const body8 = await request.json().catch(() => null);
+      if (!body8 || typeof body8 !== "object" || !("enabled" in body8) || typeof body8.enabled !== "boolean" || !("revision" in body8) || typeof body8.revision !== "number" || !Number.isSafeInteger(body8.revision) || body8.revision < 0)
+        return json({ error: "Send an enabled setting and revision." }, 400);
+      if (body8.enabled && !eligible)
+        return json(
+          { error: "This Gateway is set up for a different Owner." },
+          403
+        );
+      const result = await changeRemote(
+        db,
+        pilot,
+        body8.enabled ? identity.uid : null,
+        body8.revision
+      );
+      if (result === "missing") return json({ error: "not found" }, 404);
+      if (result === "conflict")
+        return json(
+          { error: "Remote access changed. Check its status and try again." },
+          409
+        );
+      return json({ enabled: body8.enabled });
+    }
+    return json({ error: "method not allowed" }, 405);
+  }
   if (request.method === "GET" && !id) {
-    await authorize(dir, identity, account2, "boxes.read");
+    const role = await authorize(dir, identity, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
       "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
     ).bind(account2).all();
-    return json(results);
+    if (!pilot || !results.some((gateway) => gateway.id === pilot.id))
+      return json(results);
+    const row = await pilotRow(db, pilot);
+    if (!row) return json(results.filter((gateway) => gateway.id !== pilot.id));
+    const readyForMs = remoteReadyFor(row);
+    return json(
+      results.map(
+        (gateway) => gateway.id === pilot.id ? {
+          ...gateway,
+          remote: {
+            status: row.remote_owner ? readyForMs > 0 ? "ready" : "unavailable" : row.remote_changed_at ? "paused" : "disabled",
+            lastSeen: row.remote_seen_at,
+            revision: row.remote_revision,
+            readyForMs,
+            canManage: role === "owner" && Boolean(eligible || row.remote_owner),
+            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity.uid,
+            enabled: !!row.remote_owner
+          }
+        } : gateway
+      )
+    );
   }
   if (request.method === "POST" && !id) {
     await authorize(dir, identity, account2, "local-gateways.manage");
@@ -30847,22 +31215,12 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
         return json({ error: "Invalid pairing response." }, 400);
       key = proof.key;
       name = proof.name;
-      const publicKey = await crypto.subtle.importKey(
-        "raw",
-        decode2(key, 32),
-        "Ed25519",
-        false,
-        ["verify"]
-      );
-      const challenge = new TextEncoder().encode(
-        JSON.stringify(["arcforge-local-v1", account2, id, name])
-      );
-      if (!await crypto.subtle.verify(
-        "Ed25519",
-        publicKey,
-        decode2(proof.signature, 64),
-        challenge
-      ))
+      if (!await verifyLocalProof(key, proof.signature, [
+        "arcforge-local-v1",
+        account2,
+        id,
+        name
+      ]))
         return json({ error: "Invalid pairing response." }, 400);
     } catch {
       return json({ error: "Invalid pairing response." }, 400);
@@ -33677,6 +34035,7 @@ async function routeApi(request, env, url, identity, deps) {
     identity,
     dir,
     data,
+    selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -33848,7 +34207,15 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST)
+        return await openSelfHostedBrowser(
+          request,
+          env,
+          consoleData(env),
+          directoryFrom(env),
+          ctx
+        );
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0

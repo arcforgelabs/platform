@@ -19,11 +19,15 @@ describe('Agents page', () => {
     localStorage.removeItem('agents-view')
   })
 
-  it('pairs a Local Gateway from the Create agent menu, not a panel per account', async () => {
+  it('lists a paired Self-hosted Gateway alongside Native agents in both views', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json([{ id: 'g1', name: 'studio-box', paired_at: 1 }])
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/c7k2mq/local-gateways')
+            ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
+            : []
+        )
       )
     )
     const s = await renderRoute('/agents', {
@@ -40,6 +44,23 @@ describe('Agents page', () => {
     })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     await expect
+      .element(s.getByRole('heading', { name: 'studio-box' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByText('Self-hosted', { exact: true }))
+      .toBeVisible()
+    await s.getByRole('tab', { name: 'List' }).click()
+    await expect
+      .element(
+        s
+          .getByRole('list', { name: 'Agents', exact: true })
+          .getByRole('heading', { name: 'studio-box' })
+      )
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Open in browser' }))
+      .not.toBeInTheDocument()
+    await expect
       .element(s.getByRole('heading', { name: 'Local Gateways' }))
       .not.toBeInTheDocument()
     await s.getByRole('button', { name: 'More ways to add an agent' }).click()
@@ -50,13 +71,68 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
       .toBeVisible()
-    await expect.element(s.getByText('studio-box')).toBeVisible()
+    const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
+    await expect.element(dialog.getByText('studio-box')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
       .toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Get a pairing code' }))
       .toBeVisible()
+  })
+
+  it('uses an account-scoped browser launch only for a ready Self-hosted agent', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/local-gateways')
+            ? [
+                {
+                  id: 'shared',
+                  name: 'Acme assistant',
+                  paired_at: 1,
+                  remote: {
+                    status: 'ready',
+                    lastSeen: null,
+                    canOpen: true,
+                    canManage: true,
+                    enabled: true,
+                    revision: 1,
+                    readyForMs: 45_000,
+                  },
+                },
+              ]
+            : []
+        )
+      )
+    )
+    const page = await renderRoute('/agents', {
+      claws,
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await expect
+      .element(page.getByRole('link', { name: 'Open in browser' }))
+      .toHaveAttribute(
+        'href',
+        '/api/accounts/c7k2mq/local-gateways/shared/open'
+      )
+    await expect
+      .element(page.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeVisible()
+    await expect
+      .element(page.getByRole('button', { name: 'Pause remote access' }))
+      .toBeVisible()
+    expect(
+      page
+        .getByRole('heading', { name: 'Acme assistant', exact: true })
+        .elements()
+    ).toHaveLength(2)
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {

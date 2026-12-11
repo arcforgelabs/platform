@@ -10,7 +10,7 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
     const { data: accounts } = useAccounts()
     const owners = accounts?.filter((a) => a.role === 'owner') ?? []
     const [chosen, setChosen] = useState('')
-    const [mode, setMode] = useState<'cloud' | 'local'>('cloud')
+    const [mode, setMode] = useState<'native' | 'self-hosted'>('native')
     if (!accounts) return <p role='status'>Loading accounts…</p>
     if (accounts.length > 0 && !owners.length)
       return <p role='status'>Only an account owner can create an agent.</p>
@@ -21,18 +21,18 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
       <div>
         <div className='flex flex-wrap gap-2 p-4' aria-label='Gateway hosting'>
           <Button
-            variant={mode === 'cloud' ? 'default' : 'outline'}
-            aria-pressed={mode === 'cloud'}
-            onClick={() => setMode('cloud')}
+            variant={mode === 'native' ? 'default' : 'outline'}
+            aria-pressed={mode === 'native'}
+            onClick={() => setMode('native')}
           >
-            Cloud (Recommended)
+            Native
           </Button>
           <Button
-            variant={mode === 'local' ? 'default' : 'outline'}
-            aria-pressed={mode === 'local'}
-            onClick={() => setMode('local')}
+            variant={mode === 'self-hosted' ? 'default' : 'outline'}
+            aria-pressed={mode === 'self-hosted'}
+            onClick={() => setMode('self-hosted')}
           >
-            Local
+            Self-hosted
           </Button>
         </div>
         {owners.length > 1 && (
@@ -51,7 +51,7 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
             </select>
           </label>
         )}
-        {mode === 'cloud' ? (
+        {mode === 'native' ? (
           <BuyBox key={account} account={account} />
         ) : account ? (
           <div className='space-y-4 p-4'>
