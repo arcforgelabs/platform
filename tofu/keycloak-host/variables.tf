@@ -66,6 +66,12 @@ variable "region" {
   default     = "ap-southeast"
 }
 
+variable "production_peer_enabled" {
+  type        = bool
+  description = "Provision the second production host without installing Keycloak or enrolling a tunnel connector."
+  default     = true
+}
+
 variable "instance_type" {
   type        = string
   description = "Linode 4GB, US$24 a month: Keycloak's base is about 1,250 MB plus PostgreSQL."

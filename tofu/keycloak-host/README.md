@@ -18,6 +18,7 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | Resource | What it is |
 |---|---|
 | `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 26.04 LTS (latest LTS rule). Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
+| `linode_instance.peer["prod-keycloak-2"]` | The second Sydney 4GB host for the managed PostgreSQL migration. First boot joins the existing `tag:keycloak` tailnet using its own one-time key. The Keycloak service and tunnel connector start in a separate deployment. |
 | `linode_firewall.keycloak` | Drops every inbound packet. cloudflared and Tailscale dial out. Attached when the box is made. |
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
@@ -56,6 +57,13 @@ platform-keycloak keys` copies it to OpenBao once, at
 `secret/keycloak-customer/tunnel`, next to `admin-client` and `r2-backup`.
 The gateway reads the three at deploy; the box never calls OpenBao. No key
 stays in a file on the gateway.
+
+## Provision the second production host
+
+Use `platform-tofu apply tofu/keycloak-host FULL_SHA --keycloak-production-peer-only`
+through the installed ordinary gateway route. The saved plan must create only
+the second host and its one-time enrollment key, using the existing closed
+firewall. This keeps the provision separate from the tunnel rotation below.
 
 ## Single connector token rotation
 

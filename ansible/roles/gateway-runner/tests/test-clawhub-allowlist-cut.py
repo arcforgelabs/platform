@@ -31,11 +31,11 @@ def plan():
     ))])
 
 
-class AllowlistCut(unittest.TestCase):
+class TargetedCuts(unittest.TestCase):
     def run_apply(self, data, *args, answer="yes\n"):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / "tofu" / "github").mkdir(parents=True)
+            (root / args[0]).mkdir(parents=True)
             (root / "plan.json").write_text(json.dumps(data))
             return subprocess.run([
                 "bash", "-c", '''set -euo pipefail
@@ -148,6 +148,50 @@ workspace=''
                 result = self.run_apply(plan(), stack, SHA, flag)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_keycloak_peer_applies_only_the_saved_sydney_plan(self):
+        host_address = 'linode_instance.peer["prod-keycloak-2"]'
+        key_address = 'tailscale_tailnet_key.peer["prod-keycloak-2"]'
+        args = ("tofu/keycloak-host", SHA, "--keycloak-production-peer-only")
+        firewall = dict(address="linode_firewall.keycloak", change=dict(
+            actions=["no-op"], after=dict(id="12345", inbound_policy="DROP", inbound=[]),
+        ))
+        host = dict(address=host_address, change=dict(actions=["create"], before=None, after=dict(
+            label="prod-keycloak-2", region="ap-southeast", type="g6-standard-2", image="linode/ubuntu26.04",
+            firewall_id=12345, tags=["prod", "keycloak", "platform"], backups_enabled=False,
+            authorized_keys=["ssh-ed25519 TEST"],
+        )))
+        key = dict(address=key_address, change=dict(actions=["create"], before=None, after=dict(
+            tags=["tag:keycloak"], reusable=False, ephemeral=False, preauthorized=True,
+            expiry=3600, recreate_if_invalid="never",
+        )))
+        data = dict(resource_changes=[firewall, host, key])
+        good = self.run_apply(data, *args)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn(f"-target={host_address}", good.stdout)
+        self.assertIn("tofu apply -input=false", good.stdout)
+        self.assertNotIn("tofu apply", self.run_apply(data, *args, answer="no\n").stdout)
+
+        for defect in ("tunnel rotation", "different firewall", "open firewall", "reusable key", "host replacement", "key only"):
+            with self.subTest(defect=defect):
+                bad = copy.deepcopy(data)
+                fw, vm, join = bad["resource_changes"]
+                if defect == "tunnel rotation":
+                    bad["resource_changes"].append(dict(address="cloudflare_zero_trust_tunnel_cloudflared.keycloak", change=dict(actions=["update"])))
+                elif defect == "different firewall":
+                    vm["change"]["after"]["firewall_id"] = 54321
+                elif defect == "open firewall":
+                    fw["change"]["after"]["inbound_policy"] = "ACCEPT"
+                elif defect == "reusable key":
+                    join["change"]["after"]["reusable"] = True
+                elif defect == "host replacement":
+                    vm["change"]["actions"] = ["delete", "create"]
+                else:
+                    bad["resource_changes"].remove(vm)
+                result = self.run_apply(bad, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("floor", result.stdout)
+                self.assertNotIn("tofu apply", result.stdout)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@
 #                                             apply only the pinned ClawHub entry
 #   platform-tofu apply tofu/github <main commit> --leak-guard-only
 #                                             create only the protected environment
+#   platform-tofu apply tofu/keycloak-host <main commit> --keycloak-production-peer-only
+#                                             provision the idle Sydney peer
 #   platform-tofu leak-guard-environment-plan <main commit>
 #   platform-tofu leak-guard-environment-apply <main commit> <saved plan id>
 #   platform-tofu leak-guard-environment-reconcile <main commit> <consumed plan id>
@@ -2115,17 +2117,76 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
   "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" <"$tmp/archive-plan.json"
 }
 
+# The production peer shares the current firewall. Provisioning it must not
+# apply the separate tunnel secret rotation or change either sign-in route.
+check_keycloak_production_peer_plan() {
+  python3 -I -c '
+import json, sys
+
+def refuse():
+    sys.exit("platform-tofu: expected only the idle production Keycloak peer; nothing applied")
+
+plan = json.load(sys.stdin)
+if (plan.get("errored") or plan.get("resource_drift") or plan.get("deferred_changes")
+        or any(change["actions"] != ["no-op"] for change in plan.get("output_changes", {}).values())):
+    refuse()
+
+host = "linode_instance.peer[\"prod-keycloak-2\"]"
+key = "tailscale_tailnet_key.peer[\"prod-keycloak-2\"]"
+firewall = "linode_firewall.keycloak"
+creates = {}
+firewall_id = None
+peer_exists = False
+for row in plan.get("resource_changes", []):
+    address, change = row["address"], row["change"]
+    if ("previous_address" in row or row.get("deposed") is not None
+            or "importing" in change or "generated_config" in change):
+        refuse()
+    if change["actions"] == ["no-op"]:
+        if address == firewall:
+            settings = change["after"]
+            if settings["inbound_policy"] != "DROP" or settings["inbound"] != []:
+                refuse()
+            firewall_id = settings["id"]
+        if address == host:
+            peer_exists = True
+        continue
+    if (address not in (host, key) or address in creates or change["actions"] != ["create"]
+            or change["before"] is not None):
+        refuse()
+    creates[address] = change["after"]
+
+if not creates and peer_exists:
+    sys.exit(0)
+if plan.get("applyable") is False or set(creates) != {host, key} or not firewall_id:
+    refuse()
+vm, auth = creates[host], creates[key]
+if (vm["label"] != "prod-keycloak-2" or vm["region"] != "ap-southeast"
+        or vm["type"] != "g6-standard-2" or vm["image"] != "linode/ubuntu26.04"
+        or str(vm["firewall_id"]) != str(firewall_id)
+        or set(vm["tags"]) != {"prod", "keycloak", "platform"}
+        or vm["backups_enabled"] is not False or len(vm["authorized_keys"]) != 1
+        or auth["tags"] != ["tag:keycloak"] or auth["reusable"] is not False
+        or auth["ephemeral"] is not False or auth["preauthorized"] is not True
+        or auth["expiry"] != 3600 or auth["recreate_if_invalid"] != "never"):
+    refuse()
+'
+}
+
 apply() {
   local target=() check= preflight=
   if [ $# -ne 2 ]; then
-    [ $# -eq 3 ] && [ "$1" = tofu/github ] || usage
-    case "$3" in
-      --clawhub-allowlist-only)
+    [ $# -eq 3 ] || usage
+    case "$1:$3" in
+      tofu/github:--clawhub-allowlist-only)
         target=(-target=github_actions_repository_permissions.platform)
         check=check_clawhub_plan ;;
-      --leak-guard-only)
+      tofu/github:--leak-guard-only)
         target=(-target=github_repository_environment_deployment_policy.leak_guard_main)
         check=check_leak_guard_plan ;;
+      tofu/keycloak-host:--keycloak-production-peer-only)
+        target=('-target=linode_instance.peer["prod-keycloak-2"]')
+        check=check_keycloak_production_peer_plan ;;
       *) usage ;;
     esac
   fi
@@ -2146,8 +2207,10 @@ apply() {
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
-  elif [ -n "$check" ]; then
+  elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
+  elif [ -n "$check" ]; then
+    tofu show -json "$tmp/tfplan" | "$check" || die "$check refused"
   fi
   if [ -n "$archive" ]; then
     printf '%s\n' "$archive"
