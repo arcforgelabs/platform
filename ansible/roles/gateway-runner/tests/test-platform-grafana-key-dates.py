@@ -298,12 +298,13 @@ class Admission(unittest.TestCase):
                 events.append(("lock", name, kw.get("shared", False)))
                 return 123
             source = types.SimpleNamespace(snapshot=lambda sha: events.append("snapshot") or folder)
-            module = types.SimpleNamespace(check_source=lambda *a: events.append("source-bytes"),
+            module = types.SimpleNamespace(WORK=folder, check_source=lambda *a: events.append("source-bytes"),
                 run=lambda *a: events.append("effect") or 0)
             github = types.SimpleNamespace(github=None, installation_token=lambda *a: "private")
             rs = types.SimpleNamespace(CONFIG=str(config), LOCK_DIR=folder, ROLE_LOCK="gateway-role", LIBEXEC=folder,
                 host_lock=lock, resolve=lambda *a, **kw: events.append(("main", kw)),
                 not_older=lambda *a, **kw: events.append("floor"),
+                ci_gate_passed=lambda *a: events.append(("ci", a)),
                 require_owner_go=lambda *a: events.append("hardware"),
                 load=lambda name, path: module if name == "key_dates_owner" else github)
             with patch.object(ra.importlib.machinery, "SourceFileLoader"), \
@@ -322,6 +323,31 @@ class Admission(unittest.TestCase):
                 events.clear()
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates-reconcile", SHA]), 0)
                 self.assertNotIn("hardware", events)
+                self.assertNotIn("floor", events)
+                events.clear()
+                direct = types.SimpleNamespace(mode="grafana-key-dates", sha=SHA,
+                    qualify=lambda *a: events.append("journal"),
+                    authorize=lambda *a: events.append(("direct", a)))
+                self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 0)
+                self.assertEqual(events[-5:], ["floor", ("ci", ("arcforgelabs/platform", SHA)), "journal",
+                                              ("direct", ("prod-forge-gateway", SHA)), "effect"])
+                self.assertNotIn("hardware", events)
+                events.clear()
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    ra.key_dates_dispatch(["grafana-key-dates-reconcile", SHA], direct=direct)
+                self.assertEqual(events, [])
+                direct.authorize = lambda *a: (_ for _ in ()).throw(ValueError("denied"))
+                self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
+                self.assertNotIn("effect", events)
+                events.clear()
+                (Path(folder) / "receipt.json").touch()
+                self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
+                self.assertNotIn("journal", events)
+                self.assertNotIn("effect", events)
+                events.clear()
+                direct.mode = "grafana-key-dates-reconcile"
+                self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates-reconcile", SHA], direct=direct), 0)
+                self.assertNotIn("journal", events)
                 self.assertNotIn("floor", events)
 
     def test_client_selector_owner_hardware_sudo_and_lanes(self):

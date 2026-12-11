@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Attended gateway role, check, or tools approval through Samuel's native SSH session."""
+"""Attended gateway jobs through Samuel's native SSH session."""
 
 import ipaddress
 import json
@@ -18,7 +18,14 @@ SHELVES = Path("/opt/platform-tools/releases")
 NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
 SHA = re.compile(r"[0-9a-f]{40}")
 JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
-MODES = {"check": ("Rehearse gateway role", "role-check"), "tools": ("Update gateway tools only", "tools-run")}
+GRAFANA_WRITE = "grafana-key-dates"
+GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
+MODES = {
+    "check": ("Rehearse gateway role", "role-check"),
+    "tools": ("Update gateway tools only", "tools-run"),
+    GRAFANA_WRITE: ("Approve Grafana key-date reminders to daily email", "2117 grafana-key-dates"),
+    GRAFANA_RECONCILE: ("Read back Grafana key-date reminders", "2117 grafana-key-dates-reconcile"),
+}
 
 
 def parse_request(argv):
@@ -114,7 +121,11 @@ class Approval:
         # receipt are done. A recovery may supersede only the latest start.
         journals = self.journal_owner()
         entries = journals.journal_entries(ACCOUNT, strict=True)
-        latest = next((entry for entry in reversed(entries) if entry.get("event") == "start"), None)
+        # The Grafana provider latch is durable before a PUT. A lost
+        # session before that latch may be approved again under a new
+        # journal. It cannot become a gateway role recovery.
+        latest = next((entry for entry in reversed(entries)
+                       if entry.get("event") == "start" and entry.get("operation") != GRAFANA_WRITE), None)
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
         if any(entry.get("journal") == self.journal for entry in entries):
             raise ValueError("direct journal already used")
@@ -222,7 +233,11 @@ def main(argv):
     if argv[0] == "status":
         return approval.status()
     approval.prepare()
-    result = role.main([approval.mode, sha] if approval.mode is not None else [sha], direct=approval)
+    if approval.mode in (GRAFANA_WRITE, GRAFANA_RECONCILE):
+        provider = approval.load("direct_grafana", shelf / "sbin/platform-reviewed-apply")
+        result = provider.key_dates_dispatch([approval.mode, sha], direct=approval)
+    else:
+        result = role.main([approval.mode, sha] if approval.mode is not None else [sha], direct=approval)
     approval.finish(result)
     return result
 
