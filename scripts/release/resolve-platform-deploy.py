@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare an exact Console release cut. The deployment itself has a separate owner."""
 
+from base64 import b64decode
 import hashlib
 from datetime import datetime, timedelta
 import json
@@ -23,6 +24,7 @@ BUNDLE = "tofu/console/bundle"
 PUBLISHER = ".github/workflows/platform-release.yml"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 PUBLICATION_RECORD = "platform-release.json"
+ATTESTATION_LABEL = "<!-- platform-release-attestation:"
 TAG = re.compile(r"v([0-9]{4})[.]([1-9][0-9]?)[.]([1-9][0-9]*)(?:-beta[.]([1-9][0-9]*))?")
 SHA = r"[0-9a-f]{40}"
 
@@ -75,33 +77,41 @@ def legacy_publication(release, tag, sha, branch, get):
     # Releases made before publication attestations can use their retained run logs.
     published = release["published_at"]
     day_before = (datetime.fromisoformat(published) - timedelta(days=1)).date().isoformat()
-    query = urlencode({"branch": "main", "event": "workflow_dispatch", "status": "success",
+    query = urlencode({"branch": "main", "event": "workflow_dispatch",
                        "created": f"{day_before}..{published[:10]}", "per_page": 100})
     pages = get(f"actions/workflows/platform-release.yml/runs?{query}", pages=True)
-    publishers = [candidate for page in pages for candidate in page["workflow_runs"]
-                  if candidate["run_started_at"] <= published <= candidate["updated_at"]
-                  and candidate.get("path") == PUBLISHER
+    candidates = [candidate for page in pages for candidate in page["workflow_runs"]
+                  if candidate.get("path") == PUBLISHER and candidate["created_at"] <= published
+                  and candidate.get("head_repository", {}).get("full_name") == REPO
                   and not candidate.get("display_title", "").endswith(" (dry run)")]
-    require(len(publishers) == 1, "no unique successful Platform Release run for the publication")
-    run_id = publishers[0]["id"]
-    require(type(run_id) is int and run_id > 0, "invalid Platform Release run")
-    logs = run("gh", "run", "view", str(run_id), "--repo", REPO, "--log").decode()
     marker = f"Release {tag} at {sha} on {branch}"
     exact_step = re.compile(r"^release\t[^\t]+\t\d{4}-\d{2}-\d{2}T\S+ " + re.escape(marker) + r"$", re.M)
-    require(exact_step.search(logs.replace("\r\n", "\n")) is not None,
-            "the Platform Release run does not identify the cut")
-    return run_id
+    matching = []
+    for candidate in candidates:
+        run_id, attempts = candidate.get("id"), candidate.get("run_attempt")
+        require(type(run_id) is int and run_id > 0 and type(attempts) is int and attempts > 0,
+                "invalid Platform Release run")
+        for number in range(1, attempts + 1):
+            attempt = get(f"actions/runs/{run_id}/attempts/{number}") if attempts > 1 else candidate
+            if (attempt.get("conclusion") == "success"
+                    and attempt["run_started_at"] <= published <= attempt["updated_at"]):
+                logs = run("gh", "run", "view", str(run_id), "--repo", REPO, "--attempt", str(number), "--log")
+                if exact_step.search(logs.decode().replace("\r\n", "\n")):
+                    matching.append(run_id)
+    require(len(matching) == 1, "no unique successful Platform Release attempt identifies the cut")
+    return matching[0]
 
 
-def attested_publication(tag, sha, branch, get):
+def attested_publication(tag, sha, branch, encoded, get):
+    require(len(encoded) <= 1024, "publication record is too large")
+    payload = b64decode(encoded, validate=True)
     with TemporaryDirectory() as directory:
-        run("gh", "release", "download", tag, "--repo", REPO,
-            "--pattern", PUBLICATION_RECORD, "--dir", directory)
         path = Path(directory) / PUBLICATION_RECORD
+        path.write_bytes(payload)
         run("gh", "attestation", "verify", str(path), "--repo", REPO,
             "--signer-workflow", f"{REPO}/{PUBLISHER}", "--source-ref", "refs/heads/main",
             "--deny-self-hosted-runners")
-        record = json.loads(path.read_text(encoding="utf-8"))
+    record = json.loads(payload)
     require(record.get("tag") == tag and record.get("source_sha") == sha and record.get("branch") == branch,
             "attested publication record disagrees with the release cut")
     run_id, attempt = record.get("run_id"), record.get("attempt")
@@ -176,8 +186,11 @@ def verify_release(release, get=github):
     require(release.get("author", {}).get("login") == "github-actions[bot]"
             and release.get("body", "").startswith(f"Platform {tag} at {sha} (branch {branch})."),
             "release record disagrees with the Platform Release publisher contract")
-    if any(asset.get("name") == PUBLICATION_RECORD for asset in release.get("assets", [])):
-        run_id = attested_publication(tag, sha, branch, get)
+    body = release["body"]
+    if ATTESTATION_LABEL in body:
+        encoded = re.findall(r"^" + re.escape(ATTESTATION_LABEL) + r" ([A-Za-z0-9+/=]+) -->$", body, re.M)
+        require(len(encoded) == 1, "invalid attested publication marker")
+        run_id = attested_publication(tag, sha, branch, encoded[0], get)
     else:
         run_id = legacy_publication(release, tag, sha, branch, get)
     require(run("git", "rev-parse", f"refs/tags/{tag}").decode().strip() == ref["sha"],

@@ -136,8 +136,10 @@ attestation, the workflow verifies the exact retained publication log. All
 channels require passing CI. The preview makes no deployment request.
 
 With `request_confirmation` enabled, the workflow first verifies the
-`production-release` environment. The existing `production-deployers` team
-reviews the recorded cut on GitHub. The workflow verifies the environment and
+`production-release` environment. Its only required reviewer is the
+`production-deployers` team. The environment admits `main` only and has
+administrator bypass disabled. The production-deployers team
+reviews the recorded cut in GitHub Actions. The workflow verifies the environment and
 exact source again after approval, then writes `platform-release-confirmation`.
 A changed cut or a new attempt needs a new confirmation.
 
@@ -146,9 +148,12 @@ and bundle, and the tag for Beta or Stable before naming that cut in the
 existing deployment journal.
 The GitHub workflow holds no Console credentials. The admitted Console owner
 still checks live eligibility, migrations, the saved plan, its native approval
-and what actually serves. Enable the environment through its GitHub settings
-owner before using the confirmation job. Gatewayless target execution and
-automatic enforcement by the installed owner need their own acceptance.
+and what actually serves. The [GitHub settings owner](../tofu/github/README.md#future-plan-apply-and-readback)
+needs a scoped plan and readback route for `production-release` before the
+confirmation job can run. Environment readback requires Actions read. The
+standard GitHub stack credential lacks that permission. Gatewayless target
+execution and automatic enforcement by the installed owner need their own
+acceptance.
 
 ## Dev deploys
 

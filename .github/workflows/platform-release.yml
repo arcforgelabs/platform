@@ -123,5 +123,7 @@ jobs:
         gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$object" >/dev/null
         flags=(--verify-tag --title "Platform ${TAG#v}")
         case "$TAG" in *-beta.*) flags+=(--prerelease) ;; esac
-        gh release create "$TAG" "$RUNNER_TEMP/platform-release.json" "${flags[@]}" \
-          --notes "Platform $TAG at $TARGET (branch $BRANCH). A gateway takes it with role-check $TAG, then role-run $TAG."
+        record="$(base64 -w 0 "$RUNNER_TEMP/platform-release.json")"
+        notes="$(printf 'Platform %s at %s (branch %s). A gateway takes it with role-check %s, then role-run %s.\n\n<!-- platform-release-attestation: %s -->\n' \
+          "$TAG" "$TARGET" "$BRANCH" "$TAG" "$TAG" "$record")"
+        gh release create "$TAG" "${flags[@]}" --notes "$notes"

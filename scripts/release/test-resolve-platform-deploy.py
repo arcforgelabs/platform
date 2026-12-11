@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from base64 import b64encode
 import json
 import runpy
 from tempfile import TemporaryDirectory
@@ -147,15 +148,14 @@ class ReleaseCutTests(unittest.TestCase):
         attempt = {"path": tool["PUBLISHER"], "head_branch": "main", "event": "workflow_dispatch",
                    "status": "completed", "conclusion": "success",
                    "head_repository": {"full_name": tool["REPO"]}}
+        manifest = {"tag": tag, "source_sha": sha, "branch": branch, "run_id": 123, "attempt": 2}
+        payload = json.dumps(manifest).encode()
+        encoded = b64encode(payload).decode()
 
         def run(*args):
-            if args[1:3] == ("release", "download"):
-                directory = Path(args[args.index("--dir") + 1])
-                manifest = {"tag": tag, "source_sha": sha, "branch": branch, "run_id": 123, "attempt": 2}
-                (directory / tool["PUBLICATION_RECORD"]).write_text(json.dumps(manifest), encoding="utf-8")
-            else:
-                self.assertEqual(args[1:3], ("attestation", "verify"))
-                self.assertIn(f"{tool['REPO']}/{tool['PUBLISHER']}", args)
+            self.assertEqual(args[1:3], ("attestation", "verify"))
+            self.assertIn(f"{tool['REPO']}/{tool['PUBLISHER']}", args)
+            self.assertEqual(payload, Path(args[3]).read_bytes())
             return b""
 
         def get(url):
@@ -163,10 +163,34 @@ class ReleaseCutTests(unittest.TestCase):
             return attempt
 
         with patch.dict(scanner.__globals__, {"run": run}):
-            self.assertEqual(123, scanner(tag, sha, branch, get))
+            self.assertEqual(123, scanner(tag, sha, branch, encoded, get))
             attempt["conclusion"] = "failure"
             with self.assertRaisesRegex(ValueError, "not successful"):
-                scanner(tag, sha, branch, get)
+                scanner(tag, sha, branch, encoded, get)
+
+    def test_legacy_release_remains_verifiable_after_a_failed_rerun(self):
+        sha = "a" * 40
+        tag, branch = "v2026.12.10", "release/2026.12.10"
+        published = release(tag)
+        original = {"id": 123, "run_attempt": 1, "path": tool["PUBLISHER"], "conclusion": "success",
+                    "created_at": "2026-12-10T23:58:00Z", "run_started_at": "2026-12-10T23:58:00Z",
+                    "updated_at": "2026-12-11T00:01:00Z", "head_repository": {"full_name": tool["REPO"]}}
+        rerun = {**original, "run_attempt": 2, "conclusion": "failure",
+                 "run_started_at": "2026-12-11T01:00:00Z", "updated_at": "2026-12-11T01:01:00Z"}
+        check = tool["legacy_publication"]
+
+        def get(path, *, pages=False):
+            if pages:
+                self.assertNotIn("status=success", path)
+                return [{"workflow_runs": [rerun]}]
+            return {"actions/runs/123/attempts/1": original, "actions/runs/123/attempts/2": rerun}[path]
+
+        def run(*args):
+            self.assertEqual(args[-3:], ("--attempt", "1", "--log"))
+            return f"release\tName the tag\t2026-12-10T23:59:00Z Release {tag} at {sha} on {branch}\n".encode()
+
+        with patch.dict(check.__globals__, {"run": run}):
+            self.assertEqual(123, check(published, tag, sha, branch, get))
 
     def test_protection_is_main_only_and_has_the_existing_deployment_team(self):
         environment = {
