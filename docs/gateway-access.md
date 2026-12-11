@@ -26,14 +26,22 @@ the executed SHA and completed journal before scheduling the offline test.
 
 From the pinned, attended SSH terminal, the admitted hardware account uses
 `sudo -n /usr/local/sbin/platform-role-direct <full-reviewed-main-SHA> <journal>`.
+For a rehearsal, use `sudo -n /usr/local/sbin/platform-role-direct check <full-reviewed-main-SHA> <journal>`.
+For a tools update, use `sudo -n /usr/local/sbin/platform-role-direct tools <full-reviewed-main-SHA> <journal>`.
+Each command gets its own fresh approval. The terminal names the operation
+along with the target, commit, and journal. The tools update first checks
+the rest of the role. It stops if that check shows a change outside the
+tool shelf.
 Choose a fresh journal name for the reviewed Deploy. Verify the details in
 that terminal before opening the issuer's approval page. The gateway
 records approval and consumption in the private `samuel-direct` operator
 journal before candidate execution. Use
 `sudo -n /usr/local/sbin/platform-role-direct status <journal>` for a
-sanitized history and installed-source verification for that journal. A lost
-or failed run leaves an unresolved start and blocks ordinary direct runs.
-Use this status to determine what ran and what remains uncertain. Review a recovery Deploy for
+sanitized history and installed-source verification for that journal. The
+gateway records a terminal result for a completed rehearsal or a tools
+precheck that stops before installation. An interrupted run or an attempted
+installation that fails leaves an unresolved start and blocks ordinary
+direct runs. Use this status to see what ran and what remains uncertain. Review a recovery Deploy for
 a strictly newer main commit that can address the observed state. Then use
 `sudo -n /usr/local/sbin/platform-role-direct recover <recovery-full-SHA> <unresolved-journal> <new-journal>`
 from the same approved workstation path. The terminal shows both commits.

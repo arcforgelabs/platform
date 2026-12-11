@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Attended, fixed full-role approval through Samuel's native SSH session."""
+"""Attended gateway role, check, or tools approval through Samuel's native SSH session."""
 
 import ipaddress
 import json
@@ -18,11 +18,14 @@ SHELVES = Path("/opt/platform-tools/releases")
 NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
 SHA = re.compile(r"[0-9a-f]{40}")
 JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
+MODES = {"check": ("Rehearse gateway role", "role-check"), "tools": ("Update gateway tools only", "tools-run")}
 
 
 def parse_request(argv):
     if len(argv) == 2 and (argv[0] == "status" or SHA.fullmatch(argv[0])) and JOURNAL.fullmatch(argv[1]):
         return argv[0], argv[1], None
+    if len(argv) == 3 and argv[0] in MODES and SHA.fullmatch(argv[1]) and JOURNAL.fullmatch(argv[2]):
+        return argv[1], argv[2], None
     if (len(argv) == 4 and argv[0] == "recover" and SHA.fullmatch(argv[1])
             and JOURNAL.fullmatch(argv[2]) and JOURNAL.fullmatch(argv[3])):
         return argv[1], argv[3], argv[2]
@@ -81,7 +84,9 @@ class Approval:
         self.shelf = shelf
         self.argv = argv
         self.sha, self.journal, self.recovery_of = parse_request(argv)
+        self.mode = argv[0] if argv[0] in MODES else None
         self.approved = None
+        self.rehearsal_finished = False
         self.session = None
         self.ledger = None
         self.prior_sha = None
@@ -144,7 +149,8 @@ class Approval:
         # terminal. The verification URL goes only to that terminal, not job output.
         with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
             def deliver(link):
-                print(f"Approve gateway full role\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
+                print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
                 if self.recovery_of is not None:
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
@@ -163,7 +169,10 @@ class Approval:
                "proof_sha256": receipt["proof_sha256"], "journal": self.journal, "source": sha, "target": target}
         if self.recovery_of is not None:
             who["recovery_of"] = self.recovery_of
-        journals.journal_append(ACCOUNT, {"event": "start", "command": "role-run " + sha, **who}, durable=True)
+        if self.mode is not None:
+            who["operation"] = self.mode
+        _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
+        journals.journal_append(ACCOUNT, {"event": "start", "command": wire + " " + sha, **who}, durable=True)
         self.approved = (journals, who)
 
     def status(self):
@@ -172,7 +181,7 @@ class Approval:
         journals = self.journal_owner()
         entries = [entry for entry in journals.journal_entries(ACCOUNT, strict=True)
                    if self.journal in (entry.get("journal"), entry.get("recovery_of"))]
-        keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit")
+        keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
@@ -185,9 +194,10 @@ class Approval:
         return 0 if entries else 1
 
     def finish(self, result):
-        if self.approved is not None and result == 0:
+        if self.approved is not None and (result == 0 or self.rehearsal_finished):
             journals, who = self.approved
-            journals.journal_append(ACCOUNT, {"event": "end", "exit": 0, "result": "done", **who}, durable=True)
+            state = "done" if result == 0 else "rehearsal-failed"
+            journals.journal_append(ACCOUNT, {"event": "end", "exit": result, "result": state, **who}, durable=True)
 
 
 def main(argv):
@@ -212,7 +222,7 @@ def main(argv):
     if argv[0] == "status":
         return approval.status()
     approval.prepare()
-    result = role.main([sha], direct=approval)
+    result = role.main([approval.mode, sha] if approval.mode is not None else [sha], direct=approval)
     approval.finish(result)
     return result
 
