@@ -13,6 +13,8 @@ on 10 November 2026:
 
 A merge never deploys and never releases.
 
+[Interactive Platform release flow](https://silver-adventure-zq771ng.pages.github.io/platform-release-flow/#proposed) shows the release trains, current deployment and the production channel proposal on private Arc Forge Labs Pages.
+
 ## Who uses which channel
 
 Samuel decided on 11 November 2026:
@@ -113,6 +115,31 @@ together when both change.
 - Do not use `-alpha`, `-rc` or `-next`.
 - Tags are annotated, never moved and never deleted. A fix always gets a new version.
 - Dev has no version. Name a dev build by its full commit.
+
+## Prepare a production Console cut in GitHub
+
+The manual **Platform Deploy** workflow reads the destination’s reviewed
+[channel setting](../scripts/release/deploy-targets.json). The initial
+`console-production` setting is `stable`. For `beta`, a newer final version
+also qualifies, as in OpenClaw. Dev cuts still name a reviewed main commit.
+
+Run from `main`. A preview records the published tag, full SHA, publisher run
+and SHA-256 of the archived Console bundle. The exact official publication log
+and required CI must still be available. The preview makes no deployment request.
+
+With `request_confirmation` enabled, the workflow first verifies the
+`production-release` environment. The existing `production-deployers` team
+reviews the recorded cut on GitHub. The workflow verifies the environment and
+exact release again after approval, then writes `platform-release-confirmation`.
+A changed cut or a new attempt needs a new confirmation.
+
+The Console owner checks the successful run, production review and matching
+tag, SHA and bundle before naming that cut in the existing deployment journal.
+The GitHub workflow holds no Console credentials. The admitted Console owner
+still checks live eligibility, migrations, the saved plan, its native approval
+and what actually serves. Enable the environment through its GitHub settings
+owner before using the confirmation job. Gatewayless target execution and
+automatic enforcement by the installed owner need their own acceptance.
 
 ## Dev deploys
 

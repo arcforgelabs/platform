@@ -768,6 +768,7 @@ jobs:
         python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check
         python3 scripts/release/test-next-tag
+        python3 -I scripts/release/test-resolve-platform-deploy.py
         bash scripts/gateway/test-place-copied
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the YubiKey PIN window
