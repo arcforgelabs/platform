@@ -68,7 +68,7 @@ describe("settings line", () => {
     const report = c.reports[0];
     expect(report.fields["agent.picture"]).toEqual({ source: "mascot", mascot: "lobster" });
     expect(Object.values(report.results)).toEqual(["applied", "applied", "applied", "applied", "applied"]);
-    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: "0.2.0" });
+    expect(report.status).toEqual({ openclaw: "2026.11.10", connector: "0.2.0", observed_at: expect.any(Number) });
   });
 
   it("reports a later OpenClaw identity change and keeps it on subsequent polls", async () => {

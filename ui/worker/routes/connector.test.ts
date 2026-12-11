@@ -195,7 +195,18 @@ describe('box connector contract', () => {
     ).toBe(204)
 
     clock = Date.now()
-    res = await box('quarry.access', '/api/connector/report', 'POST', report())
+    res = await box(
+      'quarry.access',
+      '/api/connector/report',
+      'POST',
+      report({
+        status: {
+          openclaw: '2026.11.5',
+          connector: '0.2.0',
+          observed_at: clock - 1000,
+        },
+      })
+    )
     expect(res.status).toBe(200)
     view = (await (await person(USER)).json()) as View
     expect(view.pending).toBe(false)

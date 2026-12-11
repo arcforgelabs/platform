@@ -129,9 +129,10 @@ export async function keepReport(
   const wanted = await readWanted(db, boxId)
   if (report.applied_version > (wanted?.version ?? 0))
     throw new StaleError('applied a version the console never wrote')
-  // A report that advances the last observed version is useful even while
-  // a later change is queued. Once a rename has been adopted as a new
-  // wanted version, delayed reports of the same old version cannot replace it.
+  // The wanted version orders config writes. The observation time orders
+  // reports of that same version. Older connectors send no observation time
+  // and can only replace an equal-version report while that version is current.
+  const observed = report.status.observed_at
   const stored = await db
     .prepare(
       `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
@@ -141,8 +142,12 @@ export async function keepReport(
          status = excluded.status, reported_at = excluded.reported_at
        WHERE box_reported_state.applied_version < excluded.applied_version
           OR (box_reported_state.applied_version = excluded.applied_version
-              AND COALESCE((SELECT version FROM box_wanted_state
-                            WHERE box_id = excluded.box_id), 0) = excluded.applied_version)`
+              AND box_reported_state.reported_at <= excluded.reported_at
+              AND CASE WHEN ? = 1
+                    THEN box_reported_state.reported_at < excluded.reported_at
+                    ELSE COALESCE((SELECT version FROM box_wanted_state
+                                   WHERE box_id = excluded.box_id), 0) = excluded.applied_version
+                  END)`
     )
     .bind(
       boxId,
@@ -150,7 +155,8 @@ export async function keepReport(
       JSON.stringify(report.fields),
       JSON.stringify(report.results),
       JSON.stringify(report.status),
-      now
+      Math.min(observed ?? now, now),
+      Number(observed !== undefined)
     )
     .run()
   if (

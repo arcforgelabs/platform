@@ -40,6 +40,9 @@ nothing else on the box:
   it reports `failed` and changes nothing.
 - **State.** The connector keeps the last wanted state and the values it set
   in `connector-sync.json` in its state folder.
+- **Name reports.** The connector includes the time it observed the name.
+  Deploy the console Worker that accepts `status.observed_at` before installing
+  this connector build. The updated Worker still accepts older connectors.
 
 ## Support ticket tool
 

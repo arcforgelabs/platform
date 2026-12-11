@@ -26157,14 +26157,22 @@ function parseReport(input2) {
     if (!isField(name) || !RESULTS.has(value))
       throw new ContractError(`bad result for ${name}`);
   }
-  if (!keysAre(status2, ["openclaw", "connector"]) || typeof status2.openclaw !== "string" || typeof status2.connector !== "string" || !VERSION.test(status2.openclaw) || !VERSION.test(status2.connector))
+  if (!keysAre(status2, [
+    "openclaw",
+    "connector",
+    ..."observed_at" in status2 ? ["observed_at"] : []
+  ]) || typeof status2.openclaw !== "string" || typeof status2.connector !== "string" || !VERSION.test(status2.openclaw) || !VERSION.test(status2.connector) || status2.observed_at !== void 0 && (typeof status2.observed_at !== "number" || !Number.isSafeInteger(status2.observed_at) || status2.observed_at < 1))
     throw new ContractError("bad status");
   return {
     contract: CONTRACT_VERSION,
     applied_version: applied,
     fields,
     results,
-    status: { openclaw: status2.openclaw, connector: status2.connector }
+    status: {
+      openclaw: status2.openclaw,
+      connector: status2.connector,
+      ...typeof status2.observed_at === "number" ? { observed_at: status2.observed_at } : {}
+    }
   };
 }
 __name(parseReport, "parseReport");
@@ -26221,6 +26229,7 @@ async function keepReport(db, boxId, report2, now) {
   const wanted = await readWanted(db, boxId);
   if (report2.applied_version > (wanted?.version ?? 0))
     throw new StaleError("applied a version the console never wrote");
+  const observed = report2.status.observed_at;
   const stored = await db.prepare(
     `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -26229,15 +26238,20 @@ async function keepReport(db, boxId, report2, now) {
          status = excluded.status, reported_at = excluded.reported_at
        WHERE box_reported_state.applied_version < excluded.applied_version
           OR (box_reported_state.applied_version = excluded.applied_version
-              AND COALESCE((SELECT version FROM box_wanted_state
-                            WHERE box_id = excluded.box_id), 0) = excluded.applied_version)`
+              AND box_reported_state.reported_at <= excluded.reported_at
+              AND CASE WHEN ? = 1
+                    THEN box_reported_state.reported_at < excluded.reported_at
+                    ELSE COALESCE((SELECT version FROM box_wanted_state
+                                   WHERE box_id = excluded.box_id), 0) = excluded.applied_version
+                  END)`
   ).bind(
     boxId,
     report2.applied_version,
     JSON.stringify(report2.fields),
     JSON.stringify(report2.results),
     JSON.stringify(report2.status),
-    now
+    Math.min(observed ?? now, now),
+    Number(observed !== void 0)
   ).run();
   if (!stored.meta.changes || !wanted || report2.applied_version !== wanted.version)
     return;

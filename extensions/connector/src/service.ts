@@ -65,7 +65,11 @@ export async function syncOnce(client: ConsoleClient, box: Box, stateDir: string
     applied_version: version,
     fields: have,
     results: p.results as Record<FieldName, string>,
-    status: { openclaw: box.openclawVersion, connector: CONNECTOR_VERSION },
+    status: {
+      openclaw: box.openclawVersion,
+      connector: CONNECTOR_VERSION,
+      observed_at: Date.now(),
+    },
   };
   try {
     await client.request("POST", "/api/connector/report", report);

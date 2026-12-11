@@ -367,6 +367,30 @@ describe('PUT /api/claws/:box/label', () => {
       label: 'Clawdia',
       nameUpdate: { target: 'Barnacle', state: 'pending' },
     })
+    const reef = {
+      ...observed,
+      applied_version: 1,
+      fields: { 'agent.name': 'Reef' },
+      results: { 'agent.name': 'kept' },
+      status: { ...observed.status, observed_at: 4 },
+    } as const
+    await keepReport(data, 'cqrs00', reef, 5)
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...reef,
+        fields: { 'agent.name': 'Clawdia' },
+        status: { ...reef.status, observed_at: 3 },
+      },
+      6
+    )
+    expect(
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
+    ).toEqual({
+      label: 'Reef',
+      nameUpdate: { target: 'Barnacle', state: 'pending' },
+    })
   })
 
   it('refuses a member, a long name, and control or invisible characters', async () => {
