@@ -57,8 +57,10 @@ locals {
 
   # More specific Access destinations take precedence over the legacy
   # staff /api/high destination. Reuse this app's audience and login policy
-  # for only the four existing Archive endpoints of the production pilot.
-  # Keep them when new requests close, so a saved archive can be reopened.
+  # for the production pilot's four Archive endpoint destinations.
+  # Access also matches subpaths. The Worker rejects every other /api/high
+  # path under this mode before dispatch, including Archive descendants.
+  # Keep the destinations when new requests close so owners can Unarchive.
   archive_pilot_access_destinations = var.console_signin ? [] : [
     for action in ["archive", "archive-ready", "cancel-archive", "unarchive"] :
     { type = "public", uri = "${var.hostname}/api/high/claws/c235hc/${action}" }
