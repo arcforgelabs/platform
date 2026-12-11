@@ -90,13 +90,14 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
   inspect.click = () => { inspectClicks++; };
   menu.querySelector = () => inspect;
   let afterMutation;
+  let toolbarMutation;
   let observedAttributes;
   toolbar.querySelector = () => controls.find(control => control.isConnected);
   let installed;
-  const address = { before(control) { installed = control; controls.push(control); }, closest: () => toolbar };
+  let address = { before(control) { installed = control; controls.push(control); }, closest: () => toolbar };
   const panel = Object.assign(element("openclaw-browser-panel"), {
     sessionKey: "agent:main:main",
-    activeHostedTabId: "local-tab",
+    activeHostedTabId: null,
     browserPanelIsOpen: () => true,
     selectHostedTab() {},
     addEventListener() {},
@@ -109,7 +110,9 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
   panel.setAttribute("data-native-browser-scope", "local-test");
   let stopped = false;
   let sync;
-  const tab = { id: panel.activeHostedTabId, url: "http://127.0.0.1/", loading: false };
+  let present;
+  let toolbarScans = 0;
+  const tab = { id: "local-tab", url: "about:blank", loading: false };
   const window = {
     addEventListener(type, listener) { if (type === "openclaw:native-browser-state") sync = listener; },
     removeEventListener() {},
@@ -117,8 +120,7 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
     __OPENCLAW_ASK_PAGE__: {
       version: 1,
       observe(callback) {
-        callback({ type: "present", visible: true, scope: "local-test",
-          rect: { x: 0, y: 0, width: 400, height: 300 } }, { ok: true });
+        present = callback;
         return () => { stopped = true; };
       },
     },
@@ -127,13 +129,24 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
   const overrides = {
     window,
     document: {
-      createElement: element, createElementNS: (_, tag) => element(tag), elementFromPoint: () => panel,
+      createElement: element, createElementNS: (_, tag) => element(tag),
+      querySelectorAll() {
+        toolbarScans++;
+        return panel.getAttribute("data-native-browser-scope") ? [panel] : [];
+      },
     },
     location: { pathname: "/chat" },
     CSS: { escape: value => value },
     MutationObserver: class {
-      constructor(callback) { afterMutation = callback; }
-      observe(_root, options) { observedAttributes = options.attributeFilter; }
+      constructor(callback) { this.callback = callback; }
+      observe(_root, options) {
+        if (options.attributeFilter.includes("data-native-browser-scope")) {
+          toolbarMutation = this.callback;
+        } else {
+          afterMutation = this.callback;
+          observedAttributes = options.attributeFilter;
+        }
+      }
       disconnect() {}
     },
     requestAnimationFrame: () => 1,
@@ -142,6 +155,22 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
   Object.assign(globalThis, overrides);
   try {
     const dispose = ui.activate();
+    assert.equal(installed.children[1].textContent, "Ask Agent");
+    assert.equal(installed.disabled, true, "the empty pane shows the toolbar before native presentation");
+    const initialScans = toolbarScans;
+    toolbarMutation([{ type: "childList", target: {}, addedNodes: [{}], removedNodes: [] }]);
+    assert.equal(toolbarScans, initialScans, "chat rendering does not rescan the browser toolbar");
+    const idleControl = installed;
+    panel.activeHostedTabId = tab.id;
+    sync();
+    assert.equal(installed, idleControl);
+    assert.equal(installed.disabled, true, "a native about:blank tab has no page to annotate");
+    installed.onclick();
+    assert.equal(inspectClicks, 0);
+    tab.url = "http://127.0.0.1/";
+    present({ type: "present", visible: true, scope: "local-test", rect: { x: 0, y: 0, width: 400, height: 300 } },
+      { ok: true });
+    assert.equal(installed, idleControl, "navigating keeps the same button");
     assert.equal(installed.children[1].textContent, "Ask for changes");
     assert.equal(installed.getAttribute("aria-describedby"), installed.children[2].id);
     assert.equal(installed.children[2].textContent, "Point at an item to suggest a change");
@@ -166,9 +195,14 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
       notify("aria-disabled");
       afterMutation();
       assert.equal(inspectClicks, 1, "inspect runs once when the menu becomes interactive");
+      address = { ...address };
+      sync();
+      assert.equal(idleControl.isConnected, false);
+      assert.equal(installed.getAttribute("aria-pressed"), "true", "the replacement keeps the active annotation");
     } finally {
       installed.onclick();
     }
+    assert.equal(installed.getAttribute("aria-pressed"), "false");
     tab.loading = true;
     sync();
     assert.equal(installed.disabled, true);
@@ -183,6 +217,14 @@ test("the desktop toolbar waits for the browser menu before selecting Inspect el
     tab.url = "https://example.test/";
     sync();
     assert.equal(installed.children[1].textContent, "Ask Agent");
+    const workingControl = installed;
+    panel.activeHostedTabId = "remote-tab";
+    sync();
+    assert.equal(workingControl.isConnected, false, "a remote tab keeps its own browser controls");
+    panel.activeHostedTabId = null;
+    toolbarMutation([{ target: panel }]);
+    assert.equal(installed.isConnected, true);
+    assert.equal(installed.disabled, true);
     const first = installed;
     const disposeNext = ui.activate();
     dispose();

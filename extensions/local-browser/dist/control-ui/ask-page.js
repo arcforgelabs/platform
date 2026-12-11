@@ -92,6 +92,7 @@ function activate({ request, observe }) {
   let hintOwner;
   const toolbarId = crypto.randomUUID();
   let toolbarCount = 0;
+  const browserPanelSelector = "openclaw-browser-panel";
 
   function element(tag, className, label) {
     const node = document.createElement(tag);
@@ -201,18 +202,8 @@ function activate({ request, observe }) {
     return window.__OPENCLAW_NATIVE_BROWSER__?.tabs?.find(tab => tab.id === panel.activeHostedTabId);
   }
 
-  function descendantsAt(x, y) {
-    let node = document.elementFromPoint(x, y);
-    while (node?.shadowRoot) {
-      const next = node.shadowRoot.elementFromPoint(x, y);
-      if (!next || next === node) break;
-      node = next;
-    }
-    return node;
-  }
-
-  function parent(node) {
-    return node.parentElement ?? node.getRootNode().host;
+  function hasPage(tab) {
+    return Boolean(tab?.url && tab.url !== "about:blank");
   }
 
   function current(draft) {
@@ -249,7 +240,7 @@ function activate({ request, observe }) {
     const tab = tabFor(panel);
     const root = panel.shadowRoot ?? panel;
     const trigger = root?.querySelector('.bp-toolbar-menu-anchor [aria-haspopup="menu"]');
-    if (!panel.browserPanelIsOpen() || !tab?.url || tab.loading || !trigger) return;
+    if (!panel.browserPanelIsOpen() || !hasPage(tab) || tab.loading || !trigger) return;
     if (active) close(active, true);
     if (root.querySelector(".bp-overlay--inspect")) panel.selectHostedTab(tab.id);
 
@@ -957,22 +948,80 @@ function activate({ request, observe }) {
     return event.defaultPrevented;
   }
 
+  function removeToolbar(panel, replacement) {
+    const { control } = panels.get(panel);
+    if (active?.control === control) {
+      if (replacement) {
+        active.control = replacement;
+        replacement.setAttribute("aria-pressed", "true");
+      } else {
+        close(active);
+      }
+    }
+    const toolbar = control.closest(".bp-toolbar");
+    hideHint(control);
+    control.remove();
+    if (!toolbar?.querySelector(".oc-ask-button")) toolbar?.removeAttribute("data-oc-ask-toolbar");
+    panels.delete(panel);
+  }
+
   const sync = () => {
     if (active && !current(active)) close(active);
-    for (const [panel, { control, name, description }] of panels) {
+    const visible = new Set();
+    let availableToolbar;
+    for (const panel of document.querySelectorAll(`${browserPanelSelector}[data-native-browser-scope]`)) {
+      if (!panel.sessionKey || !panel.browserPanelIsOpen()) continue;
       const tab = tabFor(panel);
-      const action = annotationAction(tab?.url, tab?.failed);
+      if (panel.activeHostedTabId && !tab) continue;
+      const root = panel.shadowRoot ?? panel;
+      const address = root.querySelector(".bp-toolbar-location");
+      if (!address) continue;
+      visible.add(panel);
+      let entry = panels.get(panel);
+      if (entry?.address !== address || !entry.control.isConnected) {
+        const control = button("", () => start(panel, control), "oc-ask-button");
+        const label = labelToolbar(control);
+        control.setAttribute("aria-pressed", "false");
+        control.setAttribute("aria-keyshortcuts", "Control+Shift+.");
+        bindHint(control, () => toolbarInstruction(control.getAttribute("aria-label")), "Ctrl+Shift+.");
+        if (entry) removeToolbar(panel, control);
+        address.before(control);
+        address.closest(".bp-toolbar")?.setAttribute("data-oc-ask-toolbar", "");
+        entry = { address, control, ...label };
+        panels.set(panel, entry);
+      }
+      const { control, name, description } = entry;
+      const pageOpen = hasPage(tab);
+      const action = pageOpen ? annotationAction(tab.url, tab.failed) : "Ask Agent";
       if (name.textContent !== action) {
         name.textContent = action;
         description.textContent = toolbarInstruction(action);
         control.setAttribute("aria-label", action);
         if (hintOwner === control) showHint(control, toolbarInstruction(action), "Ctrl+Shift+.");
       }
-      control.disabled = active?.panel !== panel && (!panel.browserPanelIsOpen() || !tab?.url || tab.loading);
+      control.disabled = active?.panel !== panel && (!pageOpen || tab.loading);
       if (control.disabled) hideHint(control);
+      else availableToolbar ??= control;
     }
+    for (const panel of panels.keys()) {
+      if (!visible.has(panel)) removeToolbar(panel);
+    }
+    if (!recentToolbar?.isConnected) recentToolbar = availableToolbar;
   };
+  const toolbarObserver = new MutationObserver(records => {
+    const affectsToolbar = records.some(record => {
+      if (record.target.closest?.(browserPanelSelector)) return true;
+      if (record.type !== "childList") return false;
+      return [...record.addedNodes, ...record.removedNodes].some(node =>
+        node.matches?.(browserPanelSelector) || node.querySelector?.(browserPanelSelector));
+    });
+    if (affectsToolbar) sync();
+  });
+  toolbarObserver.observe(document, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ["data-native-browser-scope"] });
   window.addEventListener("openclaw:native-browser-state", sync);
+  window.addEventListener("openclaw:panel-hosted-tabs-change", sync);
+  sync();
 
   const shortcut = event => {
     if (event.key === "Escape" && hintOwner) {
@@ -1001,45 +1050,24 @@ function activate({ request, observe }) {
       return;
     }
     if (message.type !== "present") return;
-    if (!message.visible || !message.rect) return sync();
+    sync();
+    if (!message.visible || !message.rect) return;
     for (const [panel, { control }] of panels) {
-      if (!control.isConnected) {
-        hideHint(control);
-        panels.delete(panel);
+      if (panel.getAttribute("data-native-browser-scope") === message.scope) {
+        recentToolbar = control;
+        break;
       }
     }
-    const { x, y, width, height } = message.rect;
-    let panel = descendantsAt(x + width / 2, y + height / 2);
-    while (panel && panel.getAttribute("data-native-browser-scope") !== message.scope) panel = parent(panel);
-    const root = panel?.shadowRoot ?? panel;
-    const address = root?.querySelector(".bp-toolbar-location");
-    if (!address || !panel.sessionKey) return;
-    let control = panels.get(panel)?.control;
-    if (!control?.isConnected) {
-      control = button("", () => start(panel, control), "oc-ask-button");
-      const label = labelToolbar(control);
-      control.setAttribute("aria-pressed", "false");
-      control.setAttribute("aria-keyshortcuts", "Control+Shift+.");
-      bindHint(control, () => toolbarInstruction(control.getAttribute("aria-label")), "Ctrl+Shift+.");
-      address.before(control);
-      address.closest(".bp-toolbar")?.setAttribute("data-oc-ask-toolbar", "");
-      panels.set(panel, { control, ...label });
-    }
-    recentToolbar = control;
-    sync();
   });
   return () => {
     stopObserving();
+    toolbarObserver.disconnect();
     window.removeEventListener("openclaw:native-browser-state", sync);
+    window.removeEventListener("openclaw:panel-hosted-tabs-change", sync);
     window.removeEventListener("keydown", shortcut);
     if (active) close(active, true);
     hint?.remove();
-    for (const { control } of panels.values()) {
-      const toolbar = control.closest(".bp-toolbar");
-      control.remove();
-      if (!toolbar?.querySelector(".oc-ask-button")) toolbar?.removeAttribute("data-oc-ask-toolbar");
-    }
-    panels.clear();
+    for (const panel of panels.keys()) removeToolbar(panel);
   };
 }
 
