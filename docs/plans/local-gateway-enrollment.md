@@ -1,10 +1,10 @@
-# Self-hosted Gateway enrollment
+# Local Gateway enrollment
 
 The pairing pilot appears in [issue #1580](https://github.com/arcforgelabs/platform/issues/1580). This plan follows the [design review](https://github.com/arcforgelabs/platform/pull/1581).
 
 ## Customer choice
 
-The Create agent page offers **Native** and **Self-hosted**. Native uses the managed purchase flow. Self-hosted pairs a Gateway the account Owner runs on Linux. The main Agents Cards and List views read the account's existing paired entries alongside its Native agents.
+The Create agent page offers **Cloud** and **Local**. Cloud uses the managed purchase flow. Local pairs a Gateway the account Owner runs on Linux. The main Agents Cards and List views read the account's existing paired entries alongside its Cloud agents.
 
 Local enrollment currently requires an existing Arc Forge account with an Owner. It does not make a new customer account. Decide separately whether a Local-only account or subscription tier should be available to new signups; do not manufacture a paid order or grant to get past this boundary.
 
@@ -12,11 +12,11 @@ Local enrollment currently requires an existing Arc Forge account with an Owner.
 
 An account Owner creates a five-minute pairing request from the authenticated console. On the Linux machine, the OpenClaw service user runs the downloaded helper. It first requires a successful local `openclaw gateway status --require-rpc`, then creates or reuses a private Ed25519 key in `~/.arcforge-local/connector.pem` and signs the account, pairing ID, and display name. The Owner submits the public proof through the same authenticated account. The Worker rechecks the Owner role, verifies the signature, and atomically accepts the pairing once. One active Gateway cannot reuse another pairing's public key.
 
-Self-hosted pairings stay separate from managed boxes. Account members can see the entry. Owners can pair or disconnect. Disconnect revokes the account record and blocks new remote access.
+Local pairings stay separate from managed boxes. Account members can see the entry. Owners can pair or disconnect. Disconnect revokes the account record and blocks new remote access.
 
 ## Open in browser
 
-The console stack can provision one named pilot from an existing account, pairing ID and Owner. The pilot needs a DNS zone separate from the console and Native dashboards. Cloudflare Access protects its public Worker address. The Worker checks the Access app's audience, matches the Owner and reads the current account role before it admits a browser. A Workers VPC Service fixes the private origin to port 18789 on the home tunnel's loopback interface. The tunnel has no public ingress.
+The console stack can provision one named pilot from an existing account, pairing ID and Owner. The pilot needs a DNS zone separate from the console and Cloud dashboards. Cloudflare Access protects its public Worker address. The Worker checks the Access app's audience, matches the Owner and reads the current account role before it admits a browser. A Workers VPC Service fixes the private origin to port 18789 on the home tunnel's loopback interface. The tunnel has no public ingress.
 
 The Owner enables or pauses access on the card. Each change advances a revision. An older card cannot supersede a newer decision. A signed local RPC report and a separate Worker probe of the private tunnel's `/readyz` must both be fresh. Reports for a previous revision cannot restore a paused route. Open in browser redirects from the card only while both checks are fresh. The card removes Open when its server-supplied freshness expires, even if updates stop arriving, and keeps the last good check in view.
 

@@ -19,7 +19,7 @@ describe('Agents page', () => {
     localStorage.removeItem('agents-view')
   })
 
-  it('lists a paired Self-hosted Gateway alongside Native agents in both views', async () => {
+  it('labels paired Local and Cloud agents in both views', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
@@ -46,9 +46,8 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('heading', { name: 'studio-box' }))
       .toBeVisible()
-    await expect
-      .element(s.getByText('Self-hosted', { exact: true }))
-      .toBeVisible()
+    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
     await s.getByRole('tab', { name: 'List' }).click()
     await expect
       .element(
@@ -57,6 +56,8 @@ describe('Agents page', () => {
           .getByRole('heading', { name: 'studio-box' })
       )
       .toBeVisible()
+    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Open in browser' }))
       .not.toBeInTheDocument()
@@ -81,7 +82,7 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
-  it('uses an account-scoped browser launch only for a ready Self-hosted agent', async () => {
+  it('uses an account-scoped browser launch only for a ready Local agent', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>

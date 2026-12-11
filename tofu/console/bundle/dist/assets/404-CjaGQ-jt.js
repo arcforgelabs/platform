@@ -1,0 +1,1 @@
+import{g as e}from"./index-DFp0NTAm.js";var t=e;export{t as component};

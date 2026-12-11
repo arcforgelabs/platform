@@ -76,7 +76,7 @@ export function SelfHostedCard({
           </p>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
-          <Badge variant='outline'>Self-hosted</Badge>
+          <Badge variant='outline'>Local</Badge>
           <span className='text-xs text-muted-foreground'>
             {stateLabels[status]}
           </span>

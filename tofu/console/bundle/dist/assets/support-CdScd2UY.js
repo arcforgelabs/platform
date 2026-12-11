@@ -1,0 +1,1 @@
+import{t as e}from"./support-Cr0iR6N_.js";var t=e;export{t as component};

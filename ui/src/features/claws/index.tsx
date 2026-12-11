@@ -164,7 +164,7 @@ export function Claws() {
       )}
       {selfHosted.error && (
         <p role='alert' className='mb-4 text-sm text-destructive'>
-          Could not load all Self-hosted agents.
+          Could not load all Local agents.
         </p>
       )}
       <QueryView query={query} what='The agent list'>
@@ -243,7 +243,7 @@ function Agents({
   ]
   if (!agents.length)
     return pending ? (
-      <p role='status'>Loading Self-hosted agents…</p>
+      <p role='status'>Loading Local agents…</p>
     ) : (
       <EmptyAgents />
     )

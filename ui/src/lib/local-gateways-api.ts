@@ -39,7 +39,7 @@ export async function localGatewayRequest<T>(
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new Error(data?.error ?? 'The Self-hosted Gateway request failed.')
+    throw new Error(data?.error ?? 'The Local Gateway request failed.')
   }
   return response.json()
 }
@@ -56,7 +56,7 @@ export function localGatewaysQuery(account: string) {
         signal
       )
       if (!Array.isArray(records))
-        throw new Error('Could not load Self-hosted agents.')
+        throw new Error('Could not load Local agents.')
       return records.map((record): LocalGatewayRecord =>
         record.remote
           ? {
