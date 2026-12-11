@@ -543,10 +543,11 @@ def command(target: str) -> list[str]:
     return ["ansible-playbook", "playbooks/gateway-runner.yml", "-e", f"target={target}", "-c", "local"]
 
 
-def run_counted(argv: list[str], cwd: str, env: dict) -> tuple[int, list[dict]]:
+def run_counted(argv: list[str], cwd: str, env: dict, *, lock_fds=()) -> tuple[int, list[dict]]:
     """Run Ansible, show its output, and return (exit code, one dict of counts per recap line)."""
     recaps = []
-    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, errors="replace") as run:
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, errors="replace",
+                          pass_fds=lock_fds) as run:
         for line in run.stdout:
             try:  # a caller that went away does not stop the run (say)
                 sys.stdout.write(line)
@@ -562,24 +563,26 @@ def run_counted(argv: list[str], cwd: str, env: dict) -> tuple[int, list[dict]]:
     return run.returncode, recaps
 
 
-def tools_only(target: str, cwd: str, env: dict) -> int:
+def tools_only(target: str, cwd: str, env: dict, *, lock_fds=(), before_install=None) -> int:
     say("platform-role-self: tools only: checking that the rest of the role would change nothing")
-    code, recaps = run_counted([*command(target), "--check", "--skip-tags", "shelf"], cwd, env)
+    code, recaps = run_counted([*command(target), "--check", "--skip-tags", "shelf"], cwd, env, lock_fds=lock_fds)
     # One host, one recap line; each count that is not "nothing" must be 0.
     clean = len(recaps) == 1 and all(k in recaps[0] for k in CLEAN) and not any(recaps[0][k] for k in CLEAN)
     if code or not clean:
         what = " ".join(f"{k}={v}" for r in recaps for k, v in r.items() if k in CLEAN) or "no recap"
         print(f"platform-role-self: refused: the check run exited {code} ({what}, {len(recaps)} recap lines); "
               "this commit needs a full role run (platform-role-self <commit>)", file=sys.stderr)
-        return 1
+        return code if code < 0 and before_install is not None else 1
     say("platform-role-self: tools only: nothing else changes; filling the shelf")
-    code, _ = run_counted([*command(target), "--tags", "shelf"], cwd, env)
+    if before_install is not None:
+        before_install()
+    code, _ = run_counted([*command(target), "--tags", "shelf"], cwd, env, lock_fds=lock_fds)
     return code
 
 
-def check_only(target: str, cwd: str, env: dict) -> int:
+def check_only(target: str, cwd: str, env: dict, *, lock_fds=()) -> int:
     say("platform-role-self: check: the whole role in check mode; candidate code executes")
-    code, recaps = run_counted([*command(target), "--check", "--diff"], cwd, env)
+    code, recaps = run_counted([*command(target), "--check", "--diff"], cwd, env, lock_fds=lock_fds)
     changes = " ".join(f"{k}={v}" for r in recaps for k, v in r.items() if k in CLEAN) or "no recap"
     say(f"platform-role-self: check: exit {code} ({changes}); a full role run would make the changes above")
     return code
@@ -784,18 +787,20 @@ def main(argv: list[str], *, direct=None) -> int:
     if len(argv) != 1 + tools or not SHA.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[-1]
-    if direct is not None and mode is not None:
-        raise ValueError("direct approval is for the full role only")
+    if direct is not None and (mode == "status" or mode != direct.mode):
+        raise ValueError("direct approval is for the selected role operation only")
     if mode == "status":
         return source_status(sha)
     phase = "lock"
     try:
         if tools:
             # Own lock first: a waiting full role run's marker is checked there.
-            host_lock(TOOLS_LOCK)
-            host_lock(ROLE_LOCK, shared=True)
+            tools_lock_fd = host_lock(TOOLS_LOCK)
+            role_lock_fd = host_lock(ROLE_LOCK, shared=True)
         else:
             role_lock_fd = host_lock(ROLE_LOCK)
+        # Carry the same locks into attended Ansible if the SSH parent exits.
+        lock_options = {"lock_fds": (tools_lock_fd, role_lock_fd)} if tools and direct is not None else {}
         phase = "target"
         with open(TARGET) as f:
             target = f.read().strip()
@@ -893,16 +898,34 @@ def main(argv: list[str], *, direct=None) -> int:
                           outcome="unknown")), flush=True)
     if mode == "check":
         print(f"platform-role-self: reviewed code at {sha[:12]}, check of the role on {target}, locally", file=sys.stderr)
-        return execution_result(check_only(target, os.path.join(dest, "ansible"), env), sha)
-    try:
-        record(sha)
-    except OSError as error:
-        print(f"platform-role-self: refused: the installed commit could not be written: {type(error).__name__}", file=sys.stderr)
-        return 1
+        code = check_only(target, os.path.join(dest, "ansible"), env, **lock_options)
+        if direct is not None and code >= 0:
+            direct.rehearsal_finished = True
+        return execution_result(code, sha)
+    attended_tools = mode == "tools" and direct is not None
+    if not attended_tools:
+        try:
+            record(sha)
+        except OSError as error:
+            print(f"platform-role-self: refused: the installed commit could not be written: {type(error).__name__}", file=sys.stderr)
+            return 1
     print(f"platform-role-self: reviewed code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
     if mode == "tools":
         expected = source_digest(dest)
-        code = tools_only(target, os.path.join(dest, "ansible"), env)
+        if attended_tools:
+            install_started = False
+
+            def before_install():
+                nonlocal install_started
+                record(sha)
+                install_started = True
+
+            code = tools_only(target, os.path.join(dest, "ansible"), env, before_install=before_install,
+                              **lock_options)
+            if not install_started and code >= 0:
+                direct.rehearsal_finished = True
+        else:
+            code = tools_only(target, os.path.join(dest, "ansible"), env)
         if not code:
             try:
                 finish_install(os.path.join(dest, "ansible"), sha, expected=expected)
