@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -I
 """Review the initial shared Reef OpenTofu plan."""
 
+import hashlib
 import json
+from pathlib import Path
 import sys
 
 
@@ -9,6 +11,9 @@ HOST = "support-ssh-auth.arcforge.space"
 WORKER = "arcforge-customer-support-ssh"
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 ZONE = "12fe42498f29eb06c3eefc6a147e5625"
+# Paths and bytes in the customers, tofu/customers and tofu/modules archive
+# from c10753b1919d4a99f18fcc6821a3771f038c6a01, before the temporary projection.
+REEF_SOURCE_DIGEST = "b8f860c6b4e66f1f3227b69faa2131f3d54be5f458d3a0a506ed05693cf01d44"
 RESOURCES = {
     'random_bytes.support_ssh_lookup["cw42km"]': {"length": 32},
     "cloudflare_zero_trust_access_group.ssh_support[0]": {
@@ -34,6 +39,70 @@ RESOURCES = {
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def source_digest(root):
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
+        if path.is_dir() and not path.is_symlink():
+            continue
+        require(path.is_file() and not path.is_symlink(), "Unexpected file in the Reef checkout")
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        with path.open("rb") as source:
+            digest.update(hashlib.file_digest(source, "sha256").digest())
+    return digest.hexdigest()
+
+
+def review_events(lines):
+    """Check a completed plan's actions without reading its prior state."""
+    events = iter(map(json.loads, lines))
+    version = next(events, {})
+    require(version.get("type") == "version" and version.get("tofu") == "1.13.1"
+            and version.get("ui") == "1.2", "Unrecognized OpenTofu plan event format")
+    created, seen = set(), set()
+    summary, outputs = None, None
+    for event in events:
+        kind = event["type"]
+        if kind == "diagnostic":
+            warning = event["diagnostic"]
+            require(warning["severity"] == "warning" and warning["summary"] == "Resource targeting is in effect",
+                    "The Reef plan has an unexpected OpenTofu diagnostic")
+        elif kind == "planned_change":
+            require(summary is None, "A planned change followed the plan summary")
+            change = event["change"]
+            address = change["resource"]["addr"]
+            require(address not in seen, "The plan repeats an address")
+            seen.add(address)
+            require(not any(key in change for key in ("previous_resource", "importing", "generated_config")),
+                    "The plan moves or imports state")
+            if address == "data.cloudflare_zone.space" and change["action"] == "read":
+                continue
+            require(change["action"] == "create" and address in RESOURCES,
+                    "The plan changes a resource outside the four Reef additions")
+            created.add(address)
+        elif kind == "change_summary":
+            require(summary is None, "The plan repeats its summary")
+            summary = event["changes"]
+        elif kind == "outputs":
+            require(summary is not None and outputs is None, "Unexpected plan output event")
+            outputs = event["outputs"]
+        elif kind in {"apply_start", "apply_complete", "apply_progress"}:
+            hook = event["hook"]
+            require(summary is None and hook["action"] == "read"
+                    and hook["resource"]["addr"] == "data.cloudflare_zone.space",
+                    "The plan performs an unexpected provider operation")
+        else:
+            require(kind in {"refresh_start", "refresh_complete", "refresh_progress"},
+                    "The plan includes drift or an unexpected event")
+    require(created == RESOURCES.keys(), "The plan does not include all four Reef additions")
+    require(summary == {"operation": "plan", "add": 4, "change": 0, "remove": 0, "import": 0, "forget": 0},
+            "The plan does not report four additions and zero other actions")
+    require(isinstance(outputs, dict), "The Reef plan has no output summary")
+    changed = {name: row for name, row in outputs.items() if row["action"] != "noop"}
+    require(changed == {"support_ssh_lookup": {"action": "create", "sensitive": True}}
+            or changed == {"support_ssh_lookup": {"action": "update", "sensitive": True}},
+            "The plan changes an unrelated output or loses the sensitive lookup")
+    return sorted(created)
 
 
 def review(plan):
@@ -82,10 +151,20 @@ def review(plan):
 
 
 if __name__ == "__main__":
+    args = sys.argv[1:]
     try:
-        names = review(json.load(sys.stdin))
+        if len(args) == 2 and args[0] == "--match-source":
+            sys.exit(0 if source_digest(Path(args[1])) == REEF_SOURCE_DIGEST else 1)
+        require(args in ([], ["--actions-only"]), "Unrecognized Reef plan check")
+        if args:
+            names = review_events(sys.stdin)
+        else:
+            names = review(json.load(sys.stdin))
     except ValueError as error:
         sys.exit(str(error) if type(error) is ValueError else "Invalid plan JSON")
-    except (TypeError, KeyError, AttributeError):
+    except (TypeError, KeyError, AttributeError, OSError):
         sys.exit("Invalid or incomplete plan data")
-    print(json.dumps({"create": names, "update": 0, "delete": 0, "applied": False}))
+    receipt = {"create": names, "update": 0, "delete": 0, "applied": False}
+    if args:
+        receipt.update(evidence="actions-only", apply_ready=False)
+    print(json.dumps(receipt))

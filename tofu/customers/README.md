@@ -295,6 +295,10 @@ c0test bucket move out of its temporary copy and checks for any extra
 changes before printing a receipt. Normal plans still include the move.
 The receipt is for review of the preview. Use the approved gateway route
 for a separately reviewed, saved Reef plan before changing live resources.
+If OpenTofu cannot read the saved file, the exact approved checkout can
+report the same run's four actions from OpenTofu's structured progress log.
+That receipt says `actions-only` and `apply_ready: false`. Check the saved
+plan's resource settings and fresh lookup credential before any apply.
 
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
