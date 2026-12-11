@@ -6,19 +6,117 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 PATH = Path(__file__).resolve().parents[1] / "files/platform-console"
 loader = importlib.machinery.SourceFileLoader("console_job", str(PATH))
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(m)
+ROOT = PATH.parents[4]
 
 
 class Job(unittest.TestCase):
+    def test_attended_archive_runs_only_the_installed_0027_job_after_approval(self):
+        sha = "b" * 40
+        github = object()
+        with tempfile.TemporaryDirectory() as work:
+            config = Path(work) / "config.json"
+            config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+            source = Mock()
+            source.selected.return_value = sha
+            rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin",
+                                       ROLE_LOCK="gateway-role", TOOLS_LOCK="gateway-tools", host_lock=Mock(return_value=9),
+                                       require_owner_go=Mock(), installed_source=Mock(return_value=source),
+                                       resolve=Mock(return_value=sha), ci_gate_passed=Mock())
+            rs.load = Mock(return_value=types.SimpleNamespace(github=github, installation_token=Mock(return_value="read")))
+            approval = Mock(mode="archive-migrate", sha=sha)
+            trace = Mock()
+            trace.attach_mock(source.checkout, "checkout")
+            trace.attach_mock(approval, "approval")
+            loader = types.SimpleNamespace(name="test_owner", exec_module=lambda obj: obj.__dict__.update(rs.__dict__))
+            spec = importlib.util.spec_from_loader("test_owner", loader=None)
+            temporary_directory = tempfile.TemporaryDirectory
+
+            def run(cmd, **kwargs):
+                if cmd[0] == "/usr/bin/systemctl":
+                    return types.SimpleNamespace(stdout="", returncode=0)
+                self.assertEqual(cmd, ["/usr/bin/python3", "-I", "scripts/console/migrate.py", "--archive-only"])
+                self.assertEqual(kwargs["pass_fds"], [9, 9, 9])
+                trace.run_migration()
+                return types.SimpleNamespace(returncode=0)
+
+            with (patch.object(m.os, "geteuid", return_value=0),
+                  patch.object(m.importlib.machinery, "SourceFileLoader", return_value=loader),
+                  patch.object(m.importlib.util, "spec_from_loader", return_value=spec),
+                  patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **_: temporary_directory(dir=work)),
+                  patch.object(m.subprocess, "run", side_effect=run),
+                  patch.object(m, "verify_archive_migrator", wraps=m.verify_archive_migrator) as verify):
+                source.selected.return_value = "c" * 40
+                with self.assertRaisesRegex(ValueError, "active installed source"):
+                    m.main(["migrate", sha], direct=approval)
+                approval.qualify.assert_not_called()
+                source.selected.return_value = sha
+                for mode in ("archive-migrate", "archive-migrate-reconcile"):
+                    approval.mode = mode
+                    verify.side_effect = ValueError("unexpected migrator")
+                    with self.assertRaisesRegex(ValueError, "unexpected migrator"):
+                        m.main(["migrate", sha], direct=approval)
+                approval.authorize.assert_not_called()
+                approval.finish_archive_reconciliation.assert_not_called()
+                trace.run_migration.assert_not_called()
+                approval.mode = "archive-migrate"
+                verify.side_effect = None
+
+                def checkout(_sha, dest):
+                    for file in ("scripts/console/migrate.py", "ui/worker/migrations/SHA256SUMS",
+                                 "ui/worker/migrations/0027_box_archives.sql"):
+                        target = Path(dest, file)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(ROOT / file, target)
+
+                source.checkout.side_effect = checkout
+                approval.authorize.side_effect = ValueError("hardware approval refused")
+                with self.assertRaisesRegex(ValueError, "hardware approval refused"):
+                    m.main(["migrate", sha], direct=approval)
+                trace.run_migration.assert_not_called()
+                approval.authorize.side_effect = None
+                trace.reset_mock()
+                rs.host_lock.reset_mock()
+                self.assertEqual(m.main(["migrate", sha], direct=approval), 0)
+
+            self.assertEqual([c.args for c in rs.host_lock.call_args_list],
+                             [("gateway-tools",), ("console",), ("gateway-role",)])
+            self.assertTrue(rs.host_lock.call_args.kwargs["shared"])
+            rs.require_owner_go.assert_not_called()
+            rs.resolve.assert_called_with(github, "arcforgelabs/platform", "read", sha, trains=False)
+            rs.ci_gate_passed.assert_called_with("arcforgelabs/platform", sha)
+            self.assertEqual([c[0] for c in trace.mock_calls],
+                             ["approval.qualify", "checkout", "approval.authorize", "run_migration", "approval.finish"])
+            approval.authorize.assert_called_once_with("arcforge-console-orders", sha)
+            approval.finish.assert_called_once_with(0)
+
+    def test_archive_migrator_refuses_changed_executor_sql_and_history_prefix(self):
+        files = ("scripts/console/migrate.py", "ui/worker/migrations/0027_box_archives.sql",
+                 "ui/worker/migrations/SHA256SUMS")
+        with tempfile.TemporaryDirectory() as work:
+            for file in files:
+                target = Path(work, file)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / file, target)
+            m.verify_archive_migrator(work)
+            for file in files:
+                with self.subTest(file=file):
+                    target = Path(work, file)
+                    target.write_bytes(b"# unexpected content\n" + target.read_bytes())
+                    with self.assertRaisesRegex(ValueError, "reviewed SQL"):
+                        m.verify_archive_migrator(work)
+                    shutil.copyfile(ROOT / file, target)
+
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
             for argv in ([], ["migrate", "dev"], ["migrate", "main", "--sql"], ["apply", "main"], ["state-key", "main"], ["configure", "main"], ["stripe-values", "dev"], ["migrate", "a" * 40 + ";id"]):

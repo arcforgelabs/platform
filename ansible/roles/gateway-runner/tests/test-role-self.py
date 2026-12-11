@@ -843,10 +843,15 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile"):
+        for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",
+                     "archive-migrate", "archive-migrate-reconcile"):
             args = [mode, SHA, "review-reef"]
             self.assertEqual(direct.parse_request(args), (SHA, "review-reef", None))
             self.assertEqual(direct.Approval(None, None, None, args).mode, mode)
+        migration = direct.Approval(None, None, None, ["archive-migrate", SHA, "archive-console"])
+        status = direct.Approval(None, None, None, ["archive-migrate-status", "archive-console"])
+        self.assertEqual(migration.account, "samuel-direct-console")
+        self.assertEqual(status.account, migration.account)
         for args in (["apply", SHA, "review-reef"], ["check", "main", "review-reef"],
                      ["grafana-key-dates", "main", "review-grafana"],
                      ["grafana-key-dates-reconcile", SHA, "review-grafana", "--write"],
@@ -858,6 +863,28 @@ class RoleSelfTests(unittest.TestCase):
         self.assertEqual(direct.parse_request(["status", "review-reef"]), ("status", "review-reef", None))
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
+
+    def test_archive_reconciliation_closes_only_its_own_uncertain_receipt(self):
+        direct = rs.load("direct_archive_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = direct.Approval(None, None, Path("/shelf"), ["archive-migrate-reconcile", SHA, "review-archive"])
+        start = {"event": "start", "source": SHA, "target": "arcforge-console-orders",
+                 "operation": "archive-migrate", "job": "archive-attempt", "journal": "review-archive"}
+        journal = mock.Mock()
+        with (mock.patch.object(approval, "journal_owner", return_value=journal),
+              mock.patch.object(approval, "load"),
+              mock.patch.object(approval, "admitted_session", return_value=approval.session)):
+            journal.journal_entries.return_value = [start]
+            attempt = approval.archive_reconciliation()
+            with self.assertRaisesRegex(ValueError, "still uncertain"):
+                approval.finish_archive_reconciliation(attempt, 1)
+            journal.journal_append.assert_not_called()
+            approval.finish_archive_reconciliation(attempt, 4)
+            account, receipt = journal.journal_append.call_args.args
+            self.assertEqual((account, receipt["job"], receipt["result"]),
+                             ("samuel-direct-console", "archive-attempt", "reconciled-pending"))
+            journal.journal_entries.return_value = [start, receipt]
+            with self.assertRaisesRegex(ValueError, "latest unresolved"):
+                approval.archive_reconciliation()
 
     def test_attended_request_journals_one_consumption_and_refuses_replay(self):
         direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

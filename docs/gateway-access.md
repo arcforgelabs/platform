@@ -54,6 +54,24 @@ authorized real-hardware cut on the gateway with Haven unavailable. To
 disable the workstation route, turn off its inventory flag and dedicated
 Keycloak client. Keep its receipts for reconciliation.
 
+### Direct approval for the Archive database update
+
+From the Windows gateway launcher, use
+`sudo -n /usr/local/sbin/platform-role-direct archive-migrate <installed-main-SHA> <journal>`.
+The terminal names `arcforge-console-orders`, migration 0027, the exact
+installed commit, and the journal. Use a fresh Staff Keycloak YubiKey sign-in.
+The Console job verifies the installed source and CI. It applies only 0027
+after it verifies the earlier migration history.
+
+Use `sudo -n /usr/local/sbin/platform-role-direct archive-migrate-status <journal>`
+for the receipt. The database job has its own private journal. If the result
+is uncertain, use
+`sudo -n /usr/local/sbin/platform-role-direct archive-migrate-reconcile <attempted-SHA> <journal>`.
+It reads the live migration history and table. It records whether 0027
+was applied or still needs a fresh approval. This step reads D1 without
+changing it.
+Deploy the Archive-capable Console Worker after migration 0027 is verified.
+
 Read this before you plan any step on prod-forge-gateway, and before you ask
 Samuel for anything there.
 

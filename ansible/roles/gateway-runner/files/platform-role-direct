@@ -13,6 +13,8 @@ import time
 
 TARGET = "prod-forge-gateway"
 ACCOUNT = "samuel-direct"
+ARCHIVE_TARGET = "arcforge-console-orders"
+ARCHIVE_ACCOUNT = "samuel-direct-console"
 SWITCH = "/etc/arcforge/platform/direct-role-enabled"
 SHELVES = Path("/opt/platform-tools/releases")
 NETWORKS = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
@@ -25,11 +27,14 @@ MODES = {
     "tools": ("Update gateway tools only", "tools-run"),
     GRAFANA_WRITE: ("Approve Grafana key-date reminders to daily email", "2117 grafana-key-dates"),
     GRAFANA_RECONCILE: ("Read back Grafana key-date reminders", "2117 grafana-key-dates-reconcile"),
+    "archive-migrate": ("Apply Console migration 0027 for Archive", "archive-migrate"),
+    "archive-migrate-reconcile": ("Read back Console migration 0027", "archive-migrate-reconcile"),
 }
 
 
 def parse_request(argv):
-    if len(argv) == 2 and (argv[0] == "status" or SHA.fullmatch(argv[0])) and JOURNAL.fullmatch(argv[1]):
+    if (len(argv) == 2 and (argv[0] in ("status", "archive-migrate-status") or SHA.fullmatch(argv[0]))
+            and JOURNAL.fullmatch(argv[1])):
         return argv[0], argv[1], None
     if len(argv) == 3 and argv[0] in MODES and SHA.fullmatch(argv[1]) and JOURNAL.fullmatch(argv[2]):
         return argv[1], argv[2], None
@@ -92,6 +97,7 @@ class Approval:
         self.argv = argv
         self.sha, self.journal, self.recovery_of = parse_request(argv)
         self.mode = argv[0] if argv[0] in MODES else None
+        self.account = ARCHIVE_ACCOUNT if argv[0].startswith("archive-migrate") else ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -103,7 +109,7 @@ class Approval:
 
     def journal_owner(self):
         journals = self.load("direct_journal", "/usr/local/libexec/platform-runner/platform-operator-command")
-        private_journal(journals.journal_file(ACCOUNT), self.trusted)
+        private_journal(journals.journal_file(self.account), self.trusted)
         return journals
 
     def admitted_session(self, native):
@@ -117,10 +123,10 @@ class Approval:
         self.session = self.admitted_session(native)
 
     def qualify(self, github, repo, token):
-        # The role owner holds its exclusive lock until the attempt and its
-        # receipt are done. A recovery may supersede only the latest start.
+        # The role or Console owner holds the lock for this journal until
+        # the job and its receipt are done. Recovery is for the role journal.
         journals = self.journal_owner()
-        entries = journals.journal_entries(ACCOUNT, strict=True)
+        entries = journals.journal_entries(self.account, strict=True)
         # The Grafana provider latch is durable before a PUT. A lost
         # session before that latch may be approved again under a new
         # journal. It cannot become a gateway role recovery.
@@ -145,8 +151,9 @@ class Approval:
         self.ledger = journals, entries
 
     def authorize(self, target, sha):
-        if target != TARGET or sha != self.sha or self.approved is not None or self.ledger is None:
-            raise ValueError("direct request differs from the selected role")
+        expected = ARCHIVE_TARGET if self.mode == "archive-migrate" else TARGET
+        if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
+            raise ValueError("direct request differs from the selected operation")
         libexec = self.shelf / "libexec/platform-runner"
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
         if self.admitted_session(native) != self.session:
@@ -183,20 +190,41 @@ class Approval:
         if self.mode is not None:
             who["operation"] = self.mode
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
-        journals.journal_append(ACCOUNT, {"event": "start", "command": wire + " " + sha, **who}, durable=True)
+        journals.journal_append(self.account, {"event": "start", "command": wire + " " + sha, **who}, durable=True)
         self.approved = (journals, who)
+
+    def archive_reconciliation(self):
+        if self.mode != "archive-migrate-reconcile":
+            raise ValueError("direct request differs from the selected operation")
+        journals = self.journal_owner()
+        entries = journals.journal_entries(ARCHIVE_ACCOUNT, strict=True)
+        latest = next((entry for entry in reversed(entries) if entry.get("event") == "start"), None)
+        if (latest is None or latest["journal"] != self.journal or latest["source"] != self.sha
+                or latest["target"] != ARCHIVE_TARGET or latest.get("operation") != "archive-migrate"
+                or any(entry.get("event") == "end" and entry.get("job") == latest["job"] for entry in entries)):
+            raise ValueError("reconciliation requires the latest unresolved Archive migration")
+        return journals, latest
+
+    def finish_archive_reconciliation(self, attempt, result):
+        native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
+        if self.admitted_session(native) != self.session or result not in (0, 4):
+            raise ValueError("the Archive migration outcome is still uncertain")
+        journals, start = attempt
+        identity = {key: start[key] for key in ("job", "journal", "source", "target", "operation")}
+        state = "reconciled-applied" if result == 0 else "reconciled-pending"
+        journals.journal_append(ARCHIVE_ACCOUNT, {"event": "end", "exit": result, "result": state, **identity}, durable=True)
 
     def status(self):
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
         require_tailnet(native, native.native_admission(self.argv, direct_role=True))
         journals = self.journal_owner()
-        entries = [entry for entry in journals.journal_entries(ACCOUNT, strict=True)
+        entries = [entry for entry in journals.journal_entries(self.account, strict=True)
                    if self.journal in (entry.get("journal"), entry.get("recovery_of"))]
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
-        if start is not None:
+        if start is not None and self.account == ACCOUNT:
             sha = start["source"]
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
@@ -208,7 +236,7 @@ class Approval:
         if self.approved is not None and (result == 0 or self.rehearsal_finished):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
-            journals.journal_append(ACCOUNT, {"event": "end", "exit": result, "result": state, **who}, durable=True)
+            journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
 
 
 def main(argv):
@@ -230,9 +258,12 @@ def main(argv):
     role = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(role)
     approval = Approval(role, trusted_file, shelf, argv)
-    if argv[0] == "status":
+    if argv[0] in ("status", "archive-migrate-status"):
         return approval.status()
     approval.prepare()
+    if approval.account == ARCHIVE_ACCOUNT:
+        console = approval.load("direct_console", shelf / "sbin/platform-console")
+        return console.main(["migrate", sha], direct=approval)
     if approval.mode in (GRAFANA_WRITE, GRAFANA_RECONCILE):
         provider = approval.load("direct_grafana", shelf / "sbin/platform-reviewed-apply")
         result = provider.key_dates_dispatch([approval.mode, sha], direct=approval)
@@ -246,4 +277,4 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except (KeyError, OSError, TypeError, ValueError, RuntimeError):
-        sys.exit("direct gateway role refused or needs reconciliation")
+        sys.exit("direct gateway job refused or needs reconciliation")
