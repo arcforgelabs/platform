@@ -1,5 +1,5 @@
 """Private key-date label repair, loaded only by installed reviewed-apply.
-Grafana supports per-rule PUT; Tofu owns whole groups. Never PUT a group.
+Patch just the overdue rule through the versioned Grafana API.
 """
 import copy
 import hashlib
@@ -8,20 +8,27 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 
 HOST = "arcforgelabs.grafana.net"
 GROUP = "/api/v1/provisioning/folder/arcforge-security/rule-groups/security"
 NAMES = ("Key due within 30 days", "Key past its date")
 WORK = "/var/lib/platform-grafana-key-dates"
+EXPIRY_RECEIPT = "expiry-paging-receipt.json"
+EXPIRY_SEVERITY = '{{ if eq $labels.why "expires" }}critical{{ else }}warning{{ end }}'
+SHA = re.compile(r"[0-9a-f]{40}")
 KEY = "/etc/arcforge/secrets/platform/apply/grafana.env"
 SWITCH = "/etc/arcforge/platform/stack-key-sources.json"
 UID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 LIMIT = 4 * 1024 * 1024
-# Fixed, audited warning definitions from #2117. Refuse changed HCL rather than
-# interpreting comments, expressions or duplicate definitions with a regex.
-SECRETS_SHA256 = "a9d5180c6733d1928c61fc806c48ffac120aa201f1b81d4cbe8d16af4cae7681"
+# Fixed, audited alert definitions. Refuse changed HCL rather than interpreting
+# comments, expressions or duplicate definitions with a regex.
+SECRETS_SHA256 = "dfb1619ff20bf5523a09956b3d6a3505d32b59116451c710edc2c7e56551ab70"
 RULE = "/api/v1/provisioning/alert-rules/"
+API_VERSION = "rules.alerting.grafana.app/v1beta1"
+NAMESPACE = "stacks-1883761"
+VERSIONED_RULE = f"/apis/{API_VERSION}/namespaces/{NAMESPACE}/alertrules/"
 
 
 class Refused(ValueError):
@@ -96,39 +103,81 @@ class API:
     def __init__(self, auth):
         self.auth = auth
         self.targets = set()
+        self.expiry_target = None
 
-    def __call__(self, path=GROUP, body=None):
-        if not (body is None and path == GROUP or
-                body is not None and path in self.targets):
-            raise Refused("unexpected Grafana endpoint")
-        data = self.request(path, body)
-        if body is None:
-            rows, names = inventory(data)
-            self.targets = {RULE + uid for uid in names.values()}
-            for uid in names.values():
-                # Group GET synthesizes provenance, unlike individual GET/PUT.
-                # Verify all common fields before using the stored provenance.
-                detail = self.request(RULE + uid)
-                common = copy.deepcopy(detail)
-                grouped = copy.deepcopy(rows[uid])
-                common.pop("provenance", None)
-                grouped.pop("provenance", None)
-                if (detail.get("provenance") != "api" or
-                        normalized({"rules": [common]}) != normalized({"rules": [grouped]})):
-                    raise Refused("individual key-date rule differs or provenance is not api")
-                rows[uid]["provenance"] = detail["provenance"]
+    def __call__(self):
+        data = self.request(GROUP)
+        rows, names = inventory(data)
+        self.targets = {RULE + uid for uid in names.values()}
+        self.expiry_target = VERSIONED_RULE + names[NAMES[1]]
+        for uid in names.values():
+            # Group GET synthesizes provenance, unlike individual GET.
+            detail = self.request(RULE + uid)
+            common = copy.deepcopy(detail)
+            grouped = copy.deepcopy(rows[uid])
+            common.pop("provenance", None)
+            grouped.pop("provenance", None)
+            if (detail.get("provenance") != "api" or
+                    normalized({"rules": [common]}) != normalized({"rules": [grouped]})):
+                raise Refused("individual key-date rule differs or provenance is not api")
+            rows[uid]["provenance"] = detail["provenance"]
         return data
 
-    def request(self, path, body=None):
-        if not (body is None and path == GROUP or path in self.targets):
+    def expiry_rule(self, uid):
+        path = VERSIONED_RULE + uid
+        if path != self.expiry_target:
+            raise Refused("unexpected Grafana expiry rule")
+        rule = self.request(path)
+        meta = rule.get("metadata") or {}
+        spec = rule.get("spec") or {}
+        folder = (meta.get("annotations") or {}).get("grafana.app/folder")
+        version = meta.get("resourceVersion")
+        if (rule.get("apiVersion") != API_VERSION or rule.get("kind") != "AlertRule"
+                or meta.get("name") != uid or meta.get("namespace") != NAMESPACE
+                or folder != "arcforge-security" or spec.get("title") != NAMES[1]
+                or not isinstance(version, str) or not 0 < len(version) <= 128):
+            raise Refused("the versioned expiry rule identity differs")
+        return rule
+
+    def require_version_guard(self, uid, version):
+        # Probe the same live endpoint and method without sending any rule
+        # fields. Legacy storage can ignore a resourceVersion in the patch.
+        sentinel = "9223372036854775807"
+        stale = sentinel if version != sentinel else "1"
+        self.request(VERSIONED_RULE + uid, version=stale, check_conflict=True)
+
+    def patch_expiry(self, uid, version):
+        return self.request(VERSIONED_RULE + uid, version=version)
+
+    def request(self, path, *, version=None, check_conflict=False):
+        reading = version is None and (path == GROUP or path in self.targets or path == self.expiry_target)
+        writing = version is not None and self.expiry_target is not None and path == self.expiry_target
+        if not (reading or writing) or (check_conflict and not writing):
             raise Refused("unexpected Grafana endpoint")
+        body = None
+        headers = {"Authorization": "Bearer " + self.auth, "Accept": "application/json"}
+        if writing:
+            patch = {"metadata": {"resourceVersion": version}}
+            if not check_conflict:
+                patch["spec"] = {"labels": {"severity": EXPIRY_SEVERITY}}
+            body = json.dumps(patch).encode()
+            headers["Content-Type"] = "application/merge-patch+json"
         connection = http.client.HTTPSConnection(HOST, timeout=30)
         try:
-            connection.request("GET" if body is None else "PUT", path,
-                               body=None if body is None else json.dumps(body).encode(),
-                               headers={"Authorization": "Bearer " + self.auth, "Content-Type": "application/json"})
+            connection.request("PATCH" if writing else "GET", path, body=body, headers=headers)
             response = connection.getresponse()
             raw = response.read(LIMIT + 1)
+            if check_conflict:
+                if response.status == 409 and len(raw) <= LIMIT:
+                    status = decode(raw)
+                    uid = path.rsplit("/", 1)[-1]
+                    message = (f"Operation cannot be fulfilled on alertrules.rules.alerting.grafana.app "
+                               f"{json.dumps(uid)}: the object has been modified; "
+                               "please apply your changes to the latest version and try again")
+                    if (isinstance(status, dict) and status.get("kind") == "Status"
+                            and status.get("reason") == "Conflict" and status.get("message") == message):
+                        return
+                raise Refused("Grafana did not demonstrate resource-version enforcement; no rule write attempted")
             if response.status != 200 or len(raw) > LIMIT:
                 raise Refused("Grafana response refused; reconcile any attempted write")
             data = decode(raw)
@@ -158,8 +207,9 @@ def inventory(group):
         if len(names.get(name, [])) != 1:
             raise Refused("missing or duplicate key-date rule")
         rule = names[name][0]
+        severities = ("high", "critical", "warning", EXPIRY_SEVERITY) if name == NAMES[1] else ("high", "critical", "warning")
         if (not isinstance(rule.get("labels"), dict) or rule.get("labels", {}).get("class") != "security" or
-                rule.get("labels", {}).get("severity") not in ("high", "critical", "warning") or
+                rule.get("labels", {}).get("severity") not in severities or
                 rule.get("notification_settings") is not None or rule.get("record") is not None):
             raise Refused("key-date routing or rule kind differs")
     return rows, {name: names[name][0]["uid"] for name in NAMES}
@@ -174,12 +224,23 @@ def normalized(group):
     return result
 
 
-def expected(group):
-    result = copy.deepcopy(group)
-    rows, names = inventory(result)
-    for uid in names.values():
-        rows[uid]["labels"]["severity"] = "warning"
-    return result
+def key_date_rules(group):
+    rows, names = inventory(group)
+    return normalized({"rules": [rows[uid] for uid in names.values()]})
+
+
+def check_warning_baseline(group, path):
+    if not stat.S_ISREG(trusted(path, private=True).st_mode):
+        raise Refused("warning receipt is not a regular file")
+    with open(path) as stream:
+        receipt = decode(stream.read(LIMIT + 1))
+    if receipt["phase"] != "verified" or not SHA.fullmatch(receipt["source"]):
+        raise Refused("the warning-only deployment is unverified")
+    before = key_date_rules(receipt["after"])
+    if any(rule["labels"]["severity"] != "warning" for rule in before["rules"]):
+        raise Refused("the verified warning rules differ")
+    if before != key_date_rules(group):
+        raise Refused("the live rules differ from the verified warning-only deployment")
 
 
 def save(path, receipt):
@@ -200,50 +261,58 @@ def save(path, receipt):
             os.unlink(stage)
 
 
-def repair(call, path, sha, reconcile=False):
+def verify_outcome(api, receipt, path):
+    live = api()
+    if key_date_rules(live) == key_date_rules(receipt["after"]):
+        if api.expiry_rule(receipt["uid"]).get("spec") != receipt["versioned_spec"]:
+            raise Refused("versioned expiry rule readback differs; reconcile-only")
+        unchanged_group = normalized(live) == normalized(receipt["after"])
+        receipt["phase"] = "verified" if unchanged_group else "verified-with-group-drift"
+        save(path, receipt)
+        if unchanged_group:
+            return 0
+        print("Expiry severity verified; unrelated Grafana rule drift needs review.", file=sys.stderr)
+        return 1
+    if receipt["phase"] == "version-probe" and key_date_rules(live) == key_date_rules(receipt["before"]):
+        print("The Grafana version probe needs reconciliation.", file=sys.stderr)
+        return 1
+    raise Refused("repair unresolved; reconcile-only, no repeat write")
+
+
+def repair(api, path, sha, reconcile=False, *, warning_receipt):
     if os.path.lexists(path):
         trusted(path, private=True)
         with open(path) as stream:
             receipt = decode(stream.read())
         if receipt["source"] != sha:
             raise Refused("retained repair source differs; reconcile original source")
-        live = call()
-        inventory(live)
-        if normalized(live) == normalized(receipt["after"]):
-            receipt["phase"] = "verified"
-            save(path, receipt)
-            return 0
-        raise Refused("repair unresolved; reconcile-only, no repeat write")
+        return verify_outcome(api, receipt, path)
     if reconcile:
         raise Refused("no retained repair to reconcile")
-    before = call()
-    rows, names = inventory(before)
-    after = expected(before)
-    receipt = {"source": sha, "phase": "prepared", "before": before, "after": after}
+    before = api()
+    check_warning_baseline(before, warning_receipt)
+    _, names = inventory(before)
+    uid = names[NAMES[1]]
+    versioned = api.expiry_rule(uid)
+    wanted_spec = copy.deepcopy(versioned["spec"])
+    if (wanted_spec.get("labels") or {}).get("severity") != "warning":
+        raise Refused("versioned expiry rule differs from the warning baseline")
+    wanted_spec["labels"]["severity"] = EXPIRY_SEVERITY
+    version = versioned["metadata"]["resourceVersion"]
+    after = copy.deepcopy(before)
+    next(row for row in after["rules"] if row["uid"] == uid)["labels"]["severity"] = EXPIRY_SEVERITY
+    if normalized(api()) != normalized(before):
+        raise Refused("Grafana group changed before write")
+    receipt = {"source": sha, "phase": "version-probe", "before": before, "after": after,
+               "uid": uid, "versioned_spec": wanted_spec}
     save(path, receipt)
-    current = copy.deepcopy(before)
-    for uid in names.values():
-        if rows[uid]["labels"]["severity"] == "warning":
-            continue
-        if normalized(call()) != normalized(current):
-            raise Refused("Grafana group changed before write; reconcile-only")
-        body = copy.deepcopy(rows[uid])
-        body["labels"]["severity"] = "warning"
-        receipt["phase"] = "write-attempted"
-        save(path, receipt)  # Durable BEFORE sending any PUT.
-        reply = call("/api/v1/provisioning/alert-rules/" + uid, body)
-        if normalized({"rules": [reply]}) != normalized({"rules": [body]}):
-            raise Refused("Grafana write response differs; reconcile-only")
-        next(row for row in current["rules"] if row["uid"] == uid)["labels"]["severity"] = "warning"
-        live = call()
-        inventory(live)
-        if normalized(live) != normalized(current):
-            raise Refused("Grafana readback differs; reconcile-only")
-    if normalized(call()) != normalized(after):
-        raise Refused("final Grafana readback differs; reconcile-only")
-    receipt["phase"] = "verified"
+    api.require_version_guard(uid, version)
+    receipt["phase"] = "write-attempted"
     save(path, receipt)
-    return 0
+    reply = api.patch_expiry(uid, version)
+    if reply.get("spec") != wanted_spec:
+        raise Refused("Grafana write response differs; reconcile-only")
+    return verify_outcome(api, receipt, path)
 
 
 def check_source(root, owner):
@@ -254,7 +323,7 @@ def check_source(root, owner):
                 raise Refused("installed repair owner differs from selected source")
     with open(root + "/tofu/grafana/secrets.tf", "rb") as stream:
         if hashlib.sha256(stream.read()).hexdigest() != SECRETS_SHA256:
-            raise Refused("reviewed key-date severity differs from fixed warning source")
+            raise Refused("reviewed key-date severity differs from fixed expiry source")
 
 
 def receipt_directory():
@@ -280,5 +349,7 @@ def receipt_directory():
 def run(rs, root, owner, argv):
     check_source(root, owner)
     receipt_directory()
-    # One fixed latch across sources, not a retry slot per commit.
-    return repair(API(credential(rs)), WORK + "/receipt.json", argv[1], argv[0].endswith("-reconcile"))
+    # Preserve the verified warning change and retain a single fixed receipt
+    # for the newly authorized expiry policy.
+    return repair(API(credential(rs)), os.path.join(WORK, EXPIRY_RECEIPT), argv[1],
+                  argv[0].endswith("-reconcile"), warning_receipt=os.path.join(WORK, "receipt.json"))

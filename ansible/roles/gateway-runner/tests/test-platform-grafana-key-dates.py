@@ -39,48 +39,71 @@ def fixture():
         result["for"] = result.pop("for_")
         return result
     return dict(title="security", folderUid="arcforge-security", interval=60,
-                rules=[rule("near", m.NAMES[0], "high"), rule("past", m.NAMES[1], "critical"),
+                rules=[rule("near", m.NAMES[0], "warning"), rule("past", m.NAMES[1], "warning"),
                        rule("wazuh", "Wazuh critical event", "critical"),
                        rule("gateway", "Gateway silent", "critical")])
+
+
+def warning_receipt(folder):
+    path = str(Path(folder) / "receipt.json")
+    m.save(path, {"source": "a" * 40, "phase": "verified", "after": fixture()})
+    return path
 
 
 class Fake:
     def __init__(self):
         self.group = fixture()
         self.writes = []
+        self.probes = []
         self.gets = 0
         self.fail = None
         self.mutate = None
+        self.extra_spec = {}
 
-    def __call__(self, path=m.GROUP, body=None):
-        if body is None:
-            self.gets += 1
-            if self.mutate:
-                self.mutate(self)
-            return copy.deepcopy(self.group)
-        self.writes.append((path, copy.deepcopy(body)))
+    def __call__(self):
+        self.gets += 1
+        if self.mutate:
+            self.mutate(self)
+        return copy.deepcopy(self.group)
+
+    def expiry_rule(self, uid):
+        rule = next(r for r in self.group["rules"] if r["uid"] == uid)
+        return {"apiVersion": m.API_VERSION, "kind": "AlertRule",
+                "metadata": {"name": uid, "namespace": m.NAMESPACE,
+                             "resourceVersion": "7", "annotations": {"grafana.app/folder": "arcforge-security"}},
+                "spec": {"title": rule["title"], "labels": copy.deepcopy(rule["labels"]),
+                         "annotations": copy.deepcopy(rule["annotations"]), **self.extra_spec}}
+
+    def require_version_guard(self, uid, version):
+        self.probes.append((uid, version))
+        if self.fail == "unguarded":
+            raise m.Refused("Grafana did not demonstrate resource-version enforcement")
+        if self.fail == "lost-probe":
+            raise OSError("lost metadata probe response")
+
+    def patch_expiry(self, uid, version):
+        self.writes.append((uid, version))
         if self.fail == "before":
             raise OSError("private transport detail")
-        uid = path.rsplit("/", 1)[-1]
-        for index, rule in enumerate(self.group["rules"]):
-            if rule["uid"] == uid:
-                self.group["rules"][index] = copy.deepcopy(body)
+        if self.fail == "conflict":
+            self.group["rules"][1]["annotations"]["triage"] = "concurrent edit"
+            raise m.Refused("version changed")
+        next(r for r in self.group["rules"] if r["uid"] == uid)["labels"]["severity"] = m.EXPIRY_SEVERITY
         if self.fail == "after":
             raise OSError("lost successful response")
-        if self.fail == "second" and len(self.writes) == 2:
-            raise OSError("partial completion")
         if self.fail == "response":
             return {"message": "invalid response"}
         if self.fail == "readback":
             self.group["rules"][2]["labels"]["severity"] = "warning"
-        return copy.deepcopy(body)
+        return self.expiry_rule(uid)
 
 
 class Repair(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.path = self.temp.name + "/receipt.json"
+        self.path = self.temp.name + "/" + m.EXPIRY_RECEIPT
+        self.prior = warning_receipt(self.temp.name)
         # Only filesystem trust is substituted. Actual receipt fsync/rename runs.
         self.trust = patch.object(m, "trusted", side_effect=lambda p, **kw: Path(p).stat())
         self.trust.start()
@@ -88,27 +111,31 @@ class Repair(unittest.TestCase):
         self.api = Fake()
 
     def run_repair(self, **kw):
-        return m.repair(self.api, self.path, SHA, **kw)
+        return m.repair(self.api, self.path, SHA, warning_receipt=self.prior, **kw)
 
-    def test_only_two_labels_full_fields_other_critical_rules_and_idempotency(self):
-        before = copy.deepcopy(self.api.group)
+    def test_only_overdue_label_changes_and_warning_receipt_is_preserved(self):
+        wanted = copy.deepcopy(self.api.group)
+        wanted["rules"][1]["labels"]["severity"] = m.EXPIRY_SEVERITY
+        previous = Path(self.prior).read_bytes()
         self.assertEqual(self.run_repair(), 0)
-        self.assertEqual(self.api.group, m.expected(before))
-        self.assertEqual(len(self.api.writes), 2)
-        for path, body in self.api.writes:
-            old = next(r for r in before["rules"] if r["uid"] == body["uid"])
-            want = copy.deepcopy(old)
-            want["labels"]["severity"] = "warning"
-            self.assertEqual(body, want)
-            self.assertTrue(path.startswith("/api/v1/provisioning/alert-rules/"))
+        self.assertEqual(self.api.group, wanted)
+        self.assertEqual(self.api.writes, [("past", "7")])
         self.assertEqual(self.run_repair(), 0)
         self.assertEqual(self.run_repair(reconcile=True), 0)
-        self.assertEqual(len(self.api.writes), 2)
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(Path(self.prior).read_bytes(), previous)
 
-    def test_already_warning_writes_nothing(self):
-        self.api.group = m.expected(self.api.group)
-        self.assertEqual(self.run_repair(), 0)
+    def test_unverified_predecessor_and_changed_query_refuse_before_any_write(self):
+        prior = json.loads(Path(self.prior).read_text())
+        Path(self.prior).write_text(json.dumps(prior | {"phase": "write-attempted"}))
+        with self.assertRaisesRegex(m.Refused, "unverified"):
+            self.run_repair()
+        warning_receipt(self.temp.name)
+        self.api.group["rules"][1]["data"][0]["model"]["expr"] = "changed"
+        with self.assertRaisesRegex(m.Refused, "live rules differ"):
+            self.run_repair()
         self.assertEqual(self.api.writes, [])
+        self.assertFalse(Path(self.path).exists())
 
     def test_absent_duplicate_wrong_group_uid_and_rule_routing(self):
         for mutate in (lambda g: g["rules"].pop(0),
@@ -135,9 +162,9 @@ class Repair(unittest.TestCase):
         self.assertEqual(self.api.writes, [])
 
     def test_errors_partial_write_and_lost_response_never_retry(self):
-        for failure in ("before", "after", "second", "response", "readback"):
+        for failure in ("before", "after", "response"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
-                self.path = folder + "/receipt.json"
+                self.path = folder + "/" + m.EXPIRY_RECEIPT
                 self.api = Fake()
                 self.api.fail = failure
                 with self.assertRaises((m.Refused, OSError, KeyError)):
@@ -152,12 +179,55 @@ class Repair(unittest.TestCase):
                 self.assertEqual(len(self.api.writes), count)
                 self.assertEqual(json.loads(Path(self.path).read_text())["source"], SHA)
 
+    def test_accepted_or_lost_probe_latches_and_allows_readback_only(self):
+        for mode, error in (("unguarded", m.Refused), ("lost-probe", OSError)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                self.path = folder + "/" + m.EXPIRY_RECEIPT
+                self.api = Fake()
+                self.api.fail = mode
+                with self.assertRaises(error):
+                    self.run_repair()
+                self.assertEqual(json.loads(Path(self.path).read_text())["phase"], "version-probe")
+                self.assertEqual(self.run_repair(reconcile=True), 1)
+                self.assertEqual(self.run_repair(), 1)
+                self.assertEqual(self.api.probes, [("past", "7")])
+                self.assertEqual(self.api.writes, [])
+
+    def test_version_conflict_leaves_the_other_edit_and_never_repeats_patch(self):
+        self.api.fail = "conflict"
+        with self.assertRaisesRegex(m.Refused, "version changed"):
+            self.run_repair()
+        self.assertEqual(self.api.group["rules"][1]["annotations"]["triage"], "concurrent edit")
+        self.assertEqual(self.api.group["rules"][1]["labels"]["severity"], "warning")
+        with self.assertRaisesRegex(m.Refused, "reconcile-only"):
+            self.run_repair(reconcile=True)
+        self.assertEqual(self.api.writes, [("past", "7")])
+
+    def test_lost_response_with_other_group_drift_reports_verified_target(self):
+        self.api.fail = "after"
+        with self.assertRaises(OSError):
+            self.run_repair()
+        self.api.group["rules"][2]["labels"]["severity"] = "high"
+        self.assertEqual(self.run_repair(reconcile=True), 1)
+        self.assertEqual(json.loads(Path(self.path).read_text())["phase"], "verified-with-group-drift")
+        self.assertEqual(self.api.writes, [("past", "7")])
+
+    def test_lost_response_reconcile_checks_versioned_spec_too(self):
+        self.api.fail = "after"
+        with self.assertRaises(OSError):
+            self.run_repair()
+        self.api.extra_spec = {"futureField": "changed independently"}
+        with self.assertRaisesRegex(m.Refused, "versioned expiry rule readback differs"):
+            self.run_repair(reconcile=True)
+        self.assertEqual(json.loads(Path(self.path).read_text())["phase"], "write-attempted")
+        self.assertEqual(self.api.writes, [("past", "7")])
+
     def test_source_mismatch_and_reconcile_without_receipt(self):
         with self.assertRaisesRegex(m.Refused, "no retained"):
             self.run_repair(reconcile=True)
         self.run_repair()
         with self.assertRaisesRegex(m.Refused, "source differs"):
-            m.repair(self.api, self.path, "e" * 40)
+            m.repair(self.api, self.path, "e" * 40, warning_receipt=self.prior)
 
     def test_exact_reviewed_source_and_warning_contract(self):
         m.check_source(str(ROOT), str(FILES / "platform-reviewed-apply"))
@@ -186,9 +256,25 @@ class APIBoundary(unittest.TestCase):
     def connection(self, fake, calls, provenance="api", mismatch=False):
         response = {}
         def request(method, path, body=None, headers=None):
-            calls.append((method, path, headers))
-            if method == "PUT":
-                result = fake(path, json.loads(body))
+            payload = json.loads(body) if body is not None else None
+            calls.append((method, path, headers, payload))
+            response["status"] = 200
+            if method == "PATCH":
+                uid = path.rsplit("/", 1)[-1]
+                actual_version = fake.expiry_rule(uid)["metadata"]["resourceVersion"]
+                supplied_version = payload["metadata"]["resourceVersion"]
+                if supplied_version != actual_version:
+                    response["status"] = 409
+                    result = {"kind": "Status", "reason": "Conflict", "message": (
+                        'Operation cannot be fulfilled on alertrules.rules.alerting.grafana.app "past": '
+                        "the object has been modified; please apply your changes to the latest version and try again"
+                    )}
+                elif "spec" in payload:
+                    result = fake.patch_expiry(uid, supplied_version)
+                else:
+                    result = fake.expiry_rule(uid)
+            elif path.startswith(m.VERSIONED_RULE):
+                result = fake.expiry_rule(path.rsplit("/", 1)[-1])
             elif path == m.GROUP:
                 result = fake()
                 for row in result["rules"]:
@@ -200,20 +286,20 @@ class APIBoundary(unittest.TestCase):
                     result["annotations"]["triage"] = "concurrent edit"
             response["data"] = json.dumps(result).encode()
         return types.SimpleNamespace(request=request,
-            getresponse=lambda: types.SimpleNamespace(status=200, read=lambda n: response["data"]), close=lambda: None)
+            getresponse=lambda: types.SimpleNamespace(status=response["status"], read=lambda n: response["data"]), close=lambda: None)
 
     def test_fixed_host_no_redirect_proxy_or_group_write(self):
         calls = []
         connection = self.connection(Fake(), calls)
         with patch.object(m.http.client, "HTTPSConnection", return_value=connection) as connect:
-            result = m.API("test")(m.GROUP)
+            result = m.API("test")()
             self.assertEqual(result["rules"][:2], fixture()["rules"][:2])
             self.assertEqual(len(calls), 3)
             self.assertEqual(connect.call_count, 3)
             connect.assert_called_with("arcforgelabs.grafana.net", timeout=30)
-            for path, body in (("https://evil.invalid", None), (m.GROUP, {}), ("/api/v1/provisioning/alert-rules/../x", {})):
+            for path, version in (("https://evil.invalid", None), (m.GROUP, "7"), (m.RULE + "../x", "7")):
                 with self.assertRaises(m.Refused):
-                    m.API("test")(path, body)
+                    m.API("test").request(path, version=version)
 
     def test_official_group_get_and_individual_put_provenance_complete_both_rules(self):
         fake, calls = Fake(), []
@@ -221,14 +307,29 @@ class APIBoundary(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(m.http.client, "HTTPSConnection", return_value=connection), \
                 patch.object(m, "trusted", side_effect=lambda p, **kw: Path(p).stat()):
-            path = folder + "/receipt.json"
+            path = folder + "/" + m.EXPIRY_RECEIPT
+            prior = warning_receipt(folder)
             api = m.API("test")
-            self.assertEqual(m.repair(api, path, SHA), 0)
-            self.assertEqual(len(fake.writes), 2)
-            self.assertEqual(fake.group, m.expected(fixture()))
-            self.assertEqual(m.repair(api, path, SHA, reconcile=True), 0)
-            self.assertEqual(len(fake.writes), 2)
-            self.assertTrue(all("X-Disable-Provenance" not in headers for _, _, headers in calls))
+            self.assertEqual(m.repair(api, path, SHA, warning_receipt=prior), 0)
+            self.assertEqual(len(fake.writes), 1)
+            wanted = fixture()
+            wanted["rules"][1]["labels"]["severity"] = m.EXPIRY_SEVERITY
+            self.assertEqual(fake.group, wanted)
+            self.assertEqual(m.repair(api, path, SHA, reconcile=True, warning_receipt=prior), 0)
+            with self.assertRaises(m.Refused):
+                api.patch_expiry("near", "7")
+            with self.assertRaises(m.Refused):
+                api.request(m.RULE + "past", version="7")
+            effects = [(path, headers["Content-Type"], payload) for method, path, headers, payload in calls
+                       if method != "GET"]
+            self.assertEqual(effects, [
+                (m.VERSIONED_RULE + "past", "application/merge-patch+json",
+                 {"metadata": {"resourceVersion": "9223372036854775807"}}),
+                (m.VERSIONED_RULE + "past", "application/merge-patch+json",
+                 {"metadata": {"resourceVersion": "7"}, "spec": {"labels": {"severity": m.EXPIRY_SEVERITY}}}),
+            ])
+            self.assertEqual(len(fake.writes), 1)
+            self.assertTrue(all("X-Disable-Provenance" not in headers for _, _, headers, _ in calls))
 
     def test_unknown_provenance_and_individual_mismatch_refuse_before_writes(self):
         for provenance, mismatch in (("", False), ("file", False), ("other", False), ("api", True)):
@@ -239,6 +340,40 @@ class APIBoundary(unittest.TestCase):
                 with self.assertRaisesRegex(m.Refused, "individual key-date rule"):
                     m.API("test")()
                 self.assertEqual(fake.writes, [])
+
+    def test_versioned_identity_and_resource_version_are_required(self):
+        fake = Fake()
+        api = m.API("test")
+        api.expiry_target = m.VERSIONED_RULE + "past"
+        expected = fake.expiry_rule("past")
+        with patch.object(api, "request", return_value=expected):
+            self.assertEqual(api.expiry_rule("past")["metadata"]["resourceVersion"], "7")
+            for key, value in (("resourceVersion", ""), ("namespace", "default"), ("name", "near")):
+                with self.subTest(key=key):
+                    wrong = copy.deepcopy(expected)
+                    wrong["metadata"][key] = value
+                    with patch.object(api, "request", return_value=wrong), self.assertRaises(m.Refused):
+                        api.expiry_rule("past")
+
+    def test_remote_version_one_uses_a_nonadjacent_probe_version(self):
+        api = m.API("test")
+        api.expiry_target = m.VERSIONED_RULE + "past"
+        with patch.object(api, "request") as request:
+            api.require_version_guard("past", "1")
+        request.assert_called_once_with(api.expiry_target, version="9223372036854775807", check_conflict=True)
+
+    def test_transport_refuses_unqualified_version_conflicts(self):
+        api = m.API("test")
+        api.expiry_target = m.VERSIONED_RULE + "past"
+        for code, message in ((200, "The object has been modified"),
+                              (409, "Managed by another owner; the object has been modified")):
+            response = {"kind": "Status", "reason": "Conflict", "message": message}
+            connection = types.SimpleNamespace(request=lambda *a, **kw: None,
+                getresponse=lambda: types.SimpleNamespace(status=code, read=lambda n: json.dumps(response).encode()),
+                close=lambda: None)
+            with self.subTest(code=code), patch.object(m.http.client, "HTTPSConnection", return_value=connection):
+                with self.assertRaisesRegex(m.Refused, "version enforcement"):
+                    api.require_version_guard("past", "7")
 
     def test_response_errors(self):
         for status, data in ((302, b'{}'), (403, b'{}'), (500, b'{}'), (200, b'bad'),
@@ -262,7 +397,7 @@ class Custody(unittest.TestCase):
                 patch.object(m, "trusted", side_effect=lambda p, **kw: Path(p).stat()), \
                 patch.object(m.os, "fsync", side_effect=sync), \
                 patch.object(m, "check_source"), patch.object(m, "credential", return_value="test"), \
-                patch.object(m, "repair", side_effect=lambda *a: events.append("repair") or 0):
+                patch.object(m, "repair", side_effect=lambda *a, **kw: events.append("repair") or 0):
             self.assertEqual(m.run(None, "unused", "unused", ["grafana-key-dates", SHA]), 0)
             self.assertEqual(events, [parent + "/latch", parent, "repair"])
             events.clear()
@@ -298,7 +433,8 @@ class Admission(unittest.TestCase):
                 events.append(("lock", name, kw.get("shared", False)))
                 return 123
             source = types.SimpleNamespace(snapshot=lambda sha: events.append("snapshot") or folder)
-            module = types.SimpleNamespace(WORK=folder, check_source=lambda *a: events.append("source-bytes"),
+            module = types.SimpleNamespace(WORK=folder, EXPIRY_RECEIPT=m.EXPIRY_RECEIPT,
+                check_source=lambda *a: events.append("source-bytes"),
                 run=lambda *a: events.append("effect") or 0)
             github = types.SimpleNamespace(github=None, installation_token=lambda *a: "private")
             rs = types.SimpleNamespace(CONFIG=str(config), LOCK_DIR=folder, ROLE_LOCK="gateway-role", LIBEXEC=folder,
@@ -340,7 +476,7 @@ class Admission(unittest.TestCase):
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
                 self.assertNotIn("effect", events)
                 events.clear()
-                (Path(folder) / "receipt.json").touch()
+                (Path(folder) / m.EXPIRY_RECEIPT).touch()
                 self.assertEqual(ra.key_dates_dispatch(["grafana-key-dates", SHA], direct=direct), 1)
                 self.assertNotIn("journal", events)
                 self.assertNotIn("effect", events)

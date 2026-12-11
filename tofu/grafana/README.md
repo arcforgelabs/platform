@@ -4,14 +4,14 @@
 
 Use the fixed installed route when unrelated stack changes prevent a full apply:
 
-- `2117 grafana-key-dates SHA` changes only the two existing key-date severity labels to `warning`.
+- `2117 grafana-key-dates SHA` changes the severity of **Key past its date** so only recorded expiries page.
 - `2117 grafana-key-dates-reconcile SHA` reads the retained attempt and live group. It never repeats a write.
 
 For Samuel on the enrolled workstation, use the pinned hardware SSH profile
 and the existing Staff Keycloak approval directly on the gateway:
 
 - `sudo -n platform-role-direct grafana-key-dates SHA JOURNAL` asks for a fresh
-  approval showing Grafana daily email, the gateway, the exact commit and journal.
+  approval showing Grafana expiry paging, the gateway, the exact commit and journal.
 - `sudo -n platform-role-direct grafana-key-dates-reconcile SHA JOURNAL` reads
   the existing provider receipt and live rules without starting another write.
 - `sudo -n platform-role-direct status JOURNAL` reads the direct approval receipt.
@@ -21,46 +21,51 @@ gateway and `JOURNAL` with the recorded deployment journal. Direct approval
 uses the same fixed provider owner as the Arc/Haven commands. An interrupted
 Grafana write is reconciled through the Grafana owner, never through a full
 gateway role recovery.
-The source must first pass the normal attended installation and activation route.
-The gateway needs the new selector and sudo rule, not just the tool shelf.
-Use the normal full role route if tools-only detects these non-shelf changes.
+First install the reviewed source with the attended full gateway role. This
+installs both the register exporter and timer and the scoped Grafana writer.
 Refresh the Haven client through its existing `openbao-operator-client-haven` owner.
 Keep the Deploy record and independent review. A merge installs nothing.
 
 The owner is `platform-reviewed-apply` with its shelf module `platform-grafana-key-dates`.
 It uses the existing Grafana apply credential through its current custody owner.
 It takes the existing `grafana` stack lock and shared gateway role lock.
-It verifies the installed owner bytes, activated source receipt, and exact audited warning-source hash.
-The fixed hash binds `secrets.tf` from #2117; changed definitions require a reviewed owner update.
+It verifies the installed owner bytes, activated source receipt, and exact audited `secrets.tf` hash.
+Before making a new change, it matches the two live key-date rules to the verified warning-only receipt from #2211.
 It never changes Tofu state or advances the whole-stack applied floor.
 
 The provider at 4.47.0 writes an entire rule group, not one nested label.
 A targeted group plan would also carry an unrelated annotation change.
 The maintained [provider source](https://github.com/grafana/terraform-provider-grafana/blob/v4.47.0/internal/resources/grafana/resource_alerting_rule_group.go)
-uses Grafana's provisioning API. This route uses that API's per-rule PUT instead.
+uses Grafana's legacy provisioning API. This route reads that API for
+comparison and uses the [versioned alert rules API](https://grafana.com/docs/grafana-cloud/learn-and-build/developer-resources/api-reference/http-api/alert-rules/)
+to merge-patch the overdue rule's severity with its observed resource version.
 It checks the fixed stack, folder, group, unique rule names and live UIDs.
 It checks each target with an individual GET because group GET does not return stored provenance.
 Both targets must have `api` provenance. A different value stops before any write.
-It checks all common fields, then uses the verified individual provenance for PUT and readback.
-It preserves every returned rule field, including unknown fields, except the two labels.
+It compares the individual rules with the group and the verified warning
+receipt. The patch sends only the resource version and the severity template
+of **Key past its date**.
 It sends no provenance override and never writes the group, tokens, policy or IRM.
 The two rules must use the existing policy tree, not rule-level notification settings.
 
 The owner syncs the receipt directory and its parent before the first provider write.
-Before each PUT, the owner saves and syncs a root-only receipt at
-`/var/lib/platform-grafana-key-dates/receipt.json`. It reads the full group before
-and after each write. All other fields must match; only server update timestamps may differ.
-A lost response, error, partial result, concurrent edit or readback mismatch stops the job.
-Every later call is reconcile-only once the receipt exists, even with a new source.
-Do not delete the receipt or retry the remaining rule. Resolve the evidence under
-the same Deploy; any further write needs an explicit reviewed owner repair.
-An unchanged, verified repeat sends no PUT.
+The owner saves and syncs a root-only receipt before its single PATCH at
+`/var/lib/platform-grafana-key-dates/expiry-paging-receipt.json`. It preserves
+the previous `receipt.json` and reads the full group before and after changing
+the severity template. Only the target label and server update timestamps may
+differ. A lost response or mismatched readback requires reconciliation with the
+original source. The receipt prevents further provider writes through this operation.
 
-Grafana provides no conditional-write contract here. Local locks exclude Platform
-writers, not a concurrent human edit in Grafana. Keep the two rules free from
-outside edits during the cut. A race can be detected after a write, not prevented.
-Live API acceptance, unchanged critical rules, daily email routing, and no new IRM
-page remain operator checks. Offline fixtures do not prove delivery.
+The owner saves the receipt and then sends a metadata-only patch with a
+stale resource version. It requires the same live endpoint to reject it
+as a stale write before sending any rule fields. An accepted or uncertain
+probe leaves the receipt in place for reconciliation.
+Legacy storage that ignores the version stops at this check. The owner also
+checks the full group around the write and reports unrelated drift separately
+from a verified severity change.
+After deployment, check live routing for a recorded expiry and a maintenance
+reminder. Confirm that other critical rules retain their severity and that
+only the expiry uses the phone route.
 
 Focused proof: `python3 -I ansible/roles/gateway-runner/tests/test-platform-grafana-key-dates.py`.
 The existing reviewed-apply test entrypoint also runs these cases in CI.
@@ -154,9 +159,8 @@ role runs with Samuel.
 
 ## Key expiry family
 
-Key dates are maintenance reminders, not proof of an outage or compromise.
-Both upcoming and overdue dates send warning email once a day, never a
-phone call or page. The source is
+Upcoming key dates and overdue maintenance dates send daily warning email.
+A recorded expiry that has passed uses the critical phone route. The source is
 [`docs/secrets/register.toml`](../../docs/secrets/register.toml). A daily
 timer on prod-forge-gateway (gateway-runner role) writes
 `/var/lib/arcforge/metrics/secret_register.prom`, and Alloy sends it. See
@@ -165,7 +169,7 @@ timer on prod-forge-gateway (gateway-runner role) writes
 | Rule (folder `arcforge-security`) | Severity | Fires when |
 |---|---|---|
 | Key due within 30 days | warning: email once a day, no page | A row's next date is 30 days away or less, and has not come |
-| Key past its date | warning: email once a day, no page | The date has come (00:00 UTC on that date) |
+| Key past its date | Critical pager for `expires`; daily warning email for other fields | The reported date has come (00:00 UTC on that date) |
 | Key register not read | high | The last complete read is more than 2 days old, or the gateway's Alloy reports and no register series exists |
 
 The alert text holds labels only: key id, vendor, owner, why (the date
@@ -180,11 +184,10 @@ also fire before Alloy runs on the gateway (Deploy #728). So a silent
 gateway pages once, and this rule waits for Alloy.
 
 A row changes in Grafana only after a gateway-runner role run copies the new
-register. A key past its date sends a warning email once a day, with no IRM
-notification. Existing IRM groups need acknowledgement and manual closure;
-the severity change does not close them. This continues
-until a pull request changes the row and a role run copies it, which can
-take days.
+register. At UTC midnight the exporter reports a recorded expiry ahead of
+any earlier maintenance date. It still publishes one series per dated row.
+The source alert clears after an updated register reaches Grafana. Existing
+IRM groups may still need acknowledgement and closure.
 
 The `old-gateway-keys` retirement review remains open in #231 with no reminder
 date. The `linode-stack-tokens` reminder tracks the verified expiry of the old tokens.
@@ -350,9 +353,9 @@ place of the count.
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
 | 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a journal. |
 | 11 | Samuel and agent | Gate tests 1 to 14 below, on the same journal. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
-| 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. Otherwise "Key past its date" fires at once. Key-date rules always send warning email only, regardless of IRM. |
+| 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. The current register may already contain expired dates. Those reminders use the critical pager when IRM is enabled. |
 | 13 | Agent | Needs Alloy on the gateway (Deploy #728, step 2). Without it, the register series never reach Grafana and no key rule fires. |
-| 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a journal. It installs the reader, the register copy and the timer, and the first read follows in 5 to 35 minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
+| 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a journal. It installs the reader, the register copy and the timer, and the timer refreshes the register within minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
 | 15 | Agent | Plan `tofu/grafana` by hand, then apply, with a journal. The plan adds the three key rules. If no `tofu/grafana` apply ran since #1101, it also has the two IRM gate changes. Any other change is drift. Then gate tests 15 to 17. |
 
 Expected high emails from the gateway file watch (rule 100312):

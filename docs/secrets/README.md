@@ -35,19 +35,22 @@ The remint work owns the remint paths and revoke checklist.
 Grafana sends the reminders (Samuel's choice, 12 Nov 2026). The daily GitHub job is gone (#967).
 
 1. Each gateway-runner role run copies this file and `scripts/secrets/expiry-watch` to prod-forge-gateway, at the role run's commit. A merge alone changes nothing on the gateway: a changed row reaches Grafana only after the next role run.
-2. Once a day, the timer `platform-secret-register.timer` runs `expiry-watch --textfile`. It writes `/var/lib/arcforge/metrics/secret_register.prom`, the Alloy text file folder. The service runs as a dynamic user in the group `alloy`, with no capability and no network. It cannot see `/etc/arcforge/secrets` or the tofu state keys.
-3. Alloy sends one series per dated live or retire row: `arcforge_secret_next_date_timestamp_seconds`, the Unix time of the row's next date (`expires`, `rotate_by`, `check_by` or `retire_by`) at 00:00 UTC. The labels are `id`, `vendor`, `owner`, `kind`, `state`, `why` (the date field) and `date`. No title, note, scope or `lives` text leaves the gateway. Alloy also sends `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds`.
+2. At UTC midnight and after a timer restart, `platform-secret-register.timer` runs `expiry-watch --textfile`. It writes `/var/lib/arcforge/metrics/secret_register.prom`, the Alloy text file folder. The service runs as a dynamic user in the group `alloy`, with no capability and no network. It cannot see `/etc/arcforge/secrets` or the tofu state keys.
+3. Alloy sends one series per dated live or retire row: `arcforge_secret_next_date_timestamp_seconds`, the Unix time of the row's next date (`expires`, `rotate_by`, `check_by` or `retire_by`) at 00:00 UTC. The exporter selects the earliest date until a recorded expiry passes, then publishes that expiry even if a maintenance deadline was earlier. The labels are `id`, `vendor`, `owner`, `kind`, `state`, `why` (the date field) and `date`. No title, note, scope or `lives` text leaves the gateway. Alloy also sends `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds`.
 4. Grafana (`tofu/grafana/secrets.tf`, folder `arcforge-security`) sends:
 
 | Rule | Severity | Fires when |
 |---|---|---|
 | Key due within 30 days | warning: email once a day, no page | A row's next date is 30 days away or less |
-| Key past its date | warning: email once a day, no page | The next date has come (00:00 UTC on that date) |
+| Key past its date | Critical pager for `expires`; daily warning email for other date fields | The reported date has come (00:00 UTC on that date) |
 | Key register not read | high | No complete read for 2 days, or the gateway's Alloy reports and no register series exists |
+
+Expiry dates cross at 00:00 UTC. The next register refresh, Alloy scrape and
+five-minute Grafana pending period can delay the page by several minutes.
 
 A register with a problem (`--check` fails) writes nothing. The old file stays, and "Key register not read" fires 2 days later. So keep `--check` green: it runs in CI.
 
-The alert closes when the row has a new date and a role run has copied it. Until then a key past its date stays visible and sends a warning email once a day. Existing IRM groups need acknowledgement and manual closure; the severity change does not close them. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a journal.
+The alert closes when the row has a new date and a role run has copied it. The reminder stays active until that change reaches Grafana. Recorded expiry dates come from the register and are evaluated without calling the credential provider. Existing IRM groups need acknowledgement and manual closure; the severity change does not close them. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a journal.
 
 Run it by hand:
 
