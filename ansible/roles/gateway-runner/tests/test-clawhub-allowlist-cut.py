@@ -154,7 +154,7 @@ workspace=''
         name = "arcforge-platform-tfstate-keycloak-rehearsal"
         settings = dict(name=name, account_id="fdc03af65091401927c0557d895df743",
                         location="oc", storage_class="Standard")
-        return dict(applyable=action == "create", resource_changes=[dict(
+        return dict(resource_changes=[dict(
             address=REHEARSAL_BUCKET, change=dict(actions=[action],
                 before=None if action == "create" else settings, after=settings, after_unknown={"id": True})
         )], output_changes={"state_buckets": dict(actions=["update"], before={"existing": "existing"},
@@ -175,7 +175,7 @@ workspace=''
         self.assertNotIn("tofu apply", result.stdout)
 
     def test_rehearsal_refuses_other_changes_before_writing(self):
-        for violation in ("extra-bucket", "replacement", "wrong-account", "unknown-name", "output-removal", "import"):
+        for violation in ("extra-bucket", "replacement", "wrong-account", "unknown-name", "output-removal", "not-applyable", "import"):
             with self.subTest(violation=violation):
                 data = self.rehearsal_plan()
                 change = data["resource_changes"][0]["change"]
@@ -189,6 +189,8 @@ workspace=''
                     change["after_unknown"]["name"] = True
                 elif violation == "output-removal":
                     del data["output_changes"]["state_buckets"]["after"]["existing"]
+                elif violation == "not-applyable":
+                    data["applyable"] = False
                 else:
                     change["importing"] = {"id": "existing"}
                 result = self.rehearsal_apply(data)

@@ -2150,7 +2150,7 @@ outputs = {name: delta for name, delta in plan.get("output_changes", {}).items()
 if change["actions"] == ["no-op"] and not outputs:
     print("present")
     sys.exit()
-if change["actions"] != ["create"] or change.get("before") is not None or plan.get("applyable") is not True:
+if change["actions"] != ["create"] or change.get("before") is not None or plan.get("applyable") is False:
     refuse()
 if outputs:
     if outputs.keys() != {"state_buckets"}:
