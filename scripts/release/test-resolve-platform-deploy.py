@@ -111,6 +111,15 @@ class ReleaseCutTests(unittest.TestCase):
                 tool["verify_ci"](sha, "main", get)
             runs.pop()
 
+        gate["head_sha"] = sha
+        runs[:] = [{**good, "head_branch": "release/2026.12.10"}]
+        tool["verify_ci"](sha, "release/2026.12.11", get)
+        with self.assertRaisesRegex(ValueError, "no Platform CI run"):
+            tool["verify_ci"](sha, "main", get)
+        runs.append({**good, "head_branch": "release/2026.12.11", "status": "in_progress"})
+        with self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
+            tool["verify_ci"](sha, "release/2026.12.11", get)
+
     def test_last_published_beta_ignores_other_trains_and_drafts(self):
         most_recent = release("v2026.12.10-beta.2", prerelease=True)
         entries = [most_recent, release("v2026.12.10-beta.3", draft=True, prerelease=True),

@@ -27,6 +27,7 @@ PUBLICATION_RECORD = "platform-release.json"
 ATTESTATION_LABEL = "<!-- platform-release-attestation:"
 TAG = re.compile(r"v([0-9]{4})[.]([1-9][0-9]?)[.]([1-9][0-9]*)(?:-beta[.]([1-9][0-9]*))?")
 SHA = r"[0-9a-f]{40}"
+TRAIN_BRANCH = re.compile(r"release/[0-9]{4}[.][1-9][0-9]?[.][1-9][0-9]*")
 
 
 def require(condition, message):
@@ -127,15 +128,20 @@ def attested_publication(tag, sha, branch, encoded, get):
 
 
 def verify_ci(sha, branch, get):
-    query = urlencode({"head_sha": sha, "branch": branch, "per_page": 100})
+    query = urlencode({"head_sha": sha, "per_page": 100})
     pages = get(f"actions/workflows/ci.yml/runs?{query}", pages=True)
     runs = [item for page in pages for item in page["workflow_runs"]
             if item.get("path") == CI_WORKFLOW and item.get("head_sha") == sha
-            and item.get("head_branch") == branch and item.get("event") in {"push", "workflow_dispatch"}
+            and item.get("event") in {"push", "workflow_dispatch"}
             and item.get("head_repository", {}).get("full_name") == REPO]
-    require(runs and all(type(item.get("run_number")) is int for item in runs),
+    eligible = [item for item in runs if item.get("head_branch") == branch]
+    if not eligible and branch != "main":
+        # A stable fix creates a fresh train ref at the SHA already checked on
+        # the old train. Creating that ref with the Actions token starts no CI.
+        eligible = [item for item in runs if TRAIN_BRANCH.fullmatch(item.get("head_branch") or "")]
+    require(eligible and all(type(item.get("run_number")) is int for item in eligible),
             "no Platform CI run for the exact source")
-    latest = max(runs, key=lambda item: item["run_number"])
+    latest = max(eligible, key=lambda item: item["run_number"])
     run_id, attempt = latest.get("id"), latest.get("run_attempt")
     require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
             and latest.get("status") == "completed" and latest.get("conclusion") == "success",
@@ -147,8 +153,8 @@ def verify_ci(sha, branch, get):
 
 
 def verify_source(sha, branch, get):
-    require(re.fullmatch(SHA, sha) and (branch == "main" or re.fullmatch(
-        r"release/[0-9]{4}[.][1-9][0-9]?[.][1-9][0-9]*", branch)), "invalid release source or branch")
+    require(re.fullmatch(SHA, sha) and (branch == "main" or TRAIN_BRANCH.fullmatch(branch)),
+            "invalid release source or branch")
     run("git", "merge-base", "--is-ancestor", sha, f"refs/remotes/origin/{branch}")
     ci_branch = "main"
     if get(f"compare/{sha}...main?per_page=1").get("status") not in {"identical", "ahead"}:
