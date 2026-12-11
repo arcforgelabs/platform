@@ -66,19 +66,12 @@ case "$step" in
     exec ansible-playbook playbooks/keycloak-connector.yml --limit prod-keycloak \
       -e "connector_operation=${step#connector-}"
     ;;
-  postgres-recover | postgres-verify)
+  postgres-recover | postgres-verify | postgres-retire)
+    if [[ "$step" == postgres-retire && ! -f "$MANAGED_STATE" ]]; then
+      die "the gateway has no managed-writer source floor"
+    fi
     cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
     exec ansible-playbook "playbooks/keycloak-$step.yml"
-    ;;
-  postgres-retire)
-    [[ -f "$MANAGED_STATE" ]] || die "the gateway has no managed-writer source floor"
-    need_tools age age-keygen ansible-playbook
-    need_gateway_key
-    retire_run="$(mktemp -d "$RUN_DIR/keycloak-retire.XXXXXX")"
-    trap 'rm -f -- "$retire_run/legacy.dump.age"; rmdir -- "$retire_run"' EXIT
-    cd "$REPO/ansible" || die "could not open the Keycloak playbook directory"
-    ansible-playbook playbooks/keycloak-postgres-retire.yml -e "keycloak_retire_run=$retire_run"
-    exit
     ;;
 esac
 # Local artifact operations neither read credentials nor contact a provider.

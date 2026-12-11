@@ -68,13 +68,14 @@ against PlanetScale and preserve later database writes.
 
 After a successful cutover, `platform-keycloak playbook` rolls the two
 managed nodes one at a time. The local PostgreSQL container stays stopped
-with automatic restart disabled through the recovery hold. After the owner
-approves removal, run `platform-keycloak postgres-retire SHA`. The job checks
-the final R2 archive against the matching local encrypted copy and confirms
-both origins and connectors are ready. It then removes the original
-container and its Docker volume. Run the job while the matching local
-backup is still within the seven-copy retention window. It preserves the
-managed-writer fence, the encrypted archive, and a local retirement receipt.
+with automatic restart disabled through the recovery hold. For #1877, the
+owner waived the pre-cutover recovery point after the gateway could not
+decrypt its archive. PlanetScale backup tipia01ml4dt of the live branch
+was restored and its Keycloak realm, user, and client tables were checked.
+After that proof, run the attended `platform-keycloak postgres-retire SHA`.
+The job requires both origins, both connectors, and the public issuer to
+be healthy. It removes the original stopped container and its exact volume
+and preserves the managed-writer fence and a local retirement receipt.
 The cutover and failover checks accept either a stopped local database or a
 verified retirement receipt.
 
