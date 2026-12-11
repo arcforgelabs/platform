@@ -57,7 +57,11 @@
   stroke-linecap: round;
 }
 
-.oc-ask-button:hover {
+.oc-ask-button:disabled {
+  color: var(--muted, #a1a1aa);
+}
+
+.oc-ask-button:enabled:hover {
   border-color: var(--border, #41444b);
 }
 
