@@ -41,8 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
-      checks: read
+      attestations: write
+      id-token: write
     env:
       KIND: ${{ inputs.kind }}
       COMMIT: ${{ inputs.commit }}
@@ -79,12 +81,31 @@ jobs:
         elif [ "$KIND" = fix ]; then
           target="$(git rev-parse "origin/$from^{commit}")"
         fi
-        # Each release is a commit that passed the one required check.
-        conclusion="$(gh api "repos/$GH_REPO/commits/$target/check-runs?check_name=platform/ci-gate" \
-          --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
-        [ "$conclusion" -gt 0 ] || { echo "platform/ci-gate is not green on $target"; exit 1; }
+        if [ "$KIND" = stable ]; then
+          latest_beta_sha="$(python3 -I scripts/release/resolve-platform-deploy.py published-beta "$TRAIN")"
+          [ "$latest_beta_sha" = "$target" ] || { echo "publish the changed head as a beta first"; exit 1; }
+        fi
+        source_branch="$branch"
+        case "$KIND" in
+          beta-new) source_branch=main ;;
+          fix) source_branch="$from" ;;
+        esac
+        python3 -I scripts/release/resolve-platform-deploy.py check-cut "$target" "$source_branch"
         printf 'tag=%s\nbranch=%s\ntarget=%s\n' "$tag" "$branch" "$target" >> "$GITHUB_OUTPUT"
         echo "Release $tag at $target on $branch"
+    - name: Record the exact release cut
+      if: ${{ !inputs.dry_run }}
+      env:
+        TAG: ${{ steps.name.outputs.tag }}
+        BRANCH: ${{ steps.name.outputs.branch }}
+        TARGET: ${{ steps.name.outputs.target }}
+      run: |
+        jq -n --arg tag "$TAG" --arg branch "$BRANCH" --arg sha "$TARGET" --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '{tag: $tag, branch: $branch, source_sha: $sha, run_id: $run_id, attempt: $attempt}' > "$RUNNER_TEMP/platform-release.json"
+    - name: Attest the publication record
+      if: ${{ !inputs.dry_run }}
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: ${{ runner.temp }}/platform-release.json
     - name: Make the tag and the release
       if: ${{ !inputs.dry_run }}
       env:
@@ -102,5 +123,7 @@ jobs:
         gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$object" >/dev/null
         flags=(--verify-tag --title "Platform ${TAG#v}")
         case "$TAG" in *-beta.*) flags+=(--prerelease) ;; esac
-        gh release create "$TAG" "${flags[@]}" \
-          --notes "Platform $TAG at $TARGET (branch $BRANCH). A gateway takes it with role-check $TAG, then role-run $TAG."
+        record="$(base64 -w 0 "$RUNNER_TEMP/platform-release.json")"
+        notes="$(printf 'Platform %s at %s (branch %s). A gateway takes it with role-check %s, then role-run %s.\n\n<!-- platform-release-attestation: %s -->\n' \
+          "$TAG" "$TARGET" "$BRANCH" "$TAG" "$TAG" "$record")"
+        gh release create "$TAG" "${flags[@]}" --notes "$notes"

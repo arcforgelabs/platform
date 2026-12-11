@@ -1,0 +1,105 @@
+name: Platform Deploy
+run-name: Platform Deploy · ${{ inputs.target }} · ${{ inputs.channel }} · ${{ inputs.request_confirmation && 'confirmation' || 'preview' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment destination
+        required: true
+        type: choice
+        options: [console-production]
+      channel:
+        description: Source channel for this run
+        type: choice
+        options: [configured, dev, beta, stable]
+        default: configured
+      dev_commit:
+        description: Optional full main commit for Dev (otherwise main at dispatch)
+        type: string
+      request_confirmation:
+        description: Ask production-deployers to confirm the selected release
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    if: github.repository == 'arcforgelabs/platform' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    outputs:
+      environment_id: ${{ steps.protection.outputs.environment_id }}
+      environment_updated: ${{ steps.protection.outputs.updated_at }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Pin the deployment source
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEPLOY_TARGET: ${{ inputs.target }}
+        DEPLOY_CHANNEL: ${{ inputs.channel }}
+        DEV_COMMIT: ${{ inputs.dev_commit }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py prepare "$DEPLOY_TARGET" "$DEPLOY_CHANNEL" "$DEV_COMMIT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: platform-release-cut
+        path: ${{ runner.temp }}/platform-release-cut.json
+        if-no-files-found: error
+    - name: Refuse a missing or unprotected production environment
+      id: protection
+      if: inputs.request_confirmation
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py preflight
+
+  confirm:
+    needs: resolve
+    if: inputs.request_confirmation && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # This approval records the release cut. Target execution uses the admitted operator route.
+    environment:
+      name: production-release
+      url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: platform-release-cut
+        path: ${{ runner.temp }}/release-cut
+    - name: Verify production protection
+      id: protection
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py preflight
+    - name: Record the approved cut
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PRODUCTION_ENVIRONMENT_ID: ${{ steps.protection.outputs.environment_id }}
+        PRODUCTION_ENVIRONMENT_UPDATED: ${{ steps.protection.outputs.updated_at }}
+        PREPARED_ENVIRONMENT_ID: ${{ needs.resolve.outputs.environment_id }}
+        PREPARED_ENVIRONMENT_UPDATED: ${{ needs.resolve.outputs.environment_updated }}
+        DEPLOY_TARGET: ${{ inputs.target }}
+        DEPLOY_CHANNEL: ${{ inputs.channel }}
+        DEV_COMMIT: ${{ inputs.dev_commit }}
+      run: python3 -I scripts/release/resolve-platform-deploy.py confirm "$RUNNER_TEMP/release-cut/platform-release-cut.json" "$DEPLOY_TARGET" "$DEPLOY_CHANNEL" "$DEV_COMMIT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: platform-release-confirmation
+        path: ${{ runner.temp }}/platform-release-confirmation.json
+        if-no-files-found: error

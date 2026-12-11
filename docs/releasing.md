@@ -13,19 +13,20 @@ on 10 November 2026:
 
 A merge never deploys and never releases.
 
-## Who uses which channel
+[Interactive Platform release flow](https://silver-adventure-zq771ng.pages.github.io/platform-release-flow/#proposed) shows the release trains, current deployment and the production channel proposal on private Arc Forge Labs Pages.
 
-Samuel decided on 11 November 2026:
+## Who uses which channel
 
 | Who | Channel |
 | --- | --- |
-| Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
-| Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
+| Arc Forge's production Console, once release confirmation is enabled | **Stable**, the initial setting for the Console. See [Prepare a production Console cut](#prepare-a-production-console-cut-in-github). |
+| Arc Forge's other infrastructure, including the gateway, sign-in and payments | **Dev**: a chosen `main` commit. |
+| Customers who sign in to Arc Forge services | The version Arc Forge has deployed to that service. |
 | New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a journal names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
-Beta and stable tags are for outside users. A beta tag that names a `main`
-commit may also be the promoted cut for orders. Arc Forge cuts them by hand, when the features deserve one.
+Arc Forge cuts beta and stable tags by hand when the features deserve one. A
+beta tag that names a `main` commit may also be the promoted cut for orders.
 Upstream says the moving head of `main` must not run production. Our dev
 channel is never the moving head: each deploy names one commit.
 
@@ -114,10 +115,50 @@ together when both change.
 - Tags are annotated, never moved and never deleted. A fix always gets a new version.
 - Dev has no version. Name a dev build by its full commit.
 
+## Prepare a production Console cut in GitHub
+
+Run **Platform Deploy** from `main` and choose a destination and channel.
+`configured` uses the reviewed [destination setting](../scripts/release/deploy-targets.json),
+initially `stable` for `console-production`. Choose `dev`, `beta` or `stable`
+in the form to use that channel for one run. Change the setting in a pull
+request to change the default for future runs.
+
+| Channel | Selected source |
+| --- | --- |
+| Dev | The exact `main` commit at dispatch, or the full reviewed `main` SHA entered in `dev_commit`. |
+| Beta | The newest published beta or regular Stable version, as in OpenClaw. |
+| Stable | The newest published regular Stable version. |
+
+A preview records the full SHA and SHA-256 of the archived Console bundle.
+Beta and Stable also record the tag and publisher run. New releases carry
+an attested publication record. For a historical release without an
+attestation, the workflow verifies the exact retained publication log. All
+channels require passing CI. The preview makes no deployment request.
+
+With `request_confirmation` enabled, the workflow first verifies the
+`production-release` environment. Its only required reviewer is the
+`production-deployers` team. The environment admits `main` only and has
+administrator bypass disabled. The production-deployers team
+reviews the recorded cut in GitHub Actions. The workflow verifies the environment and
+exact source again after approval, then writes `platform-release-confirmation`.
+A changed cut or a new attempt needs a new confirmation.
+
+The Console owner checks the successful run, production review, matching SHA
+and bundle, and the tag for Beta or Stable before naming that cut in the
+existing deployment journal.
+The GitHub workflow holds no Console credentials. The admitted Console owner
+still checks live eligibility, migrations, the saved plan, its native approval
+and what actually serves. The [GitHub settings owner](../tofu/github/README.md#future-plan-apply-and-readback)
+needs a scoped plan and readback route for `production-release` before the
+confirmation job can run. Environment readback requires Actions read. The
+standard GitHub stack credential lacks that permission. Gatewayless target
+execution and automatic enforcement by the installed owner need their own
+acceptance.
+
 ## Dev deploys
 
-A Platform deploy is a dev deploy by default: an operator picks a reviewed `main`
-commit and runs the existing gateway command with a journal
+For targets using the dev channel, an operator picks a reviewed `main` commit
+and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
 The gateway may take a beta or stable tag in its place
 ([The gateway on a channel](#the-gateway-on-a-channel)).
