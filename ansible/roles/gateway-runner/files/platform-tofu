@@ -2102,7 +2102,12 @@ LEAK_GUARD_APPLY_RECEIPT
 }
 
 archive_plan_gate() {
-  local action="$1" planfile="$2" source="${3:-}" affected
+  local action="$1" planfile="$2" source="${3:-}" nonce="${4:-}" affected
+  if [ "$action" = approve ]; then
+    trusted "$LIBEXEC/platform-order-runner"
+    "$LIBEXEC/platform-order-runner" archive-plan approve "$workspace" "$planfile" "$source" "$nonce" <"$tmp/archive-plan.json"
+    return
+  fi
   tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
   affected="$(
     python3 -I -c '
@@ -2111,10 +2116,10 @@ print(any(row.get("type") == "vultr_bare_metal_server" and "delete" in row["chan
           for row in json.load(sys.stdin).get("resource_changes", [])))
 ' <"$tmp/archive-plan.json"
   )" || die "cannot read the customer plan"
-  [ "$affected" = True ] || [ "$action" = preview ] || [ "$action" = approve ] || return 0
+  [ "$affected" = True ] || [ "$action" = preview ] || return 0
   if [ "$action" = check ]; then source="$(<../../.platform-approved-source)"; fi
   trusted "$LIBEXEC/platform-order-runner"
-  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" "$source" <"$tmp/archive-plan.json"
+  "$LIBEXEC/platform-order-runner" archive-plan "$action" "${workspace:-shared}" "$planfile" "$source" "" <"$tmp/archive-plan.json"
 }
 
 apply() {
@@ -2134,7 +2139,7 @@ apply() {
       *) usage ;;
     esac
   fi
-  local stack="$1" sha="$2" name answer archive=
+  local stack="$1" sha="$2" name answer archive review nonce
   name="$(stack_name "$stack")"
   main_commit "$sha"
   root_only
@@ -2146,13 +2151,19 @@ apply() {
   box_state
   if [ "$archive_only" = 1 ]; then
     trusted "$LIBEXEC/platform-order-runner"
-    archive="$("$LIBEXEC/platform-order-runner" archive-plan pending "$workspace" - "$sha" </dev/null)" ||
+    archive="$("$LIBEXEC/platform-order-runner" archive-plan pending "$workspace" - "$sha" "" </dev/null)" ||
       die "the saved archive plan is unavailable"
-    archive_plan_gate preview "$archive" "$sha" || die "the archive plan was refused"
-    read -r -p "Approve this exact Platform Archive plan? Type yes: " answer
+    review="$(archive_plan_gate preview "$archive" "$sha")" || die "the archive plan was refused"
+    nonce="${review%%$'\n'*}"
+    [[ "$nonce" =~ ^[0-9a-f]{32}$ ]] || die "the archive preview has no exact offer"
+    printf '%s\n' "${review#*$'\n'}"
+    # The live worker retains custody. An unattended prompt holds no provider or role lock.
+    exec 8>&- 9>&-
+    read -r -t 600 -p "Approve this exact Platform Archive plan? Type yes: " answer ||
+      die "archive plan not approved"
     [ "$answer" = yes ] || die "archive plan not approved"
-    archive_plan_gate approve "$archive" "$sha" || die "the archive plan was refused"
-    printf '%s\n' "Platform will recheck the backup and apply this plan."
+    archive_plan_gate approve "$archive" "$sha" "$nonce" || die "the archive plan was refused"
+    printf '%s\n' "Platform accepted approval and will check the backup again."
     return
   fi
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"

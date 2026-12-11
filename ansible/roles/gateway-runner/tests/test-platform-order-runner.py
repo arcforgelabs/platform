@@ -2664,7 +2664,7 @@ class ArchiveLifecycle(unittest.TestCase):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
               mock.patch.object(r, "archive_plan_offer", return_value=contextlib.nullcontext({"expires": 600})),
-              mock.patch.object(r, "archive_plan_approved", return_value=False)):
+              mock.patch.object(r, "read_archive_approval", return_value=None)):
             deps = {"tofu": tofu, "state": "/state", "clock": mock.Mock(return_value=601),
                     "sleep": mock.Mock(), "archive_role_waiting": mock.Mock(return_value=False)}
             with self.assertRaisesRegex(r.Wait, "approval window ended"):
@@ -2695,6 +2695,36 @@ class ArchiveLifecycle(unittest.TestCase):
             r.main(["platform-order-runner", "archive"])
             run_once.assert_called_once_with(archive_only=True)
 
+    def test_archive_reads_the_persisted_halt_before_loading_requests(self):
+        api = mock.Mock(latch=None)
+
+        def load_halt():
+            api.latch = {"reason": "manual"}
+
+        api.orders.side_effect = load_halt
+        self.assertEqual(r.archive_tick({"api": api}, INSTALLED_SHA), 0)
+        api.orders.assert_called_once_with()
+        api.archives.assert_not_called()
+
+    def test_timely_consent_is_accepted_even_after_the_last_sleep(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
+            r.archive_write_json(approval, {**binding, "at": 599.0})
+            deps = {"state": state, "clock": mock.Mock(return_value=601.0), "sleep": mock.Mock(),
+                    "archive_role_waiting": mock.Mock(return_value=False)}
+            with mock.patch.object(r.time, "monotonic", return_value=601.0):
+                r.wait_for_archive_approval(deps, self.row("verified"), binding)
+                self.assertIsNotNone(r.read_archive_approval(approval + ".accepted", binding))
+            deps["sleep"].assert_not_called()
+
+    def test_operator_does_not_get_success_without_a_worker_receipt(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            with mock.patch.object(r.time, "monotonic", side_effect=[100.0, 111.0]):
+                with self.assertRaisesRegex(Refused, "worker did not accept"):
+                    r.record_archive_approval(approval, {"expires": 110.0})
+
     def test_replacement_minter_probe_satisfies_the_installed_address_contract(self):
         minter = load("archive_fixture_minter", REPO / "scripts/cloudflare/mint-token")
         self.assertEqual(minter.host_addresses([r.ARCHIVE_PROBE_ADDRESS], 2), [r.ARCHIVE_PROBE_ADDRESS])
@@ -2705,7 +2735,7 @@ class ArchiveLifecycle(unittest.TestCase):
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
         with mock.patch.object(r.json, "load", return_value=plan):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
-                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", ""])
+                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", "", ""])
 
     def test_only_the_runners_saved_plan_can_be_approved(self):
         plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
@@ -2720,7 +2750,7 @@ class ArchiveLifecycle(unittest.TestCase):
             approval = r.archive_approval_path(state, ORDER_B)
             stack = f"box-{self.BOX}"
             with self.assertRaisesRegex(Refused, "differs from the saved Archive"):
-                r.archive_plan_gate(["approve", stack, os.path.join(state, "new.tfplan"), INSTALLED_SHA])
+                r.archive_plan_gate(["approve", stack, os.path.join(state, "new.tfplan"), INSTALLED_SHA, ""])
             self.assertFalse(os.path.exists(approval))
             Path(saved).write_bytes(b"first generated plan")
             Path(saved).chmod(0o600)
@@ -2730,18 +2760,22 @@ class ArchiveLifecycle(unittest.TestCase):
                         r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)
                 r.sys.stdin.seek(0)
                 with self.assertRaisesRegex(Refused, "installed source differ"):
-                    r.archive_plan_gate(["approve", stack, saved, "a" * 40])
+                    r.archive_plan_gate(["approve", stack, saved, "a" * 40, first["nonce"]])
                 r.sys.stdin.seek(0)
-                r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA])
-                self.assertTrue(r.archive_plan_approved(approval, first))
+                with self.assertRaisesRegex(Refused, "changed after the operator reviewed"):
+                    r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, "b" * 32])
+                r.sys.stdin.seek(0)
+                r.archive_write_json(approval + ".accepted", {**first, "at": r.time.monotonic()})
+                r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, first["nonce"]])
+                self.assertIsNotNone(r.read_archive_approval(approval, first))
                 Path(saved).write_bytes(b"changed binary, same rendered plan")
                 r.sys.stdin.seek(0)
                 with self.assertRaisesRegex(Refused, "plan bytes"):
-                    r.archive_plan_gate(["check", stack, saved, INSTALLED_SHA])
+                    r.archive_plan_gate(["check", stack, saved, INSTALLED_SHA, ""])
             self.assertFalse(os.path.exists(saved + ".json"))
             Path(saved).write_bytes(b"first generated plan")
             with r.archive_plan_offer(saved, INSTALLED_SHA) as later:
-                self.assertFalse(r.archive_plan_approved(approval, later))
+                self.assertIsNone(r.read_archive_approval(approval + ".accepted", later))
             r.archive_write_json(saved + ".json", later)
             with self.assertRaisesRegex(Refused, "no longer has a live worker"):
                 r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)

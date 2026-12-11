@@ -2989,17 +2989,19 @@ def archive_plan_offered(planfile, source, *, reviewing):
     return offer
 
 
-def archive_plan_approved(path, binding):
+def read_archive_approval(path, binding):
     if os.path.islink(path):
         raise Refused("the Archive plan approval has unsafe custody")
     try:
         with open(path) as stream:
             approval = json.load(stream)
     except FileNotFoundError:
-        return False
-    return (all(approval.get(name) == value for name, value in binding.items())
+        return None
+    if (all(approval.get(name) == value for name, value in binding.items())
             and type(approval.get("at")) is float and approval["at"] < binding["expires"]
-            and 0 <= time.monotonic() - approval["at"] < 2 * 3600)
+            and 0 <= time.monotonic() - approval["at"] < 2 * 3600):
+        return approval
+    return None
 
 
 def archive_role_waiting(lock_dir):
@@ -3025,12 +3027,27 @@ def wait_for_archive_approval(deps, row, binding):
     while True:
         if deps["archive_role_waiting"]():
             raise Wait("a gateway update is waiting")
+        receipt = read_archive_approval(approval, binding)
+        if receipt:
+            archive_write_json(approval + ".accepted", receipt)
+            return
         remaining = binding["expires"] - clock()
         if remaining <= 0:
             raise Wait("the Archive plan approval window ended")
-        if archive_plan_approved(approval, binding):
-            return
         sleep(min(5, remaining))
+
+
+def record_archive_approval(path, binding):
+    now = time.monotonic()
+    if now >= binding["expires"]:
+        raise Refused("the Archive plan's approval window ended")
+    archive_write_json(path, {**binding, "at": now})
+    deadline = now + 10
+    while not read_archive_approval(path + ".accepted", binding):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Refused("the Archive worker did not accept this approval")
+        time.sleep(min(1, remaining))
 
 
 def archive_deletions(plan):
@@ -3050,9 +3067,13 @@ def archive_deletions(plan):
             yield box, row
 
 
-def verified_archive_for_box(box):
+def verified_archive_for_box(box, *, check_halt=False):
     with open(RUNNER_API_TOKEN) as stream:
         api = RunnerAPI(json.load(stream))
+    if check_halt:
+        api.orders()
+        if os.path.lexists(HALT) or api.latch is not None:
+            raise Refused("the order runner is halted")
     records = [row for row in api.archives()
                if row["box_id"] == box and row["state"] == "verified" and not row.get("cancel_by")]
     if len(records) != 1:
@@ -3076,7 +3097,7 @@ def archive_ready_plan(workspace, source):
 
 def archive_plan_gate(argv):
     """Admit the exact plan an operator saw. The runner does the apply after re-verification."""
-    action, workspace, planfile, source = argv
+    action, workspace, planfile, source, preview_nonce = argv
     if action != "reject" and not re.fullmatch(r"[0-9a-f]{40}", source):
         raise Refused("the Archive plan requires its exact installed source")
     if action == "pending":
@@ -3092,7 +3113,7 @@ def archive_plan_gate(argv):
     (box, deletion), = deletions
     if workspace != f"box-{box}":
         raise Refused("the archive plan must use its box's own state")
-    row = verified_archive_for_box(box)
+    row = verified_archive_for_box(box, check_halt=action == "check")
     ident, account = row["id"], row["account_id"]
     server = deletion["change"]["before"]["id"]
     if row["source_server_id"] != server or planfile != os.path.join(STATE, f"archive-{ident}-delete.tfplan"):
@@ -3107,16 +3128,16 @@ def archive_plan_gate(argv):
     binding = archive_plan_offered(planfile, source, reviewing=action != "check")
     approval = archive_approval_path(STATE, ident)
     if action == "check":
-        if not archive_plan_approved(approval, binding):
+        if not read_archive_approval(approval + ".accepted", binding):
             raise Refused("the runner is not applying the exact operator-approved archive plan")
     elif action == "preview":
+        print(binding["nonce"])
         print(f"Archive {box}: remove {label} after rechecking recovery point {point[0]}.")
         print(f'Installed source {source}\nSaved plan SHA-256 {binding["sha256"]}')
     elif action == "approve":
-        now = time.monotonic()
-        if now >= binding["expires"]:
-            raise Refused("the Archive plan's approval window ended")
-        archive_write_json(approval, {**binding, "at": now})
+        if preview_nonce != binding["nonce"]:
+            raise Refused("the Archive plan changed after the operator reviewed it")
+        record_archive_approval(approval, binding)
 
 
 def read_archive_receipt(box, namespace, server):
@@ -3267,6 +3288,9 @@ def archive_step(row, deps, main_sha):
 
 def archive_tick(deps, main_sha):
     api = deps["api"]
+    api.orders()  # Load the persisted halt even after a gateway rebuild.
+    if os.path.lexists(HALT) or api.latch is not None:
+        return 0
     try:
         rows = api.archives()
     except HTTPError as error:
@@ -3964,7 +3988,7 @@ def run_once(grant_request=None, *, archive_only=False) -> int:
             if grant_request is not None:
                 return run_fixed_grant(grant_request, root(), main_sha, deps)
             if archive_only:
-                return 0 if api.latch is not None else archive_tick(deps, main_sha)
+                return archive_tick(deps, main_sha)
             done = tick(deps, root, main_sha)
             if done or os.path.exists(HALT) or api.latch is not None:
                 return done
@@ -4014,7 +4038,7 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
-    if (len(argv) == 6 and argv[1] == "archive-plan" and os.geteuid() == 0
+    if (len(argv) == 7 and argv[1] == "archive-plan" and os.geteuid() == 0
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:
             archive_plan_gate(argv[2:])
@@ -4077,7 +4101,9 @@ def main(argv: list) -> int:
     print("preflight: every gate holds")
     if mode == "preflight":
         return 0
-    return run_once({"grant_id": argv[2], "box": argv[3]}) if grant else run_once(archive_only=mode == "archive")
+    if grant:
+        return run_once({"grant_id": argv[2], "box": argv[3]})
+    return run_once(archive_only=mode == "archive")
 
 
 if __name__ == "__main__":
