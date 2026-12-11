@@ -98,6 +98,7 @@ export function Claws() {
     <Page title='Agents'>
       {archive && (canCancel || canUnarchive) && (
         <ArchiveBox
+          key={`${archive.archiveId}-${canCancel ? 'cancel' : 'unarchive'}`}
           claw={archive}
           cancelling={canCancel}
           open

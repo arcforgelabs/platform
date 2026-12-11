@@ -46,7 +46,7 @@ import { ResizeBox } from './resize-box'
 // takes the right-hand mark and the older ones step left. An agent with no
 // checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (claw.archive && claw.archive !== 'available' && !claw.archiveStartsAt)
+  if (claw.archive && claw.archive !== 'available' && !claw.archiveUnclaimed)
     return null
   const checks: Check[] =
     claw.checks && claw.checks.length > 0
@@ -248,7 +248,7 @@ export function ClawCard({
                 card hover, keyboard focus, or touch it says Open. */}
             {(!claw.archive ||
               claw.archive === 'available' ||
-              claw.archiveStartsAt) && (
+              claw.archiveUnclaimed) && (
               <a
                 href={claw.url}
                 target='_blank'
@@ -500,6 +500,7 @@ export function ClawActions({
       )}
       {archiveOpen && (
         <ArchiveBox
+          key={unarchive ? 'unarchive' : 'archive'}
           claw={claw}
           open={archiveOpen}
           onOpenChange={setArchiveOpen}

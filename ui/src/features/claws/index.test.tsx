@@ -578,6 +578,7 @@ describe('Agents page', () => {
       archive: 'archiving',
       archiveId,
       archiveStartsAt: Date.now() + 30 * 60_000,
+      archiveUnclaimed: true,
     }
     const s = await renderRoute('/agents', {
       claws: [agent],

@@ -62,6 +62,7 @@ export function ArchiveBox({
                     ? undefined
                     : (archiveId ?? box.archiveId),
                 archiveStartsAt,
+                archiveUnclaimed: archiveStartsAt !== undefined,
               }
             : box
         )

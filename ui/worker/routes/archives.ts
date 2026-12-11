@@ -33,19 +33,14 @@ type ArchiveRow = {
   cancel_by: string | null
 }
 
-export function archiveStartsAt(
-  row: ArchiveRow,
-  now: number
-): number | undefined {
-  if (
+export function archivePendingCapture(row: ArchiveRow): boolean {
+  return (
     row.state === 'requested' &&
     row.cancel_by == null &&
     row.blocked_at == null &&
     row.capture_claimed_at == null &&
-    row.start_after != null &&
-    now < row.start_after
+    row.start_after != null
   )
-    return row.start_after
 }
 
 export function archiveBoxes(value?: string): ReadonlySet<string> {

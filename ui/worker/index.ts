@@ -52,7 +52,7 @@ import { handleAppearance } from './routes/appearance'
 import {
   archiveBoxOnPath,
   archiveBoxes,
-  archiveStartsAt,
+  archivePendingCapture,
   archiveStatus,
   authorizeArchiveSignIn,
   handleArchiveFastTrack,
@@ -516,7 +516,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
             claw.archive = row ? archiveStatus(row) : 'available'
           if (row) {
             claw.archiveId = row.id
-            claw.archiveStartsAt = archiveStartsAt(row, now)
+            if (archivePendingCapture(row)) {
+              claw.archiveUnclaimed = true
+              if (row.start_after !== null && row.start_after > now)
+                claw.archiveStartsAt = row.start_after
+            }
           }
         }
       }

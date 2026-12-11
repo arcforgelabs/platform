@@ -29361,11 +29361,10 @@ function archiveBoxOnPath(path) {
   return (ASK.exec(path) ?? READY.exec(path))?.[1];
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
-function archiveStartsAt(row, now) {
-  if (row.state === "requested" && row.cancel_by == null && row.blocked_at == null && row.capture_claimed_at == null && row.start_after != null && now < row.start_after)
-    return row.start_after;
+function archivePendingCapture(row) {
+  return row.state === "requested" && row.cancel_by == null && row.blocked_at == null && row.capture_claimed_at == null && row.start_after != null;
 }
-__name(archiveStartsAt, "archiveStartsAt");
+__name(archivePendingCapture, "archivePendingCapture");
 function archiveBoxes(value) {
   const valid = new RegExp(`^${BOX3}$`);
   return new Set((value ?? "").split(",").filter((box3) => valid.test(box3)));
@@ -33864,7 +33863,11 @@ async function builtIn(url, env, ctx) {
             claw.archive = row ? archiveStatus(row) : "available";
           if (row) {
             claw.archiveId = row.id;
-            claw.archiveStartsAt = archiveStartsAt(row, now);
+            if (archivePendingCapture(row)) {
+              claw.archiveUnclaimed = true;
+              if (row.start_after !== null && row.start_after > now)
+                claw.archiveStartsAt = row.start_after;
+            }
           }
         }
       }
