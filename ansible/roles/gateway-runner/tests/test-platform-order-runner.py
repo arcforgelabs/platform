@@ -5,6 +5,7 @@ Gate: an order builds at most one box, the runner writes and reads only its
 own canonical file, a plan that changes anything but the new box is refused,
 and the runner does not run while any gate is missing.
 """
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
@@ -2652,27 +2653,149 @@ class ArchiveLifecycle(unittest.TestCase):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
         before = mock.Mock(side_effect=Refused("the recovery point differs"))
         with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
-              mock.patch.object(r, "archive_plan_approved", return_value=True)):
+              mock.patch.object(r, "archive_plan_offer"),
+              mock.patch.object(r, "wait_for_archive_approval")):
             with self.assertRaisesRegex(Refused, "recovery point"):
                 r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", row, self.LABEL,
-                                "delete", self.OLD, before_apply=before)
-        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+                                "delete", self.OLD, INSTALLED_SHA, before_apply=before)
+        tofu.assert_not_called()
 
     def test_pending_operator_approval_is_a_wait_with_no_compute_write(self):
         tofu = mock.Mock(return_value='{"resource_changes": []}')
-        with (mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
-              mock.patch.object(r, "archive_plan_approved", return_value=False)):
-            with self.assertRaisesRegex(r.Wait, "awaits approval"):
-                r.archive_apply({"tofu": tofu, "state": "/state"}, "checkout", self.row("verified"),
-                                self.LABEL, "delete", self.OLD)
-        tofu.assert_called_once_with("checkout", "stack", "show", "-json", "plan", out=True)
+        with (tempfile.TemporaryDirectory() as state,
+              mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, True)),
+              mock.patch.object(r, "archive_plan_offer", return_value=contextlib.nullcontext({"expires": 600})),
+              mock.patch.object(r, "read_archive_approval", return_value=None)):
+            deps = {"tofu": tofu, "state": state, "clock": mock.Mock(return_value=601),
+                    "sleep": mock.Mock(), "archive_role_waiting": mock.Mock(return_value=False)}
+            with self.assertRaisesRegex(r.Wait, "approval window ended"):
+                r.archive_apply(deps, "checkout", self.row("verified"),
+                                self.LABEL, "delete", self.OLD, INSTALLED_SHA)
+        tofu.assert_not_called()
 
-    def test_approval_matches_plan_content_across_two_live_jobs(self):
-        change = self.host_change("delete")
-        plan = {"resource_changes": [change], "timestamp": "morning"}
-        digest = r.archive_plan_digest(plan)
-        self.assertEqual(r.archive_plan_digest({**plan, "timestamp": "afternoon"}), digest)
-        self.assertNotEqual(r.archive_plan_digest({**plan, "resource_changes": []}), digest)
+    def test_a_waiting_role_run_releases_the_review(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as locks:
+            deps = {"state": "/state", "clock": mock.Mock(), "sleep": mock.Mock(),
+                    "archive_role_waiting": lambda: r.archive_role_waiting(locks)}
+            self.assertFalse(r.archive_role_waiting(locks))
+            with Path(locks, "gateway-role.intent").open("w") as intent:
+                fcntl.flock(intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaisesRegex(r.Wait, "gateway update is waiting"):
+                    r.wait_for_archive_approval(deps, self.row("verified"), {"expires": 600})
+            self.assertFalse(r.archive_role_waiting(locks))
+            deps["sleep"].assert_not_called()
+
+    def test_archive_uses_its_own_worker_mode(self):
+        unit = (FILES / "platform-archive-runner.service").read_text()
+        self.assertIn("ExecStart=/usr/local/libexec/platform-runner/platform-order-runner archive\n", unit)
+        with (mock.patch.object(r, "preflight", return_value=[]),
+              mock.patch.object(r.os, "geteuid", return_value=0),
+              mock.patch.object(r, "run_once", return_value=0) as run_once):
+            r.main(["platform-order-runner", "archive"])
+            run_once.assert_called_once_with(archive_only=True)
+
+    def test_archive_reads_the_persisted_halt_before_loading_requests(self):
+        api = mock.Mock(latch=None)
+
+        def load_halt():
+            api.latch = {"reason": "manual"}
+
+        api.orders.side_effect = load_halt
+        self.assertEqual(r.archive_tick({"api": api}, INSTALLED_SHA), 0)
+        api.orders.assert_called_once_with()
+        api.archives.assert_not_called()
+
+    def test_archive_checks_the_local_halt_again_after_the_api_read(self):
+        with tempfile.TemporaryDirectory() as state:
+            halt = Path(state, "HALT")
+            api = mock.Mock(latch=None)
+            api.orders.side_effect = halt.touch
+            with mock.patch.object(r, "HALT", str(halt)):
+                self.assertTrue(r.archive_halted(api))
+
+    def test_timely_consent_is_accepted_even_after_the_last_sleep(self):
+        import fcntl
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from itertools import count
+
+        with tempfile.TemporaryDirectory() as state, ThreadPoolExecutor(max_workers=1) as pool:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
+            contended = threading.Event()
+            publisher = threading.current_thread()
+            publisher_time = count(599.0, 1.0)
+            real_flock = fcntl.flock
+            deps = {"state": state, "clock": mock.Mock(return_value=601.0), "sleep": mock.Mock(),
+                    "archive_role_waiting": mock.Mock(return_value=False), "api": mock.Mock(latch=None)}
+            workers = []
+
+            def observe_lock(fd, operation):
+                if threading.current_thread() is not publisher and operation == fcntl.LOCK_EX:
+                    try:
+                        return real_flock(fd, operation | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        contended.set()
+                return real_flock(fd, operation)
+
+            def confirm_offered(*args, **kwargs):
+                workers.append(pool.submit(r.wait_for_archive_approval, deps, self.row("verified"), binding))
+                self.assertTrue(contended.wait(2))
+                return binding
+
+            def clock():
+                return next(publisher_time) if threading.current_thread() is publisher else 601.0
+
+            with (mock.patch.object(r.time, "monotonic", side_effect=clock),
+                  mock.patch.object(fcntl, "flock", side_effect=observe_lock),
+                  mock.patch.object(r, "archive_plan_offered", side_effect=confirm_offered)):
+                r.record_archive_approval(approval, binding, "plan")
+                workers[0].result(timeout=2)
+            deps["sleep"].assert_not_called()
+
+    def test_operator_consent_cannot_resume_a_halted_archive(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
+            r.archive_write_json(approval, {**binding, "at": 100.0})
+            deps = {"state": state, "clock": mock.Mock(return_value=101.0), "sleep": mock.Mock(),
+                    "archive_role_waiting": mock.Mock(return_value=False),
+                    "api": mock.Mock(latch={"reason": "manual"})}
+            with mock.patch.object(r.time, "monotonic", return_value=101.0):
+                with self.assertRaisesRegex(r.Wait, "order runner is halted"):
+                    r.wait_for_archive_approval(deps, self.row("verified"), binding)
+            self.assertFalse(os.path.exists(approval + ".accepted"))
+
+    def test_an_update_queued_during_the_halt_read_withdraws_the_review(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
+            r.archive_write_json(approval, {**binding, "at": 100.0})
+            waiting = False
+
+            def queue_update():
+                nonlocal waiting
+                waiting = True
+
+            api = mock.Mock(latch=None)
+            api.orders.side_effect = queue_update
+            deps = {"state": state, "clock": mock.Mock(return_value=101.0), "sleep": mock.Mock(),
+                    "archive_role_waiting": lambda: waiting, "api": api}
+            with mock.patch.object(r.time, "monotonic", return_value=101.0):
+                with self.assertRaisesRegex(r.Wait, "gateway update is waiting"):
+                    r.wait_for_archive_approval(deps, self.row("verified"), binding)
+            self.assertFalse(os.path.exists(approval + ".accepted"))
+
+    def test_operator_does_not_get_success_without_a_worker_receipt(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 110.0, "source": INSTALLED_SHA}
+            with (mock.patch.object(r, "archive_plan_offered", return_value=binding),
+                  mock.patch.object(r.time, "monotonic", side_effect=[100.0, 100.0, 111.0])):
+                with self.assertRaisesRegex(r.Wait, "Could not confirm acceptance"):
+                    r.record_archive_approval(approval, binding, "plan")
 
     def test_replacement_minter_probe_satisfies_the_installed_address_contract(self):
         minter = load("archive_fixture_minter", REPO / "scripts/cloudflare/mint-token")
@@ -2684,7 +2807,54 @@ class ArchiveLifecycle(unittest.TestCase):
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
         with mock.patch.object(r.json, "load", return_value=plan):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
-                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan"])
+                r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", "", ""])
+
+    def test_only_the_runners_saved_plan_can_be_approved(self):
+        plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
+            "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
+
+        with (tempfile.TemporaryDirectory() as state,
+              mock.patch.object(r, "STATE", state),
+              mock.patch.object(r, "verified_archive_for_box", return_value=self.row("verified")),
+              mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
+              mock.patch.object(r.sys, "stdin", io.StringIO(json.dumps(plan)))):
+            saved = os.path.join(state, f"archive-{ORDER_B}-delete.tfplan")
+            approval = r.archive_approval_path(state, ORDER_B)
+            stack = f"box-{self.BOX}"
+            with self.assertRaisesRegex(Refused, "differs from the saved Archive"):
+                r.archive_plan_gate(["approve", stack, os.path.join(state, "new.tfplan"), INSTALLED_SHA, ""])
+            self.assertFalse(os.path.exists(approval))
+            Path(saved).write_bytes(b"first generated plan")
+            Path(saved).chmod(0o600)
+            with r.archive_plan_offer(saved, INSTALLED_SHA) as first:
+                with mock.patch.object(r.time, "monotonic", return_value=first["expires"]):
+                    with self.assertRaisesRegex(Refused, "approval window ended"):
+                        r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)
+                r.sys.stdin.seek(0)
+                with self.assertRaisesRegex(Refused, "installed source differ"):
+                    r.archive_plan_gate(["approve", stack, saved, "a" * 40, first["nonce"]])
+                r.sys.stdin.seek(0)
+                with self.assertRaisesRegex(Refused, "changed after the operator reviewed"):
+                    r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, "b" * 32])
+                r.sys.stdin.seek(0)
+                r.archive_write_json(approval + ".accepted", {**first, "at": r.time.monotonic()})
+                r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, first["nonce"]])
+                submitted = r.read_archive_approval(approval, first)
+                self.assertIsNotNone(submitted)
+                r.sys.stdin.seek(0)
+                r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, first["nonce"]])
+                self.assertEqual(r.read_archive_approval(approval, first), submitted)
+                Path(saved).write_bytes(b"changed binary, same rendered plan")
+                r.sys.stdin.seek(0)
+                with self.assertRaisesRegex(Refused, "plan bytes"):
+                    r.archive_plan_gate(["check", stack, saved, INSTALLED_SHA, ""])
+            self.assertFalse(os.path.exists(saved + ".json"))
+            Path(saved).write_bytes(b"first generated plan")
+            with r.archive_plan_offer(saved, INSTALLED_SHA) as later:
+                self.assertIsNone(r.read_archive_approval(approval + ".accepted", later))
+            r.archive_write_json(saved + ".json", later)
+            with self.assertRaisesRegex(Refused, "no longer has a live worker"):
+                r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)
 
     def test_rebuild_activates_the_archive_point_from_the_record(self):
         row = self.row("restoring")
@@ -2693,7 +2863,9 @@ class ArchiveLifecycle(unittest.TestCase):
         checkout.return_value.__enter__.return_value = str(REPO)
         gateway, key, report = mock.Mock(), mock.Mock(), mock.Mock()
         deps = {"api": mock.Mock(report_archive=report), "owner": mock.Mock(return_value=True),
-                "cut": mock.Mock(return_value=INSTALLED_SHA), "checkout": checkout, "gh": mock.Mock(),
+                "archive_source": mock.Mock(return_value=INSTALLED_SHA),
+                "cut": mock.Mock(side_effect=AssertionError("Archive used the new-order cut")),
+                "checkout": checkout, "gh": mock.Mock(),
                 "archive_gateway": gateway, "archive_key": key}
         main, data = "a" * 40, "b" * 40
         with (mock.patch.object(r, "blob_at", return_value=existing.encode()),
@@ -2703,6 +2875,7 @@ class ArchiveLifecycle(unittest.TestCase):
               mock.patch.object(r, "archive_journal", return_value=123, create=True),
               mock.patch.object(r, "comment")):
             r.archive_step(row, deps, main)
+        self.assertEqual(checkout.call_args_list, [mock.call(INSTALLED_SHA, main), mock.call(INSTALLED_SHA, data)])
         key.assert_called_once_with(self.BOX, INSTALLED_SHA)
         gateway.assert_called_once_with("archive-restore", self.BOX, INSTALLED_SHA, data,
                                         f"archive-{ORDER_B}:{self.POINT}:{self.DIGEST}")

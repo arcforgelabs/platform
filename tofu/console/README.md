@@ -93,6 +93,16 @@ pilot or `[]` to close it. Apply migration 0027 before the first deployment
 of the Archive-capable Worker, including with the pilot closed. Install the
 gateway's archive plan guard before opening the pilot.
 
+Archive and Unarchive use the gateway's active, verified source with the
+current customer file. They do not require a new order cut. Once Platform has
+verified the backup and prepared the compute plan, use
+`platform-tofu apply tofu/customers@box-c235hc <installed gateway SHA> --approve-archive`.
+The gateway shows the original server, the recovery point, and the source and
+hash of the saved plan. The Archive worker gives you ten minutes to approve.
+A waiting gateway update ends that review window early. Review the next plan
+after the update finishes. Platform checks the backup again before it removes
+the original server.
+
 Error reports (optional):
 
 | Name | Kind | Value |
