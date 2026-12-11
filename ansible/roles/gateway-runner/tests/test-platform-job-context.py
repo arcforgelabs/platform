@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "a" * 40
@@ -52,6 +53,31 @@ def stub_native_admission(source):
     if replaced.count(stub) != 1:
         raise AssertionError("Native admission fixture substitution did not take effect")
     return replaced
+
+
+def process_has_exited(pid):
+    # Linux can reap the process before open() or during the read.
+    try:
+        proc_stat = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return proc_stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+class ProcessExitTests(unittest.TestCase):
+    def test_proc_stat_disappears_before_or_during_read(self):
+        for error in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(error=error), patch.object(Path, "read_text", side_effect=error):
+                self.assertTrue(process_has_exited(123))
+
+    def test_proc_stat_distinguishes_a_live_process_from_a_zombie(self):
+        for state in ("S", "Z"):
+            with self.subTest(state=state), patch.object(Path, "read_text", return_value=f"123 (child) {state} 1"):
+                self.assertEqual(process_has_exited(123), state == "Z")
+
+    def test_unexpected_read_failure_still_fails(self):
+        with patch.object(Path, "read_text", side_effect=PermissionError), self.assertRaises(PermissionError):
+            process_has_exited(123)
 
 
 class JobContextTests(unittest.TestCase):
@@ -1342,9 +1368,8 @@ else: raise AssertionError("writable source admitted")
             parent.kill();parent.communicate(timeout=5)
             end=time.monotonic()+5
             while time.monotonic()<end:
-                try:state=Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[0]
-                except (FileNotFoundError,ProcessLookupError):break
-                if state=='Z':break
+                if process_has_exited(pid):
+                    break
                 time.sleep(.03)
             else:self.fail("Haven Ansible child outlived its owner")
         finally:
@@ -2481,12 +2506,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
             owner.wait(timeout=5)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                path = Path(f"/proc/{provider}/stat")
-                try:
-                    state = path.read_text().rsplit(")", 1)[1].split()[0]
-                except (FileNotFoundError, ProcessLookupError):
-                    break
-                if state == "Z":
+                if process_has_exited(provider):
                     break
                 time.sleep(0.02)
             else:
@@ -2519,8 +2539,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
             owner.wait(timeout=5)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                path = Path(f"/proc/{provider}/stat")
-                if not path.exists() or path.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                if process_has_exited(provider):
                     break
                 time.sleep(0.02)
             else:
