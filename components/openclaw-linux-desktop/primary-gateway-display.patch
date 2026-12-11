@@ -1,0 +1,219 @@
+diff --git a/apps/linux/src-tauri/src/gateway_windows.rs b/apps/linux/src-tauri/src/gateway_windows.rs
+index 9732003bc..7e9072c70 100644
+--- a/apps/linux/src-tauri/src/gateway_windows.rs
++++ b/apps/linux/src-tauri/src/gateway_windows.rs
+@@ -1,5 +1,5 @@
+ //! Window selection is independent of the Primary Gateway's process and RPC owners.
+-use crate::gateway_profiles::{GatewayProfiles, SavedGateway};
++use crate::gateway_profiles::{GatewayProfileSummary, GatewayProfiles, SavedGateway};
+ use crate::gateway_ws::GatewayOwnership;
+ use crate::native_browser_platform::NavigationEvent;
+ use crate::remote_gateway::{self, RemoteGatewayRequest, SshTunnel};
+@@ -238,6 +238,7 @@ impl InitialSelection {
+ struct Routing {
+     primary: Option<Route>,
+     primary_ownership: Option<GatewayOwnership>,
++    primary_is_direct: bool,
+     primary_generation: u64,
+     windows: BTreeMap<String, WindowRoute>,
+     discovered: BTreeMap<String, (String, Url)>,
+@@ -657,6 +658,60 @@ impl Routing {
+         }
+     }
+ 
++    #[cfg(any(target_os = "linux", test))]
++    fn primary_profile<'a>(
++        &self,
++        profiles: &'a [GatewayProfileSummary],
++    ) -> Option<&'a GatewayProfileSummary> {
++        // The dashboard address of an SSH tunnel is only a proxy. Match direct
++        // loopback connections where a saved pairing can name the same Gateway.
++        let url = &self.primary.as_ref()?.url;
++        let host = url.host_str()?;
++        let loopback = host == "localhost"
++            || host
++                .trim_start_matches('[')
++                .trim_end_matches(']')
++                .parse::<std::net::IpAddr>()
++                .is_ok_and(|ip| ip.is_loopback());
++        if !self.primary_is_direct || !loopback {
++            return None;
++        }
++        let endpoint = remote_gateway::normalize_gateway_url(url.as_str()).ok()?;
++        let mut matches = profiles.iter().filter(|profile| {
++            profile.transport == "direct"
++                && profile
++                    .url
++                    .as_deref()
++                    .and_then(|url| remote_gateway::normalize_gateway_url(url).ok())
++                    .as_ref()
++                    == Some(&endpoint)
++        });
++        let profile = matches.next()?;
++        // Keep independently authenticated and ambiguous profiles accessible.
++        (!profile.has_token && !profile.has_password && matches.next().is_none()).then_some(profile)
++    }
++
++    fn gateway_snapshot(&self, label: &str, profiles: &[GatewayProfileSummary]) -> Value {
++        #[cfg(target_os = "linux")]
++        let primary_profile = self.primary_profile(profiles);
++        #[cfg(not(target_os = "linux"))]
++        let primary_profile: Option<&GatewayProfileSummary> = None;
++        let primary_name = primary_profile.map_or("Primary Gateway", |profile| &profile.name);
++        let alias = primary_profile.map(|profile| profile.id.as_str());
++        let mut gateways = vec![
++            json!({"id":PRIMARY,"name":primary_name,"kind":self.primary_kind(),"isPrimary":true,"canPromote":false,"health":"unknown"}),
++        ];
++        gateways.extend(profiles.iter().filter(|profile| Some(profile.id.as_str()) != alias).map(|profile| json!({"id":profile.id,"name":profile.name,"kind":"remote","isPrimary":false,"canPromote":profile.has_token,"health":"unknown"})));
++        gateways.extend(self.discovered.iter().map(|(id,(name,_))| json!({"id":id,"name":name,"kind":"remote","isPrimary":false,"canPromote":false,"health":"unknown"})));
++        let current = self
++            .windows
++            .get(label)
++            .map(|route| route.target.as_str())
++            .filter(|id| !id.is_empty() && Some(*id) != alias)
++            .unwrap_or(PRIMARY);
++        json!({"gateways":gateways,"currentId":current})
++    }
++
+     fn primary_kind(&self) -> &'static str {
+         if self.primary_ownership == Some(GatewayOwnership::Remote) {
+             "remote"
+@@ -1352,6 +1407,7 @@ impl GatewayWindows {
+         url: &Url,
+         auth_script: Option<String>,
+         ownership: GatewayOwnership,
++        direct: bool,
+     ) -> Result<PrimarySelection, String> {
+         let (selection, reconnects) = {
+             let mut state = self.routing.lock().map_err(|_| STALE)?;
+@@ -1375,6 +1431,7 @@ impl GatewayWindows {
+             } else {
+                 None
+             };
++            state.primary_is_direct = direct;
+             state.select_primary(url, auth_script, accepted, ownership)
+         };
+         for intent in reconnects {
+@@ -1843,18 +1900,7 @@ impl GatewayWindows {
+         let Ok(state) = self.routing.lock() else {
+             return json!({"gateways":[],"currentId":PRIMARY});
+         };
+-        let mut gateways = vec![
+-            json!({"id":PRIMARY,"name":"Primary Gateway","kind":state.primary_kind(),"isPrimary":true,"canPromote":false,"health":"unknown"}),
+-        ];
+-        gateways.extend(profiles.into_iter().map(|profile| json!({"id":profile.id,"name":profile.name,"kind":"remote","isPrimary":false,"canPromote":profile.has_token,"health":"unknown"})));
+-        gateways.extend(state.discovered.iter().map(|(id,(name,_))| json!({"id":id,"name":name,"kind":"remote","isPrimary":false,"canPromote":false,"health":"unknown"})));
+-        let current = state
+-            .windows
+-            .get(label)
+-            .map(|route| route.target.as_str())
+-            .filter(|id| !id.is_empty())
+-            .unwrap_or(PRIMARY);
+-        json!({"gateways":gateways,"currentId":current})
++        state.gateway_snapshot(label, &profiles)
+     }
+ 
+     pub fn publish(&self, app: &AppHandle) {
+@@ -4545,6 +4591,59 @@ mod tests {
+         assert!(state.reserve_initial_selection(None).is_none());
+     }
+ 
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn gateway_switcher_labels_a_unique_direct_loopback_pairing_as_primary() {
++        let mut state = starting_primary();
++        state.primary_is_direct = true;
++        state.primary_ownership = Some(GatewayOwnership::Remote);
++        let cato = GatewayProfileSummary {
++            id: "saved-cato".into(),
++            name: "Cato".into(),
++            transport: "direct".into(),
++            url: Some("ws://127.0.0.1:18789".into()),
++            ssh_target: None,
++            remote_port: None,
++            tls_fingerprint: None,
++            has_token: false,
++            has_password: false,
++        };
++        let arc = GatewayProfileSummary {
++            id: "saved-arc".into(),
++            name: "Arc".into(),
++            url: Some("wss://arc.example.com/".into()),
++            ..cato.clone()
++        };
++        state.windows.get_mut("main").unwrap().target = cato.id.clone();
++        let profiles = [cato.clone(), arc];
++        let snapshot = state.gateway_snapshot("main", &profiles);
++        let gateways = snapshot["gateways"].as_array().unwrap();
++        assert_eq!(gateways.len(), 2);
++        assert_eq!(snapshot["currentId"], PRIMARY);
++        assert_eq!(gateways[0]["id"], PRIMARY);
++        assert_eq!(gateways[0]["name"], "Cato");
++        assert_eq!(gateways[0]["isPrimary"], true);
++        assert_eq!(gateways[1]["name"], "Arc");
++
++        let other_pairing = GatewayProfileSummary {
++            id: "saved-other".into(),
++            ..cato.clone()
++        };
++        assert!(state
++            .primary_profile(&[cato.clone(), other_pairing])
++            .is_none());
++        let with_token = GatewayProfileSummary {
++            has_token: true,
++            ..cato.clone()
++        };
++        assert!(state.primary_profile(&[with_token]).is_none());
++        state.primary_is_direct = false;
++        let tunnel = state.gateway_snapshot("main", &profiles);
++        assert_eq!(tunnel["gateways"][0]["name"], "Primary Gateway");
++        assert_eq!(tunnel["gateways"][1]["name"], "Cato");
++        assert_eq!(tunnel["currentId"], "saved-cato");
++    }
++
+     #[test]
+     fn primary_kind_uses_connection_ownership_instead_of_loopback_address() {
+         let mut state = starting_primary();
+diff --git a/apps/linux/src-tauri/src/main.rs b/apps/linux/src-tauri/src/main.rs
+index b3949ca22..62872aee9 100644
+--- a/apps/linux/src-tauri/src/main.rs
++++ b/apps/linux/src-tauri/src/main.rs
+@@ -1296,6 +1296,7 @@ impl DesktopState {
+                             script,
+                             navigation,
+                             returning_from_settings,
++                            request.transport == "direct",
+                         )?;
+                         Ok(snapshot)
+                     })
+@@ -1320,6 +1321,7 @@ impl DesktopState {
+         script: String,
+         navigation: &mut NavigationState,
+         returning_from_settings: bool,
++        direct: bool,
+     ) -> Result<(), String> {
+         let selection = app
+             .state::<gateway_windows::GatewayWindows>()
+@@ -1328,6 +1330,7 @@ impl DesktopState {
+                 &dashboard,
+                 Some(script),
+                 gateway_ws::GatewayOwnership::Remote,
++                direct,
+             )?;
+         let generation = navigation.watch_generation;
+         let installed = selection.install(|auth_script| {
+@@ -1922,7 +1925,13 @@ impl DesktopState {
+         let base = Url::parse(target).map_err(|_| "The Gateway returned an invalid URL.")?;
+         if dashboard {
+             if !windows
+-                .primary_selected(app, &base, None, gateway_ws::GatewayOwnership::Local)?
++                .primary_selected(
++                    app,
++                    &base,
++                    None,
++                    gateway_ws::GatewayOwnership::Local,
++                    true,
++                )?
+                 .follows_primary()
+             {
+                 return Ok(());
