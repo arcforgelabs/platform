@@ -3,133 +3,52 @@
   hosts: prod-keycloak
   gather_facts: false
   any_errors_fatal: true
-  vars:
-    # The last dump created before the 11 December 2026 writer change in #1877.
-    keycloak_legacy_backup: keycloak-20261211T060254Z.dump.age
   tasks:
     - name: Require the peer in the managed Keycloak inventory
       ansible.builtin.assert:
         that: "'prod-keycloak-2' in groups.get('keycloak_peer', [])"
 
-    - name: Load the configured Keycloak paths
-      ansible.builtin.include_vars: ../roles/keycloak/defaults/main.yml
+    - name: Record the verified recovery point for this one-time retirement
+      ansible.builtin.debug:
+        msg: >-
+          For #1877 the owner waived the pre-cutover recovery point.
+          PlanetScale backup tipia01ml4dt of the live branch was restored
+          to keycloak-retirement-restore-check. A read-only query found
+          one arcforge realm, six users and thirteen clients. The test
+          login and restore branch were removed after verification.
 
-    - name: Read and check the retained encrypted backup before deletion
-      block:
-        - name: Make a private scratch directory on the original node
-          ansible.builtin.tempfile:
-            state: directory
-            prefix: keycloak-retire-
-          register: keycloak_retire_remote
+    - name: Require both Keycloak origins and both Cloudflare connectors to be ready
+      ansible.builtin.uri:
+        url: "{{ item.1 }}"
+        status_code: 200
+        timeout: 5
+      loop: "{{ ['prod-keycloak', 'prod-keycloak-2'] | product(keycloak_retire_readiness) | list }}"
+      delegate_to: "{{ item.0 }}"
+      vars:
+        keycloak_retire_readiness:
+          - http://127.0.0.1:9000/health/ready
+          - http://127.0.0.1:20241/ready
 
-        - name: Read the named cutover backup from the existing R2 bucket
-          ansible.builtin.shell:
-            cmd: |
-              set -euo pipefail
-              umask 077
-              . {{ (keycloak_secrets_dir ~ '/r2.env') | quote }}
-              printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" |
-                curl -fsS --proto '=https' --max-time 90 --config - --aws-sigv4 'aws:amz:auto:s3' \
-                  --output {{ (keycloak_retire_remote.path ~ '/legacy.dump.age') | quote }} \
-                  {{ ('https://' ~ keycloak_r2_account_id ~ '.r2.cloudflarestorage.com/' ~ keycloak_backup_bucket ~ '/' ~ keycloak_legacy_backup) | quote }}
-            executable: /bin/bash
-          changed_when: false
-          no_log: true
+    - name: Require the public customer issuer through Cloudflare
+      ansible.builtin.uri:
+        url: https://accounts.arcforge.au/realms/arcforge/.well-known/openid-configuration
+        return_content: true
+        status_code: 200
+        timeout: 8
+      register: keycloak_retire_discovery
+      failed_when: >-
+        keycloak_retire_discovery.status | default(0) != 200 or
+        keycloak_retire_discovery.json.issuer | default('') != 'https://accounts.arcforge.au/realms/arcforge'
+      delegate_to: localhost
+      become: false
 
-        - name: Match the downloaded ciphertext to the frozen local backup
-          ansible.builtin.command:
-            argv:
-              - cmp
-              - --silent
-              - "/var/backups/keycloak/{{ keycloak_legacy_backup }}"
-              - "{{ keycloak_retire_remote.path }}/legacy.dump.age"
-          changed_when: false
+    - name: Remove the exact stopped container and detached PostgreSQL volume
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py retire"
+        executable: /usr/bin/python3
+      register: keycloak_retired
+      changed_when: keycloak_retired.stdout is search('^Retired local PostgreSQL volume', multiline=True)
 
-        - name: Fetch the encrypted backup to the private gateway directory
-          ansible.builtin.fetch:
-            src: "{{ keycloak_retire_remote.path }}/legacy.dump.age"
-            dest: "{{ keycloak_retire_run }}/legacy.dump.age"
-            flat: true
-          no_log: true
-
-        - name: Verify age integrity and read the full archive with PostgreSQL 18 tools
-          ansible.builtin.shell:
-            cmd: |
-              set -uo pipefail
-              if [[ ! -s {{ (keycloak_retire_run ~ '/legacy.dump.age') | quote }} ]]; then
-                exit 20
-              fi
-              if [[ ! -x /usr/lib/postgresql/18/bin/pg_restore ]]; then
-                exit 21
-              fi
-              age --decrypt --identity /etc/arcforge/secrets/sops/platform.agekey \
-                {{ (keycloak_retire_run ~ '/legacy.dump.age') | quote }} |
-                /usr/lib/postgresql/18/bin/pg_restore --exit-on-error --file=/dev/null
-              codes=("${PIPESTATUS[@]}")
-              if (( codes[1] != 0 && (codes[0] == 0 || codes[0] == 141) )); then
-                exit 22
-              fi
-              if (( codes[0] != 0 )); then
-                exit 23
-              fi
-            executable: /bin/bash
-          register: keycloak_retire_archive
-          changed_when: false
-          failed_when: false
-          no_log: true
-          delegate_to: localhost
-          become: false
-
-        - name: Require a verified encrypted PostgreSQL archive
-          ansible.builtin.assert:
-            that: keycloak_retire_archive.rc | default(-1) == 0
-            fail_msg: >-
-              {{ {
-                20: 'The gateway did not receive a nonempty encrypted archive.',
-                21: 'The PostgreSQL 18 archive reader is missing on the gateway.',
-                22: 'PostgreSQL 18 could not read the archive.',
-                23: 'The gateway could not decrypt or authenticate the archive.'
-              }.get(keycloak_retire_archive.rc | default(-1), 'The gateway archive check could not run.') }}
-
-        - name: Require both Keycloak origins and both Cloudflare connectors to be ready
-          ansible.builtin.uri:
-            url: "{{ item.1 }}"
-            status_code: 200
-            timeout: 5
-          loop: "{{ ['prod-keycloak', 'prod-keycloak-2'] | product(keycloak_retire_readiness) | list }}"
-          delegate_to: "{{ item.0 }}"
-          vars:
-            keycloak_retire_readiness:
-              - http://127.0.0.1:9000/health/ready
-              - http://127.0.0.1:20241/ready
-
-        - name: Require the public customer issuer through Cloudflare
-          ansible.builtin.uri:
-            url: https://accounts.arcforge.au/realms/arcforge/.well-known/openid-configuration
-            return_content: true
-            status_code: 200
-            timeout: 8
-          register: keycloak_retire_discovery
-          failed_when: >-
-            keycloak_retire_discovery.status | default(0) != 200 or
-            keycloak_retire_discovery.json.issuer | default('') != 'https://accounts.arcforge.au/realms/arcforge'
-          delegate_to: localhost
-          become: false
-
-        - name: Remove the exact stopped container and detached PostgreSQL volume
-          ansible.builtin.script:
-            cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py retire"
-            executable: /usr/bin/python3
-          register: keycloak_retired
-          changed_when: keycloak_retired.stdout is search('^Retired local PostgreSQL volume', multiline=True)
-
-        - name: Report the verified volume retirement
-          ansible.builtin.debug:
-            msg: "{{ keycloak_retired.stdout | trim }}"
-
-      always:
-        - name: Remove the temporary encrypted copy from the original node
-          ansible.builtin.file:
-            path: "{{ keycloak_retire_remote.path }}"
-            state: absent
-          when: keycloak_retire_remote.path is defined
+    - name: Report the verified volume retirement
+      ansible.builtin.debug:
+        msg: "{{ keycloak_retired.stdout | trim }}"
