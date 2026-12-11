@@ -92,6 +92,7 @@
       ansible.builtin.systemd_service:
         name: cloudflared.service
         state: started
+        enabled: true
         daemon_reload: true
 
     - name: Wait for the rejoined connector to reach the edge

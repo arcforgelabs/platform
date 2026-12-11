@@ -9,11 +9,6 @@
         path: /var/lib/keycloak-cutover/managed-writer
       register: keycloak_writer_boundary
 
-    - name: Check whether the managed pair was already serving
-      ansible.builtin.stat:
-        path: /var/lib/keycloak-cutover/managed-serving
-      register: keycloak_managed_serving
-
     - name: Refuse to resume unless the old database is still stopped
       ansible.builtin.shell:
         cmd: |
@@ -36,7 +31,7 @@
         timeout: 3
       register: keycloak_resume_connector
       failed_when: false
-      when: hostvars['prod-keycloak'].keycloak_managed_serving.stat.exists
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
 
     - name: Query the Keycloak origin behind the connector
       ansible.builtin.uri:
@@ -45,7 +40,7 @@
         timeout: 3
       register: keycloak_resume_origin
       failed_when: false
-      when: hostvars['prod-keycloak'].keycloak_managed_serving.stat.exists
+      when: hostvars['prod-keycloak'].keycloak_writer_boundary.stat.exists
 
     - name: Keep a healthy serving pair online during backup retry
       ansible.builtin.set_fact:
@@ -398,15 +393,6 @@
       delegate_to: localhost
       become: false
 
-    - name: Record that the managed pair is serving before running the backup
-      ansible.builtin.copy:
-        dest: /var/lib/keycloak-cutover/managed-serving
-        content: "Both PlanetScale Keycloak nodes are serving via Cloudflare.\n"
-        owner: root
-        group: root
-        mode: "0600"
-      when: inventory_hostname == 'prod-keycloak'
-
 - name: Verify the first PlanetScale backup and resume the nightly schedule
   hosts: prod-keycloak
   gather_facts: false
@@ -425,6 +411,20 @@
         url: http://127.0.0.1:9000/health/ready
         status_code: 200
         timeout: 3
+      delegate_to: "{{ item }}"
+      loop: [prod-keycloak, prod-keycloak-2]
+
+    - name: Check both cluster views before closing the cutover
+      ansible.builtin.import_role:
+        name: keycloak
+        tasks_from: cluster-check.yml
+      vars:
+        keycloak_cluster_check_hosts: [prod-keycloak, prod-keycloak-2]
+
+    - name: Make both serving connectors persistent at boot
+      ansible.builtin.systemd_service:
+        name: cloudflared.service
+        enabled: true
       delegate_to: "{{ item }}"
       loop: [prod-keycloak, prod-keycloak-2]
 

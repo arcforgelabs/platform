@@ -26,6 +26,22 @@
         timeout: 3
       delegate_to: "{{ 'prod-keycloak-2' if inventory_hostname == 'prod-keycloak' else 'prod-keycloak' }}"
 
+    - name: Confirm the connector under test is serving at the edge
+      ansible.builtin.uri:
+        url: http://127.0.0.1:20241/ready
+        status_code: 200
+        timeout: 3
+
+    - name: Record the live connector process supervised on this node
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          supervisor="$(systemctl show cloudflared.service --property=MainPID --value)"
+          pgrep -P "$supervisor" -x cloudflared
+      register: keycloak_live_connector
+      changed_when: false
+      failed_when: keycloak_live_connector.stdout is not match('^[1-9][0-9]*$')
+
     - name: Check sign-in with this host unavailable
       block:
         - name: Arm a local recovery timer in case the gateway connection is interrupted
@@ -44,6 +60,12 @@
           ansible.builtin.systemd_service:
             name: keycloak.service
             state: stopped
+
+        - name: Observe the live connector process exit after the origin stops
+          ansible.builtin.wait_for:
+            path: "/proc/{{ keycloak_live_connector.stdout }}"
+            state: absent
+            timeout: 45
 
         - name: Wait for the supervisor to withdraw this connector
           ansible.builtin.uri:
