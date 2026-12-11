@@ -3,7 +3,9 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -14,6 +16,9 @@ ZONE = "12fe42498f29eb06c3eefc6a147e5625"
 # Paths and bytes in the customers, tofu/customers and tofu/modules archive
 # from c10753b1919d4a99f18fcc6821a3771f038c6a01, before the temporary projection.
 REEF_SOURCE_DIGEST = "b8f860c6b4e66f1f3227b69faa2131f3d54be5f458d3a0a506ed05693cf01d44"
+REEF_SOURCE = "c10753b1919d4a99f18fcc6821a3771f038c6a01"
+PILOT_ROSTER_DIGEST = "e72e5327ce02e1286ad013609315f250211a497958abfe20c77c1f55a1b81a65"
+MAX_PLAN_BYTES = 64 * 1024 * 1024
 RESOURCES = {
     'random_bytes.support_ssh_lookup["cw42km"]': {"length": 32},
     "cloudflare_zero_trust_access_group.ssh_support[0]": {
@@ -105,6 +110,94 @@ def review_events(lines):
     return sorted(created)
 
 
+def review_display(display):
+    """Read only the fixed public fields from stock OpenTofu's saved plan view."""
+    values = {}
+    section = None
+    for line in display:
+        heading = re.fullmatch(r"  # (\S+) will be created", line.rstrip("\n"))
+        if heading:
+            section = heading[1]
+            require(section in RESOURCES and section not in values,
+                    "Saved Reef plan displays an unexpected resource")
+            values[section] = {}
+        elif section and line.startswith("      + "):
+            field = re.fullmatch(r"      \+\s+([a-z_][a-z_0-9]*)\s*=\s*(.*)", line.rstrip("\n"))
+            if field and field[1] in RESOURCES[section]:
+                require(field[1] not in values[section], "Saved Reef plan repeats a public field")
+                values[section][field[1]] = json.loads(field[2])
+        elif line.rstrip("\n") == "    }":
+            section = None
+    require(values == RESOURCES, "Saved Reef plan has missing or unexpected public settings")
+
+
+def verify_plan_inputs(state, variables):
+    require(state.get("version") == 4 and isinstance(state.get("lineage"), str) and bool(state["lineage"])
+            and type(state.get("serial")) is int and state["serial"] >= 0,
+            "Reef plan could not identify the shared state")
+    outputs = state["outputs"]
+    lookup = outputs.get("support_ssh_lookup")
+    require("support_ssh_lookup" not in outputs or (isinstance(lookup, dict)
+            and lookup.get("value") == {} and lookup.get("sensitive") is True),
+            "Saved Reef plan would overwrite a lookup")
+    require("TF_VAR_support_ssh_roster_file" not in variables,
+            "Saved Reef plan must use the reviewed pilot box list")
+    roster = json.loads(variables.get("TF_VAR_support_ssh_members", "null"))
+    encoded = json.dumps(roster, separators=(",", ":")).encode()
+    require(hashlib.sha256(encoded).hexdigest() == PILOT_ROSTER_DIGEST,
+            "Saved Reef plan does not use the approved pilot roster")
+
+
+def check_encrypted_plan(plan):
+    require(len(plan) <= MAX_PLAN_BYTES, "Saved Reef plan is too large")
+    envelope = json.loads(plan)
+    require(isinstance(envelope, dict) and envelope.get("encryption_version") == "v0"
+            and isinstance(envelope.get("meta"), dict)
+            and isinstance(envelope.get("encrypted_data"), str) and bool(envelope["encrypted_data"]),
+            "Saved Reef plan is not encrypted")
+
+
+def saved_evidence(events_path, display_path, state_path, plan_path):
+    with Path(events_path).open() as events:
+        names = review_events(events)
+    with Path(display_path).open() as display:
+        review_display(display)
+    state_bytes = Path(state_path).read_bytes()
+    verify_plan_inputs(json.loads(state_bytes), os.environ)
+    with Path(plan_path).open("rb") as saved:
+        plan = saved.read(MAX_PLAN_BYTES + 1)
+    check_encrypted_plan(plan)
+    receipt = {
+        "box": "cw42km", "source": REEF_SOURCE, "create": names, "update": 0, "delete": 0,
+        "state_sha256": hashlib.sha256(state_bytes).hexdigest(), "plan_sha256": hashlib.sha256(plan).hexdigest(),
+        "approved": False, "applied": False,
+    }
+    sys.stdout.buffer.write(json.dumps(receipt, sort_keys=True).encode() + b"\n" + plan)
+
+
+def retain_evidence(capture, directory, tools):
+    with Path(capture).open("rb") as bundle:
+        receipt = json.loads(bundle.readline(4096))
+        plan = bundle.read(MAX_PLAN_BYTES + 1)
+    check_encrypted_plan(plan)
+    require(hashlib.sha256(plan).hexdigest() == receipt["plan_sha256"],
+            "Saved Reef plan checksum did not match")
+    expected = {
+        "box": "cw42km", "source": REEF_SOURCE, "create": sorted(RESOURCES), "update": 0, "delete": 0,
+        "state_sha256": receipt["state_sha256"], "plan_sha256": receipt["plan_sha256"],
+        "approved": False, "applied": False,
+    }
+    require(receipt == expected and re.fullmatch(r"[0-9a-f]{64}", receipt["state_sha256"])
+            and re.fullmatch(r"[0-9a-f]{40}", tools), "Invalid saved Reef plan receipt")
+    # Only the caller's new root-owned staging directory is writable here.
+    receipt["tools"] = tools
+    with (Path(directory) / "plan").open("xb") as saved:
+        saved.write(plan)
+    with (Path(directory) / "receipt.json").open("x") as summary:
+        json.dump(receipt, summary, sort_keys=True)
+        summary.write("\n")
+
+
 def review(plan):
     require(plan["format_version"].split(".")[0] == "1", "Unrecognized plan format")
     require(plan.get("errored") is False, "OpenTofu did not finish the plan")
@@ -155,6 +248,12 @@ if __name__ == "__main__":
     try:
         if len(args) == 2 and args[0] == "--match-source":
             sys.exit(0 if source_digest(Path(args[1])) == REEF_SOURCE_DIGEST else 1)
+        if len(args) == 5 and args[0] == "--saved-evidence":
+            saved_evidence(*args[1:])
+            sys.exit(0)
+        if len(args) == 4 and args[0] == "--retain-evidence":
+            retain_evidence(*args[1:])
+            sys.exit(0)
         require(args in ([], ["--actions-only"]), "Unrecognized Reef plan check")
         if args:
             names = review_events(sys.stdin)
