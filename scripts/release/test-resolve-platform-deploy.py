@@ -49,11 +49,39 @@ class ReleaseCutTests(unittest.TestCase):
     def test_required_actions_ci_rejects_conflicting_results(self):
         sha = "a" * 40
         good = {"head_sha": sha, "status": "completed", "conclusion": "success",
-                "app": {"slug": "github-actions"}}
-        tool["verify_ci"](sha, lambda _: {"check_runs": [good]})
-        for other in [{"conclusion": "failure"}, {"status": "in_progress"}, {"head_sha": "b" * 40}]:
+                "app": {"slug": "github-actions"}, "id": 20, "check_suite": {"id": 10}}
+
+        def result(*checks):
+            return lambda _, **kwargs: [{"check_runs": [check]} for check in checks]
+
+        tool["verify_ci"](sha, result(good, {**good, "id": 19, "conclusion": "failure"}))
+        for other in [{"conclusion": "failure"}, {"status": "in_progress"}]:
             with self.subTest(other=other), self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
-                tool["verify_ci"](sha, lambda _: {"check_runs": [good, {**good, **other}]})
+                tool["verify_ci"](sha, result(good, {**good, "check_suite": {"id": 11}, **other}))
+        with self.assertRaisesRegex(ValueError, "incomplete suite evidence"):
+            tool["verify_ci"](sha, result({**good, "head_sha": "b" * 40}))
+
+    def test_last_published_beta_ignores_other_trains_and_drafts(self):
+        most_recent = release("v2026.12.10-beta.2", prerelease=True)
+        entries = [most_recent, release("v2026.12.10-beta.3", draft=True, prerelease=True),
+                   release("v2026.12.11-beta.5", prerelease=True)]
+        self.assertEqual(most_recent["tag_name"], tool["published_beta"](
+            "2026.12.10", lambda _, **kwargs: [entries]))
+
+    def test_release_branch_rejects_a_commit_without_a_reviewed_main_pick(self):
+        sha = "a" * 40
+        branch = "release/2026.12.10"
+        endpoints = {
+            f"compare/{sha}...main?per_page=1": {"status": "diverged"},
+            f"compare/main...{branch}?per_page=100": {
+                "commits": [{"sha": sha, "commit": {"message": "Unreviewed branch commit"}}],
+                "ahead_by": 1, "merge_base_commit": {"sha": "b" * 40},
+            },
+        }
+        check = tool["verify_source"]
+        with patch.dict(check.__globals__, {"run": lambda *args: b""}):
+            with self.assertRaisesRegex(ValueError, "not a `git cherry-pick -x`"):
+                check(sha, branch, endpoints.__getitem__)
 
     def test_attested_publication_requires_the_matching_successful_attempt(self):
         tag = "v2026.12.10"

@@ -174,12 +174,15 @@ def on_main(github, repo: str, token: str, sha: str, trains: bool = True) -> Non
 
 
 def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None:
+    reviewed_train_picks(github, repo, token, branch)
+    ci_gate_passed(repo, sha)
+
+
+def reviewed_train_picks(github, repo: str, token: str, branch: str) -> None:
     """A release commit counts only when every commit its branch holds that
     main lacks is a clean `git cherry-pick -x` of a main commit (the same
-    change), and platform/ci-gate passed on the commit itself. Picks are
-    pushed straight to the branch, as upstream does, and one CI run on the
-    branch head checks them together. A pushed commit of new code, or a pick
-    that had to change, is refused: the branch only carries reviewed main code."""
+    change). A pushed commit of new code, or a pick that had to change, is
+    refused. The caller checks the required CI separately."""
     ahead = github("GET", f"/repos/{repo}/compare/main...{branch}?per_page=100", token)
     commits = ahead.get("commits")
     if not isinstance(commits, list) or ahead.get("ahead_by") != len(commits):
@@ -202,7 +205,6 @@ def reviewed_train(github, repo: str, token: str, branch: str, sha: str) -> None
         mine = change(github, repo, token, pick)
         if mine is None or mine != change(github, repo, token, picked[0]):
             raise Refused(f"{branch}: {pick[:12]} is not the same change as {picked[0][:12]}")
-    ci_gate_passed(repo, sha)
 
 
 def ci_gate_passed(repo: str, sha: str, checks_token=None, github=None) -> None:

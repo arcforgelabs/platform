@@ -82,13 +82,16 @@ jobs:
           target="$(git rev-parse "origin/$from^{commit}")"
         fi
         if [ "$KIND" = stable ]; then
-          latest_beta="$(git tag --list "v$TRAIN-beta.*" --sort=-version:refname | sed -n '1p')"
+          latest_beta="$(python3 -I scripts/release/resolve-platform-deploy.py published-beta "$TRAIN")"
           [ "$(git cat-file -t "refs/tags/$latest_beta")" = tag ] || { echo "stable needs an annotated beta tag"; exit 1; }
           [ "$(git rev-parse "refs/tags/$latest_beta^{commit}")" = "$target" ] || { echo "publish the changed head as a beta first"; exit 1; }
-          gh api "repos/$GH_REPO/releases/tags/$latest_beta" --jq '(.draft == false and .prerelease == true)' | grep -qx true
         fi
-        # Each release is a commit that passed the one required check.
-        gh api "repos/$GH_REPO/commits/$target/check-runs?check_name=platform/ci-gate" | jq -e '.check_runs | map(select(.app.slug == "github-actions")) | length > 0 and all(.status == "completed" and .conclusion == "success")' >/dev/null
+        source_branch="$branch"
+        case "$KIND" in
+          beta-new) source_branch=main ;;
+          fix) source_branch="$from" ;;
+        esac
+        python3 -I scripts/release/resolve-platform-deploy.py check-cut "$target" "$source_branch"
         printf 'tag=%s\nbranch=%s\ntarget=%s\n' "$tag" "$branch" "$target" >> "$GITHUB_OUTPUT"
         echo "Release $tag at $target on $branch"
     - name: Record the exact release cut

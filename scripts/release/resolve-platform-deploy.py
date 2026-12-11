@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -59,6 +60,14 @@ def latest_release(releases, channel):
     return candidates[max(candidates)]
 
 
+def published_beta(train, get=github):
+    require(re.fullmatch(r"[0-9]{4}[.][1-9][0-9]?[.][1-9][0-9]*", train), "invalid release train")
+    prefix = f"v{train}-beta."
+    releases = (item for page in get("releases?per_page=100", pages=True) for item in page
+                if item.get("tag_name", "").startswith(prefix))
+    return latest_release(releases, "beta")["tag_name"]
+
+
 def legacy_publication(release, tag, sha, branch, get):
     # Releases made before publication attestations can use their retained run logs.
     published = release["published_at"]
@@ -105,12 +114,41 @@ def attested_publication(tag, sha, branch, get):
 
 
 def verify_ci(sha, get):
-    state = get(f"commits/{sha}/check-runs?check_name=platform%2Fci-gate")
-    checks = [check for check in state.get("check_runs", [])
-              if check.get("app", {}).get("slug") == "github-actions"]
-    require(checks and all(check.get("head_sha") == sha and check.get("status") == "completed"
-                           and check.get("conclusion") == "success" for check in checks),
+    pages = get(f"commits/{sha}/check-runs?check_name=platform%2Fci-gate&filter=all&per_page=100", pages=True)
+    latest = {}
+    for check in (item for page in pages for item in page["check_runs"]):
+        if check.get("app", {}).get("slug") != "github-actions":
+            continue
+        suite = check.get("check_suite", {}).get("id")
+        check_id = check.get("id")
+        require(type(suite) is int and type(check_id) is int and check.get("head_sha") == sha,
+                "GitHub Actions platform/ci-gate has incomplete suite evidence")
+        if suite not in latest or check_id > latest[suite]["id"]:
+            latest[suite] = check
+    require(latest and all(check.get("status") == "completed" and check.get("conclusion") == "success"
+                           for check in latest.values()),
             "GitHub Actions platform/ci-gate is missing, incomplete or failed")
+
+
+def verify_source(sha, branch, get):
+    require(re.fullmatch(SHA, sha) and (branch == "main" or re.fullmatch(
+        r"release/[0-9]{4}[.][1-9][0-9]?[.][1-9][0-9]*", branch)), "invalid release source or branch")
+    run("git", "merge-base", "--is-ancestor", sha, f"refs/remotes/origin/{branch}")
+    if get(f"compare/{sha}...main?per_page=1").get("status") not in {"identical", "ahead"}:
+        require(branch != "main", "release source no longer belongs to main")
+        script = Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files/platform-role-self"
+        owner = runpy.run_path(str(script))
+
+        def read(method, endpoint, _token):
+            prefix = f"/repos/{REPO}/"
+            require(method == "GET" and endpoint.startswith(prefix), "invalid release-source query")
+            return get(endpoint.removeprefix(prefix))
+
+        try:
+            owner["reviewed_train_picks"](read, REPO, "", branch)
+        except owner["Refused"] as error:
+            raise ValueError(str(error)) from None
+    verify_ci(sha, get)
 
 
 def verify_release(release, get=github):
@@ -134,10 +172,9 @@ def verify_release(release, get=github):
         run_id = attested_publication(tag, sha, branch, get)
     else:
         run_id = legacy_publication(release, tag, sha, branch, get)
-    verify_ci(sha, get)
     require(run("git", "rev-parse", f"refs/tags/{tag}").decode().strip() == ref["sha"],
             "fetched release tag differs from GitHub")
-    run("git", "merge-base", "--is-ancestor", sha, f"refs/remotes/origin/{branch}")
+    verify_source(sha, branch, get)
     return sha, run_id
 
 
@@ -214,8 +251,14 @@ def write_summary(record):
 def main():
     require(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
             "run from arcforgelabs/platform main only")
-    require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "prepare a new exact cut instead of re-running a confirmation")
+    if sys.argv[1:2] in (["prepare"], ["preflight"], ["confirm"]):
+        require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
+                "prepare a new exact cut instead of re-running a confirmation")
     match sys.argv[1:]:
+        case ["check-cut", sha, branch]:
+            verify_source(sha, branch, github)
+        case ["published-beta", train]:
+            print(published_beta(train))
         case ["prepare", target]:
             record = resolve(target)
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-cut.json"
@@ -250,7 +293,7 @@ def main():
             output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             write_summary(receipt)
         case _:
-            raise ValueError("expected prepare TARGET, preflight, or confirm PATH")
+            raise ValueError("expected check-cut SHA BRANCH, published-beta TRAIN, prepare TARGET, preflight or confirm PATH")
 
 
 if __name__ == "__main__":
