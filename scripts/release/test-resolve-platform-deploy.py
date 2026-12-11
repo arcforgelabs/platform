@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+import json
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -34,9 +37,52 @@ class ReleaseCutTests(unittest.TestCase):
             tool["latest_release"]([release("v2026.12.10", prerelease=True)], "stable")
 
     def test_only_the_configured_console_is_admitted(self):
-        self.assertEqual("stable", tool["configured_channel"]("console-production"))
+        self.assertIn(tool["configured_channel"]("console-production"), {"stable", "beta"})
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "channels.json"
+            for channel in ("stable", "beta"):
+                config.write_text(f'{{"console-production":"{channel}"}}', encoding="utf-8")
+                self.assertEqual(channel, tool["configured_channel"]("console-production", config))
         with self.assertRaisesRegex(ValueError, "unknown deployment destination"):
             tool["configured_channel"]("gateway")
+
+    def test_required_actions_ci_rejects_conflicting_results(self):
+        sha = "a" * 40
+        good = {"head_sha": sha, "status": "completed", "conclusion": "success",
+                "app": {"slug": "github-actions"}}
+        tool["verify_ci"](sha, lambda _: {"check_runs": [good]})
+        for other in [{"conclusion": "failure"}, {"status": "in_progress"}, {"head_sha": "b" * 40}]:
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "missing, incomplete or failed"):
+                tool["verify_ci"](sha, lambda _: {"check_runs": [good, {**good, **other}]})
+
+    def test_attested_publication_requires_the_matching_successful_attempt(self):
+        tag = "v2026.12.10"
+        sha = "a" * 40
+        branch = "release/2026.12.10"
+        scanner = tool["attested_publication"]
+        attempt = {"path": tool["PUBLISHER"], "head_branch": "main", "event": "workflow_dispatch",
+                   "status": "completed", "conclusion": "success",
+                   "head_repository": {"full_name": tool["REPO"]}}
+
+        def run(*args):
+            if args[1:3] == ("release", "download"):
+                directory = Path(args[args.index("--dir") + 1])
+                manifest = {"tag": tag, "source_sha": sha, "branch": branch, "run_id": 123, "attempt": 2}
+                (directory / tool["PUBLICATION_RECORD"]).write_text(json.dumps(manifest), encoding="utf-8")
+            else:
+                self.assertEqual(args[1:3], ("attestation", "verify"))
+                self.assertIn(f"{tool['REPO']}/{tool['PUBLISHER']}", args)
+            return b""
+
+        def get(url):
+            self.assertEqual("actions/runs/123/attempts/2", url)
+            return attempt
+
+        with patch.dict(scanner.__globals__, {"run": run}):
+            self.assertEqual(123, scanner(tag, sha, branch, get))
+            attempt["conclusion"] = "failure"
+            with self.assertRaisesRegex(ValueError, "not successful"):
+                scanner(tag, sha, branch, get)
 
     def test_protection_is_main_only_and_has_the_existing_deployment_team(self):
         environment = {

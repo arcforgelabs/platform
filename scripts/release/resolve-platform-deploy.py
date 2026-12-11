@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 
@@ -17,6 +18,8 @@ ENVIRONMENT = "production-release"
 TEAM_ID = 17535378
 CONSOLE = "console-production"
 BUNDLE = "tofu/console/bundle"
+PUBLISHER = ".github/workflows/platform-release.yml"
+PUBLICATION_RECORD = "platform-release.json"
 TAG = re.compile(r"v([0-9]{4})[.]([1-9][0-9]?)[.]([1-9][0-9]*)(?:-beta[.]([1-9][0-9]*))?")
 SHA = r"[0-9a-f]{40}"
 
@@ -56,6 +59,60 @@ def latest_release(releases, channel):
     return candidates[max(candidates)]
 
 
+def legacy_publication(release, tag, sha, branch, get):
+    # Releases made before publication attestations can use their retained run logs.
+    published = release["published_at"]
+    day_before = (datetime.fromisoformat(published) - timedelta(days=1)).date().isoformat()
+    query = urlencode({"branch": "main", "event": "workflow_dispatch", "status": "success",
+                       "created": f"{day_before}..{published[:10]}", "per_page": 100})
+    pages = get(f"actions/workflows/platform-release.yml/runs?{query}", pages=True)
+    publishers = [candidate for page in pages for candidate in page["workflow_runs"]
+                  if candidate["run_started_at"] <= published <= candidate["updated_at"]
+                  and candidate.get("path") == PUBLISHER
+                  and not candidate.get("display_title", "").endswith(" (dry run)")]
+    require(len(publishers) == 1, "no unique successful Platform Release run for the publication")
+    run_id = publishers[0]["id"]
+    require(type(run_id) is int and run_id > 0, "invalid Platform Release run")
+    logs = run("gh", "run", "view", str(run_id), "--repo", REPO, "--log").decode()
+    marker = f"Release {tag} at {sha} on {branch}"
+    exact_step = re.compile(r"^release\t[^\t]+\t\d{4}-\d{2}-\d{2}T\S+ " + re.escape(marker) + r"$", re.M)
+    require(exact_step.search(logs.replace("\r\n", "\n")) is not None,
+            "the Platform Release run does not identify the cut")
+    return run_id
+
+
+def attested_publication(tag, sha, branch, get):
+    with TemporaryDirectory() as directory:
+        run("gh", "release", "download", tag, "--repo", REPO,
+            "--pattern", PUBLICATION_RECORD, "--dir", directory)
+        path = Path(directory) / PUBLICATION_RECORD
+        run("gh", "attestation", "verify", str(path), "--repo", REPO,
+            "--signer-workflow", f"{REPO}/{PUBLISHER}", "--source-ref", "refs/heads/main",
+            "--deny-self-hosted-runners")
+        record = json.loads(path.read_text(encoding="utf-8"))
+    require(record.get("tag") == tag and record.get("source_sha") == sha and record.get("branch") == branch,
+            "attested publication record disagrees with the release cut")
+    run_id, attempt = record.get("run_id"), record.get("attempt")
+    require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0,
+            "attested record lacks a publication attempt")
+    workflow = get(f"actions/runs/{run_id}/attempts/{attempt}")
+    require(workflow.get("path") == PUBLISHER and workflow.get("head_branch") == "main"
+            and workflow.get("event") == "workflow_dispatch" and workflow.get("status") == "completed"
+            and workflow.get("conclusion") == "success"
+            and workflow.get("head_repository", {}).get("full_name") == REPO,
+            "attested Platform Release attempt is not successful")
+    return run_id
+
+
+def verify_ci(sha, get):
+    state = get(f"commits/{sha}/check-runs?check_name=platform%2Fci-gate")
+    checks = [check for check in state.get("check_runs", [])
+              if check.get("app", {}).get("slug") == "github-actions"]
+    require(checks and all(check.get("head_sha") == sha and check.get("status") == "completed"
+                           and check.get("conclusion") == "success" for check in checks),
+            "GitHub Actions platform/ci-gate is missing, incomplete or failed")
+
+
 def verify_release(release, get=github):
     tag = release["tag_name"]
     parsed = TAG.fullmatch(tag)
@@ -73,28 +130,11 @@ def verify_release(release, get=github):
     require(release.get("author", {}).get("login") == "github-actions[bot]"
             and release.get("body", "").startswith(f"Platform {tag} at {sha} (branch {branch})."),
             "release record disagrees with the Platform Release publisher contract")
-    # Check the publisher's trusted workflow as well as the editable release description.
-    published = release["published_at"]
-    day_before = (datetime.fromisoformat(published) - timedelta(days=1)).date().isoformat()
-    query = urlencode({"branch": "main", "event": "workflow_dispatch", "status": "success",
-                       "created": f"{day_before}..{published[:10]}", "per_page": 100})
-    pages = get(f"actions/workflows/platform-release.yml/runs?{query}", pages=True)
-    publishers = [candidate for page in pages for candidate in page["workflow_runs"]
-                  if candidate["run_started_at"] <= published <= candidate["updated_at"]
-                  and candidate.get("path") == ".github/workflows/platform-release.yml"
-                  and not candidate.get("display_title", "").endswith(" (dry run)")]
-    require(len(publishers) == 1, "no unique successful Platform Release run for the publication")
-    run_id = publishers[0]["id"]
-    require(type(run_id) is int and run_id > 0, "invalid Platform Release run")
-    logs = run("gh", "run", "view", str(run_id), "--repo", REPO, "--log").decode()
-    marker = f"Release {tag} at {sha} on {branch}"
-    exact_step = re.compile(r"^release\t[^\t]+\t\d{4}-\d{2}-\d{2}T\S+ " + re.escape(marker) + r"$", re.M)
-    require(exact_step.search(logs.replace("\r\n", "\n")) is not None,
-            "the Platform Release run does not identify the cut")
-    state = get(f"commits/{sha}/check-runs?check_name=platform%2Fci-gate")
-    require(any(check.get("conclusion") == "success" and check.get("head_sha") == sha
-                and check.get("app", {}).get("slug") == "github-actions"
-                for check in state.get("check_runs", [])), "no successful GitHub Actions platform/ci-gate")
+    if any(asset.get("name") == PUBLICATION_RECORD for asset in release.get("assets", [])):
+        run_id = attested_publication(tag, sha, branch, get)
+    else:
+        run_id = legacy_publication(release, tag, sha, branch, get)
+    verify_ci(sha, get)
     require(run("git", "rev-parse", f"refs/tags/{tag}").decode().strip() == ref["sha"],
             "fetched release tag differs from GitHub")
     run("git", "merge-base", "--is-ancestor", sha, f"refs/remotes/origin/{branch}")
@@ -108,10 +148,12 @@ def bundle_digest(sha):
     return hashlib.sha256(contents).hexdigest()
 
 
-def configured_channel(target):
+def configured_channel(target, config=None):
     require(target == CONSOLE, "unknown deployment destination")
-    config = Path(__file__).with_name("deploy-targets.json")
-    return json.loads(config.read_text(encoding="utf-8"))[target]
+    config = config or Path(__file__).with_name("deploy-targets.json")
+    channel = json.loads(config.read_text(encoding="utf-8"))[target]
+    require(channel in {"beta", "stable"}, "unsupported release channel")
+    return channel
 
 
 def resolve(target, *, get=github):

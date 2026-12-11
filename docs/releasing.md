@@ -124,8 +124,10 @@ The manual **Platform Deploy** workflow reads the destination’s reviewed
 also qualifies, as in OpenClaw. Dev cuts still name a reviewed main commit.
 
 Run from `main`. A preview records the published tag, full SHA, publisher run
-and SHA-256 of the archived Console bundle. The exact official publication log
-and required CI must still be available. The preview makes no deployment request.
+and SHA-256 of the archived Console bundle. New releases carry an attested
+publication record. For a historical release without an attestation, the
+workflow verifies the exact retained publication log. The required CI must
+have passed. The preview makes no deployment request.
 
 With `request_confirmation` enabled, the workflow first verifies the
 `production-release` environment. The existing `production-deployers` team
