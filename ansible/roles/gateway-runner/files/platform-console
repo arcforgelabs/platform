@@ -623,7 +623,7 @@ def metronome_values(dest, env, call=None, now=None):
 # Independent of the source selected for this job. The general migrator
 # remains free to advance. These pins protect the narrower approval and
 # the read-only recovery of receipts made with this installed shelf.
-ARCHIVE_MIGRATOR_SHA256 = "11d3c39535e86e25483f869bfccccbb064e2443c1a2971444ef2a242421f62c7"
+ARCHIVE_MIGRATOR_SHA256 = "ed1ad8ee99d2502c904bd3265c624c8778db92eac1efcb8ba06db3160c5251ac"
 ARCHIVE_SQL_SHA256 = "76abbff9ecef8f7d7c06bf7fb5b740e11db329451b4359c80bc5332e24250546"
 ARCHIVE_MANIFEST_PREFIX_SHA256 = "bc8af9b4311d23b29a6a18c221f5063c7844d406ca08eaf4f6e8c450952f0c9b"
 

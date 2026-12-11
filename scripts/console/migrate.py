@@ -90,7 +90,8 @@ def apply(query, entries, *, archive_only=False):
     for name, sql in entries[len(done):]:
         query(sql + "\nINSERT INTO d1_migrations (name) VALUES ('" + name + "');")
         print("applied " + name)
-    if history(query) != names:
+    verified = archive_status(query, entries) if archive_only else history(query) == names
+    if not verified:
         raise ValueError("migration verification failed")
     print("verified complete pinned migration history")
 

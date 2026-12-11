@@ -61,6 +61,12 @@ class Migrations(unittest.TestCase):
         self.assertIn("box_archives", tables)
         self.assertNotIn("later", tables)
 
+    def test_attended_migration_refuses_a_receipt_without_the_archive_table(self):
+        m.apply(self.query, self.entries)
+        self.db.execute("DROP TABLE box_archives;")
+        with self.assertRaisesRegex(ValueError, "table and migration history disagree"):
+            m.apply(self.query, self.entries, archive_only=True)
+
     def test_archive_readback_allows_later_migrations_after_the_reviewed_prefix(self):
         later = ("9999_future_test.sql", "CREATE TABLE later (id TEXT);")
         m.apply(self.query, [*self.entries, later])
