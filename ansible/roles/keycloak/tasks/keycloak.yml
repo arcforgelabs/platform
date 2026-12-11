@@ -77,6 +77,16 @@
     group: root
     mode: "0644"
 
+- name: Install the managed connector supervisor and origin stop marker
+  ansible.builtin.copy:
+    src: cloudflared-origin-ready
+    dest: /usr/local/sbin/keycloak-cloudflared
+    owner: root
+    group: root
+    mode: "0755"
+  when: keycloak_use_planetscale | bool
+  notify: Restart cloudflared
+
 - name: Install the keycloak service
   ansible.builtin.copy:
     dest: /etc/systemd/system/keycloak.service
@@ -102,7 +112,7 @@
       {% endif %}
       ExecStart=/usr/bin/docker compose up -d --wait{{ '' if keycloak_use_planetscale | bool else ' --remove-orphans' }}
       {% if keycloak_use_planetscale | bool %}
-      ExecStop=/usr/bin/echo Keycloak managed origin stop requested.
+      ExecStop=/usr/local/sbin/keycloak-cloudflared record-origin-stop
       {% endif %}
       ExecStop=/usr/bin/docker compose {{ 'stop keycloak' if keycloak_use_planetscale | bool else 'down' }}
       TimeoutStartSec=300

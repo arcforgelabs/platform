@@ -72,9 +72,10 @@
               set -o pipefail
               journalctl --quiet --no-pager --output=json --boot \
                 --unit=keycloak.service --unit=cloudflared.service --since="@{{ keycloak_live_connector.stdout_lines[1] }}" |
-                jq -se --arg withdraw 'Keycloak lost readiness. Withdrawing Cloudflare connector PID {{ keycloak_live_connector.stdout_lines[0] }}.' '
-                  def event($message): map(select(.MESSAGE == $message) | (.__MONOTONIC_TIMESTAMP | tonumber)) | first;
-                  event("Keycloak managed origin stop requested.") as $stop |
+                jq -se --arg withdraw 'Keycloak lost readiness. Withdrawing Cloudflare connector PID {{ keycloak_live_connector.stdout_lines[0] }}. uptime=' '
+                  def event($prefix):
+                    map(.MESSAGE | select(type == "string" and startswith($prefix)) | ltrimstr($prefix) | tonumber) | min;
+                  event("Keycloak managed origin stop requested. uptime=") as $stop |
                   event($withdraw) as $gone |
                   $stop != null and $gone != null and $stop < $gone
                 ' >/dev/null

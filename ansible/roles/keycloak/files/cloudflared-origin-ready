@@ -1,6 +1,12 @@
 #!/usr/bin/bash
 set -euo pipefail
 
+if [ "${1-}" = record-origin-stop ]; then
+  read -r uptime _ </proc/uptime
+  printf 'Keycloak managed origin stop requested. uptime=%s\n' "$uptime"
+  exit 0
+fi
+
 ready() {
   /usr/bin/curl --noproxy '*' --fail --silent --max-time 2 \
     http://127.0.0.1:9000/health/ready >/dev/null
@@ -23,7 +29,8 @@ trap stop_connector EXIT
 while kill -0 "$connector" 2>/dev/null; do
   /usr/bin/sleep 2
   if ! ready; then
-    printf 'Keycloak lost readiness. Withdrawing Cloudflare connector PID %s.\n' "$connector" >&2
+    read -r uptime _ </proc/uptime
+    printf 'Keycloak lost readiness. Withdrawing Cloudflare connector PID %s. uptime=%s\n' "$connector" "$uptime" >&2
     exit 1
   fi
 done
