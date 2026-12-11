@@ -2707,29 +2707,50 @@ class ArchiveLifecycle(unittest.TestCase):
         api.orders.assert_called_once_with()
         api.archives.assert_not_called()
 
+    def test_archive_checks_the_local_halt_again_after_the_api_read(self):
+        with tempfile.TemporaryDirectory() as state:
+            halt = Path(state, "HALT")
+            api = mock.Mock(latch=None)
+            api.orders.side_effect = halt.touch
+            with mock.patch.object(r, "HALT", str(halt)):
+                self.assertTrue(r.archive_halted(api))
+
     def test_timely_consent_is_accepted_even_after_the_last_sleep(self):
+        import fcntl
+        import threading
         from concurrent.futures import ThreadPoolExecutor
-        from threading import Event
 
         with tempfile.TemporaryDirectory() as state, ThreadPoolExecutor(max_workers=1) as pool:
             approval = r.archive_approval_path(state, ORDER_B)
             binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
-            entered = Event()
-
-            def role_waiting():
-                entered.set()
-                return False
-
+            contended = threading.Event()
+            publisher = threading.current_thread()
+            real_flock = fcntl.flock
             deps = {"state": state, "clock": mock.Mock(return_value=601.0), "sleep": mock.Mock(),
-                    "archive_role_waiting": role_waiting, "api": mock.Mock(latch=None)}
-            with mock.patch.object(r.time, "monotonic", return_value=601.0):
-                with r.archive_approval_lock(approval):
-                    work = pool.submit(r.wait_for_archive_approval, deps, self.row("verified"), binding)
-                    self.assertTrue(entered.wait(2))
-                    self.assertFalse(work.done())
-                    r.archive_write_json(approval, {**binding, "at": 599.0})
-                work.result(timeout=2)
-                self.assertIsNotNone(r.read_archive_approval(approval + ".accepted", binding))
+                    "archive_role_waiting": mock.Mock(return_value=False), "api": mock.Mock(latch=None)}
+            workers = []
+
+            def observe_lock(fd, operation):
+                if threading.current_thread() is not publisher and operation == fcntl.LOCK_EX:
+                    try:
+                        return real_flock(fd, operation | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        contended.set()
+                return real_flock(fd, operation)
+
+            def confirm_offered(*args, **kwargs):
+                workers.append(pool.submit(r.wait_for_archive_approval, deps, self.row("verified"), binding))
+                self.assertTrue(contended.wait(2))
+                return binding
+
+            def clock():
+                return 599.0 if threading.current_thread() is publisher else 601.0
+
+            with (mock.patch.object(r.time, "monotonic", side_effect=clock),
+                  mock.patch.object(fcntl, "flock", side_effect=observe_lock),
+                  mock.patch.object(r, "archive_plan_offered", side_effect=confirm_offered)):
+                r.record_archive_approval(approval, binding, "plan")
+                workers[0].result(timeout=2)
             deps["sleep"].assert_not_called()
 
     def test_operator_consent_cannot_resume_a_halted_archive(self):
@@ -2742,6 +2763,18 @@ class ArchiveLifecycle(unittest.TestCase):
                     "api": mock.Mock(latch={"reason": "manual"})}
             with mock.patch.object(r.time, "monotonic", return_value=101.0):
                 with self.assertRaisesRegex(r.Wait, "order runner is halted"):
+                    r.wait_for_archive_approval(deps, self.row("verified"), binding)
+            self.assertFalse(os.path.exists(approval + ".accepted"))
+
+    def test_an_update_queued_during_the_halt_read_withdraws_the_review(self):
+        with tempfile.TemporaryDirectory() as state:
+            approval = r.archive_approval_path(state, ORDER_B)
+            binding = {"expires": 600.0, "source": INSTALLED_SHA, "nonce": "a" * 32}
+            r.archive_write_json(approval, {**binding, "at": 100.0})
+            deps = {"state": state, "clock": mock.Mock(return_value=101.0), "sleep": mock.Mock(),
+                    "archive_role_waiting": mock.Mock(side_effect=[False, True]), "api": mock.Mock(latch=None)}
+            with mock.patch.object(r.time, "monotonic", return_value=101.0):
+                with self.assertRaisesRegex(r.Wait, "gateway update is waiting"):
                     r.wait_for_archive_approval(deps, self.row("verified"), binding)
             self.assertFalse(os.path.exists(approval + ".accepted"))
 

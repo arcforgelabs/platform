@@ -3024,7 +3024,7 @@ def archive_halted(api):
     if os.path.lexists(HALT):
         return True
     api.orders()  # Load the persisted halt even after a gateway rebuild.
-    return api.latch is not None
+    return os.path.lexists(HALT) or api.latch is not None
 
 
 @contextlib.contextmanager
@@ -3053,6 +3053,8 @@ def wait_for_archive_approval(deps, row, binding):
             if receipt:
                 if archive_halted(deps["api"]):
                     raise Wait("the order runner is halted")
+                if deps["archive_role_waiting"]():
+                    raise Wait("a gateway update is waiting")
                 archive_write_json(approval + ".accepted", receipt)
                 return
             remaining = binding["expires"] - clock()
