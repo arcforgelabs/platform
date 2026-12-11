@@ -14,7 +14,10 @@ in reviewed inventory. Install the reviewed gateway-runner role, then verify the
 `platform-keycloak-rehearsal-recovery.timer` installation. The job refuses paid
 work if its recovery timer is off.
 
-Follow [Bootstrap](../bootstrap/README.md) to create the stack state bucket.
+Follow [Bootstrap](../bootstrap/README.md) to mint and revoke its temporary
+apply token. Run `sudo -n platform-tofu apply tofu/bootstrap FULL_MAIN_SHA --keycloak-rehearsal-bucket-only`
+to create the rehearsal state bucket. Review the saved plan and confirm the
+single bucket. Rerun the same command to verify the bucket is present.
 Use `platform-stack-setup state-key keycloak-rehearsal FULL_MAIN_SHA` to make
 the encrypted passphrase and follow the review and install path in Bootstrap.
 Use `platform-stack-setup keys keycloak-rehearsal FULL_MAIN_SHA` for the R2,
