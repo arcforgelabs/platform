@@ -886,6 +886,38 @@ class RoleSelfTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "latest unresolved"):
                 approval.archive_reconciliation()
 
+    def test_archive_stop_status_is_for_one_request_and_never_prints_log_text(self):
+        direct = rs.load("direct_archive_stop", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        archive = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        journal = f"archive-{archive}"
+        approval = direct.Approval(None, None, Path("/shelf"), ["status", journal])
+        marker = f"platform-order-runner: archive {archive} stopped: "
+        native = mock.Mock()
+        native.root_file.return_value = Path("/usr/bin/journalctl")
+        with (mock.patch.object(approval, "load", return_value=native),
+              mock.patch.object(direct, "require_tailnet"),
+              mock.patch.object(direct.subprocess, "run") as run):
+            for reason, expected in (
+                    ("the standing minter could not preview a replacement backup key", "backup-minter-preview-failed"),
+                    ("tofu plan in tofu/customers@box-c235hc exited 2", "provider-plan-failed"),
+                    ("platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
+                    ("fixture log data", "unclassified-stop")):
+                run.return_value = mock.Mock(stdout=marker + reason + "\n", stderr="", returncode=0)
+                with self.subTest(reason=reason), mock.patch("builtins.print") as output:
+                    self.assertEqual(approval.status(), 0)
+                    self.assertEqual(json.loads(output.call_args.args[0]),
+                                     {"journal": journal, "archive_stop": expected})
+                native.native_admission.assert_called_with(["status", journal], direct_role=True)
+                command, = run.call_args.args
+                self.assertEqual(command[0], "/usr/bin/journalctl")
+                self.assertIn("--unit=platform-archive-runner.service", command)
+                self.assertIn("--lines=1", command)
+                self.assertIn(f"--grep=^{marker}", command)
+            run.return_value = mock.Mock(stdout="", stderr="", returncode=1)
+            with mock.patch("builtins.print") as output:
+                self.assertEqual(approval.status(), 0)
+                self.assertEqual(json.loads(output.call_args.args[0])["archive_stop"], "no-retained-stop")
+
     def test_attended_request_journals_one_consumption_and_refuses_replay(self):
         direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         records = []

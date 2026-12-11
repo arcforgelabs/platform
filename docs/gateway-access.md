@@ -72,6 +72,13 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
+For an interrupted production Archive, copy the request marker
+`archive-<request UUID>` from its Deploy issue. On the existing enrolled
+YubiKey SSH session, use
+`sudo -n /usr/local/sbin/platform-role-direct status archive-<request UUID>`
+to read the last retained stop for that exact request. The command reports a
+fixed reason and does not print the service log or retry Archive.
+
 Read this before you plan any step on prod-forge-gateway, and before you ask
 Samuel for anything there.
 
