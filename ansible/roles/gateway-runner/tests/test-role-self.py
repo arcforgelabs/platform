@@ -894,7 +894,10 @@ class RoleSelfTests(unittest.TestCase):
         marker = f"platform-order-runner: archive {archive} stopped: "
         native = mock.Mock()
         native.root_file.return_value = Path("/usr/bin/journalctl")
+        records = mock.Mock()
+        records.journal_entries.return_value = []
         with (mock.patch.object(approval, "load", return_value=native),
+              mock.patch.object(approval, "journal_owner", return_value=records),
               mock.patch.object(direct, "require_tailnet"),
               mock.patch.object(direct.subprocess, "run") as run):
             for reason, expected in (
@@ -916,7 +919,18 @@ class RoleSelfTests(unittest.TestCase):
             run.return_value = mock.Mock(stdout="", stderr="", returncode=1)
             with mock.patch("builtins.print") as output:
                 self.assertEqual(approval.status(), 0)
-                self.assertEqual(json.loads(output.call_args.args[0])["archive_stop"], "no-retained-stop")
+                self.assertEqual(json.loads(output.call_args.args[0])["archive_stop"], "no-stop-in-last-30-days")
+            run.side_effect = FileNotFoundError()
+            with mock.patch("builtins.print") as output:
+                self.assertEqual(approval.status(), 0)
+                self.assertEqual(json.loads(output.call_args.args[0])["archive_stop"], "journal-unavailable")
+            run.reset_mock()
+            records.journal_entries.return_value = [{"event": "end", "journal": journal, "exit": 0}]
+            with mock.patch("builtins.print") as output:
+                self.assertEqual(approval.status(), 0)
+                self.assertEqual(json.loads(output.call_args.args[0]),
+                                 {"journal": journal, "entries": records.journal_entries.return_value})
+            run.assert_not_called()
 
     def test_attended_request_journals_one_consumption_and_refuses_replay(self):
         direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

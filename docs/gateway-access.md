@@ -76,8 +76,8 @@ For an interrupted production Archive, copy the request marker
 `archive-<request UUID>` from its Deploy issue. On the existing enrolled
 YubiKey SSH session, use
 `sudo -n /usr/local/sbin/platform-role-direct status archive-<request UUID>`
-to read the last retained stop for that exact request. The command reports a
-fixed reason and does not print the service log or retry Archive.
+to read the last stop for that exact request in the past 30 days. The command
+reports a fixed reason and does not print the service log or retry Archive.
 
 Read this before you plan any step on prod-forge-gateway, and before you ask
 Samuel for anything there.

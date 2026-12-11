@@ -109,24 +109,24 @@ def private_journal(path, trusted):
 def archive_stop_status(native, request_id):
     # Only a fixed service and one exact request. Never reflect journal text
     # or make it available for another service through this reader.
-    journalctl = str(native.root_file(Path("/usr/bin/journalctl")))
     marker = f"platform-order-runner: archive {request_id} stopped: "
     try:
+        journalctl = str(native.root_file(Path("/usr/bin/journalctl")))
         result = subprocess.run([
             journalctl, "--quiet", "--no-pager",
             "--since=-30 days", "--case-sensitive=yes", "--lines=1", "--output=cat",
             f"--grep=^{marker}", "_SYSTEMD_UNIT=platform-archive-runner.service",
         ], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}, timeout=8)
-    except subprocess.TimeoutExpired:
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return "journal-unavailable"
     if result.returncode == 1 and not (result.stdout or result.stderr):
-        return "no-retained-stop"
+        return "no-stop-in-last-30-days"
     if result.returncode:
         return "journal-unavailable"
     reason = result.stdout.removesuffix("\n").removeprefix(marker) if result.stdout.startswith(marker) else ""
     if not reason:
-        return "no-retained-stop"
+        return "no-stop-in-last-30-days"
     if re.fullmatch(r"platform-customer-gateway archive-(capture|cancel|restore) exited [1-9][0-9]*", reason):
         return "gateway-" + reason.split()[1] + "-failed"
     match = re.fullmatch(r"tofu (init|plan|show|apply) in tofu/customers@box-[bc][0-9a-hjkmnp-tv-z]{5} exited [1-9][0-9]*", reason)
@@ -263,13 +263,13 @@ class Approval:
     def status(self):
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
         require_tailnet(native, native.native_admission(self.argv, direct_role=True))
-        archive = ARCHIVE_JOURNAL.fullmatch(self.journal) if self.argv[0] == "status" else None
-        if archive:
-            print(json.dumps({"journal": self.journal, "archive_stop": archive_stop_status(native, archive[1])}))
-            return 0
         journals = self.journal_owner()
         entries = [entry for entry in journals.journal_entries(self.account, strict=True)
                    if self.journal in (entry.get("journal"), entry.get("recovery_of"))]
+        archive = ARCHIVE_JOURNAL.fullmatch(self.journal) if self.argv[0] == "status" else None
+        if not entries and archive:
+            print(json.dumps({"journal": self.journal, "archive_stop": archive_stop_status(native, archive[1])}))
+            return 0
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
