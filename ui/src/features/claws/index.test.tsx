@@ -68,17 +68,17 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('menuitem', { name: 'Import agent' }))
       .toHaveAttribute('href', '/agents?tool=import')
-    await s.getByRole('menuitem', { name: 'Pair a Local Gateway' }).click()
+    await s.getByRole('menuitem', { name: 'Connect a local agent' }).click()
     await expect
-      .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
+      .element(s.getByRole('dialog', { name: 'Connect a local agent' }))
       .toBeVisible()
-    const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
+    const dialog = s.getByRole('dialog', { name: 'Connect a local agent' })
     await expect.element(dialog.getByText('studio-box')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
       .toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Get a pairing code' }))
+      .element(s.getByRole('button', { name: 'Download setup' }))
       .toBeVisible()
   })
 

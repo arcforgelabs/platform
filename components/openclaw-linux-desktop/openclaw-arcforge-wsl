@@ -250,18 +250,25 @@ def isolated_run(root, action):
              "/usr/bin/python3", "-I", SELF, "--private-session", str(root), action], env=env)
 
 
-def gateway_endpoint(value):
+def gateway_endpoint(value, *, allow_loopback=False):
     try:
         # Check before urlsplit lowercases the hostname.
         if not value.isascii():
             raise ValueError("Use the encoded ASCII Gateway hostname")
         url = urlsplit(value)
         port = url.port
-        if (url.scheme in ("wss", "https") and url.hostname and
-                url.username is None and url.password is None and
-                url.path in ("", "/") and port != 0 and
-                not any(character.isspace() for character in value) and
-                not any(character in value for character in "?#\\")):
+        valid_endpoint = (
+            url.hostname and url.username is None and url.password is None and
+            url.path in ("", "/") and port != 0 and
+            not any(character.isspace() for character in value) and
+            not any(character in value for character in "?#\\")
+        )
+        if (valid_endpoint and allow_loopback and url.scheme in ("ws", "http")
+                and url.hostname in ("127.0.0.1", "::1")):
+            host = "[::1]" if url.hostname == "::1" else "127.0.0.1"
+            authority = f"{host}:{port}" if port not in (None, 80) else host
+            return urlunsplit(("ws", authority, "", "", ""))
+        if valid_endpoint and url.scheme in ("wss", "https"):
             host = url.hostname
             if ":" in host and "%" not in host:
                 authority = f"[{ipaddress.IPv6Address(host)}]"
@@ -294,10 +301,53 @@ def saved_gateway(state):
     address = gateway.get("remote", {}).get("url")
     if gateway.get("mode") == "remote" and isinstance(address, str):
         try:
-            return gateway_endpoint(address)
+            return gateway_endpoint(address, allow_loopback=True)
         except argparse.ArgumentTypeError:
             pass
     raise RuntimeError("The saved Desktop profile needs a valid remote Gateway address")
+
+
+def focus_saved_gateway(address, pid, name):
+    from gi.repository import Gio, GLib
+
+    flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+             Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+    try:
+        bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+    except GLib.Error:
+        return False
+    menu_path = "/org/ayatana/NotificationItem/tray_icon_tray_app_openclaw_main/Menu"
+    menu = "com.canonical.dbusmenu"
+    daemon = "org.freedesktop.DBus"
+
+    def call(owner, path, interface, method, args=None):
+        return bus.call_sync(owner, path, interface, method, args, None,
+                             Gio.DBusCallFlags.NONE, 1000, None).unpack()
+
+    def label(node):
+        return node[1].get("label", "")
+
+    for owner in call(daemon, "/org/freedesktop/DBus", daemon, "ListNames")[0]:
+        if not owner.startswith(":"):
+            continue
+        try:
+            if call(daemon, "/org/freedesktop/DBus", daemon, "GetConnectionUnixProcessID",
+                    GLib.Variant("(s)", (owner,)))[0] != pid:
+                continue
+            _, layout = call(owner, menu_path, menu, "GetLayout",
+                             GLib.Variant("(iias)", (0, -1, ["label"])))
+        except GLib.Error:
+            continue
+        matches = [item[0] for group in layout[2] if label(group) == "Gateways"
+                   for item in group[2] if label(item) == name]
+        if len(matches) == 1:
+            try:
+                call(owner, menu_path, menu, "Event",
+                     GLib.Variant("(isvu)", (matches[0], "clicked", GLib.Variant("i", 0), 0)))
+            except GLib.Error:
+                return False
+            return True
+    return False
 
 
 def restore_window(state_dir):
@@ -319,6 +369,9 @@ def restore_window(state_dir):
         if not address.startswith(b"unix:path=/tmp/dbus-"):
             continue
         try:
+            name = os.environ.get("OPENCLAW_DESKTOP_STARTUP_GATEWAY")
+            if name and focus_saved_gateway(os.fsdecode(address), int(process.name), name):
+                return True
             run(["/usr/bin/gdbus", "call", "--address", os.fsdecode(address), "--timeout", "2",
                  "--dest", "au.arcforge.openclaw.desktop.SingleInstance",
                  "--object-path", "/au/arcforge/openclaw/desktop/SingleInstance",

@@ -129,7 +129,7 @@ export function Claws() {
                 )}
                 {!!accounts?.length && (
                   <DropdownMenuItem onSelect={() => setPairOpen(true)}>
-                    <Cable /> Pair a Local Gateway
+                    <Cable /> Connect a local agent
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>

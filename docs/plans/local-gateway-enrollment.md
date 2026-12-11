@@ -10,7 +10,7 @@ Local enrollment currently requires an existing Arc Forge account with an Owner.
 
 ## Pair and list
 
-An account Owner creates a five-minute pairing request from the authenticated console. On the Linux machine, the OpenClaw service user runs the downloaded helper. It first requires a successful local `openclaw gateway status --require-rpc`, then creates or reuses a private Ed25519 key in `~/.arcforge-local/connector.pem` and signs the account, pairing ID, and display name. The Owner submits the public proof through the same authenticated account. The Worker rechecks the Owner role, verifies the signature, and atomically accepts the pairing once. One active Gateway cannot reuse another pairing's public key.
+In **Connect a local agent**, the account Owner names the agent and downloads setup from the authenticated console. The download contains a five-minute pairing request for that account. On the Linux machine, the OpenClaw service user runs the setup. It requires a successful local `openclaw gateway status --require-rpc`, then creates or reuses a private Ed25519 key in `~/.arcforge-local/connector.pem` and signs the account, pairing ID, and display name. The Owner chooses the signed response file in the console and confirms. The Worker rechecks the Owner role, verifies the signature, and atomically accepts the pairing once. One active Gateway cannot reuse another pairing's public key. The Gateway port and credentials stay with the local CLI.
 
 Local pairings stay separate from managed boxes. Account members can see the entry. Owners can pair or disconnect. Disconnect revokes the account record and blocks new remote access.
 
