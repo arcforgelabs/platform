@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import urllib.request
 
 ACCOUNT = "fdc03af65091401927c0557d895df743"
@@ -22,6 +23,7 @@ ENV = Path("/etc/arcforge/secrets/platform/apply/console.env")
 # The calling job passes its own shelf's platform-tofu (platform-console).
 TOFU = os.environ.get("PLATFORM_TOFU", "/usr/local/sbin/platform-tofu")
 FOLDER = Path("ui/worker/migrations")
+ARCHIVE_MIGRATION = "0027_box_archives.sql"
 
 
 def migrations(folder):
@@ -53,22 +55,49 @@ def database_id(outputs):
     return match.group(1)
 
 
-def apply(query, entries):
-    query("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);")
-    done = [row["name"] for row in query("SELECT name FROM d1_migrations ORDER BY id;")[0]["results"]]
+def archive_entries(entries):
     names = [name for name, _ in entries]
+    return entries[:names.index(ARCHIVE_MIGRATION) + 1]
+
+
+def history(query):
+    return [row["name"] for row in query("SELECT name FROM d1_migrations ORDER BY id;")[0]["results"]]
+
+
+def archive_status(query, entries):
+    names = [name for name, _ in archive_entries(entries)]
+    done = history(query)
+    if done not in (names, names[:-1]):
+        raise ValueError("Archive migration history differs from its reviewed prefix")
+    expected = done == names
+    sql = "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='box_archives';"
+    if query(sql)[0]["results"] != [{"present": int(expected)}]:
+        raise ValueError("Archive table and migration history disagree")
+    return expected
+
+
+def apply(query, entries, *, archive_only=False):
+    if archive_only:
+        entries = archive_entries(entries)
+    else:
+        query("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);")
+    names = [name for name, _ in entries]
+    done = history(query)
     if done != names[:len(done)]:
         raise ValueError("database migration history is not the pinned prefix")
+    if archive_only and len(done) < len(names) - 1:
+        raise ValueError("all migrations before 0027 must already be applied")
     for name, sql in entries[len(done):]:
         query(sql + "\nINSERT INTO d1_migrations (name) VALUES ('" + name + "');")
         print("applied " + name)
-    final = query("SELECT name FROM d1_migrations ORDER BY id;")[0]["results"]
-    if [r["name"] for r in final] != names:
+    if history(query) != names:
         raise ValueError("migration verification failed")
     print("verified complete pinned migration history")
 
 
-def main():
+def main(argv=()):
+    if list(argv) not in ([], ["--archive-only"], ["--archive-status"]):
+        raise ValueError("invalid fixed D1 migration command")
     if os.geteuid() != 0:
         raise ValueError("root gateway job only")
     st = ENV.lstat()
@@ -92,12 +121,18 @@ def main():
             raise ValueError("D1 query failed; inspect private provider diagnostics")
         return payload["result"]
 
-    apply(query, migrations(FOLDER))
+    entries = migrations(FOLDER)
+    if list(argv) == ["--archive-status"]:
+        applied = archive_status(query, entries)
+        print("verified Archive migration 0027" if applied else "Archive migration 0027 needs a fresh approval")
+        return 0 if applied else 4
+    apply(query, entries, archive_only=bool(argv))
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main(sys.argv[1:]))
     except Exception as error:
         # HTTP/provider errors can carry SQL or authentication data: type only.
         raise SystemExit("console migration refused: " + type(error).__name__)

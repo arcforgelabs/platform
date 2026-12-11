@@ -84,6 +84,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
+                self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
                 self.assertEqual("!use_pty, !log_input, !log_output" in "\n".join(
                     line for line in sudo.splitlines() if "platform-role-direct" in line), offered)
 

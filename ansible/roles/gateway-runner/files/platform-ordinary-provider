@@ -151,7 +151,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if direct_role:
         digest = r"[0-9a-f]{40}"
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
-        expected_forms = ((digest + "|status", journal), ("check|tools", digest, journal),
+        expected_forms = ((digest + "|status|archive-migrate-status", journal),
+                          ("check|tools|archive-migrate|archive-migrate-reconcile", digest, journal),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(
                 len(argv) == len(form) and all(re.fullmatch(pattern, arg) for pattern, arg in zip(form, argv))

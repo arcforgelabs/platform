@@ -37,6 +37,30 @@ class Migrations(unittest.TestCase):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"checkout_orders", "stripe_events", "runner_orders"} <= tables)
 
+    def test_attended_archive_migration_writes_only_0027_and_can_be_verified_again(self):
+        previous = [entry for entry in self.entries if entry[0] < m.ARCHIVE_MIGRATION]
+        candidate = [*self.entries, ("9999_future_test.sql", "CREATE TABLE later (id TEXT);")]
+        m.apply(self.query, previous[:-1])
+        before = self.db.total_changes
+        with self.assertRaisesRegex(ValueError, "before 0027"):
+            m.apply(self.query, candidate, archive_only=True)
+        self.assertEqual(self.db.total_changes, before)
+
+        m.apply(self.query, previous)
+        before = self.db.total_changes
+        self.assertFalse(m.archive_status(self.query, candidate))
+        self.assertEqual(self.db.total_changes, before)
+        m.apply(self.query, candidate, archive_only=True)
+        before = self.db.total_changes
+        self.assertTrue(m.archive_status(self.query, candidate))
+        m.apply(self.query, candidate, archive_only=True)
+        self.assertEqual(self.db.total_changes, before)
+        self.assertEqual(self.db.execute("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1").fetchone()[0],
+                         m.ARCHIVE_MIGRATION)
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertIn("box_archives", tables)
+        self.assertNotIn("later", tables)
+
     def test_legacy_identity_and_immutable_versioned_request(self):
         m.apply(self.query, self.entries[:7])
         self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin) VALUES ('legacy','hash','personal','price_old',1,'https://example.test')")

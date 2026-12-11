@@ -260,16 +260,17 @@
                     'user.platform-native-floor', json.dumps(floor).encode())
   when: platform_ordinary_has_native and (platform_ordinary_native_policy is changed or platform_ordinary_native_floor.rc | default(0) == 3) and not ansible_check_mode
 
-- name: Prepare the private attended role journal
+- name: Prepare the private attended gateway journals
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     owner: root
     group: root
-    mode: "{{ '0700' if item.endswith('/samuel-direct') else '0755' }}"
+    mode: "{{ '0700' if (item | basename).startswith('samuel-direct') else '0755' }}"
   loop:
     - /var/lib/platform-operator-journal
     - /var/lib/platform-operator-journal/samuel-direct
+    - /var/lib/platform-operator-journal/samuel-direct-console
   when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
 
 - name: Enable the attended role owner on the fixed gateway
