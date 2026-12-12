@@ -2,16 +2,18 @@
 // agent's pixel mascot from the card's menu. Everyone on the box then sees it.
 //
 //   PUT /api/claws/:box/mascot  {mascot}   one of the 20 mascot names
-//   PUT /api/claws/:box/label   {label}    the agent's name, 1 to 60
-//                                          characters; null goes back to
-//                                          the inventory name
+//   PUT /api/claws/:box/label   {label}    request the OpenClaw identity name;
+//                                          null requests the inventory name
 //
 // The Worker gives each box a mascot when it is first listed
 // (agent-appearance.ts); this changes that saved choice.
 import mascotSprites from '../../src/components/mascots.json'
+import { savePlatformLabel } from '../agent-appearance'
 import { audit } from '../audit'
 import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
+import { ContractError, parseChange } from '../connector/contract'
+import { changeWanted, StaleError } from '../connector/store'
 import { json, type Route } from './context'
 
 const PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/
@@ -59,7 +61,7 @@ export const handleAppearance: Route = async (request, ctx) => {
       (label !== null &&
         (typeof label !== 'string' ||
           label.length > LABEL_MAX ||
-          /[\p{Cc}\p{Cf}]/u.test(label)))
+          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)))
     )
       return json(
         {
@@ -67,14 +69,40 @@ export const handleAppearance: Route = async (request, ctx) => {
         },
         400
       )
-    const saved = label || null
-    const done = await db
-      .prepare('UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2')
-      .bind(saved, record.name)
-      .run()
-    if (!done.meta.changes) return json({ error: 'not found' }, 404)
+    const target = label || record.label || record.name
+    const enrolled =
+      ctx.connectorEnabled &&
+      (await db
+        .prepare('SELECT 1 FROM box_connectors WHERE box_id = ?')
+        .bind(record.name)
+        .first())
+    if (!enrolled) {
+      // The old console-only edit remains available until enrollment.
+      await savePlatformLabel(db, record.name, record.account!, label || null)
+      await audit(ctx, record.account!, 'box.label', record.name)
+      return json({ label: target, pending: false, platformOnly: true })
+    }
+    try {
+      await changeWanted(
+        db,
+        record.account!,
+        record.name,
+        parseChange({ 'agent.name': target }),
+        ctx.identity.uid ?? '',
+        Date.now()
+      )
+    } catch (e) {
+      if (e instanceof StaleError)
+        return json(
+          { error: 'Someone changed this agent a moment ago. Try again.' },
+          409
+        )
+      if (e instanceof ContractError)
+        return json({ error: 'Choose a valid agent name.' }, 400)
+      throw e
+    }
     await audit(ctx, record.account!, 'box.label', record.name)
-    return json({ label: saved ?? record.label ?? record.name })
+    return json({ label: target, pending: true })
   }
   const mascot = one.mascot
   if (typeof mascot !== 'string' || !names.has(mascot))

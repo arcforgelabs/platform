@@ -73,6 +73,12 @@ The permission for a live change is Samuel's order: his instruction that names t
 
 Merge never deploys. Open the journal before each explicit operator cut. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its queue, lock and admission gates. Failed or uncertain effects keep the journal open for reconciliation, not an automatic retry on the next merge. No workflow creates or closes journals.
 
+The [one-box runner canary](../scripts/runner-canary/README.md#production-admission)
+uses a separate named writer for its admitted run. Keep its approved
+plan, hardware approval, writer receipt and reconciliation in the
+same private Deploy record. The existing gateway route owns every
+other job.
+
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 
 ## Samuel's part: one sign-in, no copy-paste
@@ -81,4 +87,4 @@ When a step needs Samuel, he authenticates once (a Bitwarden unlock, a Google si
 
 ## Secrets
 
-Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway, never from a workstation (infrastructure `SECURITY.md`, Deployment Assumptions).
+Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway or the separately admitted canary writer, never from a workstation.

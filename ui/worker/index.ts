@@ -404,6 +404,7 @@ async function routeApi(
     identity,
     dir,
     data,
+    connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
     selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
@@ -548,7 +549,8 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
             const box = live.get(c.name)
             return box ? { ...c, status: box.status, checks: box.checks } : c
           }),
-          records
+          records,
+          ctx.connectorEnabled
         ),
       })
     }

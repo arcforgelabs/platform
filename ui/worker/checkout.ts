@@ -896,6 +896,7 @@ export type AccountOrderInput = {
   uid: string
   sku: string
   agentName: string
+  previousDefaultAgentName?: string
   requestId: string
 }
 
@@ -932,12 +933,13 @@ export async function createAccountOrder(
   )
     reject(400, 'A purchase request ID is required')
   const scope = input.accountId || 'first'
-  const selection = JSON.stringify([
-    scope,
-    input.sku,
-    input.agentName,
-    input.accountName ?? null,
-  ])
+  const selectionFor = (name: string) =>
+    JSON.stringify([scope, input.sku, name, input.accountName ?? null])
+  const selection = selectionFor(input.agentName)
+  const matches = (saved: Order) =>
+    saved.selection === selection ||
+    (input.previousDefaultAgentName !== undefined &&
+      saved.selection === selectionFor(input.previousDefaultAgentName))
   const find = () =>
     db
       .prepare(
@@ -947,7 +949,7 @@ export async function createAccountOrder(
       .first<Order>()
   const existing = await find()
   if (existing) {
-    if (existing.selection !== selection)
+    if (!matches(existing))
       reject(409, 'Purchase request already used for another selection')
     return { order_id: existing.id }
   }
@@ -1014,7 +1016,7 @@ export async function createAccountOrder(
     )
     .run()
   const saved = (await find())!
-  if (saved.selection !== selection)
+  if (!matches(saved))
     reject(409, 'Purchase request already used for another selection')
   return { order_id: saved.id }
 }

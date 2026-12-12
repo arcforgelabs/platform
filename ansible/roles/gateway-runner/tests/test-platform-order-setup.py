@@ -622,12 +622,16 @@ class Custody(unittest.TestCase):
         output = {"actions": ["update"], "before": before, "after_unknown": False,
                   "after": {**before, "sure-host": "arcforge-platform-tfstate-sure-host"}}
         self.plans = [{**plan(bucket("sure-host")), "output_changes": {"state_buckets": output}}, plan()]
-        self.job(m.run, "sure-state-bucket", None, self.root / "tree")
+        approvals = []
+        def delivery(child, action):
+            approvals.append((child.pid, action))
+        self.job(lambda: m.run("sure-state-bucket", None, self.root / "tree", delivery=delivery))
         selections = [args[5] for args in self.runs if args[2] == "plan"]
         self.assertEqual(selections, ["-target=" + m.SURE_BUCKET] * 2)
         self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show", "apply", "plan", "show"])
         self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": ["sure-host"], "applied": True})
         self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+        self.assertEqual(approvals, [(4001, "mint"), (4002, "revoke")])
         self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
 
     def test_sure_bucket_job_refuses_other_effects_and_revokes(self):

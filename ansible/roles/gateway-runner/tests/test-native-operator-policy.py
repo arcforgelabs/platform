@@ -94,6 +94,16 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^reef-support-apply " in opted_in, offered)
                 self.assertEqual("!use_pty, !log_input, !log_output" in "\n".join(
                     line for line in sudo.splitlines() if "platform-role-direct" in line), offered)
+                self.assertEqual("Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output" in sudo, offered)
+                if offered:
+                    self.assertIn("/usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$", sudo)
+                    self.assertIn("/usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$", sudo)
+                    self.assertNotIn("/usr/local/sbin/platform-device-pickup", sudo)
+                    path = self.base / "sudoers"
+                    path.write_text(sudo)
+                    visudo = "/usr/sbin/visudo.ws" if Path("/usr/sbin/visudo.ws").is_file() else "/usr/sbin/visudo"
+                    parsed = subprocess.run([visudo, "-cf", str(path)], capture_output=True, text=True)
+                    self.assertEqual(parsed.returncode, 0, parsed.stderr)
 
     def test_real_sshd_effective_trust_and_same_sudo_uid_eligibility(self):
         sudo = self.env.get_template('sudoers-operators.j2').render(ansible_managed='fixture', platform_operators=self.operators, platform_mint_scripts=[])
@@ -179,9 +189,13 @@ class NativePolicy(unittest.TestCase):
         return rows, dict(boot=boot,ticks=1)
 
     def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
-                  replacement_context=None, root_check=None):
+                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel"):
         replacement = replacement_context is not None
-        context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10), invocation=lambda *a:['clawhub',SHA] if org_actions else ['place',SHA] if fergus else ['apply','tofu/console',SHA], ticks=lambda pid:rows[pid]['ticks'])
+        account = sure_user if sure_args else 'samuel' if replacement else 'fixture'
+        argv = sure_args or (['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus
+                             else ['apply', 'tofu/console', SHA])
+        context=replacement_context or types.SimpleNamespace(trusted=lambda p:p, process=lambda pid:dict(parent=10),
+            invocation=lambda *a: argv, ticks=lambda pid:rows[pid]['ticks'])
         def root(path):
             path=str(path)
             if path==custody_failure:raise ValueError("native policy path lost root custody")
@@ -194,14 +208,35 @@ class NativePolicy(unittest.TestCase):
             if probe_failure and a[0][0]==probe_failure[0]:raise probe_failure[1]
             if a[0][0] == "/usr/bin/systemctl": return types.SimpleNamespace(stdout="15\n")
             if during: during()
-            account = 'samuel' if replacement else 'fixture'
             return types.SimpleNamespace(stdout=self.settings.replace('/etc/arcforge/platform/ordinary-fixture.authorized_keys', str(self.base / f'ordinary-{account}.authorized_keys')))
         # Synthetic process rows use an explicit classic image, independent of
         # this test host's installed alternatives. Real chain validation is
         # covered separately, never replaced in actual-proc negatives.
-        with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name='samuel' if replacement else 'fixture',pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
-            argv = ['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus else ['apply', 'tofu/console', SHA]
-            return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions)
+        with mock.patch.object(owner,'system_sudo',return_value=sudo_image), mock.patch.object(owner,'load',return_value=context), mock.patch.object(owner,'native_process',side_effect=lambda pid,*a:copy.deepcopy(rows[pid])), mock.patch.object(owner,'root_file',side_effect=root), mock.patch.object(owner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=1001,pw_name=account,pw_shell='/bin/bash')), mock.patch.object(owner.os,'getxattr',return_value=json.dumps(floor).encode()), mock.patch.object(owner,'ssh_peer',return_value=(('127.0.0.1',22),('127.0.0.2',42000))), mock.patch.object(owner.subprocess,'run',side_effect=settings):
+            return owner.native_admission(argv, fergus=fergus, replacement=replacement, org_actions=org_actions,
+                                          sure_setup=sure_args is not None)
+
+    def test_sure_hardware_lineage_accepts_only_the_two_fixed_setup_operations(self):
+        for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
+                           ("platform-stack-setup", ["keys", "sure-host", SHA])):
+            with self.subTest(tool=tool):
+                rows, floor = self.model(split=True)
+                for pid in (10, 11):
+                    rows[pid]["argv"] = ["sudo", "-n", "/usr/local/sbin/" + tool, *argv]
+                for pid in (13, 14):
+                    rows[pid]["argv"][0] = rows[pid]["argv"][0].replace("fixture", "samuel")
+                policy = self.base / "policy"
+                policy.write_text(policy.read_text().replace('"account": "fixture"', '"account": "samuel"'))
+                (self.base / "ordinary-samuel.authorized_keys").write_bytes(
+                    (self.base / "ordinary-fixture.authorized_keys").read_bytes())
+                self.assertEqual(self.admission(rows, floor, sure_args=argv)["boot"], floor["boot"].replace("-", ""))
+                with self.assertRaisesRegex(ValueError, "ordinary account"):
+                    self.admission(rows, floor, sure_args=argv, sure_user="fixture")
+                with self.assertRaisesRegex(ValueError, "fixed Sure setup"):
+                    self.admission(rows, floor, sure_args=["keys", "chatwoot-host", SHA])
+                rows[10]["argv"][2] = "/usr/local/sbin/platform-tofu"
+                with self.assertRaisesRegex(ValueError, "sudo"):
+                    self.admission(rows, floor, sure_args=argv)
 
     def test_replacement_native_role_requires_plain_installed_entrypoint(self):
         import yaml

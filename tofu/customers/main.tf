@@ -96,6 +96,16 @@ data "cloudflare_zone" "space" {
       condition     = !local.shared || alltrue([for b in values(local.state_boxes) : try(b.archive, null) == null])
       error_message = "An archived team server must have its own state."
     }
+    precondition {
+      condition = var.runner_canary_access == null ? true : try(
+        can(regex("^b[0-9a-hjkmnp-tv-z]{5}$", var.runner_canary_access.slot)) &&
+        local.own_box == var.runner_canary_access.slot &&
+        local.standard_boxes[var.runner_canary_access.slot].account == var.runner_canary_access.account &&
+        try(local.standard_boxes[var.runner_canary_access.slot].build, "standard") == "standard",
+        false
+      )
+      error_message = "Canary SSH access requires the exact reviewed Standard box and its account workspace."
+    }
   }
 }
 
@@ -169,18 +179,25 @@ data "cloudflare_zero_trust_access_groups" "shared" {
 
   account_id = var.account_id
   name       = local.support_group_name
+
+  lifecycle {
+    postcondition {
+      condition     = length([for g in self.result : g.id if g.name == local.support_group_name]) == 1
+      error_message = "The customers support group is missing or ambiguous."
+    }
+  }
 }
 
 data "cloudflare_zero_trust_access_service_tokens" "shared" {
-  count = local.shared ? 0 : 1
+  count = local.shared || var.runner_canary_access != null ? 0 : 1
 
   account_id = var.account_id
   name       = local.build_token_name
 
   lifecycle {
     postcondition {
-      condition     = length([for t in self.result : t.id if t.name == local.build_token_name]) == 1 && length([for g in data.cloudflare_zero_trust_access_groups.shared[0].result : g.id if g.name == local.support_group_name]) == 1
-      error_message = "The support group or the build token is not in Cloudflare. Apply the shared state first (the default workspace)."
+      condition     = length([for t in self.result : t.id if t.name == local.build_token_name]) == 1
+      error_message = "The customers build token is missing or ambiguous. Apply the shared state first (the default workspace)."
     }
   }
 }
@@ -189,7 +206,7 @@ locals {
   support_group_id = local.shared ? cloudflare_zero_trust_access_group.support[0].id : one([
     for g in data.cloudflare_zero_trust_access_groups.shared[0].result : g.id if g.name == local.support_group_name
   ])
-  build_token_id = local.shared ? cloudflare_zero_trust_access_service_token.build[0].id : one([
+  build_token_id = var.runner_canary_access != null ? "" : local.shared ? cloudflare_zero_trust_access_service_token.build[0].id : one([
     for t in data.cloudflare_zero_trust_access_service_tokens.shared[0].result : t.id if t.name == local.build_token_name
   ])
 }
@@ -224,6 +241,7 @@ module "gateway" {
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
   build_service_token_id = local.build_token_id
+  runner_canary_access   = var.runner_canary_access != null
   # The customer grants support access through the end of the until day,
   # UTC. yamldecode turns an unquoted date into an RFC 3339
   # time; keep the day, and end at 00:00 UTC on the next one.

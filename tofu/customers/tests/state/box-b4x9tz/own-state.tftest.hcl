@@ -113,6 +113,27 @@ run "a_box_of_the_shared_state_has_no_own_state" {
   expect_failures = [data.cloudflare_zone.space]
 }
 
+run "canary_reads_the_support_group_without_the_shared_build_token" {
+  command = plan
+  variables {
+    runner_canary_access = { account = "c7k2mq", slot = "b4x9tz" }
+  }
+
+  assert {
+    condition     = local.support_group_id == "grp-support-shared" && length(data.cloudflare_zero_trust_access_service_tokens.shared) == 0
+    error_message = "The canary must use its own Access token and leave the existing support group reference intact."
+  }
+}
+
+run "canary_cannot_select_a_different_account" {
+  command = plan
+  variables {
+    runner_canary_access = { account = "c99999", slot = "b4x9tz" }
+  }
+
+  expect_failures = [data.cloudflare_zone.space]
+}
+
 # A box that is not in any file: its state plans nothing (and, with a box in
 # the state, would plan to remove it, the same as a removed file today).
 run "a_state_with_no_box_in_the_files_plans_no_box" {

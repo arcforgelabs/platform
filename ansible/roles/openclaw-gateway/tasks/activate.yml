@@ -24,11 +24,31 @@
     quiet: true
   when: openclaw_gateway_profile != 'customer'
 
+- name: Check for stock customer onboarding
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+    get_checksum: false
+  register: openclaw_gateway_existing_config
+  when: openclaw_gateway_profile == 'customer'
+
+# Keep the marker through a failed or interrupted first build. An existing
+# box with token auth never gets a marker just because it runs this role.
+- name: Record that the new customer agent needs its first display name
+  ansible.builtin.copy:
+    dest: "{{ openclaw_gateway_home }}/.arcforge-name-pending"
+    content: ""
+    owner: "{{ openclaw_gateway_user }}"
+    mode: "0600"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - not openclaw_gateway_existing_config.stat.exists
+
 - name: Onboard with the managed service, first time only
   ansible.builtin.command:
     argv: >-
       {{ openclaw_gateway_cli + ['onboard', '--non-interactive', '--accept-risk', '--auth-choice', 'skip',
-         '--install-daemon', '--agent-name', openclaw_gateway_identity.agent_name] }}
+         '--install-daemon'] + (['--agent-name', openclaw_gateway_identity.agent_name]
+         if openclaw_gateway_profile != 'customer' else []) }}
     chdir: "{{ openclaw_gateway_home }}"
     creates: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   become: true

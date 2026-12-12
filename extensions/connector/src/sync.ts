@@ -17,7 +17,12 @@ import { describePicture, mascotAvatar, type Picture } from "./picture.js";
 export const CONTRACT_VERSION = 1;
 
 export type FieldName = "agent.picture" | "agent.name" | "update.channel" | "update.auto" | "telemetry.metrics";
-export type Wanted = { contract: number; version: number; fields: Partial<Record<FieldName, unknown>> };
+export type Wanted = {
+  contract: number;
+  version: number;
+  fields: Partial<Record<FieldName, unknown>>;
+  name_revision?: { version: number; source: "console" | "gateway" };
+};
 export type Result = "applied" | "kept" | "failed";
 
 const OWNER: Record<FieldName, "user" | "platform"> = {
@@ -35,13 +40,17 @@ export type SyncState = {
   wanted?: Wanted;
   /** Each field's value right after the connector last set or saw it in step. */
   last: Partial<Record<FieldName, unknown>>;
+  /** A requested name stays authoritative until the active config confirms it. */
+  pendingName?: string;
+  /** The local name last offered to the console, so its echo is not a new edit. */
+  keptName?: string;
   /** The avatar value it wrote for a mascot, so it reads back as that mascot. */
   avatar?: { avatar: string; mascot: string };
 };
 
 type Identity = { name?: string; avatar?: string; emoji?: string; theme?: string };
 export type BoxConfig = {
-  agents?: { entries?: Record<string, { identity?: Identity } & Record<string, unknown>> } & Record<string, unknown>;
+  agents?: { entries?: Record<string, { name?: string; identity?: Identity } & Record<string, unknown>> } & Record<string, unknown>;
   update?: { channel?: string; auto?: { enabled?: boolean } & Record<string, unknown> } & Record<string, unknown>;
   diagnostics?: { otel?: { metrics?: boolean } & Record<string, unknown> } & Record<string, unknown>;
 } & Record<string, unknown>;
@@ -56,11 +65,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
  */
 export function readFields(cfg: BoxConfig, agentId: string | undefined, state: SyncState): Partial<Record<FieldName, unknown>> {
   const out: Partial<Record<FieldName, unknown>> = {};
-  const identity = agentId ? cfg.agents?.entries?.[agentId]?.identity : undefined;
+  const entry = agentId ? cfg.agents?.entries?.[agentId] : undefined;
+  const identity = entry?.identity;
   if (agentId) {
     const picture = describePicture(identity, state.avatar);
     if (picture) out["agent.picture"] = picture;
-    const name = identity?.name;
+    const name = identity?.name ?? entry?.name;
     if (typeof name === "string" && name.trim() === name && NAME.test(name)) out["agent.name"] = name;
   }
   const channel = cfg.update?.channel;
@@ -79,6 +89,7 @@ function write(draft: BoxConfig, agentId: string | undefined, name: FieldName, v
     if (!entry) return false;
     entry.identity ??= {};
     if (name === "agent.name") {
+      entry.name = value as string;
       entry.identity.name = value as string;
       return true;
     }
@@ -107,21 +118,48 @@ export type Plan = {
   results: Partial<Record<FieldName, Result>>;
 };
 
+export function receiveWanted(state: SyncState, wanted: Wanted): void {
+  const previous = state.wanted?.fields["agent.name"];
+  const next = wanted.fields["agent.name"];
+  if (previous !== next || state.wanted?.name_revision?.version !== wanted.name_revision?.version) {
+    const localEcho = wanted.name_revision
+      ? wanted.name_revision.source === "gateway"
+      : next === state.keptName;
+    if (typeof next === "string" && localEcho) {
+      state.last["agent.name"] = next;
+      delete state.pendingName;
+    } else if (typeof next === "string") {
+      state.pendingName = next;
+    } else {
+      delete state.pendingName;
+    }
+    delete state.keptName;
+  }
+  state.wanted = wanted;
+}
+
+export function hasActiveName(cfg: BoxConfig, agentId: string | undefined, expected: unknown): boolean {
+  const entry = agentId ? cfg.agents?.entries?.[agentId] : undefined;
+  return typeof expected === "string" && entry?.name === expected && entry?.identity?.name === expected;
+}
+
 /**
  * Decide, for each wanted field, whether to write it, keep the user's own
  * value, or leave it because it already matches.
  */
-export function plan(wanted: Wanted | undefined, have: Partial<Record<FieldName, unknown>>, state: SyncState): Plan {
+export function plan(cfg: BoxConfig, agentId: string | undefined, state: SyncState): Plan {
   const writes: [FieldName, unknown][] = [];
   const results: Partial<Record<FieldName, Result>> = {};
-  for (const [name, value] of Object.entries(wanted?.fields ?? {}) as [FieldName, unknown][]) {
+  const have = readFields(cfg, agentId, state);
+  for (const [name, value] of Object.entries(state.wanted?.fields ?? {}) as [FieldName, unknown][]) {
     if (!(name in OWNER)) continue;
-    if (same(have[name], value)) {
+    const pendingRename = name === "agent.name" && state.pendingName === value;
+    if (pendingRename ? hasActiveName(cfg, agentId, value) : same(have[name], value)) {
       results[name] = "applied";
       continue;
     }
     const userChanged = OWNER[name] === "user" && name in state.last && !same(have[name], state.last[name]);
-    if (userChanged) {
+    if (userChanged && !pendingRename) {
       results[name] = "kept";
       continue;
     }
@@ -135,9 +173,18 @@ export function applyWrites(draft: BoxConfig, agentId: string | undefined, p: Pl
   for (const [name, value] of p.writes) p.results[name] = write(draft, agentId, name, value, state) ? "applied" : "failed";
 }
 
-/** After a run: each field now in step becomes the base for spotting user changes. */
+/** Keep the last value shared with the console. A local edit stays distinct
+ * while the console still wants an older value. */
 export function remember(state: SyncState, have: Partial<Record<FieldName, unknown>>, results: Partial<Record<FieldName, Result>>): void {
-  for (const [name, result] of Object.entries(results) as [FieldName, Result][]) {
-    if (result === "applied") state.last[name] = have[name];
+  for (const name of FIELD_NAMES) {
+    if (results[name] === "applied") state.last[name] = have[name];
+    else if (state.wanted && !(name in state.wanted.fields)) delete state.last[name];
+  }
+  if (results["agent.name"] === "applied") {
+    delete state.pendingName;
+    delete state.keptName;
+  } else if (results["agent.name"] === "kept") {
+    const name = have["agent.name"];
+    state.keptName = typeof name === "string" ? name : undefined;
   }
 }

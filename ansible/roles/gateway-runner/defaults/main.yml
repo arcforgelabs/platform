@@ -268,6 +268,7 @@ platform_shelf_tools:
   - {src: ansible/files/c235hc-git-repair.py, dir: libexec, dest: c235hc-git-repair.py, mode: "0644"}
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
   - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
+  - {src: ansible/roles/gateway-runner/files/platform-device-pickup, dir: libexec, dest: platform-device-pickup, mode: "0700"}
 # These are on the shelf and are also plain files at their fixed paths: a role
 # run (and the tokens and plan source it uses) must work when current is
 # broken, so that the next role run can mend it.

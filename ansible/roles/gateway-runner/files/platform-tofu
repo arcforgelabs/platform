@@ -231,8 +231,12 @@ stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
 }
 
 # Write the checkout as a tar stream to stdout, without .git.
-pack() { # <dir>
-  tar -C "$1" --exclude=./.git -cf - .
+pack() { # <dir> <plan mode>
+  if [ "$2" = reef-support-state ]; then
+    tar -C "$1" --exclude=.terraform --exclude=.git -cf - ./tofu/customers ./tofu/modules ./customers
+  else
+    tar -C "$1" --exclude=./.git -cf - .
+  fi
 }
 
 # The deny list for the plan unit, as address prefixes only. The role's
@@ -268,7 +272,7 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
   trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
   # No path goes to systemd, so nothing can change between a check and a
   # bind. tar keeps a symlink as a link and never follows it.
-  pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  pack "$src" "$what" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
     --unit="$unit" \
     -p DynamicUser=yes \
     -p LoadCredential="provider:$tmp/provider.env" \
@@ -292,7 +296,7 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 }
 
 plan() {
-  local what=plan stack="${1:-}" name src
+  local what=plan stack="${1:-}" name checkout
   if [ "${2:-}" = --reef-support-verify ]; then
     [ "$#" -eq 3 ] && [ "$stack" = tofu/customers ] && [ -z "$workspace" ] && \
       [[ "$3" =~ ^[0-9a-f]{64}$ ]] || usage
@@ -310,7 +314,7 @@ plan() {
     esac
   fi
   name="$(stack_name "$stack")"
-  src="$(pwd -P)"
+  checkout="$(pwd -P)"
   if [ "$what" = reef-support-save ]; then
     [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
     lock "$name"
@@ -320,9 +324,9 @@ plan() {
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   if [ "$what" = reef-support-save ]; then
-    save_reef_plan "$stack" "$name" "$src"
+    save_reef_plan "$stack" "$name" "$checkout"
   else
-    sandbox "$what" "$stack" "$name" "$src"
+    sandbox "$what" "$stack" "$name" "$checkout"
   fi
 }
 
@@ -354,8 +358,13 @@ save_reef_plan() { # verified encrypted provider plan; root custody only
 }
 
 verify_reef_plan() { # read-only verification of the exact retained plan
-  local ident="$1" guard="$LIBEXEC/platform-reef-plan-check" receipt expected current
+  local ident="$1" guard="$LIBEXEC/platform-reef-plan-check" checkout receipt expected current
   [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
+  checkout="$(pwd -P)"
+  [ -f "$checkout/tofu/customers/main.tf" ] &&
+    [ -d "$checkout/tofu/modules" ] &&
+    [ -f "$checkout/customers/support-ssh.json" ] ||
+    die "run the Reef saved-plan verifier from the reviewed Customers checkout"
   lock customers
   trusted "$guard"
   root_dir "$REEF_SAVED_DIR"
@@ -366,7 +375,7 @@ verify_reef_plan() { # read-only verification of the exact retained plan
   expected="$(jq -er '.state_sha256' <<<"$receipt")"
   state_passphrase customers "$tmp/state-passphrase"
   credentials plan customers "$tmp/provider.env"
-  current="$(sandbox reef-support-state tofu/customers customers "$(pwd -P)")" ||
+  current="$(sandbox reef-support-state tofu/customers customers "$checkout")" ||
     die "Reef saved plan state check refused"
   [ "$current" = "$expected" ] || die "shared state changed since the Reef plan was saved"
   jq -cS '. + {state_verified: true}' <<<"$receipt"

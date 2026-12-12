@@ -92,7 +92,13 @@ export async function handleConnector(
     const wanted = await readWanted(db, box)
     if ((wanted?.version ?? 0) <= after)
       return new Response(null, { status: 204 })
-    return json({ box, ...publicWanted(wanted) })
+    return json({
+      box,
+      ...publicWanted(wanted),
+      ...(url.searchParams.get('name_revision') === '1' && wanted?.name_revision
+        ? { name_revision: wanted.name_revision }
+        : {}),
+    })
   }
 
   if (url.pathname === '/api/connector/report') {

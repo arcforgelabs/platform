@@ -1,0 +1,1145 @@
+diff --git a/apps/linux/src-tauri/src/main.rs b/apps/linux/src-tauri/src/main.rs
+index 6b6f61af7..2b5137774 100644
+--- a/apps/linux/src-tauri/src/main.rs
++++ b/apps/linux/src-tauri/src/main.rs
+@@ -50,6 +50,8 @@ mod window_chrome_linux;
+ mod window_chrome_macos;
+ #[cfg(target_os = "linux")]
+ mod wsl_attachments;
++#[cfg(target_os = "linux")]
++mod wsl_file_pickers;
+ 
+ use cli::{CliError, OpenClawCli};
+ use gateway::{GatewayAction, GatewaySnapshot, ReadyGateway};
+@@ -3448,6 +3450,9 @@ fn main() {
+                 .build(),
+         );
+ 
++    #[cfg(target_os = "linux")]
++    let builder = builder.plugin(wsl_file_pickers::plugin());
++
+     let builder = builder.setup(move |app| {
+         test_profile::prepare(app.handle())?;
+         let namespace = remote_gateway::config_path()?
+diff --git a/apps/linux/src-tauri/src/native_browser_platform.rs b/apps/linux/src-tauri/src/native_browser_platform.rs
+index f0aa4a8a3..b40f79daa 100644
+--- a/apps/linux/src-tauri/src/native_browser_platform.rs
++++ b/apps/linux/src-tauri/src/native_browser_platform.rs
+@@ -1574,8 +1574,15 @@ mod windows_download {
+ 
+ #[cfg(target_os = "linux")]
+ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, String> {
+-    use gtk::prelude::*;
+-    use webkit2gtk::{DownloadExt, URIResponseExt, WebViewExt};
++    use gtk::{glib, prelude::*};
++    use std::{
++        path::PathBuf,
++        sync::{
++            atomic::{AtomicBool, Ordering},
++            Arc,
++        },
++    };
++    use webkit2gtk::{DownloadExt, LoadEvent, URIResponseExt, WebViewExt};
+     let authority = DownloadAuthority::new(webview, generation);
+     authority.ensure_current()?;
+     let url = download_url(webview)?;
+@@ -1594,11 +1601,14 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+             None::<(std::path::PathBuf, std::path::PathBuf)>,
+         ));
+         let dialog = std::rc::Rc::new(std::cell::RefCell::new(None::<gtk::FileChooserNative>));
++        let windows_picker = Arc::new(AtomicBool::new(false));
++        let destroyed_picker = windows_picker.clone();
+         let cancellation = reply.clone();
+         let cancelled_download = download.downgrade();
+         let cancelled_dialog = dialog.clone();
+         let cancelled_destination = destination.clone();
+         let destroy_handler = browser.connect_destroy(move |_| {
++            destroyed_picker.store(true, Ordering::Relaxed);
+             if let Some(reply) = cancellation.borrow_mut().take() {
+                 let _ = reply.send(Ok(json!({"ok": true, "cancelled": true})));
+             }
+@@ -1612,11 +1622,30 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+                 let _ = std::fs::remove_file(staging);
+             }
+         });
+-        let destroy_handler = std::rc::Rc::new(std::cell::RefCell::new(Some(destroy_handler)));
++        let windows_navigation = crate::wsl_file_pickers::enabled().then(|| {
++            let loading_picker = windows_picker.clone();
++            let loading = browser.connect_load_changed(move |_, event| {
++                if event == LoadEvent::Started {
++                    loading_picker.store(true, Ordering::Relaxed);
++                }
++            });
++            let changed_picker = windows_picker.clone();
++            let initial_uri = browser.uri();
++            let changed = browser.connect_uri_notify(move |browser| {
++                if browser.uri() != initial_uri {
++                    changed_picker.store(true, Ordering::Relaxed);
++                }
++            });
++            (loading, changed)
++        });
++        let handlers = std::rc::Rc::new(std::cell::RefCell::new(Some((
++            destroy_handler,
++            windows_navigation,
++        ))));
+         let completion = reply.clone();
+         let completed_destination = destination.clone();
+         let completed_browser = browser.downgrade();
+-        let completed_handler = destroy_handler.clone();
++        let completed_handler = handlers.clone();
+         let completed_authority = authority.clone();
+         download.connect_finished(move |_| {
+             if let Some(reply) = completion.borrow_mut().take() {
+@@ -1627,18 +1656,24 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+                 );
+                 let _ = reply.send(result);
+             }
+-            if let (Some(browser), Some(handler)) = (
++            if let (Some(browser), Some((destroy, navigation))) = (
+                 completed_browser.upgrade(),
+                 completed_handler.borrow_mut().take(),
+             ) {
+-                browser.disconnect(handler);
++                browser.disconnect(destroy);
++                if let Some((loading, changed)) = navigation {
++                    browser.disconnect(loading);
++                    browser.disconnect(changed);
++                }
+             }
+         });
+         let completion = reply.clone();
+         let failed_destination = destination.clone();
+         let failed_browser = browser.downgrade();
+         let failed_dialog = dialog.clone();
++        let failed_picker = windows_picker.clone();
+         download.connect_failed(move |_, error| {
++            failed_picker.store(true, Ordering::Relaxed);
+             let reply = completion.borrow_mut().take();
+             let dialog = failed_dialog.borrow_mut().take();
+             if let Some(dialog) = dialog {
+@@ -1647,11 +1682,14 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+             if let Some((staging, _)) = failed_destination.borrow_mut().take() {
+                 let _ = std::fs::remove_file(staging);
+             }
+-            if let (Some(browser), Some(handler)) = (
+-                failed_browser.upgrade(),
+-                destroy_handler.borrow_mut().take(),
+-            ) {
+-                browser.disconnect(handler);
++            if let (Some(browser), Some((destroy, navigation))) =
++                (failed_browser.upgrade(), handlers.borrow_mut().take())
++            {
++                browser.disconnect(destroy);
++                if let Some((loading, changed)) = navigation {
++                    browser.disconnect(loading);
++                    browser.disconnect(changed);
++                }
+             }
+             if let Some(reply) = reply {
+                 let _ = reply.send(Err(format!("Could not download this asset: {error}")));
+@@ -1661,12 +1699,14 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+             .toplevel()
+             .and_then(|widget| widget.downcast::<gtk::Window>().ok());
+         download.connect_decide_destination(move |download, filename| {
+-            let current = || {
+-                if reply.borrow().is_none() {
++            let current_reply = reply.clone();
++            let current_authority = authority.clone();
++            let current = move || {
++                if current_reply.borrow().is_none() {
+                     return false;
+                 }
+-                if let Err(error) = authority.ensure_current() {
+-                    if let Some(reply) = reply.borrow_mut().take() {
++                if let Err(error) = current_authority.ensure_current() {
++                    if let Some(reply) = current_reply.borrow_mut().take() {
+                         let _ = reply.send(Err(error));
+                     }
+                     return false;
+@@ -1689,6 +1729,59 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+                 download.cancel();
+                 return true;
+             }
++            let destination = destination.clone();
++            let reply = reply.clone();
++            let finish = move |download: &webkit2gtk::Download,
++                               result: Result<Option<PathBuf>, String>| {
++                if current() {
++                    match result {
++                        Ok(Some(path)) => {
++                            let staging = path.with_file_name(format!(
++                                ".openclaw-download-{}",
++                                uuid::Uuid::new_v4()
++                            ));
++                            let uri = gtk::gio::File::for_path(&staging).uri();
++                            destination.replace(Some((staging, path)));
++                            download.set_destination(uri.as_str());
++                            return;
++                        }
++                        other => {
++                            if let Some(reply) = reply.borrow_mut().take() {
++                                let _ = reply
++                                    .send(other.map(|_| json!({"ok": true, "cancelled": true})));
++                            }
++                        }
++                    }
++                }
++                download.cancel();
++            };
++            if crate::wsl_file_pickers::enabled() {
++                let filename = filename.to_owned();
++                let cancelled = windows_picker.clone();
++                let worker_cancelled = cancelled.clone();
++                let worker_authority = authority.clone();
++                let download = download.clone();
++                glib::MainContext::default().spawn_local(async move {
++                    let result = tauri::async_runtime::spawn_blocking(move || {
++                        crate::wsl_file_pickers::save_path(filename, || {
++                            worker_cancelled.load(Ordering::Relaxed)
++                                || worker_authority.ensure_current().is_err()
++                        })
++                    })
++                    .await
++                    .map_err(|_| "The Windows file picker stopped unexpectedly.".to_string())
++                    .and_then(|result| result.map_err(str::to_string));
++                    finish(
++                        &download,
++                        if cancelled.load(Ordering::Relaxed) {
++                            Ok(None)
++                        } else {
++                            result
++                        },
++                    );
++                });
++                return true;
++            }
+             let chooser = gtk::FileChooserNative::new(
+                 Some("Save browser asset"),
+                 parent.as_ref(),
+@@ -1701,24 +1794,7 @@ pub async fn download(webview: &Webview, generation: u64) -> Result<Value, Strin
+             dialog.replace(Some(chooser.clone()));
+             let accepted = chooser.run() == gtk::ResponseType::Accept;
+             dialog.borrow_mut().take();
+-            if !current() {
+-                download.cancel();
+-                return true;
+-            }
+-            if accepted {
+-                if let Some(path) = chooser.filename() {
+-                    let staging =
+-                        path.with_file_name(format!(".openclaw-download-{}", uuid::Uuid::new_v4()));
+-                    let uri = gtk::gio::File::for_path(&staging).uri();
+-                    destination.replace(Some((staging, path)));
+-                    download.set_destination(uri.as_str());
+-                    return true;
+-                }
+-            }
+-            if let Some(reply) = reply.borrow_mut().take() {
+-                let _ = reply.send(Ok(json!({"ok": true, "cancelled": true})));
+-            }
+-            download.cancel();
++            finish(download, Ok(accepted.then(|| chooser.filename()).flatten()));
+             true
+         });
+     })?
+diff --git a/apps/linux/src-tauri/src/wsl_attachments.ps1 b/apps/linux/src-tauri/src/wsl_attachments.ps1
+index 564e430b3..cf41fc8a9 100644
+--- a/apps/linux/src-tauri/src/wsl_attachments.ps1
++++ b/apps/linux/src-tauri/src/wsl_attachments.ps1
+@@ -38,30 +38,77 @@ function Read-ClipboardRequests {
+     }
+ }
+ 
+-function Write-FileSelection([bool]$multiple, [string]$filter) {
++
++function Read-FilePickerRequest([string]$encoded) {
++    $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
++    $request = ConvertFrom-Json -InputObject $json
++    # A modal dialog must close even if the WSL proxy goes away.
++    Add-Type -TypeDefinition @'
++using System;
++using System.IO;
++using System.Threading;
++public static class OpenClawPickerLifetime {
++    public static void Watch(TextReader input) {
++        var worker = new Thread(() => {
++            try { input.ReadLine(); } catch (IOException) { }
++            Environment.Exit(0);
++        });
++        worker.IsBackground = true;
++        worker.Start();
++    }
++}
++'@
++    [OpenClawPickerLifetime]::Watch([Console]::In)
+     $owner = [Windows.Forms.Form]::new()
+-    $picker = [Windows.Forms.OpenFileDialog]::new()
++    $picker = $null
+     try {
+         $owner.ShowInTaskbar = $false
+         $owner.TopMost = $true
+         $owner.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+         $owner.Size = [Drawing.Size]::new(1, 1)
+         $owner.Opacity = 0
+-        $picker.Title = 'Attach files to OpenClaw'
+-        $picker.AutoUpgradeEnabled = $true
+-        $picker.Multiselect = $multiple
+-        $picker.CheckFileExists = $true
+-        $picker.RestoreDirectory = $true
+-        $picker.Filter = $filter
+-        $detail = @()
++        switch -Exact ($request.mode) {
++            'open' {
++                $picker = [Windows.Forms.OpenFileDialog]::new()
++                $picker.Title = 'Select files for OpenClaw'
++                $picker.Multiselect = [bool]$request.multiple
++                $picker.CheckFileExists = $true
++                $picker.Filter = 'All files (*.*)|*.*'
++                if ($request.patterns -match '^\*\.[A-Za-z0-9._+-]+(;\*\.[A-Za-z0-9._+-]+)*$') {
++                    $picker.Filter = 'Accepted files|' + $request.patterns + '|' + $picker.Filter
++                }
++            }
++            'folder' {
++                $picker = [Windows.Forms.FolderBrowserDialog]::new()
++                $picker.Description = 'Select a folder for OpenClaw'
++                $picker.ShowNewFolderButton = $false
++            }
++            'save' {
++                $picker = [Windows.Forms.SaveFileDialog]::new()
++                $picker.Title = 'Save browser asset'
++                $picker.Filter = 'All files (*.*)|*.*'
++                $picker.OverwritePrompt = $true
++                $picker.AddExtension = $false
++                $invalid = [regex]::Escape((-join [IO.Path]::GetInvalidFileNameChars()))
++                $name = ([string]$request.filename -replace "[$invalid]", '_').Trim(' ', '.')
++                if ($name.Length -gt 220) { $name = $name.Substring(0, 220) }
++                if ($name) { $picker.FileName = $name }
++            }
++            default { throw 'Invalid picker operation.' }
++        }
++        if ($picker -is [Windows.Forms.FileDialog]) {
++            $picker.AutoUpgradeEnabled = $true
++            $picker.RestoreDirectory = $true
++        }
++        [string[]]$paths = @()
+         $owner.Show()
+         $owner.Activate()
+         if ($picker.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {
+-            $detail = $picker.FileNames
++            $paths = if ($request.mode -eq 'folder') { @($picker.SelectedPath) } else { $picker.FileNames }
+         }
+-        [Console]::Write((ConvertTo-Json -InputObject @($detail) -Compress))
++        [Console]::Write((ConvertTo-Json -InputObject @($paths) -Compress))
+     } finally {
+-        $picker.Dispose()
++        if ($null -ne $picker) { $picker.Dispose() }
+         $owner.Dispose()
+     }
+ }
+diff --git a/apps/linux/src-tauri/src/wsl_attachments.rs b/apps/linux/src-tauri/src/wsl_attachments.rs
+index b5f858299..06a732c93 100644
+--- a/apps/linux/src-tauri/src/wsl_attachments.rs
++++ b/apps/linux/src-tauri/src/wsl_attachments.rs
+@@ -7,21 +7,18 @@ use gtk::{
+ use javascriptcore::ValueExt;
+ use serde_json::json;
+ use std::{
+-    cell::{Cell, RefCell},
++    cell::Cell,
+     io::{BufRead, BufReader, Read, Write},
+     path::Path,
+     process::{Child, ChildStdin, Command, Stdio},
+     rc::Rc,
+-    sync::{
+-        atomic::{AtomicBool, Ordering},
+-        mpsc, Arc, Mutex, Once,
+-    },
++    sync::{mpsc, Mutex, Once},
+     thread,
+     time::Duration,
+ };
+ use tauri::Webview;
+ use webkit2gtk::{
+-    FileChooserRequestExt, LoadEvent, UserContentInjectedFrames, UserContentManagerExt, UserScript,
++    LoadEvent, UserContentInjectedFrames, UserContentManagerExt, UserScript,
+     UserScriptInjectionTime, WebView as GtkWebView, WebViewExt,
+ };
+ 
+@@ -33,7 +30,6 @@ const PASTE_SCRIPT: &str = include_str!("../../ui/wsl-attachment-paste.js");
+ const PASTE_WORLD: &str = "openclaw-wsl-paste";
+ const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+ const MAX_IMAGE_LINE: u64 = (MAX_IMAGE_BYTES.div_ceil(3) * 4 + 2) as u64;
+-const MAX_CHOOSER_BYTES: u64 = 8 * 1024 * 1024;
+ const CLIPBOARD_WAIT: Duration = Duration::from_secs(3);
+ static CLIPBOARD: Mutex<Option<WindowsClipboard>> = Mutex::new(None);
+ static CLIPBOARD_START: Once = Once::new();
+@@ -42,20 +38,16 @@ static CLIPBOARD_START: Once = Once::new();
+ struct PendingAttachments {
+     navigation: Cell<u64>,
+     paste: Cell<bool>,
+-    chooser: RefCell<Option<Arc<AtomicBool>>>,
+ }
+ 
+ impl PendingAttachments {
+     fn invalidate_document(&self) {
+         self.navigation.set(self.navigation.get().wrapping_add(1));
+-        if let Some(cancelled) = self.chooser.borrow().as_ref() {
+-            cancelled.store(true, Ordering::Relaxed);
+-        }
+     }
+ }
+ 
+ pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
+-    if std::env::var_os("WSL_DISTRO_NAME").is_none() || !Path::new(POWERSHELL).is_file() {
++    if !crate::wsl_file_pickers::enabled() || !Path::new(POWERSHELL).is_file() {
+         return;
+     }
+     CLIPBOARD_START.call_once(|| {
+@@ -127,45 +119,6 @@ pub(crate) fn install(view: &Webview, registration: &DocumentRegistration) {
+             }
+             glib::Propagation::Stop
+         });
+-        browser.connect_run_file_chooser(move |browser, request| {
+-            if browser.is_loading() || !registration.attachment_document_is_current(&dashboard) {
+-                return false;
+-            }
+-            let multiple = request.selects_multiple();
+-            let Some(filter) = chooser_filter(&request.mime_types(), multiple) else {
+-                return false;
+-            };
+-            if pending.chooser.borrow().is_some() {
+-                request.cancel();
+-                return true;
+-            }
+-            let cancelled = Arc::new(AtomicBool::new(false));
+-            pending.chooser.replace(Some(cancelled.clone()));
+-            let request = request.clone();
+-            let browser = browser.downgrade();
+-            let pending = pending.clone();
+-            let navigation = pending.navigation.get();
+-            let dashboard = dashboard.clone();
+-            let registration = registration.clone();
+-            glib::MainContext::default().spawn_local(async move {
+-                let result = tauri::async_runtime::spawn_blocking(move || {
+-                    pick_files(multiple, filter, &cancelled)
+-                })
+-                .await;
+-                pending.chooser.borrow_mut().take();
+-                if let Ok(Some(paths)) = result {
+-                    if !paths.is_empty()
+-                        && same_document(&browser, &dashboard, &registration, &pending, navigation)
+-                            .is_some()
+-                    {
+-                        request.select_files(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+-                        return;
+-                    }
+-                }
+-                request.cancel();
+-            });
+-            true
+-        });
+     });
+ }
+ 
+@@ -272,8 +225,8 @@ fn evaluate_paste(
+     );
+ }
+ 
+-fn windows_command(call: &str) -> Command {
+-    // The caller supplies a fixed operation and, for the picker, a built-in filter.
++pub(crate) fn windows_command(call: &str) -> Command {
++    // Callers select a fixed operation and encode any picker data before use.
+     let program = format!("{WINDOWS_HELPER}\ntry {{ {call} }} catch {{ exit 1 }}");
+     let command = STANDARD.encode(
+         program
+@@ -374,98 +327,3 @@ fn read_image() -> Option<String> {
+     let png = STANDARD.decode(&base64).ok()?;
+     (png.len() <= MAX_IMAGE_BYTES && png.starts_with(b"\x89PNG\r\n\x1a\n")).then_some(base64)
+ }
+-
+-fn chooser_filter(types: &[glib::GString], multiple: bool) -> Option<&'static str> {
+-    const IMAGES: &str = "Images|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.heic;*.heif;*.avif;*.bmp;*.tif;*.tiff;*.svg;*.ico;*.jfif";
+-    const MEDIA: &str = concat!(
+-        "Images and videos|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.heic;*.heif;*.avif;*.bmp;*.tif;*.tiff;*.svg;*.ico;*.jfif;",
+-        "*.mp4;*.m4v;*.webm;*.mov;*.avi;*.mkv;*.mpeg;*.mpg;*.wmv;*.3gp;*.mts;*.m2ts"
+-    );
+-    if types.is_empty() || types.iter().all(|kind| kind == "*/*") {
+-        return Some("All files (*.*)|*.*");
+-    }
+-    // Control UI File and Media allow multiple selections. Camera requests a
+-    // single image and keeps WebKit's existing capture behavior.
+-    if !multiple {
+-        return None;
+-    }
+-    match types {
+-        [image] if image == "image/*" => Some(IMAGES),
+-        [first, second]
+-            if (first == "image/*" && second == "video/*")
+-                || (first == "video/*" && second == "image/*") =>
+-        {
+-            Some(MEDIA)
+-        }
+-        _ => None,
+-    }
+-}
+-
+-fn pick_files(multiple: bool, filter: &str, cancelled: &AtomicBool) -> Option<Vec<String>> {
+-    let multiple_arg = if multiple { "$true" } else { "$false" };
+-    let call = format!("Write-FileSelection {multiple_arg} '{filter}'");
+-    let output = chooser_output(windows_command(&call), cancelled)?;
+-    let paths: Vec<String> = serde_json::from_slice(&output).ok()?;
+-    if paths.len() > if multiple { 64 } else { 1 } {
+-        return None;
+-    }
+-    paths
+-        .iter()
+-        .map(|path| {
+-            (!cancelled.load(Ordering::Relaxed))
+-                .then(|| local_path(path))
+-                .flatten()
+-        })
+-        .collect()
+-}
+-
+-fn chooser_output(mut command: Command, cancelled: &AtomicBool) -> Option<Vec<u8>> {
+-    if cancelled.load(Ordering::Relaxed) {
+-        return None;
+-    }
+-    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+-    let stdout = child.stdout.take().expect("chooser stdout is piped");
+-    thread::scope(|scope| {
+-        let read = scope.spawn(move || {
+-            let mut bytes = Vec::new();
+-            stdout
+-                .take(MAX_CHOOSER_BYTES + 1)
+-                .read_to_end(&mut bytes)
+-                .ok()?;
+-            (bytes.len() as u64 <= MAX_CHOOSER_BYTES).then_some(bytes)
+-        });
+-        loop {
+-            match child.try_wait() {
+-                Ok(Some(status)) => {
+-                    return status
+-                        .success()
+-                        .then(|| read.join().ok().flatten())
+-                        .flatten()
+-                }
+-                Ok(None) if !cancelled.load(Ordering::Relaxed) => {
+-                    thread::sleep(Duration::from_millis(30))
+-                }
+-                Ok(None) | Err(_) => {
+-                    let _ = child.kill();
+-                    let _ = child.wait();
+-                    return None;
+-                }
+-            }
+-        }
+-    })
+-}
+-
+-fn local_path(windows_path: &str) -> Option<String> {
+-    let output = Command::new("/usr/bin/wslpath")
+-        .args(["-u", "-a", "--", windows_path])
+-        .stdin(Stdio::null())
+-        .stderr(Stdio::null())
+-        .output()
+-        .ok()?;
+-    if !output.status.success() {
+-        return None;
+-    }
+-    let path = String::from_utf8(output.stdout).ok()?;
+-    let path = path.strip_suffix('\n')?.trim_end_matches('\r');
+-    (Path::new(path).is_absolute() && Path::new(path).is_file()).then(|| path.to_owned())
+-}
+diff --git a/apps/linux/src-tauri/src/wsl_file_pickers.rs b/apps/linux/src-tauri/src/wsl_file_pickers.rs
+new file mode 100644
+index 000000000..1ff8871f7
+--- /dev/null
++++ b/apps/linux/src-tauri/src/wsl_file_pickers.rs
+@@ -0,0 +1,476 @@
++use base64::{engine::general_purpose::STANDARD, Engine as _};
++use gtk::{gio, glib, prelude::*};
++use serde::Serialize;
++use std::{
++    cell::RefCell,
++    collections::BTreeSet,
++    io::{Read, Write},
++    path::Path,
++    process::{Command, Stdio},
++    rc::Rc,
++    sync::{
++        atomic::{AtomicBool, Ordering},
++        Arc,
++    },
++    thread,
++    time::{Duration, Instant},
++};
++use tauri::{Manager, Webview};
++use webkit2gtk::{
++    FileChooserRequestExt, LoadEvent, UserContentInjectedFrames, UserContentManagerExt, UserScript,
++    UserScriptInjectionTime, WebViewExt,
++};
++
++use crate::wsl_attachments::windows_command;
++
++const PICKER_WORLD: &str = "openclaw-wsl-file-picker";
++const INPUT_SCRIPT: &str = include_str!("../../ui/wsl-file-input.js");
++const SHOW_PICKER_SCRIPT: &str = include_str!("../../ui/wsl-show-picker.js");
++const MAX_REPLY: u64 = 8 * 1024 * 1024;
++static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
++
++pub(crate) fn enabled() -> bool {
++    option_env!("ARCFORGE_WSL_DESKTOP").is_some() && std::env::var_os("WSL_DISTRO_NAME").is_some()
++}
++
++pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
++    tauri::plugin::Builder::new("wsl-file-pickers")
++        .on_webview_ready(|view| {
++            if enabled() {
++                install(&view);
++            }
++        })
++        .build()
++}
++
++#[derive(Debug, serde::Deserialize)]
++struct InputHint {
++    document: String,
++    activation: u32,
++    directory: bool,
++    multiple: bool,
++    accept: String,
++}
++
++#[derive(serde::Deserialize)]
++#[serde(tag = "event", rename_all = "lowercase")]
++enum InputEvent {
++    Picker(InputHint),
++    Cleared { document: String, activation: u32 },
++    Closed { document: String },
++}
++
++struct OpenPicker {
++    cancel: Arc<AtomicBool>,
++    document: Option<String>,
++}
++
++#[derive(Default)]
++struct Pending {
++    picker: Option<OpenPicker>,
++    hint: Option<(Instant, InputHint)>,
++}
++
++impl Pending {
++    fn invalidate(&mut self) {
++        self.hint = None;
++        if let Some(picker) = &self.picker {
++            picker.cancel.store(true, Ordering::Relaxed);
++        }
++    }
++
++    fn on_input(&mut self, input: InputEvent) {
++        match input {
++            InputEvent::Picker(hint) => self.hint = Some((Instant::now(), hint)),
++            InputEvent::Cleared {
++                document,
++                activation,
++            } => {
++                if self.hint.as_ref().is_some_and(|(_, hint)| {
++                    hint.document == document && hint.activation == activation
++                }) {
++                    self.hint = None;
++                }
++            }
++            InputEvent::Closed { document } => {
++                if self
++                    .hint
++                    .as_ref()
++                    .is_some_and(|(_, hint)| hint.document == document)
++                {
++                    self.hint = None;
++                }
++                if let Some(picker) = &self.picker {
++                    if picker.document.as_deref() == Some(document.as_str()) {
++                        picker.cancel.store(true, Ordering::Relaxed);
++                    }
++                }
++            }
++        }
++    }
++}
++
++fn install(view: &Webview) {
++    let app = view.app_handle().clone();
++    let _ = view.with_webview(move |platform| {
++        let browser = platform.inner();
++        let pending = Rc::new(RefCell::new(Pending::default()));
++        if let Some(manager) = browser.user_content_manager() {
++            let hints = pending.clone();
++            manager.connect_script_message_received(Some("openclawFileInput"), move |_, result| {
++                use javascriptcore::ValueExt as _;
++                if let Some(value) = result.js_value() {
++                    let value = value.to_str();
++                    if value.len() <= 4096 {
++                        if let Ok(input) = serde_json::from_str(&value) {
++                            hints.borrow_mut().on_input(input);
++                        }
++                    }
++                }
++            });
++            if manager.register_script_message_handler_in_world("openclawFileInput", PICKER_WORLD) {
++                // GTK exposes MIME types and multiplicity but omits directory mode and
++                // the exact extension list. Read those two hints in an isolated world.
++                manager.add_script(&UserScript::for_world(
++                    INPUT_SCRIPT,
++                    UserContentInjectedFrames::AllFrames,
++                    UserScriptInjectionTime::Start,
++                    PICKER_WORLD,
++                    &[],
++                    &[],
++                ));
++                manager.add_script(&UserScript::new(
++                    SHOW_PICKER_SCRIPT,
++                    UserContentInjectedFrames::AllFrames,
++                    UserScriptInjectionTime::Start,
++                    &[],
++                    &[],
++                ));
++                // The first page can already be loading when Tauri announces a view.
++                browser.evaluate_javascript(
++                    INPUT_SCRIPT,
++                    Some(PICKER_WORLD),
++                    None,
++                    None::<&gio::Cancellable>,
++                    |_| {},
++                );
++                browser.evaluate_javascript(
++                    SHOW_PICKER_SCRIPT,
++                    None,
++                    None,
++                    None::<&gio::Cancellable>,
++                    |_| {},
++                );
++            }
++        }
++        let loading = pending.clone();
++        browser.connect_load_changed(move |_, event| {
++            if event == LoadEvent::Started {
++                loading.borrow_mut().invalidate();
++            }
++        });
++        let navigating = pending.clone();
++        browser.connect_uri_notify(move |_| navigating.borrow_mut().invalidate());
++        let closing = pending.clone();
++        browser.connect_destroy(move |_| closing.borrow_mut().invalidate());
++        browser.connect_run_file_chooser(move |browser, request| {
++            if pending.borrow().picker.is_some() {
++                request.cancel();
++                return true;
++            }
++            let multiple = request.selects_multiple();
++            let mime_types = request.mime_types();
++            let hint = pending
++                .borrow_mut()
++                .hint
++                .take()
++                .filter(|(time, hint)| {
++                    time.elapsed() < Duration::from_millis(250)
++                        && hint.multiple == multiple
++                        && mime_types.iter().all(|kind| {
++                            hint.accept
++                                .split(',')
++                                .any(|accept| accept.trim().eq_ignore_ascii_case(kind.as_str()))
++                        })
++                })
++                .map(|(_, hint)| hint);
++            let directory = hint.as_ref().is_some_and(|hint| hint.directory);
++            let options = Picker {
++                mode: if directory { Mode::Folder } else { Mode::Open },
++                multiple: multiple && !directory,
++                patterns: accepted_patterns(
++                    hint.as_ref().map_or("", |hint| hint.accept.as_str()),
++                    mime_types.iter().map(|kind| kind.as_str()),
++                ),
++                filename: String::new(),
++            };
++            let cancelled = Arc::new(AtomicBool::new(false));
++            pending.borrow_mut().picker = Some(OpenPicker {
++                cancel: cancelled.clone(),
++                document: hint.map(|hint| hint.document),
++            });
++            let pending = pending.clone();
++            let request = request.clone();
++            let browser = browser.downgrade();
++            let app = app.clone();
++            glib::MainContext::default().spawn_local(async move {
++                let worker_cancelled = cancelled.clone();
++                let result = tauri::async_runtime::spawn_blocking(move || {
++                    pick(&options, &|| worker_cancelled.load(Ordering::Relaxed))
++                })
++                .await;
++                pending.borrow_mut().picker = None;
++                if !cancelled.load(Ordering::Relaxed) && browser.upgrade().is_some() {
++                    match result {
++                        Ok(Ok(paths)) if !paths.is_empty() => {
++                            // WebKit decodes URI escapes even when handed a raw path.
++                            let paths: Vec<_> =
++                                paths.iter().map(|path| path.replace('%', "%25")).collect();
++                            request.select_files(
++                                &paths.iter().map(String::as_str).collect::<Vec<_>>(),
++                            );
++                            return;
++                        }
++                        Ok(Err(error)) => {
++                            crate::notify::notify(&app, "OpenClaw file picker", error)
++                        }
++                        Err(_) => crate::notify::notify(
++                            &app,
++                            "OpenClaw file picker",
++                            "The Windows file picker stopped unexpectedly.",
++                        ),
++                        _ => {}
++                    }
++                }
++                request.cancel();
++            });
++            true
++        });
++    });
++}
++
++#[derive(Clone, Copy, Serialize)]
++#[serde(rename_all = "lowercase")]
++enum Mode {
++    Open,
++    Folder,
++    Save,
++}
++
++#[derive(Serialize)]
++struct Picker {
++    mode: Mode,
++    multiple: bool,
++    patterns: String,
++    filename: String,
++}
++
++pub(crate) fn save_path(
++    filename: String,
++    cancelled: impl Fn() -> bool,
++) -> Result<Option<std::path::PathBuf>, &'static str> {
++    let options = Picker {
++        mode: Mode::Save,
++        patterns: String::new(),
++        multiple: false,
++        filename,
++    };
++    Ok(pick(&options, &cancelled)?.pop().map(Into::into))
++}
++
++fn accepted_patterns<'a>(accept: &'a str, mime_types: impl Iterator<Item = &'a str>) -> String {
++    let types: Vec<_> = accept
++        .split(',')
++        .chain(mime_types)
++        .map(|kind| kind.trim().to_ascii_lowercase())
++        .filter(|kind| !kind.is_empty())
++        .collect();
++    if types.is_empty() || types.iter().any(|kind| kind == "*/*") {
++        return String::new();
++    }
++    fn simple_pattern(pattern: &str) -> bool {
++        pattern.strip_prefix("*.").is_some_and(|extension| {
++            !extension.is_empty()
++                && extension.len() <= 32
++                && extension
++                    .bytes()
++                    .all(|ch| ch.is_ascii_alphanumeric() || b"._+-".contains(&ch))
++        })
++    }
++    let mut patterns = Vec::new();
++    let mut seen = BTreeSet::new();
++    let mut pattern_bytes = 0;
++    let mut push = |pattern: &str| {
++        if pattern_bytes + pattern.len() < 1400
++            && simple_pattern(pattern)
++            && seen.insert(pattern.to_owned())
++        {
++            patterns.push(pattern.to_owned());
++            pattern_bytes += pattern.len() + 1;
++        }
++    };
++    for kind in &types {
++        push(&format!("*{kind}"));
++    }
++    // Put familiar formats ahead of the long Shared MIME Info wildcard lists.
++    // In particular, truncation must not hide PNG, WebP, or WebM.
++    for (group, common) in [
++        ("image/*", "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.heic;*.heif;*.avif;*.bmp;*.tif;*.tiff;*.svg;*.ico;*.jfif"),
++        ("video/*", "*.mp4;*.m4v;*.webm;*.mov;*.avi;*.mkv;*.mpeg;*.mpg;*.wmv;*.3gp;*.mts;*.m2ts"),
++        ("audio/*", "*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.opus;*.wma"),
++    ] {
++        if types.iter().any(|kind| kind == group) {
++            common.split(';').for_each(&mut push);
++        }
++    }
++    // WinForms accepts extension globs. Omit Linux-only patterns and keep
++    // the encoded request short enough for the Windows command-line limit.
++    if let Ok(globs) = std::fs::read_to_string("/usr/share/mime/globs2") {
++        for line in globs.lines() {
++            let mut fields = line.split(':');
++            let (Some(_weight), Some(mime), Some(pattern)) =
++                (fields.next(), fields.next(), fields.next())
++            else {
++                continue;
++            };
++            if types.iter().any(|kind| {
++                kind == mime
++                    || kind.strip_suffix("/*").is_some_and(|group| {
++                        mime.split_once('/')
++                            .is_some_and(|(prefix, _)| prefix == group)
++                    })
++            }) {
++                push(pattern);
++            }
++        }
++    }
++    patterns.join(";")
++}
++
++fn pick(options: &Picker, cancelled: &impl Fn() -> bool) -> Result<Vec<String>, &'static str> {
++    if cancelled() {
++        return Ok(Vec::new());
++    }
++    PICKER_OPEN
++        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
++        .map_err(|_| "A Windows file dialog is already open.")?;
++    struct PickerGuard;
++    impl Drop for PickerGuard {
++        fn drop(&mut self) {
++            PICKER_OPEN.store(false, Ordering::Release);
++        }
++    }
++    let _guard = PickerGuard;
++
++    let input = serde_json::to_vec(options).map_err(|_| "Could not prepare the Windows picker.")?;
++    // Only the base64 alphabet crosses the command boundary. The helper
++    // decodes it as JSON data and uses stdin only to cancel the open dialog.
++    let call = format!("Read-FilePickerRequest '{}'", STANDARD.encode(input));
++    let Some(output) = chooser_output(windows_command(&call), cancelled) else {
++        if cancelled() {
++            return Ok(Vec::new());
++        }
++        return Err(
++            "Could not open the Windows file picker. Check that WSL interoperability is enabled.",
++        );
++    };
++    let paths: Vec<String> =
++        serde_json::from_slice(&output).map_err(|_| "Windows returned an invalid selection.")?;
++    if paths.len() > if options.multiple { 64 } else { 1 } {
++        return Err("Too many paths were selected.");
++    }
++    paths
++        .iter()
++        .map(|path| local_path(path, options.mode))
++        .collect()
++}
++
++fn chooser_output(mut command: Command, cancelled: &impl Fn() -> bool) -> Option<Vec<u8>> {
++    let mut child = command
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .spawn()
++        .ok()?;
++    let mut stdin = child.stdin.take().expect("picker stdin is piped");
++    let stdout = child.stdout.take().expect("picker stdout is piped");
++    thread::scope(|scope| {
++        let read = scope.spawn(move || {
++            let mut bytes = Vec::new();
++            stdout.take(MAX_REPLY + 1).read_to_end(&mut bytes).ok()?;
++            (bytes.len() as u64 <= MAX_REPLY).then_some(bytes)
++        });
++        loop {
++            match child.try_wait() {
++                Ok(Some(status)) => {
++                    return status
++                        .success()
++                        .then(|| read.join().ok().flatten())
++                        .flatten();
++                }
++                Ok(None) if !cancelled() => {
++                    thread::sleep(Duration::from_millis(30));
++                }
++                Ok(None) | Err(_) => {
++                    // The Windows process and its modal dialog can outlive the
++                    // Linux interop proxy. Tell the helper itself to exit first.
++                    let _ = stdin.write_all(b"cancel\n");
++                    for _ in 0..10 {
++                        if child.try_wait().is_ok_and(|status| status.is_some()) {
++                            return None;
++                        }
++                        thread::sleep(Duration::from_millis(30));
++                    }
++                    let _ = child.kill();
++                    let _ = child.wait();
++                    return None;
++                }
++            }
++        }
++    })
++}
++
++fn local_path(windows_path: &str, mode: Mode) -> Result<String, &'static str> {
++    let error = "Windows selected a path that is unavailable to WSL.";
++    let output = Command::new("/usr/bin/wslpath")
++        .args(["-u", "-a", "--", windows_path])
++        .stdin(Stdio::null())
++        .stderr(Stdio::null())
++        .output()
++        .map_err(|_| error)?;
++    if !output.status.success() {
++        return Err(error);
++    }
++    let path = String::from_utf8(output.stdout).map_err(|_| error)?;
++    let path = path.strip_suffix('\n').ok_or(error)?;
++    let path = path.strip_suffix('\r').unwrap_or(path);
++    let local = Path::new(path);
++    let accessible = match mode {
++        Mode::Open => local.is_file(),
++        Mode::Folder => local.is_dir(),
++        Mode::Save => local.file_name().is_some() && local.parent().is_some_and(Path::is_dir),
++    };
++    if local.is_absolute() && accessible {
++        Ok(path.to_owned())
++    } else {
++        Err(error)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::accepted_patterns;
++
++    #[test]
++    fn filters_keep_common_media_and_explicit_extensions() {
++        let patterns = accepted_patterns(".tgz", ["image/*", "video/*"].into_iter());
++        for expected in ["*.tgz", "*.png", "*.jpeg", "*.webp", "*.mp4", "*.webm"] {
++            assert!(
++                patterns.split(';').any(|pattern| pattern == expected),
++                "{expected}"
++            );
++        }
++        assert!(patterns.len() <= 1400);
++        assert_eq!(accepted_patterns(".tgz", std::iter::empty()), "*.tgz");
++        assert!(accepted_patterns("", ["*/*"].into_iter()).is_empty());
++    }
++}
+diff --git a/apps/linux/ui/wsl-file-input.js b/apps/linux/ui/wsl-file-input.js
+new file mode 100644
+index 000000000..adbd5677b
+--- /dev/null
++++ b/apps/linux/ui/wsl-file-input.js
+@@ -0,0 +1,65 @@
++// WebKitGTK omits directory mode and extension-only filters from its native signal.
++(() => {
++  if (globalThis.openclawWslFileInputInstalled) return;
++  globalThis.openclawWslFileInputInstalled = true;
++  const documentId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
++  let sequence = 0;
++  const send = (data) => window.webkit.messageHandlers.openclawFileInput.postMessage(
++    JSON.stringify({ document: documentId, ...data }),
++  );
++  const clear = (activation) => send({ event: "cleared", activation });
++  const inputFor = (event) => event.composedPath().find((node) =>
++    node instanceof HTMLInputElement && node.type === "file" && !node.disabled
++  );
++  const metadata = (input) => ({
++    directory: input.hasAttribute("webkitdirectory"),
++    multiple: input.multiple,
++    accept: input.accept.slice(0, 2048),
++  });
++  const announce = (options, activation = ++sequence) => {
++    send({ event: "picker", activation, ...options });
++    setTimeout(() => clear(activation), 0);
++    return activation;
++  };
++  window.addEventListener("pagehide", () => send({ event: "closed" }));
++  const clicks = new WeakMap();
++  window.addEventListener("click", (event) => {
++    const input = inputFor(event);
++    if (!input || !(event.isTrusted || navigator.userActivation?.isActive)) return;
++    const activation = ++sequence;
++    clicks.set(event, { input, activation });
++    const onInput = (atTarget) => {
++      if (atTarget !== event) return;
++      input.removeEventListener("click", onInput);
++      if (!event.defaultPrevented) announce(metadata(input), activation);
++    };
++    // Observe the target even if its handler stops the event from bubbling.
++    input.addEventListener("click", onInput);
++    setTimeout(() => input.removeEventListener("click", onInput), 0);
++  }, true);
++  window.addEventListener("click", (event) => {
++    // Refresh after any nested dispatch from ancestor listeners.
++    const click = clicks.get(event);
++    if (!click) return;
++    if (event.defaultPrevented) clear(click.activation);
++    else announce(metadata(click.input), click.activation);
++  });
++  let explicitActivation;
++  window.addEventListener("openclaw-wsl-show-picker", (event) => {
++    if (!navigator.userActivation?.isActive || typeof event.detail !== "string"
++        || event.detail.length > 4096) return;
++    try {
++      const options = JSON.parse(event.detail);
++      if (typeof options.directory === "boolean" && typeof options.multiple === "boolean"
++          && typeof options.accept === "string") {
++        explicitActivation = announce({
++          directory: options.directory, multiple: options.multiple, accept: options.accept.slice(0, 2048),
++        });
++      }
++    } catch {}
++  });
++  window.addEventListener("openclaw-wsl-show-picker-done", () => {
++    if (explicitActivation !== undefined) clear(explicitActivation);
++    explicitActivation = undefined;
++  });
++})();
+diff --git a/apps/linux/ui/wsl-show-picker.js b/apps/linux/ui/wsl-show-picker.js
+new file mode 100644
+index 000000000..a7706369c
+--- /dev/null
++++ b/apps/linux/ui/wsl-show-picker.js
+@@ -0,0 +1,32 @@
++// showPicker() has no click event. WebKit still decides if it is allowed.
++(() => {
++  const wrap = (prototype, name, detachedOnly) => {
++    const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
++    const original = descriptor?.value;
++    if (typeof original !== "function" || original.name === "openclawWslPicker") return;
++    Object.defineProperty(prototype, name, {
++      ...descriptor,
++      value: function openclawWslPicker(...args) {
++        if (!(this instanceof HTMLInputElement) || this.type !== "file"
++            || (detachedOnly && this.isConnected)) {
++          return Reflect.apply(original, this, args);
++        }
++        // A detached input has no ancestors. Send only its dialog options
++        // through the window, never the object, a filename, or a local path.
++        const detail = JSON.stringify({
++          directory: this.hasAttribute("webkitdirectory"),
++          multiple: this.multiple,
++          accept: this.accept.slice(0, 2048),
++        });
++        window.dispatchEvent(new CustomEvent("openclaw-wsl-show-picker", { detail }));
++        try {
++          return Reflect.apply(original, this, args);
++        } finally {
++          window.dispatchEvent(new Event("openclaw-wsl-show-picker-done"));
++        }
++      },
++    });
++  };
++  wrap(HTMLInputElement.prototype, "showPicker", false);
++  wrap(HTMLElement.prototype, "click", true);
++})();

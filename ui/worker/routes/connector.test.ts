@@ -189,18 +189,56 @@ describe('box connector contract', () => {
         'agent.picture': { source: 'mascot', mascot: 'lobster' },
       },
     })
+    const named = await box(
+      'quarry.access',
+      '/api/connector/wanted?after=0&name_revision=1'
+    )
+    expect(await named.json()).toMatchObject({
+      name_revision: { version: 1, source: 'console' },
+    })
     // Nothing newer than what the box already has.
     expect(
       (await box('quarry.access', '/api/connector/wanted?after=1')).status
     ).toBe(204)
 
     clock = Date.now()
-    res = await box('quarry.access', '/api/connector/report', 'POST', report())
+    res = await box(
+      'quarry.access',
+      '/api/connector/report',
+      'POST',
+      report({
+        status: {
+          openclaw: '2026.11.5',
+          connector: '0.2.0',
+          observed_at: clock - 600_000,
+        },
+      })
+    )
     expect(res.status).toBe(200)
     view = (await (await person(USER)).json()) as View
     expect(view.pending).toBe(false)
     expect(view.connected).toBe(true)
     expect(view.can_change).toBe(false)
+    expect(view.reported?.fields).toEqual({ 'agent.name': 'Quarry' })
+
+    const firstObservation = clock - 600_000
+    clock += 300_000
+    res = await box(
+      'quarry.access',
+      '/api/connector/report',
+      'POST',
+      report({
+        fields: { 'agent.name': 'An older name' },
+        status: {
+          openclaw: '2026.11.5',
+          connector: '0.2.0',
+          observed_at: firstObservation - 1,
+        },
+      })
+    )
+    expect(res.status).toBe(200)
+    view = (await (await person(USER)).json()) as View
+    expect(view.connected).toBe(true)
     expect(view.reported?.fields).toEqual({ 'agent.name': 'Quarry' })
 
     const audit = await db
@@ -227,6 +265,35 @@ describe('box connector contract', () => {
     const view = (await (await person(OWNER)).json()) as View
     expect(view.wanted.version).toBe(2)
     expect(view.wanted.fields).toEqual({ 'update.auto': true })
+  })
+
+  it('keeps the source of a gateway rename across unrelated Console edits', async () => {
+    await person(OWNER, 'PUT', { fields: { 'agent.name': 'Quarry' } })
+    await box(
+      'quarry.access',
+      '/api/connector/report',
+      'POST',
+      report({
+        fields: { 'agent.name': 'Harbour' },
+        results: { 'agent.name': 'kept' },
+      })
+    )
+    await person(OWNER, 'PUT', { fields: { 'update.auto': false } })
+    let res = await box(
+      'quarry.access',
+      '/api/connector/wanted?name_revision=1'
+    )
+    expect(await res.json()).toMatchObject({
+      version: 3,
+      fields: { 'agent.name': 'Harbour', 'update.auto': false },
+      name_revision: { version: 2, source: 'gateway' },
+    })
+    await person(OWNER, 'PUT', { fields: { 'agent.name': 'Harbour' } })
+    res = await box('quarry.access', '/api/connector/wanted?name_revision=1')
+    expect(await res.json()).toMatchObject({
+      version: 4,
+      name_revision: { version: 4, source: 'console' },
+    })
   })
 
   it('drops the picture wish when the box picture cannot be copied', async () => {

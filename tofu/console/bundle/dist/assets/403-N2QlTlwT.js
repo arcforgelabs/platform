@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-daDZe_3S.js";var t=e;export{t as component};

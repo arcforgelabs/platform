@@ -142,6 +142,12 @@ variable "build_service_token_id" {
   description = "The shared Access service token (made once by the root stack) that admits the gateway's build runs to sshd through the tunnel."
 }
 
+variable "runner_canary_access" {
+  type        = bool
+  default     = false
+  description = "Create a short-lived Access service token scoped to this canary's SSH application."
+}
+
 variable "support_until" {
   type        = string
   description = "The customer's support grant end, RFC 3339 (customers/<client id>.yaml support_access.until). Null: no support access."

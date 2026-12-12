@@ -31,3 +31,17 @@ export function readPurchaseIntent(): PurchaseIntent | null {
     return null
   }
 }
+
+export function readPurchaseSelection(account: string | undefined) {
+  try {
+    const saved = JSON.parse(readPurchaseIntent()?.selection ?? 'null')
+    if (!Array.isArray(saved) || saved[0] !== (account ?? null)) return null
+    return {
+      sku: typeof saved[1] === 'string' ? saved[1] : '',
+      accountName: typeof saved[2] === 'string' ? saved[2] : '',
+      agentName: typeof saved[3] === 'string' ? saved[3] : '',
+    }
+  } catch {
+    return null
+  }
+}

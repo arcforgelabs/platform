@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import time
 from urllib.parse import urlsplit, parse_qs
@@ -78,6 +79,66 @@ def read_link(pid):
     if len(found) != 1:
         raise ValueError("job pickup is missing or ambiguous")
     return found[0]
+
+
+def sure_terminal(RS, argv):
+    """Private terminal delivery to the exact admitted Sure setup invocation."""
+    native = RS.load("sure_native", RS.TOOLS + "/sbin/platform-ordinary-provider")
+    direct = RS.load("sure_direct", RS.TOOLS + "/sbin/platform-role-direct")
+
+    def admitted():
+        if direct.trusted_file(direct.SWITCH).read_text(encoding="ascii") != direct.TARGET + "\n":
+            raise ValueError("direct Sure approval is disabled")
+        session = native.native_admission(argv, sure_setup=True)
+        return session, direct.require_tailnet(native, session)
+
+    session = admitted()
+    with open("/dev/tty", "w", encoding="utf-8") as terminal:
+        if os.tcgetpgrp(terminal.fileno()) != os.getpgrp():
+            raise ValueError("Sure approval requires the operator's foreground terminal")
+
+    def show(child, action):
+        until = time.monotonic() + 30
+        while time.monotonic() < until:
+            if child.poll() is not None:
+                return
+            try:
+                record = read_link(str(child.pid))
+            except (OSError, ValueError):
+                time.sleep(0.2)
+                continue
+            if record["request_path"] != "kv-admin/data/cloudflare/master" or admitted() != session:
+                raise ValueError("Sure approval lost its Cloudflare or operator binding")
+            with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
+                if os.tcgetpgrp(terminal.fileno()) != os.getpgrp():
+                    raise ValueError("Sure approval lost its foreground terminal")
+                operation = "mint the Sure stack keys"
+                if argv[0] == "sure-state-bucket":
+                    operation = ("mint the temporary token to create the Sure state bucket" if action == "mint"
+                                 else "revoke the temporary Sure bucket token")
+                print(f"Open the private Staff approval to {operation}.",
+                      f"Check the Cloudflare parent and code {record['user_code']}.",
+                      record["verification_uri_complete"], sep="\n", file=terminal)
+            return
+        raise ValueError("Sure approval was not available on the private terminal")
+
+    def deliver(child, action):
+        shown = False
+        try:
+            show(child, action)
+            shown = True
+        finally:
+            # A failed delivery cannot leave its approval process waiting. The
+            # owning job still reconciles the marker as an uncertain stop.
+            if not shown and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+    return deliver
 
 
 def main():

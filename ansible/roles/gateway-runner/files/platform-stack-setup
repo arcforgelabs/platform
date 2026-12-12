@@ -184,9 +184,10 @@ class Batch:
     waits for its end. A step that is not the next listed one is refused
     here, and a listed step that did not start never runs."""
 
-    def __init__(self, steps):
+    def __init__(self, steps, *, delivery=None):
         self.steps, self.done, self.child = [list(step) for step in steps], 0, None
         self.where, self.action = "", "mint"  # the place and the action a stop names
+        self.delivery = delivery
 
     def start(self):
         self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
@@ -197,6 +198,8 @@ class Batch:
             print(f"platform-stack-setup: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
                   file=sys.stderr, flush=True)
         self.send(json.dumps(self.steps).encode() + b"\n")
+        if self.delivery is not None:
+            self.delivery(self.child, "batch")
 
     def send(self, line):
         try:
@@ -321,7 +324,7 @@ def names_of(path):
     return {line.split("=", 1)[0] for line in private(path).decode().splitlines() if line}
 
 
-def keys(stack):
+def keys(stack, *, delivery=None):
     # mint-token never writes over a file and never makes a second token with
     # a name in use, so a run that stopped after the first key goes on here.
     # Every check that needs no approval comes before the batch starts.
@@ -370,7 +373,7 @@ def keys(stack):
         steps.append(["mint", name, "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", table["upload"],
                       "--any-ip", "--env-file", str(upload), "--fields", "s3", "--s3-names", ",".join(UPLOAD_NAMES)])
     if steps:
-        batch = Batch(steps)
+        batch = Batch(steps, delivery=delivery)
         try:
             for step in steps:
                 batch.step(step)
@@ -429,14 +432,14 @@ def add_upload(upload, targets):
     os.unlink(upload)
 
 
-def run(mode, stack, dest):
+def run(mode, stack, dest, *, delivery=None):
     if mode in RETIRE_MODES:
         retire_read_key(resend=mode == "retire-read-key-resend")
     elif mode == "state-key":
         sys.stdout.buffer.write(state_key(stack, dest))
         sys.stdout.buffer.flush()
     else:
-        keys(stack)
+        keys(stack, delivery=delivery)
 
 
 def main(argv):
@@ -464,6 +467,10 @@ def main(argv):
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES else RS.resolve(tt.github, repo, token, commit)
+    delivery = None
+    if (mode, stack, os.environ.get("SUDO_USER")) == ("keys", "sure-host", "samuel"):
+        pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
+        delivery = pickup.sure_terminal(RS, argv)
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
         RS.installed_source().checkout(sha, dest)
         print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
@@ -473,7 +480,10 @@ def main(argv):
                 raise Refused("installed retirement key owner differs from selected source")
             if Path(MINT).read_bytes() != (Path(dest) / "scripts/cloudflare/mint-token").read_bytes():
                 raise Refused("installed mint owner differs from selected source")
-        run(mode, stack, dest)
+        if delivery is None:
+            run(mode, stack, dest)
+        else:
+            run(mode, stack, dest, delivery=delivery)
     return 0
 
 

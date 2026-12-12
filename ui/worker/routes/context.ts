@@ -15,6 +15,7 @@ export type RouteContext = {
   // The console database (data.ts). Ask it for forAccount(id) once the
   // person is authorised for that account, or system() on staff routes.
   data?: ConsoleData
+  connectorEnabled?: boolean
   selfHosted?: Pilot
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace

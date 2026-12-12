@@ -553,6 +553,19 @@ class Effects(unittest.TestCase):
             m.keys(STACK)
         self.assertEqual(self.children, [])
 
+    def test_sure_delivery_follows_the_fixed_batch_list_and_precedes_every_step(self):
+        calls = []
+        def delivery(child, action):
+            calls.append(action)
+            self.assertEqual([step[1] for step in child.steps],
+                             ["platform-sure-host-plan"] * 2 + ["platform-sure-host-apply"] * 2)
+            self.assertEqual(child.ran, [])
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()):
+            m.keys("sure-host", delivery=delivery)
+        self.assertEqual(calls, ["batch"])
+        self.assertEqual(len(self.children[0].ran), 4)
+
     def test_website_keys_add_zone_github_and_one_upload_key_to_both_files(self):
         files = {k: self.root / k / "website.env" for k in ("plan", "apply")}
         upload = self.root / "plan" / "website-upload.env"

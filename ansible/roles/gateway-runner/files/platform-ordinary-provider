@@ -145,9 +145,16 @@ def native_probe(argv):
         raise ValueError("native SSH qualification command failed or timed out") from None
 
 
-def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False):
+def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
+    if sure_setup:
+        digest = bool(argv and re.fullmatch(r"[0-9a-f]{40}", argv[-1]))
+        direct_tools = {("sure-state-bucket",): "platform-order-setup",
+                        ("keys", "sure-host"): "platform-stack-setup"}
+        public_tool = direct_tools.get(tuple(argv[:-1]))
+        if not digest or public_tool is None or any((fergus, replacement, org_actions, direct_role, keycloak)):
+            raise ValueError("invalid fixed Sure setup operation")
     if keycloak and (fergus or replacement or org_actions or direct_role or len(argv) != 2
             or not re.fullmatch(r"postgres-(intake|grant|prepare|cutover|recover|verify|retire)", argv[0])
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
@@ -176,7 +183,9 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
             or len(argv) == 4 and argv[0] == "challenge" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
             and all(re.fullmatch(r"[1-9][0-9]{0,17}", x) for x in argv[2:]))):
         raise ValueError("invalid fixed replacement setup argv")
-    if keycloak:
+    if sure_setup:
+        owner = str(root_file(root + "/sbin/" + public_tool))
+    elif keycloak:
         owner = str(root_file(root + "/sbin/platform-keycloak"))
     elif direct_role:
         owner = str(root_file(root + "/sbin/platform-role-direct"))
@@ -204,6 +213,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         public = "platform-role-direct"
     if keycloak:
         public = "platform-keycloak"
+    if sure_setup:
+        public = public_tool
     expected = argv[1:] if public == "vultr-place-keys" else argv
     pinned = []
     def observe(pid):
@@ -230,7 +241,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if not entry or entry["account"] in EXCLUDED:
         raise ValueError("invoker is not an eligible ordinary hardware account")
     account = pwd.getpwnam(entry["account"])
-    if account.pw_uid != uid or ((replacement or direct_role or keycloak) and account.pw_name != "samuel"):
+    if account.pw_uid != uid or ((replacement or direct_role or keycloak or sure_setup) and account.pw_name != "samuel"):
         raise ValueError("native policy UID no longer names its ordinary account")
     keys = root_file(policy_path.parent / ("ordinary-" + account.pw_name + ".authorized_keys")).read_bytes()
     if (hashlib.sha256(keys).hexdigest() != entry["keys_sha256"] or not keys.splitlines()
@@ -310,7 +321,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if replacement or direct_role or keycloak:
+    if replacement or direct_role or keycloak or sure_setup:
         return dict(boot=boot.replace("-", ""), local=local, remote=remote,
                     session_us=min(int(ssh_user["ticks"]), int(privileged["ticks"]))
                     * 1_000_000 // os.sysconf("SC_CLK_TCK"))
