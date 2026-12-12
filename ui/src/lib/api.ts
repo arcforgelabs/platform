@@ -46,6 +46,7 @@ export type Claw = {
   name: string
   label: string
   url: string
+  nameUpdate?: { target: string; state: 'pending' | 'failed' }
   // The box's account; none for a legacy box.
   account?: string
   status?: string
@@ -190,7 +191,13 @@ export function useClaws() {
                 archive === 'archive-cancelling'
             )
           ? 5000
-          : false,
+          : query.state.data?.some(
+                (claw) => claw.nameUpdate?.state === 'pending'
+              )
+            ? 5000
+            : query.state.data?.some((claw) => claw.account)
+              ? 60000
+              : false,
   })
 }
 

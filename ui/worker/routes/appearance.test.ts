@@ -1,6 +1,9 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { readAgentNames } from '../agent-appearance'
+import { keepReport, readWanted } from '../connector/store'
+import { d1Data } from '../db'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
 
@@ -43,6 +46,7 @@ beforeAll(async () => {
     '0003_account_audit.sql',
     '0014_agent_appearance.sql',
     '0017_agent_mascot.sql',
+    '0022_box_connector.sql',
     '0023_agent_label.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
@@ -64,6 +68,12 @@ beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM agent_appearance'),
+    db.prepare('DELETE FROM box_wanted_state'),
+    db.prepare('DELETE FROM box_reported_state'),
+    db.prepare('DELETE FROM box_connectors'),
+    db.prepare(
+      "INSERT INTO box_connectors (client_id, box_id, created_at) VALUES ('quarry.access', 'cqrs00', 1)"
+    ),
     db.prepare(
       "INSERT INTO agent_appearance (box_id, account_id, palette, style, mascot) VALUES ('cqrs00', 'cqrs00', 'blue', 'pixel', 'cat')"
     ),
@@ -79,6 +89,8 @@ const dir = {
   roleOf: async (account: string, uid: string) =>
     account === 'cqrs00' ? (roles[uid] ?? null) : null,
   inGroup: async () => false,
+  boxUsers: async () => [],
+  groupMemberIds: async () => [],
   accountsOf: async (uid: string) =>
     roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
 } as unknown as AccountsDirectory
@@ -92,6 +104,7 @@ const env = (): Env =>
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
     CONSOLE_ORIGIN: ORIGIN,
+    CONNECTOR_ACCESS_AUD: 'connector-aud',
     CHECKOUT_DB: db,
   }) as unknown as Env
 
@@ -175,6 +188,9 @@ const label = async () =>
       .first<{ label: string | null }>()
   )?.label
 
+const wanted = async () =>
+  (await readWanted(d1Data(db).system(), 'cqrs00'))?.fields ?? {}
+
 describe('PUT /api/claws/:box/label', () => {
   it('lets an Owner rename the agent, as written, and logs it', async () => {
     const res = await put(
@@ -184,8 +200,12 @@ describe('PUT /api/claws/:box/label', () => {
       'label'
     )
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ label: 'ÜberBot 3000 ✨' })
-    expect(await label()).toBe('ÜberBot 3000 ✨')
+    expect(await res.json()).toEqual({
+      label: 'ÜberBot 3000 ✨',
+      pending: true,
+    })
+    expect(await wanted()).toEqual({ 'agent.name': 'ÜberBot 3000 ✨' })
+    expect(await label()).toBeNull()
     const rows = await db
       .prepare('SELECT action, target FROM account_audit')
       .all<{ action: string; target: string }>()
@@ -195,11 +215,178 @@ describe('PUT /api/claws/:box/label', () => {
   it('goes back to the inventory name on null or blank', async () => {
     await put(OWNER, { label: 'Other' }, 'cqrs00', 'label')
     const res = await put(ADMIN, { label: '   ' }, 'cqrs00', 'label')
-    expect(await res.json()).toEqual({ label: 'Quarry' })
-    expect(await label()).toBeNull()
+    expect(await res.json()).toEqual({ label: 'Quarry', pending: true })
+    expect(await wanted()).toEqual({ 'agent.name': 'Quarry' })
     await put(OWNER, { label: 'Other' }, 'cqrs00', 'label')
     await put(OWNER, { label: null }, 'cqrs00', 'label')
-    expect(await label()).toBeNull()
+    expect(await wanted()).toEqual({ 'agent.name': 'Quarry' })
+  })
+
+  it('keeps the active name until OpenClaw reports and follows a later rename on the Gateway', async () => {
+    const data = d1Data(db).system()
+    const show = async () =>
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
+    await db
+      .prepare('UPDATE agent_appearance SET label = ? WHERE box_id = ?')
+      .bind('Earlier label', 'cqrs00')
+      .run()
+    await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
+    expect(await show()).toEqual({
+      label: 'Earlier label',
+      nameUpdate: { target: 'Clawdia', state: 'pending' },
+    })
+    const report = {
+      contract: 1,
+      applied_version: 1,
+      fields: { 'agent.name': 'Clawdia' },
+      results: { 'agent.name': 'applied' },
+      status: { openclaw: '2026.12.1', connector: '0.2.0' },
+    } as const
+    await keepReport(data, 'cqrs00', report, 1)
+    expect(await show()).toEqual({ label: 'Clawdia' })
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...report,
+        fields: { 'agent.name': 'Barnacle' },
+        results: { 'agent.name': 'kept' },
+      },
+      2
+    )
+    expect(await show()).toEqual({ label: 'Barnacle' })
+    expect(await wanted()).toEqual({ 'agent.name': 'Barnacle' })
+    await keepReport(data, 'cqrs00', report, 3)
+    expect(await show()).toEqual({ label: 'Barnacle' })
+
+    const account = await handleApi(
+      new Request(`${ORIGIN}/api/accounts/cqrs00/boxes`),
+      env(),
+      {
+        verify: async () => ({
+          email: 'owner@quarry.example',
+          name: 'Owner',
+          uid: OWNER,
+          orgs: ['cqrs00'],
+        }),
+        directory: dir,
+      }
+    )
+    expect(await account.json()).toMatchObject({
+      boxes: [{ id: 'cqrs00', label: 'Barnacle' }],
+    })
+
+    await put(OWNER, { label: 'Tidepool' }, 'cqrs00', 'label')
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...report,
+        fields: { 'agent.name': 'Barnacle' },
+        results: { 'agent.name': 'kept' },
+      },
+      4
+    )
+    expect(await wanted()).toEqual({ 'agent.name': 'Tidepool' })
+  })
+
+  it('waits for a current report even if the old report already showed the requested name', async () => {
+    const data = d1Data(db).system()
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        contract: 1,
+        applied_version: 0,
+        fields: { 'agent.name': 'Barnacle' },
+        results: {},
+        status: { openclaw: '2026.12.1', connector: '0.2.0' },
+      },
+      1
+    )
+    const res = await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
+    expect(await res.json()).toEqual({ label: 'Barnacle', pending: true })
+    expect(await readAgentNames(data, ['cqrs00'], true)).toEqual(
+      new Map([
+        [
+          'cqrs00',
+          {
+            label: 'Barnacle',
+            nameUpdate: { target: 'Barnacle', state: 'pending' },
+          },
+        ],
+      ])
+    )
+  })
+
+  it('saves a Platform name even without an enrollment or appearance row', async () => {
+    await db.batch([
+      db.prepare('DELETE FROM box_connectors'),
+      db.prepare('DELETE FROM agent_appearance'),
+    ])
+    const res = await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
+    expect(await res.json()).toEqual({
+      label: 'Clawdia',
+      pending: false,
+      platformOnly: true,
+    })
+    expect(await label()).toBe('Clawdia')
+    expect(await wanted()).toEqual({})
+  })
+
+  it('shows a newer observed name while waiting for the next requested name', async () => {
+    const data = d1Data(db).system()
+    const observed = {
+      contract: 1,
+      applied_version: 0,
+      fields: { 'agent.name': 'Reef' },
+      results: {},
+      status: { openclaw: '2026.12.1', connector: '0.2.0' },
+    } as const
+    await keepReport(data, 'cqrs00', observed, 1)
+    await put(OWNER, { label: 'Clawdia' }, 'cqrs00', 'label')
+    await put(OWNER, { label: 'Barnacle' }, 'cqrs00', 'label')
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...observed,
+        applied_version: 1,
+        fields: { 'agent.name': 'Clawdia' },
+        results: { 'agent.name': 'applied' },
+      },
+      2
+    )
+    expect(
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
+    ).toEqual({
+      label: 'Clawdia',
+      nameUpdate: { target: 'Barnacle', state: 'pending' },
+    })
+    const reef = {
+      ...observed,
+      applied_version: 1,
+      fields: { 'agent.name': 'Reef' },
+      results: { 'agent.name': 'kept' },
+      status: { ...observed.status, observed_at: 4 },
+    } as const
+    await keepReport(data, 'cqrs00', reef, 5)
+    await keepReport(
+      data,
+      'cqrs00',
+      {
+        ...reef,
+        fields: { 'agent.name': 'Clawdia' },
+        status: { ...reef.status, observed_at: 3 },
+      },
+      6
+    )
+    expect(
+      (await readAgentNames(data, ['cqrs00'], true)).get('cqrs00')
+    ).toEqual({
+      label: 'Reef',
+      nameUpdate: { target: 'Barnacle', state: 'pending' },
+    })
   })
 
   it('refuses a member, a long name, and control or invisible characters', async () => {

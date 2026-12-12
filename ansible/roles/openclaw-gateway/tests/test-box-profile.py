@@ -78,12 +78,15 @@ class Inventory(unittest.TestCase):
 
 
 class Identity(unittest.TestCase):
-    def check(self, host, customer, box_users, release='resolute', imported=None, then=()):
+    def check(self, host, customer, box_users, release='resolute', imported=None, then=(), config=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         if imported is not None:
             (work / '.arcforge').mkdir()
             (work / '.arcforge' / 'agent-id').write_text(imported + '\n')
+        if config is not None:
+            (work / '.openclaw').mkdir()
+            (work / '.openclaw' / 'openclaw.json').write_text(json.dumps(config))
         play = work / 'identity.yml'
         play.write_text(yaml.safe_dump([{
             'hosts': 'all', 'connection': 'local', 'gather_facts': False,
@@ -105,11 +108,20 @@ class Identity(unittest.TestCase):
 
     def test_an_imported_agent_keeps_its_own_id(self):
         # platform-customer-gateway import: the box takes the archive's agent id.
-        for marker, expected in (('main', 'main'), ('Not An Id!', None), (None, None)):
-            want = expected or {'that': 'openclaw_gateway_agent_id != "main"'}
-            then = [{'ansible.builtin.assert': {'that': f'openclaw_gateway_agent_id == "{expected}"'} if expected else want}]
+        for marker, expected in (('restored', 'restored'), ('Not An Id!', 'main'), (None, 'main')):
+            then = [{'ansible.builtin.assert': {'that': f'openclaw_gateway_agent_id == "{expected}"'}}]
             r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []}, imported=marker, then=then)
             self.assertEqual(r.returncode, 0, (marker, r.stdout))
+
+    def test_existing_agent_keeps_its_id_when_its_name_changes(self):
+        config = {'agents': {'entries': {'first': {'default': True}, 'sales': {
+            'name': 'New display name',
+            'identity': {'name': 'New display name'},
+        }}}, 'gateway': {'roles': {'definitions': {'member': {'agents': ['sales']}}}}}
+        then = [{'ansible.builtin.assert': {'that': 'openclaw_gateway_agent_id == "sales"'}}]
+        r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []},
+                       config=config, then=then)
+        self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_arcforge_box_with_its_list_is_accepted(self):
         r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': ['ann@quarry.example'], 'administrators': ['bob@quarry.example']})
