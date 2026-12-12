@@ -276,15 +276,26 @@ class ReefPlan(unittest.TestCase):
     def test_gateway_rejects_changed_state_before_printing_the_receipt(self):
         source = (FILES / "platform-tofu").read_text()
         verifier = source[source.index("verify_reef_plan() {"):source.index("# One installed target")]
+        packer = source[source.index("pack() {"):source.index("# The deny list")]
+        planner = source[source.index("plan() {"):source.index("save_reef_plan() {")]
         plan_id = "a" * 64
         recorded = "b" * 64
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            checkout = root / "checkout"
+            for directory in ("tofu/customers/.terraform", "tofu/modules", "customers"):
+                (checkout / directory).mkdir(parents=True)
+            for path in ("tofu/customers/main.tf", "tofu/customers/.terraform/cache",
+                         "customers/support-ssh.json", "not-stack.txt"):
+                (checkout / path).touch()
             (root / GUARD.name).write_text(
                 f'import json\nprint(json.dumps({{"state_sha256": "{recorded}", "approved": False, "applied": False}}))\n'
             )
             script = """
 set -euo pipefail
+src=""
+workspace=""
+trap 'printf "%s" "$src" >"$tmp/cleanup"' EXIT
 die() { echo "$*" >&2; exit 1; }
 trusted() { :; }
 root_dir() { :; }
@@ -293,22 +304,35 @@ state_passphrase() { [ "$locked" = true ] && [ "$1" = customers ]; }
 credentials() { [ "$locked" = true ] && [ "$1:$2" = plan:customers ]; }
 sandbox() {
   [ "$locked" = true ] && [ "$1:$2:$3" = reef-support-state:tofu/customers:customers ] || return 1
+  pack "$4" "$1" | tar -tf - >"$tmp/archive-list"
   printf '%s\\n' "$CURRENT_STATE"
 }
-""" + verifier + '\nverify_reef_plan "$1"'
+""" + packer + planner + verifier + '\nplan tofu/customers --reef-support-verify "$1"'
             env = dict(os.environ, LIBEXEC=str(root), REEF_SAVED_DIR=str(root), tmp=str(root),
                        SUDO_USER="samuel")
+            outside = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True, cwd=root,
+                                     capture_output=True, env=dict(env, CURRENT_STATE=recorded))
+            self.assertEqual(outside.returncode, 1)
+            self.assertIn("reviewed Customers checkout", outside.stderr)
+            self.assertFalse((root / "archive-list").exists())
+            self.assertEqual((root / "cleanup").read_text(), "")
             good = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True,
-                                  capture_output=True, env=dict(env, CURRENT_STATE=recorded))
+                                  capture_output=True, cwd=checkout, env=dict(env, CURRENT_STATE=recorded))
             self.assertEqual(good.returncode, 0, good.stderr)
             self.assertEqual(json.loads(good.stdout),
                              {"state_sha256": recorded, "approved": False, "applied": False,
                               "state_verified": True})
+            archived = (root / "archive-list").read_text()
+            self.assertIn("./tofu/customers/main.tf", archived)
+            self.assertIn("./customers/support-ssh.json", archived)
+            self.assertNotIn("not-stack.txt", archived)
+            self.assertNotIn(".terraform", archived)
             changed = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True,
-                                     capture_output=True, env=dict(env, CURRENT_STATE="c" * 64))
+                                     capture_output=True, cwd=checkout, env=dict(env, CURRENT_STATE="c" * 64))
             self.assertEqual(changed.returncode, 1)
             self.assertEqual(changed.stdout, "")
             self.assertIn("shared state changed", changed.stderr)
+            self.assertNotIn("unbound variable", changed.stderr)
 
     def test_retained_apply_requires_exact_live_proof_and_uses_only_saved_bytes(self):
         shell_file = FILES / "platform-tofu"
