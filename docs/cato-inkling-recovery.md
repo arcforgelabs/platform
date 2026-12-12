@@ -31,7 +31,19 @@ This kit recreates Cato's local inference setup on an x86-64 Windows PC with WSL
      --message 'Do not use tools. Reply with only INKLING READY.'
    ```
 
-5. Open the local Control UI or connect the Arc Forge desktop app to this Gateway. The installer generates a new local credential. Pair the replacement desktop with the Gateway using its normal pairing flow. Arc Forge fleet enrollment and remote access are separate host setup steps if you use them. [OpenClaw pairing](https://docs.openclaw.ai/channels/pairing)
+5. Open the local Control UI at `http://127.0.0.1:18789` or connect the Arc Forge
+   desktop app to that Gateway. Select **Pair with a code instead** and use the
+   code the UI displays. Approve it from Ubuntu as the Cato service user.
+
+   ```bash
+   sudo -H -u arcforge-local-pilot /home/arcforge-local-pilot/.local/bin/openclaw \
+     pair CODE-SHOWN
+   ```
+
+   If the client has only a Gateway secret field, use
+   `sudo -H -u arcforge-local-pilot /home/arcforge-local-pilot/.local/bin/openclaw gateway auth-token --show`
+   and paste the value directly into the local client. Fleet enrollment and
+   remote browser access are separate host setup steps.
 
 The installer downloads the exact model and Ollama runtime and checks SHA-256. Keep a private copy of `/var/cache/arcforge-cato-inkling` off-PC to reuse the verified downloads. The installed services have their own copies and can run after the cache is cleared. The kit includes the Gateway runtime. The Arc Forge desktop client can be installed separately from your normal distribution channel.
 
@@ -92,13 +104,26 @@ Keep the clean install's Gateway config, device identity and sign-in state.
 Review any recovered instructions before copying them. Pair the desktop app and
 enroll the replacement host afresh if it needs to appear in the fleet.
 
-For Lossless history, retain the fresh database as a rollback, then install the
-verified standalone snapshot at `.openclaw/lcm.db` as the service user with file
-mode `0600`. Move any existing `lcm.db-wal` and `lcm.db-shm` with the fresh
-database before placing the snapshot. Start the Gateway and check a normal
-reply, the restored identity and access to previous context. Visible chat
-sessions have separate OpenClaw state. Verify their recovery from staging
-before copying session state into the new instance.
+While the Gateway is stopped, recover these two databases as the Cato service
+user. Preserve the fresh files and their `-wal` and `-shm` sidecars in private
+rollback storage before placing either database. Install both with mode `0600`.
+
+| From the verified backup | Destination under `/home/arcforge-local-pilot/.openclaw` |
+| --- | --- |
+| `agents/main/agent/openclaw-agent.sqlite` in the extracted state tree | `agents/main/agent/openclaw-agent.sqlite` |
+| Standalone `lcm.sqlite` beside the encrypted bundle's extracted `SHA256SUMS` | `lcm.db` |
+
+The agent database contains the visible sessions and their transcripts. The
+pilot uses the local Ollama provider and its agent database has empty
+`auth_profile_store` and `auth_profile_state` tables. If a later backup has
+provider auth records in either table, leave that database in staging and
+recover chats through OpenClaw's session import. Keep the new machine's
+`state/openclaw.sqlite` and client credential database.
+
+Start the Gateway. Check Cato's identity, send a normal reply and open a known
+previous conversation in the UI. Check that its earlier messages appear. If a
+recovered chat is set to a removed provider, select the local Inkling model
+before sending a new message.
 
 ## Verification scope
 
