@@ -202,6 +202,8 @@ KEY_SLOTS = {
     "stripe-plan": ("plan/stripe.env", "TF_VAR_stripe_api_key"),
     "stripe-apply": ("apply/stripe.env", "TF_VAR_stripe_api_key"),
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
+    "local-pilot-plan": ("plan/console.env", "TF_VAR_self_hosted_pilot"),
+    "local-pilot-apply": ("apply/console.env", "TF_VAR_self_hosted_pilot"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two

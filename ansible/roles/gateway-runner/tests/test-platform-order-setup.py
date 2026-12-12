@@ -278,7 +278,9 @@ class KeyInput(unittest.TestCase):
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
         sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
-        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
+        local_pilot = '{"account":"cabc12","id":"11111111-2222-4333-8444-555555555555","owner":"owner@example.test"}'
+        values = {"local-pilot-apply": local_pilot, "local-pilot-plan": local_pilot,
+                  "vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
                   "boat": "boat_" + "q" * 40,
                   "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()), patch.object(pk, "require_local_owner_slot") :
@@ -300,7 +302,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "local-pilot-apply", "local-pilot-plan", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):
