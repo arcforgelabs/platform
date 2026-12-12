@@ -47,6 +47,15 @@ Supply them through `TF_VAR_` environment variables to each command and
 verify the saved plan omits their values. Keep the customer checkout used
 by ordinary builds on its existing configuration. Pass the runner
 identity from the authenticated transport, never from the request payload.
+
+Before opening Staff approval, run `plan_guard.py` with the saved plan and
+the independently reviewed slot, Linode label, region, size and exact
+support addresses. Run it in the plan's private checkout with the same
+read-side environment. The output contains the saved-plan digest and the
+resource-change digest. Record both in the private Deploy and approval
+manifest. Keep the original plan and raw JSON private. The checker
+requires a create-only footprint inside the selected box module and
+refuses retained provider inputs, moves, imports and reported drift.
 The writer checks the backend and plan digest before it asks Postgres for
 the permit. It only submits the checked saved plan. A refused permit
 holds the job, and any uncertain apply result needs readback before a

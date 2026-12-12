@@ -22,7 +22,7 @@ OPERATION = "runner-canary-create"
 SCOPE_FIELDS = (
     "grant", "account", "slot", "plan_sha256", "effect", "monthly_quote_cents",
     "monthly_cap_cents", "state_endpoint", "state_lineage", "expires_at",
-    "linode_label", "linode_region", "linode_size", "writer", "source", "deploy",
+    "linode_label", "linode_region", "linode_size", "writer", "source", "deploy", "resource_changes_sha256",
 )
 
 
@@ -38,6 +38,7 @@ def checked_scope(manifest, entity, *, hostname, now):
     UUID(request["state_lineage"])
     if (request["writer"] != hostname or not now < deadline <= now + 240
             or not re.fullmatch(r"[0-9a-f]{40}", request["source"])
+            or not re.fullmatch(r"[0-9a-f]{64}", request["resource_changes_sha256"])
             or type(request["deploy"]) is not int or request["deploy"] < 1
             or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request[field])
                    for field in ("linode_label", "linode_region", "linode_size"))):

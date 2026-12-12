@@ -60,7 +60,7 @@ def main():
             "monthly_quote_cents": 2000, "monthly_cap_cents": 3000, "state_endpoint": "https://fixture.invalid",
             "state_lineage": "30000000-0000-0000-0000-000000000000", "expires_at": now + 120,
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
-            "writer": "fixture-host", "source": "b" * 40, "deploy": 781,
+            "writer": "fixture-host", "source": "b" * 40, "deploy": 781, "resource_changes_sha256": "c" * 64,
             "runners": {"1": "canary_fixture_a", "2": "canary_fixture_b"},
         }
         proof = json.dumps(request_for(manifest, entity, hostname="fixture-host", now=now, nonce="fixture")).encode()

@@ -23,7 +23,7 @@ class StaffApproval(unittest.TestCase):
             "monthly_quote_cents": 2000, "monthly_cap_cents": 3000, "state_endpoint": "https://fixture.invalid",
             "state_lineage": "20000000-0000-0000-0000-000000000004", "expires_at": NOW + 90,
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
-            "writer": "canary-fixture", "source": "b" * 40, "deploy": 781,
+            "writer": "canary-fixture", "source": "b" * 40, "deploy": 781, "resource_changes_sha256": "d" * 64,
         }
 
     def request(self, nonce="fixture-1", **changes):
