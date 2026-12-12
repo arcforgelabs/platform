@@ -22,8 +22,8 @@ openbao_transit_key: openbao-autounseal
 openbao_port: 8200
 openbao_cluster_port: 8201
 # Keep the existing Staff issuer and TLS name. On the five production voters
-# only, the Reef mount can use a separate path-filtered Staff listener.
-openbao_reef_backchannel_enabled: false
+# only, the support approval mount can use a separate path-filtered Staff listener.
+openbao_support_oidc_backchannel_enabled: false
 # Loopback, plain HTTP: the recovery-only generate-root API (templates/openbao.hcl.j2).
 openbao_recovery_port: 8210
 openbao_data_dir: /var/lib/openbao/raft

@@ -1,17 +1,17 @@
-# The native OpenBao browser client for Reef's one-purpose approval mount.
+# The native OpenBao browser client for the support SSH approval mount.
 # Keep it out of the live realm until the private route and OpenBao policy
 # are both ready for an attended cut.
-variable "reef_approval_client_enabled" {
+variable "support_ssh_approval_client_enabled" {
   type        = bool
   default     = false
-  description = "Install the dedicated Staff browser client for Reef support SSH approval."
+  description = "Install the dedicated Staff browser client for support SSH change approval."
 }
 
-resource "keycloak_openid_client" "reef_approval" {
-  count       = var.reef_approval_client_enabled ? 1 : 0
+resource "keycloak_openid_client" "support_ssh_approval" {
+  count       = var.support_ssh_approval_client_enabled ? 1 : 0
   realm_id    = keycloak_realm.staff.id
-  client_id   = "openbao-reef-approval"
-  name        = "Arc Forge Reef support SSH approval"
+  client_id   = "openbao-support-ssh-approval"
+  name        = "Arc Forge support SSH change approval"
   access_type = "CONFIDENTIAL"
   enabled     = true
 
@@ -39,16 +39,16 @@ resource "keycloak_openid_client" "reef_approval" {
   ]
 }
 
-resource "keycloak_openid_client_default_scopes" "reef_approval" {
-  count          = length(keycloak_openid_client.reef_approval)
+resource "keycloak_openid_client_default_scopes" "support_ssh_approval" {
+  count          = length(keycloak_openid_client.support_ssh_approval)
   realm_id       = keycloak_realm.staff.id
-  client_id      = keycloak_openid_client.reef_approval[count.index].id
+  client_id      = keycloak_openid_client.support_ssh_approval[count.index].id
   default_scopes = ["basic"]
 }
 
-resource "keycloak_openid_client_optional_scopes" "reef_approval" {
-  count           = length(keycloak_openid_client.reef_approval)
+resource "keycloak_openid_client_optional_scopes" "support_ssh_approval" {
+  count           = length(keycloak_openid_client.support_ssh_approval)
   realm_id        = keycloak_realm.staff.id
-  client_id       = keycloak_openid_client.reef_approval[count.index].id
+  client_id       = keycloak_openid_client.support_ssh_approval[count.index].id
   optional_scopes = []
 }

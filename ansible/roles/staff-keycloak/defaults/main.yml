@@ -8,7 +8,7 @@
 # platform-staff-keycloak): r2_access_key_id and r2_secret_access_key, the
 # bucket-only writer key that mint-token made.
 staff_keycloak_controller_secrets: ""
-staff_keycloak_reef_backchannel_enabled: false
+staff_keycloak_support_oidc_backchannel_enabled: false
 
 staff_keycloak_r2_account_id: fdc03af65091401927c0557d895df743
 staff_keycloak_backup_bucket: arcforge-staff-keycloak-backups

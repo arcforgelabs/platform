@@ -9,14 +9,14 @@ if [ "$operation" = free ]; then
 fi
 
 /usr/bin/tailscale serve status --json | /usr/bin/jq -e --arg operation "$operation" '
-    def reefport: endswith(":8445");
+    def supportport: endswith(":8445");
     if type != "object" then false else
         [.]+[(.Foreground // {})[]]
-        | all(.[]; ((.AllowFunnel // {}) | keys | all(reefport | not)))
-          and (map(select((.TCP["8445"] != null) or ((.Web // {}) | keys | any(reefport)))) as $owners
+        | all(.[]; ((.AllowFunnel // {}) | keys | all(supportport | not)))
+          and (map(select((.TCP["8445"] != null) or ((.Web // {}) | keys | any(supportport)))) as $owners
                | if $operation == "free" then ($owners | length) == 0 else
                     ($owners | length) == 1 and $owners[0].TCP["8445"].HTTPS == true
-                    and ($owners[0].Web | to_entries | map(select(.key | reefport))) == [{
+                    and ($owners[0].Web | to_entries | map(select(.key | supportport))) == [{
                         key: "prod-staff-keycloak.tail652898.ts.net:8445",
                         value: {Handlers: {"/": {Proxy: "http://127.0.0.1:18445"}}}
                     }]

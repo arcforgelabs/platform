@@ -1,21 +1,21 @@
 ---
-- name: Check whether the Reef listener was installed here
+- name: Check whether the support approval listener was installed here
   ansible.builtin.stat:
-    path: /etc/systemd/system/staff-keycloak-reef-link.service
-  register: staff_keycloak_reef_link
+    path: /etc/systemd/system/staff-keycloak-support-oidc-link.service
+  register: staff_keycloak_support_oidc_link
 
-- name: Close the installed Reef listener before removing its backend
+- name: Close the installed support approval listener before removing its backend
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: false
     state: stopped
-  loop: [staff-keycloak-reef-link.service, staff-keycloak-reef-proxy.service]
+  loop: [staff-keycloak-support-oidc-link.service, staff-keycloak-support-oidc-proxy.service]
   when:
-    - not (staff_keycloak_reef_backchannel_enabled | bool)
-    - staff_keycloak_reef_link.stat.exists
+    - not (staff_keycloak_support_oidc_backchannel_enabled | bool)
+    - staff_keycloak_support_oidc_link.stat.exists
 
-- name: Install and start the isolated Reef backchannel
-  when: staff_keycloak_reef_backchannel_enabled | bool
+- name: Install and start the isolated support approval backchannel
+  when: staff_keycloak_support_oidc_backchannel_enabled | bool
   block:
     - name: Require the fixed Staff host
       ansible.builtin.assert:
@@ -23,13 +23,13 @@
 
     - name: Check whether the distribution proxy service already exists
       ansible.builtin.command: systemctl show --property=LoadState --value nginx.service
-      register: staff_keycloak_reef_nginx_service
+      register: staff_keycloak_support_oidc_nginx_service
       changed_when: false
       check_mode: false
 
     - name: Refuse to replace an existing distribution proxy
       ansible.builtin.assert:
-        that: staff_keycloak_reef_nginx_service.stdout in ['not-found', 'masked']
+        that: staff_keycloak_support_oidc_nginx_service.stdout in ['not-found', 'masked']
 
     - name: Keep the distribution proxy service from starting
       ansible.builtin.file:
@@ -45,7 +45,7 @@
 
     - name: Keep the proxy configuration outside the Staff secrets directory
       ansible.builtin.file:
-        path: /etc/staff-keycloak-reef-proxy
+        path: /etc/staff-keycloak-support-oidc-proxy
         state: directory
         owner: root
         group: root
@@ -53,12 +53,12 @@
 
     - name: Place the three-endpoint proxy configuration
       ansible.builtin.copy:
-        src: reef-oidc-proxy.conf
-        dest: /etc/staff-keycloak-reef-proxy/nginx.conf
+        src: support-oidc-proxy.conf
+        dest: /etc/staff-keycloak-support-oidc-proxy/nginx.conf
         owner: root
         group: root
         mode: "0644"
-      register: staff_keycloak_reef_proxy_config
+      register: staff_keycloak_support_oidc_proxy_config
 
     - name: Ensure the local helper directory exists
       ansible.builtin.file:
@@ -70,8 +70,8 @@
 
     - name: Install the listener's port check
       ansible.builtin.copy:
-        src: staff-keycloak-reef-free-port
-        dest: /usr/local/libexec/staff-keycloak-reef-free-port
+        src: staff-keycloak-support-oidc-port
+        dest: /usr/local/libexec/staff-keycloak-support-oidc-port
         owner: root
         group: root
         mode: "0755"
@@ -83,41 +83,41 @@
         owner: root
         group: root
         mode: "0644"
-      loop: [staff-keycloak-reef-proxy.service, staff-keycloak-reef-link.service]
-      register: staff_keycloak_reef_units
+      loop: [staff-keycloak-support-oidc-proxy.service, staff-keycloak-support-oidc-link.service]
+      register: staff_keycloak_support_oidc_units
 
     - name: Start the loopback proxy
       ansible.builtin.systemd_service:
-        name: staff-keycloak-reef-proxy.service
+        name: staff-keycloak-support-oidc-proxy.service
         enabled: true
         daemon_reload: true
-        state: "{{ 'restarted' if staff_keycloak_reef_proxy_config.changed or staff_keycloak_reef_units.changed else 'started' }}"
+        state: "{{ 'restarted' if staff_keycloak_support_oidc_proxy_config.changed or staff_keycloak_support_oidc_units.changed else 'started' }}"
 
     - name: Start the private Tailnet listener after the proxy
       ansible.builtin.systemd_service:
-        name: staff-keycloak-reef-link.service
+        name: staff-keycloak-support-oidc-link.service
         enabled: true
-        state: "{{ 'restarted' if staff_keycloak_reef_units.changed else 'started' }}"
+        state: "{{ 'restarted' if staff_keycloak_support_oidc_units.changed else 'started' }}"
 
     - name: Check the proxy can read Staff discovery over trusted TLS
       ansible.builtin.uri:
         url: http://127.0.0.1:18445/realms/staff/.well-known/openid-configuration
         return_content: true
-      register: staff_keycloak_reef_discovery
+      register: staff_keycloak_support_oidc_discovery
       when: not ansible_check_mode
 
     - name: Require the original Staff issuer
       ansible.builtin.assert:
         that:
-          - staff_keycloak_reef_discovery.json.issuer == 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
+          - staff_keycloak_support_oidc_discovery.json.issuer == 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
       when: not ansible_check_mode
 
     - name: Verify the private listener owns only its exact port and backend
       ansible.builtin.command:
-        argv: [/usr/local/libexec/staff-keycloak-reef-free-port, verify]
+        argv: [/usr/local/libexec/staff-keycloak-support-oidc-port, verify]
       changed_when: false
-      register: staff_keycloak_reef_serve
-      until: staff_keycloak_reef_serve.rc == 0
+      register: staff_keycloak_support_oidc_serve
+      until: staff_keycloak_support_oidc_serve.rc == 0
       retries: 5
       delay: 2
       when: not ansible_check_mode

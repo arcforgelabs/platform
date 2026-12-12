@@ -104,26 +104,28 @@ Sign in with the spare. `kc_admin.py keys <username>`, then
 
 ## OpenBao sign-in
 
-### Native Reef approval
+### Native support SSH approval
 
-Keep `reef_approval_client_enabled`,
-`staff_keycloak_reef_backchannel_enabled`, and
-`openbao_reef_backchannel_enabled` unset until the exact live changes have
-been reviewed and approved. The existing Staff sign-in continues to use its
-current listener and client.
+The client and both ends of the private connection default to off. The
+deployment steps below turn on `support_ssh_approval_client_enabled`,
+`staff_keycloak_support_oidc_backchannel_enabled`, and
+`openbao_support_oidc_backchannel_enabled` after review. The existing Staff
+sign-in keeps its current listener and client.
 
-The Reef client uses the Staff passkey-only browser flow and the exact
-OpenBao CLI loopback callback. Its OpenBao mount must bind the named
-approver's Staff subject and the Reef audience. The approver can authorize
-the pending Reef request and end their own OpenBao session. The approver
-gets no secret or admin access. Put the client credential into OpenBao through
-the approved secret handoff. Keep it out of output, logs, and the PR.
+The support client uses the Staff passkey-only browser flow and the exact
+OpenBao CLI loopback callback. Its dedicated OpenBao role must bind the
+approver's Staff subject and the support client's audience. Give this role
+only the permissions needed to approve the waiting request and end its own
+session. Place the client credential through the approved secret handoff.
+Keep it out of output, logs, and the PR.
 
 The private listener serves only Staff discovery, signing keys, and token
-exchange. The proxy verifies Keycloak's existing TLS name. The five named
-OpenBao voters keep that name and issuer while routing only the OpenBao
-process's connection to the separate listener. The original Keycloak HTTPS
-port stays denied to the voters. A route or proxy failure stops Reef sign-in.
+exchange. The token endpoint is shared by the Staff realm. Keycloak checks
+the client and its grant. The proxy verifies Keycloak's existing TLS name.
+The five approved OpenBao voters keep that name and issuer while routing
+the OpenBao process's connection to the separate listener. Tailnet policy
+keeps both ports closed to the voters until the separate grant for port 8445
+is applied. The original port stays closed to them throughout.
 
 Review the deployment in this order.
 
@@ -139,10 +141,12 @@ Review the deployment in this order.
 4. Enable the Keycloak client and the separate OpenBao role through their
    owning deployments. Make two fresh sign-ins in the same browser. Verify
    a wrong account, another job, an expired request, and reuse are refused.
-   Approve one waiting job only after the gateway shows and binds the Reef
-   box, source commit, job, and saved-plan checksum.
+   The gateway must show and bind the operation, stable box ID, source commit,
+   job ID, saved-plan checksum, and deadline. The support client serves this
+   workflow across boxes. Reef (`cw42km`) is the pilot. Each approval applies
+   to one saved plan for one box. The box's display name can change.
 
-If the Reef route needs to be closed, disable its approver role, remove its
+If the support route needs to be closed, disable its approver role, remove its
 Tailnet grant, then stop its listener and remove its egress rule with the
 same owning deployment paths. Keep the existing Staff and gateway routes.
 
