@@ -65,10 +65,13 @@ Before opening Staff approval, run `plan_guard.py` with a new plan output
 path and the independently reviewed account, slot, Linode label, region,
 size, public SSH key, state endpoint and exact support addresses. The
 trusted planning operator runs it with read-only credentials in a private
-reviewed checkout inaccessible to either runner. It creates the plan,
-checks the initialized backend and configuration before and after, and
-emits the plan, resource-change, backend and configuration digests and
-exact managed addresses. Transfer the receipt from the trusted planner
+reviewed checkout inaccessible to either runner. Use the same approved
+environment inputs throughout the run. The planner checks the initialized
+empty state, backend, selected inventory and SSH roster before and after
+planning. It refuses variable files or existing managed resources.
+Its receipt includes the exact managed addresses, Linode label, region
+and size, state lineage, and the plan, resource-change, backend and
+configuration digests. Transfer the receipt from the trusted planner
 into root custody as `plan-receipt.json` alongside the approval manifest.
 The Staff verifier matches those terms before requesting approval. Keep
 the original plan and raw JSON private. The checker

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from admit import reviewed_inputs
-from staff_approval import OPERATION, request_for, retain
+from staff_approval import OPERATION, request_for, retain, verify_plan_receipt
 from writer import Refused
 
 
@@ -106,6 +106,14 @@ class StaffApproval(unittest.TestCase):
         terms = reviewed_inputs(self.manifest, json.dumps(self.request()).encode(), settings,
                                 hostname="canary-fixture", now=NOW)
         self.assertEqual((terms["runner_a"], terms["runner_b"]), ("fixture_z", "fixture_a"))
+
+    def test_staff_refuses_provider_or_lineage_not_in_the_plan_receipt(self):
+        request = self.request()
+        verify_plan_receipt(request, request)
+        for changed in ({"linode_size": "g6-standard-4"}, {"linode_region": "other-region"},
+                        {"state_lineage": "20000000-0000-0000-0000-000000000009"}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(Refused, "trusted plan receipt"):
+                verify_plan_receipt(request, request | changed)
 
 
 if __name__ == "__main__":

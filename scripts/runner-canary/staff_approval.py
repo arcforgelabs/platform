@@ -60,6 +60,14 @@ def request_for(manifest, entity, *, hostname, now, nonce):
     return request | {"request_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
+def verify_plan_receipt(plan_receipt, request):
+    if any(plan_receipt[field] != request[field] for field in (
+        "account", "slot", "plan_sha256", "state_endpoint", "backend_sha256", "configuration_sha256",
+        "resource_changes_sha256", "creates", "state_lineage", "linode_label", "linode_region", "linode_size",
+    )):
+        raise Refused("the trusted plan receipt differs from the requested approval")
+
+
 def retain(path, payload):
     # An existing proof belongs to its original run. Publish a complete file
     # atomically and refuse to overwrite it.
@@ -92,11 +100,7 @@ def main():
         request = request_for(manifest, entity, hostname=socket.gethostname(), now=int(time.time()),
                               nonce=secrets.token_hex(32))
         plan_receipt = json.loads(private_read(CONFIG / "plan-receipt.json"), object_pairs_hook=native["exact_json"])
-        if any(plan_receipt[field] != request[field] for field in (
-            "account", "slot", "plan_sha256", "state_endpoint", "backend_sha256", "configuration_sha256",
-            "resource_changes_sha256", "creates",
-        )):
-            raise Refused("the trusted plan receipt differs from the requested approval")
+        verify_plan_receipt(plan_receipt, request)
         with Path(manifest["plan"]).open("rb") as saved:
             if hashlib.file_digest(saved, "sha256").hexdigest() != request["plan_sha256"]:
                 raise Refused("saved plan bytes differ from the requested approval")

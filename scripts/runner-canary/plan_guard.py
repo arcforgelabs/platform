@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from uuid import UUID
 
 from writer import Refused, backend_fingerprint, configuration_fingerprint
 
@@ -45,7 +46,7 @@ def check(plan, *, account, slot, label, region, size, public_key, support):
             raise Refused("state move or import in canary plan")
         if row["mode"] == "managed" and row["type"] == "cloudflare_r2_bucket":
             raise Refused("the disposable box plan contains a backup bucket")
-        if actions == ["no-op"] or (row["mode"] == "data" and actions == ["read"]):
+        if row["mode"] == "data" and actions in (["no-op"], ["read"]):
             continue
         if (row["mode"] != "managed" or actions != ["create"] or address not in expected or address in creates
                 or (row["type"] == "linode_instance") != (address == instance)):
@@ -69,6 +70,13 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def read_state(workspace):
+    return subprocess.run(
+        ["/usr/bin/tofu", "state", "pull"], cwd=workspace,
+        capture_output=True, timeout=60, check=True,
+    ).stdout
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
@@ -85,6 +93,11 @@ def main():
             raise Refused("the approved plan output already exists")
         backend = backend_fingerprint(workspace, args.state_endpoint, args.slot, os.environ)
         configuration = configuration_fingerprint(workspace, os.environ)
+        state = read_state(workspace)
+        snapshot = json.loads(state)
+        if snapshot["version"] != 4 or snapshot["resources"]:
+            raise Refused("canary planning requires initialized empty state")
+        lineage = str(UUID(snapshot["lineage"]))
         with tempfile.TemporaryDirectory(prefix=".canary-plan-", dir=saved.parent) as pending:
             planned = Path(pending) / "candidate"
             subprocess.run(
@@ -105,6 +118,8 @@ def main():
                 raise Refused("the saved plan or initialized backend changed during inspection")
             if configuration_fingerprint(workspace, os.environ) != configuration:
                 raise Refused("configuration changed during planning")
+            if read_state(workspace) != state:
+                raise Refused("the admitted state changed during planning")
             os.chmod(planned, 0o600)
             os.link(planned, saved)
     except Refused as exc:
@@ -112,7 +127,9 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         raise SystemExit("Canary plan could not be verified") from None
     print(json.dumps(proof | {"plan_sha256": original, "backend_sha256": backend,
-                              "configuration_sha256": configuration, "account": args.account, "state_endpoint": args.state_endpoint}))
+                              "configuration_sha256": configuration, "account": args.account,
+                              "state_endpoint": args.state_endpoint, "state_lineage": lineage,
+                              "linode_label": args.label, "linode_region": args.region, "linode_size": args.size}))
 
 
 if __name__ == "__main__":

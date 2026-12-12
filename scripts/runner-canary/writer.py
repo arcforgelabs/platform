@@ -16,6 +16,7 @@ PLAN_INPUTS = {
     "TF_VAR_state_passphrase", "TF_VAR_gateway_ssh_public_key", "TF_VAR_customers_dir",
     "TF_VAR_runner_canary_access", "TF_VAR_account_id", "TF_VAR_zone_name", "TF_VAR_team_name",
 }
+PROVIDER_INPUTS = {"TF_VAR_linode_token", "TF_VAR_tailscale_oauth_client"}
 
 
 class Refused(RuntimeError):
@@ -49,8 +50,13 @@ def configuration_fingerprint(workspace, environment):
     # directory. Hash configuration and template bytes, never state or plans.
     modules = workspace.parent / "modules"
     customers = workspace / environment.get("TF_VAR_customers_dir", "../../customers")
+    roster = workspace / "../../customers/support-ssh.json"
     if not modules.is_dir() or not customers.is_dir():
         raise Refused("the reviewed modules and customer inputs are unavailable")
+    if any(key.startswith("TF_VAR_") and key not in PLAN_INPUTS | PROVIDER_INPUTS for key in environment):
+        raise Refused("unexpected caller-selected configuration input")
+    if any(".tfvars" in path.suffixes for path in workspace.iterdir()):
+        raise Refused("variable files are outside the admitted canary input path")
     config_files = (path for path in workspace.iterdir()
                     if path.is_file() and (".tf" in path.suffixes or ".tofu" in path.suffixes
                                            or ".tfvars" in path.suffixes or path.name == ".terraform.lock.hcl"))
@@ -58,12 +64,13 @@ def configuration_fingerprint(workspace, environment):
                     if path.is_file() and not any(part.startswith(".") for part in path.relative_to(modules).parts))
     customer_files = customers.glob("*.yaml")
     manifest = []
-    for base, files in ((workspace, config_files), (modules, module_files), (customers, customer_files)):
+    for scope, base, files in (("stack", workspace, config_files), ("modules", modules, module_files),
+                               ("customers", customers, customer_files), ("roster", roster.parent, [roster])):
         for path in sorted(files):
             if path.is_symlink() or not path.resolve().is_relative_to(base.resolve()):
                 raise Refused("the planning tree contains a linked input")
             with path.open("rb") as source:
-                manifest.append([str(path.relative_to(base)), hashlib.file_digest(source, "sha256").hexdigest()])
+                manifest.append([scope, str(path.relative_to(base)), hashlib.file_digest(source, "sha256").hexdigest()])
     inputs = {key: environment[key] for key in PLAN_INPUTS - {"TF_VAR_state_passphrase"} if key in environment}
     encoded = json.dumps([manifest, inputs], sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
