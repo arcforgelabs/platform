@@ -27,27 +27,30 @@ function CardTooltip({
   children,
   content,
   className,
+  toggleOnClick = false,
 }: {
   children: ReactElement
   content: ReactNode
   className?: string
+  toggleOnClick?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const openBeforeTap = useRef<boolean | undefined>(undefined)
+  const openBeforePress = useRef<boolean | undefined>(undefined)
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger
         asChild
         onPointerDown={(event) => {
-          openBeforeTap.current =
-            event.pointerType === 'touch' ? open : undefined
+          const touch = event.pointerType === 'touch'
+          openBeforePress.current = touch || toggleOnClick ? open : undefined
           // Let the tap toggle the tooltip instead of dismissing it on press.
-          if (openBeforeTap.current !== undefined) event.preventDefault()
+          if (touch) event.preventDefault()
         }}
         onClick={(event) => {
-          const wasOpen = openBeforeTap.current
-          openBeforeTap.current = undefined
-          if (wasOpen === undefined || event.detail === 0) return
+          const wasOpen =
+            event.detail === 0 && toggleOnClick ? open : openBeforePress.current
+          openBeforePress.current = undefined
+          if (wasOpen === undefined) return
           event.preventDefault()
           setOpen(!wasOpen)
         }}
@@ -72,6 +75,7 @@ export function MetadataIcon({
 }) {
   return (
     <CardTooltip
+      toggleOnClick
       content={
         <>
           {label}

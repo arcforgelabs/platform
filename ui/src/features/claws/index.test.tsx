@@ -121,21 +121,23 @@ describe('Agents page', () => {
   })
 
   it('exposes health and backup details to keyboard users', async () => {
+    let returnBackups!: () => void
+    const pending = new Promise<void>((resolve) => {
+      returnBackups = resolve
+    })
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        Response.json(
-          url === '/api/backups'
-            ? [
-                {
-                  claw: 'acme',
-                  state: 'off',
-                  points: [{ at: new Date().toISOString() }],
-                },
-              ]
-            : []
-        )
-      )
+      vi.fn(async (url: string) => {
+        if (url !== '/api/backups') return Response.json([])
+        await pending
+        return Response.json([
+          {
+            claw: 'acme',
+            state: 'off',
+            points: [{ at: new Date().toISOString() }],
+          },
+        ])
+      })
     )
     const s = await renderRoute('/agents', {
       claws: [
@@ -150,6 +152,10 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('button', { name: 'Offline. Version 2026.12.3' }))
       .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Loading backup status' }))
+      .toBeVisible()
+    returnBackups()
     const backup = s.getByRole('button', {
       name: 'Scheduled backups off. Last backup just now',
     })
@@ -158,9 +164,12 @@ describe('Agents page', () => {
     for (let i = 0; i < 24 && document.activeElement !== backup.element(); i++)
       await userEvent.tab()
     await expect.element(backup).toHaveFocus()
-    await expect
-      .element(s.getByRole('tooltip'))
-      .toHaveTextContent('Last backup just now')
+    const tooltip = s.getByRole('tooltip')
+    await expect.element(tooltip).toHaveTextContent('Last backup just now')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(tooltip).not.toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    await expect.element(tooltip).toHaveTextContent('Last backup just now')
   })
 
   it('uses an account-scoped browser launch only for a ready Local agent', async () => {

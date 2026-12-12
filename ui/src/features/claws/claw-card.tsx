@@ -101,17 +101,25 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   )
 }
 
-function BackupStatus({ backup }: { backup?: ClawBackups }) {
+function BackupStatus({
+  backup,
+  pending,
+}: {
+  backup?: ClawBackups
+  pending: boolean
+}) {
   const last = backup?.points.reduce(
     (latest, point) => (point.at > latest ? point.at : latest),
     ''
   )
   const lastBackup = last ? `Last backup ${since(last)}` : undefined
-  const label = !backup
-    ? 'Backup status unavailable'
-    : backup.state === 'off'
-      ? 'Scheduled backups off'
-      : (lastBackup ?? 'No backup yet')
+  const label = pending
+    ? 'Loading backup status'
+    : !backup
+      ? 'Backup status unavailable'
+      : backup.state === 'off'
+        ? 'Scheduled backups off'
+        : (lastBackup ?? 'No backup yet')
   return (
     <MetadataIcon
       label={label}
@@ -212,7 +220,7 @@ export function ClawCard({
         account.id === claw.account &&
         (account.role === 'owner' || account.role === 'admin')
     ) === true
-  const { data: backups } = useBackups()
+  const { data: backups, isPending: backupsPending } = useBackups()
   // The backups list includes only agents this owner or admin can manage.
   const backup = backups?.find((item) => item.claw === claw.name)
   const rename = useRename(claw)
@@ -359,7 +367,7 @@ export function ClawCard({
           <StatusIcon claw={claw} />
           <AgentKind />
           <CopyAgentUrl key={claw.url} url={claw.url} label={claw.label} />
-          <BackupStatus backup={backup} />
+          <BackupStatus backup={backup} pending={backupsPending} />
           {row && actions}
         </div>
       </div>
