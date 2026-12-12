@@ -125,12 +125,25 @@ function TicketBody({
                       )}
                     >
                       <div className='mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground'>
-                        {m.kind === 'agent' && (
-                          <Badge variant='outline'>
-                            <Bot aria-hidden='true' />
-                            Sent by OpenClaw
-                          </Badge>
-                        )}
+                        {m.kind === 'agent' &&
+                          (m.sessionLink ? (
+                            <Badge asChild variant='outline'>
+                              <a
+                                href={m.sessionLink}
+                                target='_blank'
+                                rel='noreferrer'
+                                aria-label='Open the original OpenClaw session in a new tab'
+                              >
+                                <Bot aria-hidden='true' />
+                                Sent by OpenClaw
+                              </a>
+                            </Badge>
+                          ) : (
+                            <Badge variant='outline'>
+                              <Bot aria-hidden='true' />
+                              Sent by OpenClaw
+                            </Badge>
+                          ))}
                         <span>
                           {m.kind === 'staff'
                             ? `Arc Forge support · ${m.author}`

@@ -20,6 +20,7 @@
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
 import { parseClaws } from '../claws'
+import type { ConsoleDb } from '../db'
 import { authorizeStaff } from '../staff'
 import {
   BODY_MAX,
@@ -33,6 +34,7 @@ import {
   STATES,
   text,
   type Ticket,
+  ticketMessageSession,
   ticketMessages,
   type TicketState,
   TITLE_MAX,
@@ -40,10 +42,11 @@ import {
 import { json, type Route, type RouteContext } from './context'
 
 const T = 's[0-9a-hjkmnp-tv-z]{9}'
+const TAIL = `(?:/(${T})(/messages(?:/([1-9][0-9]{0,15})/session)?)?)?$`
 const ACCOUNT = new RegExp(
-  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
+  `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 )
-const STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`)
+const STAFF = new RegExp(`^/api/staff/tickets${TAIL}`)
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const PICK_BOX = "Pick one of the account's agents, or none."
 
@@ -67,10 +70,43 @@ async function accountBox(
 export const handleTickets: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   const staff = STAFF.exec(path)
-  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2])
+  if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3])
   const m = ACCOUNT.exec(path)
   if (!m) return null
-  return customerRoute(request, ctx, m[1], m[2], !!m[3])
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4])
+}
+
+async function openTicketSession(
+  request: Request,
+  ctx: RouteContext,
+  db: ConsoleDb,
+  ticket: Ticket,
+  messageId: string,
+  maySeeBox: (box: string) => boolean | Promise<boolean>
+) {
+  if (request.method !== 'GET')
+    return json({ error: 'method not allowed' }, 405)
+  const origin = await ticketMessageSession(db, ticket.id, Number(messageId))
+  if (!origin || !(await maySeeBox(origin.box)))
+    throw new HttpError(404, 'not found')
+  const box = parseClaws(await ctx.claws.get('claws')).find(
+    (r) => r.name === origin.box && r.account === ticket.account
+  )
+  if (!box) throw new HttpError(404, 'not found')
+  const destination = new URL('/plugin', `https://${box.hostname}`)
+  destination.searchParams.set('plugin', 'arcforgelabs-connector')
+  destination.searchParams.set('id', 'support-session')
+  destination.searchParams.set('p.agent', origin.agent)
+  destination.searchParams.set('p.session', origin.session)
+  destination.searchParams.set('p.revision', origin.revision)
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: destination.href,
+      'Cache-Control': 'private, no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  })
 }
 
 async function customerRoute(
@@ -78,7 +114,8 @@ async function customerRoute(
   ctx: RouteContext,
   account: string,
   ticketId: string | undefined,
-  messages: boolean
+  messages: boolean,
+  sessionMessageId?: string
 ): Promise<Response> {
   if (!ctx.dir || !ctx.data) return json({ error: 'not connected' }, 404)
   const role = await authorize(
@@ -144,6 +181,16 @@ async function customerRoute(
 
   const ticket = await getTicket(db, ticketId)
   if (!ticket || !(await mayRead(ticket))) throw new HttpError(404, 'not found')
+  const maySeeBox = async (box: string) => !(await hidden(box))
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    )
   if (messages) {
     if (request.method !== 'POST')
       return json({ error: 'method not allowed' }, 405)
@@ -164,7 +211,8 @@ async function customerRoute(
       messages: await ticketMessages(
         db,
         ticket.id,
-        async (box) => !(await hidden(box))
+        maySeeBox,
+        (message) => `${ctx.url.pathname}/messages/${message}/session`
       ),
     })
   if (request.method !== 'PUT')
@@ -189,7 +237,8 @@ async function staffRoute(
   request: Request,
   ctx: RouteContext,
   ticketId: string | undefined,
-  messages: boolean
+  messages: boolean,
+  sessionMessageId?: string
 ): Promise<Response> {
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
   if (!ctx.data) return json({ error: 'not connected' }, 404)
@@ -204,6 +253,16 @@ async function staffRoute(
   }
   const ticket = await getTicket(db, ticketId)
   if (!ticket) throw new HttpError(404, 'not found')
+  const maySeeBox = () => true
+  if (sessionMessageId)
+    return openTicketSession(
+      request,
+      ctx,
+      db,
+      ticket,
+      sessionMessageId,
+      maySeeBox
+    )
   const pickState = (value: unknown, fallback?: TicketState) => {
     if (value === undefined && fallback) return fallback
     const state = STATES.find((x) => x === value)
@@ -228,7 +287,12 @@ async function staffRoute(
   if (request.method === 'GET')
     return json({
       ticket,
-      messages: await ticketMessages(db, ticket.id, () => true),
+      messages: await ticketMessages(
+        db,
+        ticket.id,
+        maySeeBox,
+        (message) => `${ctx.url.pathname}/messages/${message}/session`
+      ),
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)

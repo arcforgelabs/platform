@@ -24,6 +24,7 @@ type TicketMessage = {
   author: string
   kind: 'customer' | 'staff' | 'agent'
   originBox?: string
+  sessionLink?: string
   body: string
   at: string
 }
