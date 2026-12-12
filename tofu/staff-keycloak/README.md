@@ -111,6 +111,7 @@ deployment steps below turn on `support_ssh_approval_client_enabled`,
 `staff_keycloak_support_oidc_backchannel_enabled`, and
 `openbao_support_oidc_backchannel_enabled` after review. The existing Staff
 sign-in keeps its current listener and client.
+Pass the OpenBao flag as the boolean `true` in the reviewed inventory.
 
 The support client uses the Staff passkey-only browser flow and the exact
 OpenBao CLI loopback callback. Its dedicated OpenBao role must bind the

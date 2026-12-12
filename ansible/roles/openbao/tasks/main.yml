@@ -182,7 +182,7 @@
   when: inventory_hostname == 'prod-forge-openbao-drill'
 
 - name: Verify the fixed Staff destination for the support approval sign-in connection
-  when: openbao_support_oidc_backchannel_enabled | bool
+  when: openbao_support_oidc_backchannel_enabled is true
   block:
     - name: Require a reviewed production voter for the support approval link
       ansible.builtin.assert:

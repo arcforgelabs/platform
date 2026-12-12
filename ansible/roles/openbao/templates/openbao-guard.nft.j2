@@ -23,7 +23,7 @@ table inet openbao_guard {
     reject
   }
 {% endif %}
-{% if openbao_support_oidc_backchannel_enabled | bool %}
+{% if openbao_support_oidc_backchannel_enabled is true %}
   # Change only OpenBao's own connections to the existing Staff issuer. The
   # separate destination port has no admin endpoint. Tailnet policy still
   # denies the original port to voters if this route or its listener is down.
