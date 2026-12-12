@@ -7,7 +7,8 @@ GRANT USAGE ON SCHEMA runner_canary TO canary_fixture_a, canary_fixture_b, canar
 GRANT EXECUTE ON FUNCTION runner_canary.claim(uuid) TO canary_fixture_a, canary_fixture_b;
 GRANT EXECUTE ON FUNCTION
     runner_canary.reserve_create(uuid, name, bigint, text, text, text, uuid, integer),
-    runner_canary.finish(uuid, name, bigint, uuid, bigint, bigint, uuid)
+    runner_canary.finish(uuid, name, bigint, uuid, bigint, bigint, uuid),
+    runner_canary.can_reconcile(uuid, name, bigint, uuid)
 TO canary_fixture_writer;
 
 INSERT INTO runner_canary.admission (
@@ -71,6 +72,12 @@ DO $$ BEGIN
         OR runner_canary.reserve_create('10000000-0000-0000-0000-000000000000', 'canary_fixture_b', 2,
             'c7k2mq', 'b4m6qz', repeat('a', 64), '20000000-0000-0000-0000-000000000000', 2000) THEN
         RAISE EXCEPTION 'A second create was admitted';
+    END IF;
+    IF runner_canary.can_reconcile('10000000-0000-0000-0000-000000000000', 'canary_fixture_a', 1,
+            '20000000-0000-0000-0000-000000000000')
+        OR NOT runner_canary.can_reconcile('10000000-0000-0000-0000-000000000000', 'canary_fixture_b', 2,
+            '20000000-0000-0000-0000-000000000000') THEN
+        RAISE EXCEPTION 'Only Runner B can request readback';
     END IF;
     IF runner_canary.finish('10000000-0000-0000-0000-000000000000', 'canary_fixture_a', 1,
             '20000000-0000-0000-0000-000000000000', 901, 901, '30000000-0000-0000-0000-000000000000')

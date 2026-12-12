@@ -24,11 +24,17 @@ class Handler(socketserver.StreamRequestHandler):
             if not line.endswith(b"\n") or len(line) > MAX_REQUEST:
                 return self.reply("refused")
             request = json.loads(line)
-            if (not isinstance(request, dict) or set(request) != {"generation"}
+            if (not isinstance(request, dict) or set(request) not in ({"generation"}, {"generation", "operation"})
                     or type(request["generation"]) is not int
                     or not 1 <= request["generation"] < 2**63):
                 return self.reply("refused")
-            result = self.server.writer.create(runner, request["generation"])
+            operation = request.get("operation", "create")
+            if operation == "create":
+                result = self.server.writer.create(runner, request["generation"])
+            elif operation == "reconcile":
+                result = self.server.writer.reconcile(runner, request["generation"])
+            else:
+                return self.reply("refused")
         except (ValueError, TimeoutError, Refused):
             return self.reply("refused")
         self.reply(result)

@@ -5,7 +5,7 @@ pilot. A reviewed deployment must provide the one grant, account, box slot,
 plan digest, quote, cost ceiling, effect ID, state lineage and time window.
 The two runner logins and separate writer login must be dedicated to this
 pilot. Give runners execute access to `claim` and give the writer execute
-access to `reserve_create` and `finish`. Keep all three off the admission
+access to `reserve_create`, `can_reconcile` and `finish`. Keep all three off the admission
 table. Only the writer has provider write access.
 
 1. A runner claims its turn using its database identity. The writer obtains
@@ -38,7 +38,14 @@ runners. Restrict each runner login to the fixed `bridge.py` command.
 Disable SSH forwarding, terminal allocation and user startup scripts for
 these logins. The bridge sends one bounded request on the writer's private
 Unix socket. The socket identifies the caller by operating-system UID and
-maps it to the enrolled database runner name. Requests contain only the
-claim generation. The service and its configuration own the socket path,
+maps it to the enrolled database runner name. Requests contain the claim
+generation and an optional operation name (`create` or `reconcile`).
+The service and its configuration own the socket path,
 UID mapping, plan and credentials. Use a runtime directory writable only
 by the writer and a socket group containing just the two login accounts.
+
+For reconciliation, provide a read-scoped Linode credential and use the
+label, region, size and state lineage from the approved plan record. The
+writer only does a provider read and a state pull. It holds when no box
+is visible, multiple records are visible, or state and provider disagree.
+An absent state entry needs the separately reviewed adoption step.

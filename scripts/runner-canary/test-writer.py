@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
+from recovery import Observation, match
 from writer import Approval, BUCKET, PostgresPermit, Refused, Writer
 
 
@@ -70,6 +71,36 @@ class SavedPlan(unittest.TestCase):
         self.assertEqual(self.writer.create("runner_a", 1), "reconcile")
         self.assertEqual(self.writer.create("runner_b", 2), "hold")
         execute.assert_called_once()
+
+    def test_only_current_runner_can_complete_with_verified_observation(self):
+        self.writer.recovery = Mock()
+        self.permit.can_reconcile.side_effect = [False, True, True]
+        self.assertEqual(self.writer.reconcile("runner_a", 1), "hold")
+        self.writer.recovery.observe.assert_not_called()
+        self.writer.recovery.observe.return_value = None
+        self.assertEqual(self.writer.reconcile("runner_b", 2), "hold")
+        self.permit.finish.assert_not_called()
+        observation = Observation(901, 901, UUID(int=3))
+        self.writer.recovery.observe.return_value = observation
+        self.permit.finish.return_value = True
+        self.assertEqual(self.writer.reconcile("runner_b", 2), "completed")
+        self.permit.finish.assert_called_once_with(self.approval, "runner_b", 2, observation)
+
+    def test_provider_and_state_have_to_agree(self):
+        expected = {"label": "fixture", "region": "ap-southeast", "type": "g6-standard-2"}
+        row = dict(expected, status="running", id=901)
+        lookup = {"results": 1, "pages": 1, "page": 1, "data": [row]}
+        attributes = dict(expected, id="901")
+        instance = {"attributes": attributes}
+        resource = {"mode": "managed", "type": "linode_instance", "name": "gateway",
+                    "module": 'module.gateway["b4m6qz"].module.host', "instances": [instance]}
+        lineage = UUID(int=3)
+        state = {"version": 4, "lineage": str(lineage), "resources": [resource]}
+        self.assertEqual(match(lookup, state, expected=expected, slot="b4m6qz", lineage=lineage),
+                         Observation(901, 901, lineage))
+        self.assertIsNone(match(lookup, state, expected=expected, slot="b4m6qz", lineage=UUID(int=4)))
+        attributes["id"] = "902"
+        self.assertIsNone(match(lookup, state, expected=expected, slot="b4m6qz", lineage=lineage))
 
 
 if __name__ == "__main__":

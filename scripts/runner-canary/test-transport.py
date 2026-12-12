@@ -36,6 +36,7 @@ class Identity(unittest.TestCase):
         second = pwd.getpwnam("nobody")
         writer = Mock()
         writer.create.side_effect = ["reconcile", "hold"]
+        writer.reconcile.return_value = "completed"
         with tempfile.TemporaryDirectory(prefix="runner-canary-auth-", dir="/tmp") as directory:
             root = Path(directory)
             root.chmod(0o711)
@@ -61,7 +62,9 @@ class Identity(unittest.TestCase):
                     self.assertEqual(submit(first, '{"generation":1,"runner":"runner_b"}'), "refused")
                     self.assertEqual(submit(first, '{"generation":1}'), "reconcile")
                     self.assertEqual(submit(second, '{"generation":2}'), "hold")
+                    self.assertEqual(submit(second, '{"generation":2,"operation":"reconcile"}'), "completed")
                     self.assertEqual(writer.create.call_args_list, [call("runner_a", 1), call("runner_b", 2)])
+                    writer.reconcile.assert_called_once_with("runner_b", 2)
                 finally:
                     server.shutdown()
 

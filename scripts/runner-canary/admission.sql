@@ -86,5 +86,17 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (SELECT FROM completed);
 $$;
 
+CREATE FUNCTION runner_canary.can_reconcile(
+    p_grant uuid, p_runner name, p_generation bigint, p_effect uuid
+) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT EXISTS (
+        SELECT FROM runner_canary.admission AS job
+        WHERE job.grant_id = p_grant AND session_user = writer
+          AND holder = p_runner AND generation = p_generation AND lease_until > clock_timestamp()
+          AND effect_id = p_effect AND intent_generation IS NOT NULL AND completion_generation IS NULL
+    );
+$$;
+
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA runner_canary FROM PUBLIC;
 COMMIT;

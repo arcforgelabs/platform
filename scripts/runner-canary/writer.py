@@ -43,18 +43,10 @@ class PostgresPermit:
         self.psql = psql
         self.environment = environment
 
-    def reserve(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
-        variables = dict(grant=approval.grant, runner=authenticated_runner, generation=generation,
-                         account=approval.account, slot=approval.slot, digest=approval.plan_sha256,
-                         effect=approval.effect, quote=approval.monthly_quote_cents)
+    def _request(self, query, **variables) -> bool:
         arguments = [str(self.psql), "-XqAt", "-v", "ON_ERROR_STOP=1"]
         for name, value in variables.items():
             arguments.extend(("-v", f"{name}={value}"))
-        query = """
-            SELECT runner_canary.reserve_create(
-                :'grant'::uuid, :'runner'::name, :'generation'::bigint, :'account', :'slot',
-                :'digest', :'effect'::uuid, :'quote'::integer);
-        """
         # psql autocommits the single statement. A lost response leaves the
         # outcome unknown and must never be treated as permission to apply.
         try:
@@ -66,16 +58,38 @@ class PostgresPermit:
             raise Refused("permit response was invalid")
         return response == "t"
 
+    def reserve(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
+        return self._request("""
+            SELECT runner_canary.reserve_create(
+                :'grant'::uuid, :'runner'::name, :'generation'::bigint, :'account', :'slot',
+                :'digest', :'effect'::uuid, :'quote'::integer);
+        """, grant=approval.grant, runner=authenticated_runner, generation=generation,
+            account=approval.account, slot=approval.slot, digest=approval.plan_sha256,
+            effect=approval.effect, quote=approval.monthly_quote_cents)
+
+    def can_reconcile(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
+        return self._request("""
+            SELECT runner_canary.can_reconcile(:'grant'::uuid, :'runner'::name, :'generation'::bigint, :'effect'::uuid);
+        """, grant=approval.grant, runner=authenticated_runner, generation=generation, effect=approval.effect)
+
+    def finish(self, approval: Approval, authenticated_runner: str, generation: int, observation) -> bool:
+        return self._request("""
+            SELECT runner_canary.finish(:'grant'::uuid, :'runner'::name, :'generation'::bigint, :'effect'::uuid,
+                :'provider'::bigint, :'state'::bigint, :'lineage'::uuid);
+        """, grant=approval.grant, runner=authenticated_runner, generation=generation, effect=approval.effect,
+            provider=observation.provider_id, state=observation.state_id, lineage=observation.lineage)
+
 
 class Writer:
     def __init__(self, approval: Approval, permit: PostgresPermit, tofu: Path, workspace: Path,
-                 plan: Path, environment: dict[str, str]):
+                 plan: Path, environment: dict[str, str], recovery=None):
         self.approval = approval
         self.permit = permit
         self.tofu = tofu
         self.workspace = workspace
         self.plan = plan
         self.environment = environment
+        self.recovery = recovery
 
     def verify_backend(self):
         # The reviewed plan is generated in this private, initialized directory.
@@ -123,3 +137,12 @@ class Writer:
                 return "reconcile"
             # Even exit zero requires independent provider and state readback.
             return "verify" if execution.returncode == 0 else "reconcile"
+
+    def reconcile(self, authenticated_runner: str, generation: int) -> str:
+        self.verify_backend()
+        if self.recovery is None or not self.permit.can_reconcile(self.approval, authenticated_runner, generation):
+            return "hold"
+        observation = self.recovery.observe()
+        if observation is None:
+            return "hold"
+        return "completed" if self.permit.finish(self.approval, authenticated_runner, generation, observation) else "hold"
