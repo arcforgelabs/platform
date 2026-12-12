@@ -19,6 +19,7 @@ from staff_approval import OPERATION, SCOPE_FIELDS
 STATE_ROOT = Path("/var/lib/arcforge-runner-canary")
 PROVIDER_ENV = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "CLOUDFLARE_API_TOKEN"}
 PROVIDER_IDENTITIES = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"}
+TAILSCALE_INPUT = "TF_VAR_tailscale_oauth_client"
 
 
 def tofu_inputs(path, allowed):
@@ -53,11 +54,12 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
 
     inputs = tofu_inputs(credentials / "tofu-environment.json",
                          lambda key: key.startswith("TF_VAR_") or key in PROVIDER_ENV)
-    read_inputs = tofu_inputs(credentials / "tofu-read-environment.json", PROVIDER_ENV.__contains__)
+    read_keys = PROVIDER_ENV | {TAILSCALE_INPUT}
+    read_inputs = tofu_inputs(credentials / "tofu-read-environment.json", read_keys.__contains__)
     read_token = (credentials / "linode-read-token").read_text().strip()
     if (not read_token or read_token == inputs["TF_VAR_linode_token"]
             or any(not read_inputs.get(key) or not inputs.get(key) or read_inputs[key] == inputs[key]
-                   for key in PROVIDER_IDENTITIES)):
+                   for key in PROVIDER_IDENTITIES | {TAILSCALE_INPUT})):
         raise Refused("recovery requires distinct read-only provider credentials")
     common = {
         "HOME": str(workspace), "PATH": "/usr/bin:/bin", "TF_WORKSPACE": f"box-{approval.slot}",

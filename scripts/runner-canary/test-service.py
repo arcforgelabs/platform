@@ -33,9 +33,11 @@ class ServiceConfiguration(unittest.TestCase):
         self.staff_proof = self.manifest | {"operation": "runner-canary-create"}
         (self.credentials / "linode-read-token").write_text("fixture-read")
         self.write_credentials = {"AWS_ACCESS_KEY_ID": "write-id", "AWS_SECRET_ACCESS_KEY": "write-key",
-                                  "CLOUDFLARE_API_TOKEN": "write-cloudflare"}
+                                  "CLOUDFLARE_API_TOKEN": "write-cloudflare",
+                                  "TF_VAR_tailscale_oauth_client": "write-tailscale"}
         self.read_credentials = {"AWS_ACCESS_KEY_ID": "read-id", "AWS_SECRET_ACCESS_KEY": "read-key",
-                                 "CLOUDFLARE_API_TOKEN": "read-cloudflare"}
+                                 "CLOUDFLARE_API_TOKEN": "read-cloudflare",
+                                 "TF_VAR_tailscale_oauth_client": "read-tailscale"}
 
     def prepare(self, environment):
         (self.credentials / "approval.json").write_text(json.dumps(self.manifest))
@@ -53,6 +55,7 @@ class ServiceConfiguration(unittest.TestCase):
         self.assertEqual(writer.recovery.environment["TF_VAR_linode_token"], "fixture-read")
         self.assertEqual(writer.recovery.environment["AWS_ACCESS_KEY_ID"], "read-id")
         self.assertEqual(writer.recovery.environment["CLOUDFLARE_API_TOKEN"], "read-cloudflare")
+        self.assertEqual(writer.recovery.environment["TF_VAR_tailscale_oauth_client"], "read-tailscale")
         self.assertEqual(set(runners.values()), {"runner_a", "runner_b"})
 
     def test_recovery_rejects_apply_credentials(self):

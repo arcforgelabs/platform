@@ -39,7 +39,13 @@ substitute apply executable and synthetic provider readback.
 `writer.py` is the saved-plan entry point for the service. Give it only a
 trusted approval and private, initialized execution directory. Build the
 saved plan there with the dedicated backend from the state PR. Use the
-approved HTTPS state endpoint and a private environment. Pass the runner
+approved HTTPS state endpoint and a private environment. Copy the reviewed
+`tofu/customers/runner-canary-credentials.tfoverride` into that checkout as
+`runner-canary-credentials_override.tf` before initializing or saving the
+plan. It makes the Linode and Tailscale inputs ephemeral for the pilot.
+Supply them through `TF_VAR_` environment variables to each command and
+verify the saved plan omits their values. Keep the customer checkout used
+by ordinary builds on its existing configuration. Pass the runner
 identity from the authenticated transport, never from the request payload.
 The writer checks the backend and plan digest before it asks Postgres for
 the permit. It only submits the checked saved plan. A refused permit
@@ -62,8 +68,9 @@ UID mapping, plan and credentials. Use a runtime directory writable only
 by the writer and a socket group containing just the two login accounts.
 
 For reconciliation, supply separately scoped read credentials for Linode,
-Cloudflare and the isolated R2 bucket. Keep the Cloudflare and R2 values in
-`tofu-read-environment.json` and the Linode value in `linode-read-token`.
+Cloudflare, Tailscale and the isolated R2 bucket. Keep the Cloudflare, R2
+and Tailscale values in `tofu-read-environment.json` and the Linode value
+in `linode-read-token`.
 Verify their provider-side policies in the Deploy. The writer reads the
 provider and state, then checks that a fresh OpenTofu plan has no changes.
 It plans without writing an R2 lock and checks that state is identical
