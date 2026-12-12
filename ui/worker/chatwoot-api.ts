@@ -25,6 +25,49 @@ export type ChatwootPublicMessage = {
 type ChatwootMessagePage = {
   messages: ChatwootPublicMessage[]
   before: number | null
+  unsafeClaimReply?: boolean
+  forwardedMessageIds?: number[]
+}
+
+type EmailAudience = { address: string; linkCode?: string }
+
+function emailAddresses(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.map((item) =>
+        typeof item === 'string' ? item.trim().toLowerCase() : ''
+      )
+    : []
+}
+
+function emptyEmailRecipients(value: unknown) {
+  return value == null || (Array.isArray(value) && value.length === 0)
+}
+
+function matchesEmailAudience(
+  row: Record<string, unknown>,
+  message: ChatwootPublicMessage,
+  audience: EmailAudience
+) {
+  const attributes = object(row.content_attributes ?? {})
+  if (message.direction === 'incoming') {
+    const from = emailAddresses(object(attributes.email ?? {}).from)
+    return (
+      !audience.linkCode && from.length === 1 && from[0] === audience.address
+    )
+  }
+  const to = emailAddresses(attributes.to_emails)
+  if (!audience.linkCode)
+    return [
+      ...to,
+      ...emailAddresses(attributes.cc_emails),
+      ...emailAddresses(attributes.bcc_emails),
+    ].includes(audience.address)
+  return (
+    to.length === 1 &&
+    to[0] === audience.address &&
+    emptyEmailRecipients(attributes.cc_emails) &&
+    emptyEmailRecipients(attributes.bcc_emails)
+  )
 }
 
 type LinkedChatwootConversation = ChatwootSyncHint & {
@@ -392,7 +435,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     async messages(
       ref: ChatwootSyncHint,
       before?: number,
-      privateReceipts = false
+      privateReceipts = false,
+      emailAudience?: EmailAudience
     ): Promise<ChatwootMessagePage> {
       if (before !== undefined && !positiveId(before))
         throw new ChatwootApiError(400, 'invalid Chatwoot message cursor')
@@ -401,6 +445,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       if (!Array.isArray(page.payload))
         throw new ChatwootApiError(502, 'invalid Chatwoot message page')
       const messages: ChatwootPublicMessage[] = []
+      const forwardedMessageIds: number[] = []
+      let unsafeClaimReply = false
       let cursor: number | null = null
       for (const value of page.payload as unknown[]) {
         const row = object(value)
@@ -414,15 +460,75 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           throw new ChatwootApiError(502, 'unexpected Chatwoot message')
         cursor = cursor === null ? row.id : Math.min(cursor, row.id)
         const message = textMessage(row, privateReceipts)
-        if (message) messages.push(message)
+        if (emailAudience?.linkCode) {
+          if (row.message_type !== 1 || row.private !== false) continue
+          const attributes = object(row.content_attributes ?? {})
+          const forwarded = attributes.forwarded_message_id
+          if (positiveId(forwarded)) forwardedMessageIds.push(forwarded)
+          const subject = object(attributes.email ?? {}).subject
+          const inBody =
+            typeof row.content === 'string' &&
+            row.content.toLowerCase().includes(emailAudience.linkCode)
+          const inSubject =
+            typeof subject === 'string' &&
+            subject.toLowerCase().includes(emailAudience.linkCode)
+          if (!inBody && !inSubject) continue
+          if (!message || !matchesEmailAudience(row, message, emailAudience))
+            unsafeClaimReply = true
+          else if (inBody) messages.push(message)
+          continue
+        }
+        if (
+          message &&
+          (!emailAudience || matchesEmailAudience(row, message, emailAudience))
+        )
+          messages.push(message)
       }
       messages.sort((a, b) => a.id - b.id)
-      return { messages, before: cursor }
+      return {
+        messages,
+        before: cursor,
+        ...(unsafeClaimReply ? { unsafeClaimReply } : {}),
+        ...(forwardedMessageIds.length ? { forwardedMessageIds } : {}),
+      }
     },
   }
 
   return {
     ...reader,
+    async hasEmailClaimReply(
+      link: LinkedChatwootConversation,
+      address: string,
+      code: string
+    ) {
+      const current = await reader.conversation(link)
+      await verifyLinkedContact(link, current)
+      let before: number | undefined
+      const codeMessageIds = new Set<number>()
+      const forwardedIds = new Set<number>()
+      while (true) {
+        const page = await reader.messages(link, before, false, {
+          address,
+          linkCode: code,
+        })
+        if (page.unsafeClaimReply) return false
+        for (const message of page.messages) codeMessageIds.add(message.id)
+        for (const id of page.forwardedMessageIds ?? []) forwardedIds.add(id)
+        if (page.before === null) break
+        before = page.before
+      }
+      if (
+        !codeMessageIds.size ||
+        [...codeMessageIds].some((id) => forwardedIds.has(id))
+      )
+        return false
+      const latest = await reader.conversation(link)
+      await verifyLinkedContact(link, latest)
+      return (
+        latest.updatedAt === current.updatedAt &&
+        latest.lastMessageAt === current.lastMessageAt
+      )
+    },
     async requirePlatformInbox(inboxId: number) {
       if (!config.inboxIds.has(inboxId))
         throw new ChatwootApiError(400, 'invalid Platform inbox')
@@ -662,9 +768,20 @@ async function readConversationMessages(
   await reader.verifyLinkedContact(link, current)
 
   const messages = new Map<number, ChatwootPublicMessage>()
+  const emailAudience =
+    !privateReceipts &&
+    current.channel === 'Channel::Email' &&
+    current.externalAddress
+      ? { address: current.externalAddress }
+      : undefined
   let before: number | undefined
   while (true) {
-    const page = await reader.messages(link, before, privateReceipts)
+    const page = await reader.messages(
+      link,
+      before,
+      privateReceipts,
+      emailAudience
+    )
     for (const message of page.messages) messages.set(message.id, message)
     if (page.before === null) {
       // Reject a mixed snapshot if the desk changes while we read its pages.

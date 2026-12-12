@@ -453,6 +453,13 @@ Mail Send key as the password. Use a verified support sender address.
 
 Send an email link code only to the intended contact address. In Chatwoot,
 check the reply's To field and clear Cc and Bcc before sending the code.
+Platform checks Chatwoot's reply record and rejects a code if the same code was also
+addressed to someone else or forwarded in the thread. Issue a fresh code after
+a misdirected reply. Wait until any code has been redeemed or expired before
+emailing a Chatwoot transcript, since transcript deliveries do not appear in
+the thread. Customer history uses the verified contact's recipient address
+for outgoing messages and Chatwoot's recorded reply address for incoming
+messages. Chatwoot uses the incoming Reply-To header before From.
 
 After a customer links an email or SMS conversation, the Worker holds the sync
 if it sees the destination change. Start a new conversation and verify the new

@@ -169,6 +169,23 @@ export async function claimChatwootTicket(
       503,
       'Support linking is temporarily unavailable.'
     )
+  if (stored.channel === 'email') {
+    const confirmed = await reader
+      .hasEmailClaimReply(
+        { ...ref, contactId: current.contactId, destinationProof },
+        current.externalAddress,
+        code
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof ChatwootApiError &&
+          [400, 404, 409].includes(error.status)
+        )
+          throw unavailable()
+        throw error
+      })
+    if (!confirmed) throw unavailable()
+  }
   const ticket = newTicketId()
   const claimedAt = Math.max(now, Date.now())
   const title =

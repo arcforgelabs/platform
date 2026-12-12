@@ -1988,6 +1988,32 @@ async function setBox(db, id2, box3, now = Date.now()) {
 __name(setBox, "setBox");
 
 // worker/chatwoot-api.ts
+function emailAddresses(value) {
+  return Array.isArray(value) ? value.map(
+    (item) => typeof item === "string" ? item.trim().toLowerCase() : ""
+  ) : [];
+}
+__name(emailAddresses, "emailAddresses");
+function emptyEmailRecipients(value) {
+  return value == null || Array.isArray(value) && value.length === 0;
+}
+__name(emptyEmailRecipients, "emptyEmailRecipients");
+function matchesEmailAudience(row, message2, audience) {
+  const attributes = object(row.content_attributes ?? {});
+  if (message2.direction === "incoming") {
+    const from = emailAddresses(object(attributes.email ?? {}).from);
+    return !audience.linkCode && from.length === 1 && from[0] === audience.address;
+  }
+  const to2 = emailAddresses(attributes.to_emails);
+  if (!audience.linkCode)
+    return [
+      ...to2,
+      ...emailAddresses(attributes.cc_emails),
+      ...emailAddresses(attributes.bcc_emails)
+    ].includes(audience.address);
+  return to2.length === 1 && to2[0] === audience.address && emptyEmailRecipients(attributes.cc_emails) && emptyEmailRecipients(attributes.bcc_emails);
+}
+__name(matchesEmailAudience, "matchesEmailAudience");
 var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/;
@@ -2231,7 +2257,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
       };
     },
-    async messages(ref, before, privateReceipts = false) {
+    async messages(ref, before, privateReceipts = false, emailAudience) {
       if (before !== void 0 && !positiveId(before))
         throw new ChatwootApiError(400, "invalid Chatwoot message cursor");
       const query2 = before === void 0 ? "" : `?before=${before}`;
@@ -2239,6 +2265,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
       if (!Array.isArray(page.payload))
         throw new ChatwootApiError(502, "invalid Chatwoot message page");
       const messages2 = [];
+      const forwardedMessageIds = [];
+      let unsafeClaimReply = false;
       let cursor = null;
       for (const value of page.payload) {
         const row = object(value);
@@ -2246,14 +2274,57 @@ function createChatwootReader(config, fetchImpl = fetch) {
           throw new ChatwootApiError(502, "unexpected Chatwoot message");
         cursor = cursor === null ? row.id : Math.min(cursor, row.id);
         const message2 = textMessage(row, privateReceipts);
-        if (message2) messages2.push(message2);
+        if (emailAudience?.linkCode) {
+          if (row.message_type !== 1 || row.private !== false) continue;
+          const attributes = object(row.content_attributes ?? {});
+          const forwarded = attributes.forwarded_message_id;
+          if (positiveId(forwarded)) forwardedMessageIds.push(forwarded);
+          const subject = object(attributes.email ?? {}).subject;
+          const inBody = typeof row.content === "string" && row.content.toLowerCase().includes(emailAudience.linkCode);
+          const inSubject = typeof subject === "string" && subject.toLowerCase().includes(emailAudience.linkCode);
+          if (!inBody && !inSubject) continue;
+          if (!message2 || !matchesEmailAudience(row, message2, emailAudience))
+            unsafeClaimReply = true;
+          else if (inBody) messages2.push(message2);
+          continue;
+        }
+        if (message2 && (!emailAudience || matchesEmailAudience(row, message2, emailAudience)))
+          messages2.push(message2);
       }
       messages2.sort((a, b2) => a.id - b2.id);
-      return { messages: messages2, before: cursor };
+      return {
+        messages: messages2,
+        before: cursor,
+        ...unsafeClaimReply ? { unsafeClaimReply } : {},
+        ...forwardedMessageIds.length ? { forwardedMessageIds } : {}
+      };
     }
   };
   return {
     ...reader,
+    async hasEmailClaimReply(link, address, code) {
+      const current2 = await reader.conversation(link);
+      await verifyLinkedContact(link, current2);
+      let before;
+      const codeMessageIds = /* @__PURE__ */ new Set();
+      const forwardedIds = /* @__PURE__ */ new Set();
+      while (true) {
+        const page = await reader.messages(link, before, false, {
+          address,
+          linkCode: code
+        });
+        if (page.unsafeClaimReply) return false;
+        for (const message2 of page.messages) codeMessageIds.add(message2.id);
+        for (const id2 of page.forwardedMessageIds ?? []) forwardedIds.add(id2);
+        if (page.before === null) break;
+        before = page.before;
+      }
+      if (!codeMessageIds.size || [...codeMessageIds].some((id2) => forwardedIds.has(id2)))
+        return false;
+      const latest3 = await reader.conversation(link);
+      await verifyLinkedContact(link, latest3);
+      return latest3.updatedAt === current2.updatedAt && latest3.lastMessageAt === current2.lastMessageAt;
+    },
     async requirePlatformInbox(inboxId) {
       if (!config.inboxIds.has(inboxId))
         throw new ChatwootApiError(400, "invalid Platform inbox");
@@ -2424,9 +2495,15 @@ async function readConversationMessages(reader, link, privateReceipts) {
   const current2 = await reader.conversation(link);
   await reader.verifyLinkedContact(link, current2);
   const messages2 = /* @__PURE__ */ new Map();
+  const emailAudience = !privateReceipts && current2.channel === "Channel::Email" && current2.externalAddress ? { address: current2.externalAddress } : void 0;
   let before;
   while (true) {
-    const page = await reader.messages(link, before, privateReceipts);
+    const page = await reader.messages(
+      link,
+      before,
+      privateReceipts,
+      emailAudience
+    );
     for (const message2 of page.messages) messages2.set(message2.id, message2);
     if (page.before === null) {
       const latest3 = await reader.conversation(link);
@@ -3033,6 +3110,18 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
       503,
       "Support linking is temporarily unavailable."
     );
+  if (stored.channel === "email") {
+    const confirmed = await reader.hasEmailClaimReply(
+      { ...ref, contactId: current2.contactId, destinationProof },
+      current2.externalAddress,
+      code
+    ).catch((error) => {
+      if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
+        throw unavailable();
+      throw error;
+    });
+    if (!confirmed) throw unavailable();
+  }
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
   const title = stored.channel === "email" ? current2.emailSubject || "Email support request" : "SMS support request";

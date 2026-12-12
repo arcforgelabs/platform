@@ -82,6 +82,18 @@ function message(id: number, body: string, privateMessage = false) {
   }
 }
 
+function emailReply(
+  id: number,
+  body: string,
+  to = 'customer@example.test',
+  cc: string[] = []
+) {
+  return {
+    ...message(id, body),
+    content_attributes: { to_emails: [to], cc_emails: cc },
+  }
+}
+
 function chatwoot() {
   let snapshot = {
     id: 113,
@@ -249,6 +261,8 @@ it('links one email conversation after a signed-in account redeems its code', as
     .first<{ code_digest: string }>()
   expect(stored?.code_digest).toMatch(/^[a-f0-9]{64}$/)
   expect(stored?.code_digest).not.toContain(issued.code)
+  const codeMessage = emailReply(2, `Link this request with ${issued.code}`)
+  desk.setMessages([codeMessage, emailReply(1, 'Staff replied.')])
   const claims = await Promise.allSettled([
     claimChatwootTicket(db, desk.reader, input),
     claimChatwootTicket(db, desk.reader, { ...input, account: 'ctest2' }),
@@ -262,13 +276,55 @@ it('links one email conversation after a signed-in account redeems its code', as
   expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
   expect(await ticketMessages(db, id)).toEqual([
     expect.objectContaining({ body: 'Staff replied.' }),
+    expect.objectContaining({ body: codeMessage.content }),
   ])
   await expect(issueChatwootClaim(db, desk.reader, ref)).rejects.toThrow(
     'already linked'
   )
 })
 
-it('keeps only the new email reply in the same ticket and excludes staff forwards', async () => {
+it('links only after staff send the code exclusively to the verified email', async () => {
+  const desk = chatwoot()
+  desk.setChannel('Channel::Email')
+  const claimedBy = { account: 'ctest1', uid: 'signed-user', name: 'Customer' }
+  const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  const redeem = () =>
+    claimChatwootTicket(db, desk.reader, { ...claimedBy, code })
+  await expect(redeem()).rejects.toThrow('invalid')
+  desk.setMessages([emailReply(2, code, 'supplier@example.test')])
+  await expect(redeem()).rejects.toThrow('invalid')
+  desk.setMessages([
+    emailReply(4, code),
+    emailReply(3, code, 'customer@example.test', ['supplier@example.test']),
+    emailReply(2, code, 'supplier@example.test'),
+  ])
+  await expect(redeem()).rejects.toThrow('invalid')
+  const forwardedCode = {
+    ...emailReply(5, 'See the prior email', 'supplier@example.test'),
+    content_attributes: {
+      forwarded_message_id: 4,
+      to_emails: ['supplier@example.test'],
+    },
+  }
+  desk.setMessages([forwardedCode, emailReply(4, code)])
+  await expect(redeem()).rejects.toThrow('invalid')
+  const wrongSubject = {
+    ...emailReply(6, 'Check the subject', 'supplier@example.test'),
+    content_attributes: {
+      to_emails: ['supplier@example.test'],
+      email: { subject: code },
+    },
+  }
+  desk.setMessages([wrongSubject, emailReply(4, code)])
+  await expect(redeem()).rejects.toThrow('invalid')
+  const fresh = await issueChatwootClaim(db, desk.reader, ref)
+  desk.setMessages([emailReply(6, fresh.code), emailReply(4, code)])
+  await expect(
+    claimChatwootTicket(db, desk.reader, { ...claimedBy, code: fresh.code })
+  ).resolves.toHaveProperty('id')
+})
+
+it('keeps email history scoped to the verified address when the ticket reopens', async () => {
   const desk = chatwoot()
   desk.setChannel('Channel::Email')
   desk.setMailSubject('  Cannot\n finish setup  ')
@@ -277,17 +333,19 @@ it('keeps only the new email reply in the same ticket and excludes staff forward
     ...message(1, 'I cannot finish setup.'),
     message_type: 0,
     content_type: 'incoming_email',
+    content_attributes: { email: { from: ['customer@example.test'] } },
   }
-  const staffReply = message(2, 'Try the updated setup link.')
+  const staffReply = emailReply(3, 'Try the updated setup link.')
   const staffForward = {
-    ...message(3, 'Internal escalation for the supplier'),
+    ...message(4, 'Internal escalation for the supplier'),
     content_attributes: {
       forwarded_message_id: 1,
-      to_emails: ['supplier@example.test'],
+      to_emails: ['customer@example.test'],
     },
   }
-  desk.setMessages([firstEmail])
   const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  const codeMessage = emailReply(2, `Link this request with ${code}`)
+  desk.setMessages([codeMessage, firstEmail])
   const claimed = await claimChatwootTicket(db, desk.reader, {
     code,
     account: 'ctest1',
@@ -301,26 +359,30 @@ it('keeps only the new email reply in the same ticket and excludes staff forward
     account: 'ctest1',
   })
 
-  desk.setMessages([staffForward, staffReply, firstEmail])
-  desk.setStatus('resolved', 1797089003.5)
+  desk.setMessages([staffForward, staffReply, codeMessage, firstEmail])
+  desk.setStatus('resolved', 1797089004.5)
   await enqueueChatwootConversation(db, ref)
   await processChatwootInbound(db, desk.reader)
   expect((await getTicket(db, claimed.id))?.state).toBe('closed')
 
   const followup = {
-    ...message(4, 'The setup still fails.\n\n> Try the updated setup link.'),
-    message_type: 0,
-    content_type: 'incoming_email',
-    content_attributes: {
-      email: { text_content: { quoted: 'The setup still fails.' } },
-    },
-  }
-  const htmlFollowup = {
-    ...message(5, 'I also tried a different browser.\n\n> Previous reply'),
+    ...message(5, 'The setup still fails.\n\n> Try the updated setup link.'),
     message_type: 0,
     content_type: 'incoming_email',
     content_attributes: {
       email: {
+        from: ['customer@example.test'],
+        text_content: { quoted: 'The setup still fails.' },
+      },
+    },
+  }
+  const htmlFollowup = {
+    ...message(6, 'I also tried a different browser.\n\n> Previous reply'),
+    message_type: 0,
+    content_type: 'incoming_email',
+    content_attributes: {
+      email: {
+        from: ['customer@example.test'],
         text_content: {},
         html_content: {
           full: '<p>I also tried a different browser.</p>',
@@ -330,13 +392,22 @@ it('keeps only the new email reply in the same ticket and excludes staff forward
     },
   }
   desk.setMessages([
+    emailReply(9, 'Supplier contract details', 'supplier@example.test'),
+    {
+      ...firstEmail,
+      id: 8,
+      content: 'Someone else replied',
+      content_attributes: { email: { from: ['supplier@example.test'] } },
+    },
+    message(7, 'No recipient information'),
     htmlFollowup,
     followup,
     staffForward,
     staffReply,
+    codeMessage,
     firstEmail,
   ])
-  desk.setStatus('open', 1797089004.5)
+  desk.setStatus('open', 1797089009.5)
   await enqueueChatwootConversation(db, ref)
   await processChatwootInbound(db, desk.reader)
   expect((await getTicket(db, claimed.id))?.state).toBe('open')
@@ -347,6 +418,7 @@ it('keeps only the new email reply in the same ticket and excludes staff forward
     }))
   ).toEqual([
     { body: firstEmail.content, kind: 'customer' },
+    { body: codeMessage.content, kind: 'staff' },
     { body: staffReply.content, kind: 'staff' },
     { body: 'The setup still fails.', kind: 'customer' },
     { body: 'I also tried a different browser.', kind: 'customer' },
@@ -397,6 +469,8 @@ it.each(['Channel::Email', 'Channel::TwilioSms'])(
     ).rejects.toThrow('invalid')
 
     const { code } = await issueChatwootClaim(db, desk.reader, ref)
+    if (channel === 'Channel::Email')
+      desk.setMessages([emailReply(2, code, 'new@example.test')])
     await expect(
       claimChatwootTicket(db, desk.reader, { ...input, code })
     ).resolves.toHaveProperty('id')
