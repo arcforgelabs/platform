@@ -5,6 +5,7 @@ import runpy
 import tempfile
 import unittest
 
+from admit import reviewed_inputs
 from staff_approval import OPERATION, request_for, retain
 from writer import Refused
 
@@ -24,6 +25,9 @@ class StaffApproval(unittest.TestCase):
             "state_lineage": "20000000-0000-0000-0000-000000000004", "expires_at": NOW + 90,
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
             "writer": "canary-fixture", "source": "b" * 40, "deploy": 781, "resource_changes_sha256": "d" * 64,
+            "backend_sha256": "e" * 64, "creates": ['module.gateway["b4m6qz"].module.host.linode_instance.gateway'],
+            "configuration_sha256": "f" * 64,
+            "runners": {"a": {"uid": 41001, "db_user": "fixture_z"}, "b": {"uid": 41002, "db_user": "fixture_a"}},
         }
 
     def request(self, nonce="fixture-1", **changes):
@@ -96,6 +100,12 @@ class StaffApproval(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 retain(path, b"changed")
             self.assertEqual(path.read_bytes(), original)
+
+    def test_admission_preserves_explicit_a_and_b(self):
+        settings = {"staff_entity_id": ENTITY, "db_writer": "fixture_writer"}
+        terms = reviewed_inputs(self.manifest, json.dumps(self.request()).encode(), settings,
+                                hostname="canary-fixture", now=NOW)
+        self.assertEqual((terms["runner_a"], terms["runner_b"]), ("fixture_z", "fixture_a"))
 
 
 if __name__ == "__main__":

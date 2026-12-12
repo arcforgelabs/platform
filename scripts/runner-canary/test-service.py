@@ -25,10 +25,13 @@ class ServiceConfiguration(unittest.TestCase):
             "plan_sha256": "a" * 64, "monthly_quote_cents": 2000, "workspace": str(workspace),
             "monthly_cap_cents": 3000, "expires_at": 1797000000, "writer": socket.gethostname(), "source": "b" * 40,
             "deploy": 781, "resource_changes_sha256": "d" * 64,
+            "backend_sha256": "e" * 64, "creates": ['module.gateway["b4m6qz"].module.host.linode_instance.gateway'],
+            "configuration_sha256": "f" * 64,
             "plan": str(workspace / "approved.plan"), "state_endpoint": "https://fixture.invalid",
             "state_lineage": "30000000-0000-0000-0000-000000000000",
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
-            "runners": {"41001": "runner_a", "41002": "runner_b"},
+            "runners": {"a": {"uid": 41001, "db_user": "writer_fixture_z"},
+                        "b": {"uid": 41002, "db_user": "writer_fixture_a"}},
         }
         self.staff_proof = self.manifest | {"operation": "runner-canary-create"}
         (self.credentials / "linode-read-token").write_text("fixture-read")
@@ -56,7 +59,7 @@ class ServiceConfiguration(unittest.TestCase):
         self.assertEqual(writer.recovery.environment["AWS_ACCESS_KEY_ID"], "read-id")
         self.assertEqual(writer.recovery.environment["CLOUDFLARE_API_TOKEN"], "read-cloudflare")
         self.assertEqual(writer.recovery.environment["TF_VAR_tailscale_oauth_client"], "read-tailscale")
-        self.assertEqual(set(runners.values()), {"runner_a", "runner_b"})
+        self.assertEqual(runners, {41001: "writer_fixture_z", 41002: "writer_fixture_a"})
 
     def test_recovery_rejects_apply_credentials(self):
         self.read_credentials["CLOUDFLARE_API_TOKEN"] = self.write_credentials["CLOUDFLARE_API_TOKEN"]
@@ -66,13 +69,15 @@ class ServiceConfiguration(unittest.TestCase):
     def test_override_and_outside_plan_are_refused(self):
         with self.assertRaisesRegex(Refused, "environment"):
             self.prepare({"AWS_ENDPOINT_URL_S3": "https://other.invalid"})
+        with self.assertRaisesRegex(Refused, "environment"):
+            self.prepare({"TF_VAR_vultr_api_key": "unused-fixture-key"})
         self.manifest["plan"] = str(self.root / "unrelated.plan")
         with self.assertRaisesRegex(Refused, "private workspace"):
             self.prepare({})
 
     def test_writer_cannot_impersonate_a_runner(self):
-        self.manifest["runners"] = {str(os.geteuid()): "runner_a", "41002": "runner_b"}
-        with self.assertRaisesRegex(Refused, "share a runner UID"):
+        self.manifest["runners"]["a"]["uid"] = os.geteuid()
+        with self.assertRaisesRegex(Refused, "share a runner UID|distinct enrolled users"):
             self.prepare({})
 
     def test_changed_scope_and_foreign_writer_are_refused(self):

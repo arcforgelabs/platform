@@ -48,6 +48,12 @@ verify the saved plan omits their values. Keep the customer checkout used
 by ordinary builds on its existing configuration. Pass the runner
 identity from the authenticated transport, never from the request payload.
 
+Also copy `tofu/modules/gateway-edge/runner-canary-r2.tfoverride` to
+`runner-canary-r2_override.tf` in that private checkout's gateway-edge
+module. The disposable box runs no backup jobs and creates no protected
+backup bucket. Its separately provisioned encrypted state bucket remains
+required. Keep this override with the private checkout through cleanup.
+
 Set `runner_canary_access` to the reviewed account and its exact Standard
 box slot. OpenTofu requires that slot's workspace. The canary creates a
 24-hour Cloudflare Access token used only by the box's SSH policy. The
@@ -55,12 +61,17 @@ existing support group is read by ID. Keep the canary token secret in the
 encrypted per-box state and use the independent writer's public SSH key
 for the host. Include the token in the same scoped cleanup plan.
 
-Before opening Staff approval, run `plan_guard.py` with the saved plan and
-the independently reviewed account, slot, Linode label, region, size,
-public SSH key and exact support addresses. Run it in the plan's private checkout with the same
-read-side environment. The output contains the saved-plan digest and the
-resource-change digest. Record both in the private Deploy and approval
-manifest. Keep the original plan and raw JSON private. The checker
+Before opening Staff approval, run `plan_guard.py` with a new plan output
+path and the independently reviewed account, slot, Linode label, region,
+size, public SSH key, state endpoint and exact support addresses. The
+trusted planning operator runs it with read-only credentials in a private
+reviewed checkout inaccessible to either runner. It creates the plan,
+checks the initialized backend and configuration before and after, and
+emits the plan, resource-change, backend and configuration digests and
+exact managed addresses. Transfer the receipt from the trusted planner
+into root custody as `plan-receipt.json` alongside the approval manifest.
+The Staff verifier matches those terms before requesting approval. Keep
+the original plan and raw JSON private. The checker
 requires a create-only footprint inside the selected box module and
 refuses retained provider inputs, moves, imports and reported drift.
 The writer checks the backend and plan digest before it asks Postgres for
@@ -89,6 +100,8 @@ and Tailscale values in `tofu-read-environment.json` and the Linode value
 in `linode-read-token`.
 Verify their provider-side policies in the Deploy. The writer reads the
 provider and state, then checks that a fresh OpenTofu plan has no changes.
+The approved configuration must still match and every approved managed
+address must appear exactly once in the isolated state.
 It plans without writing an R2 lock and checks that state is identical
 before and after that plan. Keep separately approved state writes out of
 this readback window. It holds when no box is visible, multiple records

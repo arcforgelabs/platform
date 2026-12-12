@@ -11,7 +11,7 @@ import sys
 import time
 
 from staff_approval import CONFIG, NATIVE, checked_scope
-from writer import Refused
+from writer import Refused, runner_bindings
 
 
 INSERT = """
@@ -37,7 +37,7 @@ def reviewed_inputs(manifest, proof_bytes, settings, *, hostname, now):
     if (not re.fullmatch(r"[0-9a-f]{64}", proof["request_sha256"])
             or any(proof[field] != value for field, value in expected.items())):
         raise Refused("retained Staff proof does not match the exact admission")
-    runner_a, runner_b = sorted(manifest["runners"].values())
+    (_, runner_a), (_, runner_b) = runner_bindings(manifest["runners"])
     db_writer = settings["db_writer"]
     names = {runner_a, runner_b, db_writer}
     if len(names) != 3 or any(not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name) for name in names):

@@ -61,7 +61,10 @@ def main():
             "state_lineage": "30000000-0000-0000-0000-000000000000", "expires_at": now + 120,
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
             "writer": "fixture-host", "source": "b" * 40, "deploy": 781, "resource_changes_sha256": "c" * 64,
-            "runners": {"1": "canary_fixture_a", "2": "canary_fixture_b"},
+            "backend_sha256": "e" * 64, "creates": ['module.gateway["b4m6qz"].module.host.linode_instance.gateway'],
+            "configuration_sha256": "f" * 64,
+            "runners": {"a": {"uid": 1, "db_user": "canary_fixture_a"},
+                        "b": {"uid": 2, "db_user": "canary_fixture_b"}},
         }
         proof = json.dumps(request_for(manifest, entity, hostname="fixture-host", now=now, nonce="fixture")).encode()
         terms = reviewed_inputs(manifest, proof, {"staff_entity_id": entity, "db_writer": "canary_fixture_writer"},

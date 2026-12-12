@@ -12,7 +12,7 @@ import tempfile
 import time
 from uuid import UUID
 
-from writer import Approval, Refused
+from writer import Approval, Refused, runner_bindings
 
 
 CONFIG = Path("/etc/arcforge/runner-canary")
@@ -23,6 +23,7 @@ SCOPE_FIELDS = (
     "grant", "account", "slot", "plan_sha256", "effect", "monthly_quote_cents",
     "monthly_cap_cents", "state_endpoint", "state_lineage", "expires_at",
     "linode_label", "linode_region", "linode_size", "writer", "source", "deploy", "resource_changes_sha256",
+    "backend_sha256", "configuration_sha256", "creates", "runners",
 )
 
 
@@ -36,9 +37,15 @@ def checked_scope(manifest, entity, *, hostname, now):
     )
     UUID(entity)
     UUID(request["state_lineage"])
+    runner_bindings(request["runners"])
+    creates = request["creates"]
     if (request["writer"] != hostname or not now < deadline <= now + 240
             or not re.fullmatch(r"[0-9a-f]{40}", request["source"])
             or not re.fullmatch(r"[0-9a-f]{64}", request["resource_changes_sha256"])
+            or not re.fullmatch(r"[0-9a-f]{64}", request["backend_sha256"])
+            or not re.fullmatch(r"[0-9a-f]{64}", request["configuration_sha256"])
+            or not isinstance(creates, list) or not creates or creates != sorted(set(creates))
+            or any(not item.startswith(f'module.gateway["{request["slot"]}"].') for item in creates)
             or type(request["deploy"]) is not int or request["deploy"] < 1
             or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request[field])
                    for field in ("linode_label", "linode_region", "linode_size"))):
@@ -84,6 +91,12 @@ def main():
             raise Refused("requester unavailable or prior approval retained")
         request = request_for(manifest, entity, hostname=socket.gethostname(), now=int(time.time()),
                               nonce=secrets.token_hex(32))
+        plan_receipt = json.loads(private_read(CONFIG / "plan-receipt.json"), object_pairs_hook=native["exact_json"])
+        if any(plan_receipt[field] != request[field] for field in (
+            "account", "slot", "plan_sha256", "state_endpoint", "backend_sha256", "configuration_sha256",
+            "resource_changes_sha256", "creates",
+        )):
+            raise Refused("the trusted plan receipt differs from the requested approval")
         with Path(manifest["plan"]).open("rb") as saved:
             if hashlib.file_digest(saved, "sha256").hexdigest() != request["plan_sha256"]:
                 raise Refused("saved plan bytes differ from the requested approval")

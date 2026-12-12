@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 from recovery import Observation, Recovery, match
-from writer import Approval, BUCKET, PostgresPermit, Refused, Writer
+from writer import Approval, BUCKET, PostgresPermit, Refused, Writer, backend_fingerprint
 
 
 class SavedPlan(unittest.TestCase):
@@ -45,6 +45,17 @@ class SavedPlan(unittest.TestCase):
     def test_wrong_state_endpoint_never_reserves(self):
         self.writer.approval = replace(self.approval, state_endpoint="https://another.invalid")
         with self.assertRaisesRegex(Refused, "backend"):
+            self.writer.create("runner_a", 1)
+        self.permit.reserve.assert_not_called()
+
+    def test_plan_receipt_for_elsewhere_is_refused_before_reservation(self):
+        receipt = backend_fingerprint(self.writer.workspace, self.approval.state_endpoint,
+                                      self.approval.slot, self.writer.environment)
+        self.writer.approved_backend = receipt
+        changed = json.loads(self.backend.read_bytes())
+        changed["backend"]["config"]["region"] = "fixture-other"
+        self.backend.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(Refused, "trusted plan receipt"):
             self.writer.create("runner_a", 1)
         self.permit.reserve.assert_not_called()
 
@@ -120,16 +131,22 @@ class SavedPlan(unittest.TestCase):
         matches.return_value = observation
         reader = Recovery(tofu=Path("/test/tofu"), workspace=self.writer.workspace, environment={},
                           slot="b4m6qz", lineage=UUID(int=3), label="fixture", region="ap-southeast",
-                          size="g6-standard-2", read_token="fixture")
-        execute.side_effect = [subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 2),
-                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0),
-                               subprocess.CompletedProcess([], 0, b"{}"),
-                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0),
-                               subprocess.CompletedProcess([], 0, b'{"serial":2}')]
+                          size="g6-standard-2", read_token="fixture", creates=[])
+        state = b'{"resources":[]}'
+        execute.side_effect = [subprocess.CompletedProcess([], 0, state), subprocess.CompletedProcess([], 2),
+                               subprocess.CompletedProcess([], 0, state), subprocess.CompletedProcess([], 0),
+                               subprocess.CompletedProcess([], 0, state),
+                               subprocess.CompletedProcess([], 0, state), subprocess.CompletedProcess([], 0),
+                               subprocess.CompletedProcess([], 0, b'{"serial":2,"resources":[]}')]
         self.assertIsNone(reader.observe())
         self.assertEqual(reader.observe(), observation)
         self.assertIsNone(reader.observe())
         self.assertIn("-lock=false", execute.call_args_list[-2].args[0])
+        reader.creates = {'module.gateway["b4m6qz"].module.edge.cloudflare_dns_record.gateway["fixture"]'}
+        execute.reset_mock(side_effect=True)
+        execute.return_value = subprocess.CompletedProcess([], 0, state)
+        self.assertIsNone(reader.observe())
+        execute.assert_called_once()
 
 
 if __name__ == "__main__":

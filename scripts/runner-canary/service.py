@@ -12,7 +12,7 @@ from bridge import SOCKET
 from recovery import Recovery
 from reply_drop import DropReceipt, Relay, listen
 from transport import WriterSocket
-from writer import Approval, PostgresPermit, Refused, Writer
+from writer import Approval, PLAN_INPUTS, PostgresPermit, Refused, Writer, runner_bindings
 from staff_approval import OPERATION, SCOPE_FIELDS
 
 
@@ -20,6 +20,7 @@ STATE_ROOT = Path("/var/lib/arcforge-runner-canary")
 PROVIDER_ENV = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "CLOUDFLARE_API_TOKEN"}
 PROVIDER_IDENTITIES = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"}
 TAILSCALE_INPUT = "TF_VAR_tailscale_oauth_client"
+LINODE_INPUT = "TF_VAR_linode_token"
 
 
 def tofu_inputs(path, allowed):
@@ -48,16 +49,16 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
             or not plan.is_absolute() or not plan.resolve().is_relative_to(workspace.resolve())):
         raise Refused("the saved plan must be in the approved private workspace")
 
-    runners = {int(uid): name for uid, name in manifest["runners"].items()}
+    runners = dict(runner_bindings(manifest["runners"]))
     if os.geteuid() in runners:
         raise Refused("the writer cannot share a runner UID")
 
-    inputs = tofu_inputs(credentials / "tofu-environment.json",
-                         lambda key: key.startswith("TF_VAR_") or key in PROVIDER_ENV)
+    write_keys = PLAN_INPUTS | PROVIDER_ENV | {LINODE_INPUT, TAILSCALE_INPUT}
+    inputs = tofu_inputs(credentials / "tofu-environment.json", write_keys.__contains__)
     read_keys = PROVIDER_ENV | {TAILSCALE_INPUT}
     read_inputs = tofu_inputs(credentials / "tofu-read-environment.json", read_keys.__contains__)
     read_token = (credentials / "linode-read-token").read_text().strip()
-    if (not read_token or read_token == inputs["TF_VAR_linode_token"]
+    if (not read_token or read_token == inputs[LINODE_INPUT]
             or any(not read_inputs.get(key) or not inputs.get(key) or read_inputs[key] == inputs[key]
                    for key in PROVIDER_IDENTITIES | {TAILSCALE_INPUT})):
         raise Refused("recovery requires distinct read-only provider credentials")
@@ -66,8 +67,8 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
         "AWS_EC2_METADATA_DISABLED": "true", "TF_IN_AUTOMATION": "1",
     }
     environment = common | inputs
-    read_environment = (common | {key: value for key, value in inputs.items() if key.startswith("TF_VAR_")}
-                        | read_inputs | {"TF_VAR_linode_token": read_token})
+    read_environment = (common | {key: value for key, value in inputs.items() if key in PLAN_INPUTS}
+                        | read_inputs | {LINODE_INPUT: read_token})
     permit = PostgresPermit(Path("/usr/bin/psql"), {
         "PATH": "/usr/bin:/bin", "PGSERVICE": "canary_writer",
         "PGSERVICEFILE": str(credentials / "pg-service"), "PGPASSFILE": str(credentials / "pg-pass"),
@@ -77,13 +78,14 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
         tofu=tofu, workspace=workspace, environment=read_environment, slot=approval.slot,
         lineage=UUID(manifest["state_lineage"]), label=manifest["linode_label"],
         region=manifest["linode_region"], size=manifest["linode_size"],
-        read_token=read_token,
+        read_token=read_token, creates=scope["creates"],
     )
     receipt = DropReceipt(workspace / "reply-drop.json", approval.effect)
-    relay = Relay(environment["TF_VAR_linode_token"], label=manifest["linode_label"],
+    relay = Relay(environment[LINODE_INPUT], label=manifest["linode_label"],
                   region=manifest["linode_region"], size=manifest["linode_size"], record=receipt.record)
     return Writer(approval, permit, tofu, workspace, plan, environment, recovery,
-                  reply_drop=lambda: listen(relay), drop_receipt=receipt), runners
+                  reply_drop=lambda: listen(relay), drop_receipt=receipt, approved_backend=scope["backend_sha256"],
+                  approved_configuration=scope["configuration_sha256"]), runners
 
 
 def main():

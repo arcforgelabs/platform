@@ -22,6 +22,24 @@ class Observation:
     lineage: UUID
 
 
+def managed_addresses(state):
+    addresses = set()
+    for resource in state["resources"]:
+        if resource.get("mode") != "managed":
+            continue
+        prefix = resource.get("module", "")
+        address = ".".join(part for part in (prefix, resource["type"], resource["name"]) if part)
+        for instance in resource["instances"]:
+            if instance.get("status") or instance.get("deposed"):
+                return None
+            index = instance.get("index_key")
+            instance_address = address if index is None else f"{address}[{json.dumps(index, ensure_ascii=False)}]"
+            if instance_address in addresses:
+                return None
+            addresses.add(instance_address)
+    return addresses
+
+
 def match(lookup, state, *, expected, slot, lineage):
     rows = lookup["data"]
     if lookup["page"] != 1 or lookup["pages"] != 1 or lookup["results"] != 1 or len(rows) != 1:
@@ -53,10 +71,11 @@ def match(lookup, state, *, expected, slot, lineage):
 
 
 class Recovery:
-    def __init__(self, *, tofu, workspace, environment, slot, lineage, label, region, size, read_token):
+    def __init__(self, *, tofu, workspace, environment, slot, lineage, label, region, size, read_token, creates):
         self.tofu, self.workspace, self.environment = tofu, workspace, environment
         self.slot, self.lineage, self.read_token = slot, lineage, read_token
         self.expected = {"label": label, "region": region, "type": size}
+        self.creates = set(creates)
 
     def pull_state(self):
         return subprocess.run(
@@ -75,7 +94,10 @@ class Recovery:
             if lookup.get("results") != 1:
                 return None
             state = self.pull_state()
-            observation = match(lookup, json.loads(state), expected=self.expected, slot=self.slot, lineage=self.lineage)
+            snapshot = json.loads(state)
+            if managed_addresses(snapshot) != self.creates:
+                return None
+            observation = match(lookup, snapshot, expected=self.expected, slot=self.slot, lineage=self.lineage)
             if observation is None:
                 return None
             # Import can recover a resource ID while leaving a ForceNew field
