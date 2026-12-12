@@ -31,12 +31,18 @@ class ServiceConfiguration(unittest.TestCase):
             "runners": {"41001": "runner_a", "41002": "runner_b"},
         }
         self.staff_proof = self.manifest | {"operation": "runner-canary-create"}
-        (self.credentials / "linode-read-token").write_text("fixture-only")
+        (self.credentials / "linode-read-token").write_text("fixture-read")
+        self.write_credentials = {"AWS_ACCESS_KEY_ID": "write-id", "AWS_SECRET_ACCESS_KEY": "write-key",
+                                  "CLOUDFLARE_API_TOKEN": "write-cloudflare"}
+        self.read_credentials = {"AWS_ACCESS_KEY_ID": "read-id", "AWS_SECRET_ACCESS_KEY": "read-key",
+                                 "CLOUDFLARE_API_TOKEN": "read-cloudflare"}
 
     def prepare(self, environment):
         (self.credentials / "approval.json").write_text(json.dumps(self.manifest))
         (self.credentials / "staff-approval.json").write_text(json.dumps(self.staff_proof))
-        (self.credentials / "tofu-environment.json").write_text(json.dumps({"TF_VAR_linode_token": "fixture-only"} | environment))
+        (self.credentials / "tofu-environment.json").write_text(
+            json.dumps({"TF_VAR_linode_token": "fixture-write"} | self.write_credentials | environment))
+        (self.credentials / "tofu-read-environment.json").write_text(json.dumps(self.read_credentials))
         return configuration(self.credentials, self.state)
 
     def test_exact_workspace_and_split_credentials(self):
@@ -44,7 +50,15 @@ class ServiceConfiguration(unittest.TestCase):
         self.assertEqual(writer.environment["TF_WORKSPACE"], "box-b4m6qz")
         self.assertNotIn("PGSERVICEFILE", writer.environment)
         self.assertNotIn("TF_VAR_state_passphrase", writer.permit.environment)
+        self.assertEqual(writer.recovery.environment["TF_VAR_linode_token"], "fixture-read")
+        self.assertEqual(writer.recovery.environment["AWS_ACCESS_KEY_ID"], "read-id")
+        self.assertEqual(writer.recovery.environment["CLOUDFLARE_API_TOKEN"], "read-cloudflare")
         self.assertEqual(set(runners.values()), {"runner_a", "runner_b"})
+
+    def test_recovery_rejects_apply_credentials(self):
+        self.read_credentials["CLOUDFLARE_API_TOKEN"] = self.write_credentials["CLOUDFLARE_API_TOKEN"]
+        with self.assertRaisesRegex(Refused, "distinct read-only"):
+            self.prepare({})
 
     def test_override_and_outside_plan_are_refused(self):
         with self.assertRaisesRegex(Refused, "environment"):

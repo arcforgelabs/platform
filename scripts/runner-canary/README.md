@@ -61,10 +61,14 @@ The service and its configuration own the socket path,
 UID mapping, plan and credentials. Use a runtime directory writable only
 by the writer and a socket group containing just the two login accounts.
 
-For reconciliation, provide a read-scoped Linode credential and use the
-label, region, size and state lineage from the approved plan record. The
-writer reads the provider and state, then checks that a fresh OpenTofu
-plan has no changes. It holds when no box is visible, multiple records
+For reconciliation, supply separately scoped read credentials for Linode,
+Cloudflare and the isolated R2 bucket. Keep the Cloudflare and R2 values in
+`tofu-read-environment.json` and the Linode value in `linode-read-token`.
+Verify their provider-side policies in the Deploy. The writer reads the
+provider and state, then checks that a fresh OpenTofu plan has no changes.
+It plans without writing an R2 lock and checks that state is identical
+before and after that plan. Keep separately approved state writes out of
+this readback window. It holds when no box is visible, multiple records
 are visible, state and provider disagree, or the plan would make a
 change. An absent state entry needs the separately reviewed adoption
 step. Linode provider 4.7.0 can omit `firewall_id` on import. Verify

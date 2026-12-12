@@ -58,6 +58,12 @@ class Recovery:
         self.slot, self.lineage, self.read_token = slot, lineage, read_token
         self.expected = {"label": label, "region": region, "type": size}
 
+    def pull_state(self):
+        return subprocess.run(
+            [self.tofu, "state", "pull"], cwd=self.workspace, env=self.environment,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=45, check=True,
+        ).stdout
+
     def observe(self):
         request = Request(LINODE_INSTANCES, headers={
             "Authorization": f"Bearer {self.read_token}",
@@ -68,22 +74,21 @@ class Recovery:
                 lookup = json.loads(response.read(1024 * 1024 + 1))
             if lookup.get("results") != 1:
                 return None
-            state = json.loads(subprocess.run(
-                [self.tofu, "state", "pull"], cwd=self.workspace, env=self.environment,
-                stdin=subprocess.DEVNULL, capture_output=True, timeout=45, check=True,
-            ).stdout)
-            observation = match(lookup, state, expected=self.expected, slot=self.slot, lineage=self.lineage)
+            state = self.pull_state()
+            observation = match(lookup, json.loads(state), expected=self.expected, slot=self.slot, lineage=self.lineage)
             if observation is None:
                 return None
             # Import can recover a resource ID while leaving a ForceNew field
             # out of state. Require the reviewed configuration to converge
             # before reporting success, and never apply the recovery plan.
             convergence = subprocess.run(
-                [self.tofu, "plan", "-input=false", "-no-color", "-detailed-exitcode"],
+                [self.tofu, "plan", "-input=false", "-no-color", "-lock=false", "-detailed-exitcode"],
                 cwd=self.workspace, env=self.environment, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
             )
-            return observation if convergence.returncode == 0 else None
+            # A read-only credential cannot create an R2 lock. A changed state
+            # snapshot invalidates a no-change plan taken without the lock.
+            return observation if convergence.returncode == 0 and self.pull_state() == state else None
         except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
             # Unknown visibility or malformed data keeps the effect held.
             return None

@@ -122,10 +122,14 @@ class SavedPlan(unittest.TestCase):
                           slot="b4m6qz", lineage=UUID(int=3), label="fixture", region="ap-southeast",
                           size="g6-standard-2", read_token="fixture")
         execute.side_effect = [subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 2),
-                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0)]
+                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0),
+                               subprocess.CompletedProcess([], 0, b"{}"),
+                               subprocess.CompletedProcess([], 0, b"{}"), subprocess.CompletedProcess([], 0),
+                               subprocess.CompletedProcess([], 0, b'{"serial":2}')]
         self.assertIsNone(reader.observe())
         self.assertEqual(reader.observe(), observation)
-        self.assertEqual(execute.call_args.args[0][1], "plan")
+        self.assertIsNone(reader.observe())
+        self.assertIn("-lock=false", execute.call_args_list[-2].args[0])
 
 
 if __name__ == "__main__":

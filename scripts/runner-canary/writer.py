@@ -120,6 +120,9 @@ class Writer:
         if (not isinstance(config, dict) or backend.get("type") != "s3" or config.get("bucket") != BUCKET
                 or config.get("workspace_key_prefix") != "boxes" or config.get("key") != "terraform.tfstate"
                 or config.get("use_lockfile") is not True
+                or any(config.get(key) for key in ("access_key", "secret_key", "token", "profile", "assume_role",
+                                                   "assume_role_with_web_identity", "shared_credentials_files",
+                                                   "shared_config_files"))
                 or not isinstance(config.get("endpoints"), dict)
                 or config["endpoints"].get("s3") != self.approval.state_endpoint
                 or self.environment.get("TF_WORKSPACE") != f"box-{self.approval.slot}"):

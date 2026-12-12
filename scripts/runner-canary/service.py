@@ -18,6 +18,16 @@ from staff_approval import OPERATION, SCOPE_FIELDS
 
 STATE_ROOT = Path("/var/lib/arcforge-runner-canary")
 PROVIDER_ENV = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "CLOUDFLARE_API_TOKEN"}
+PROVIDER_IDENTITIES = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"}
+
+
+def tofu_inputs(path, allowed):
+    values = json.loads(path.read_bytes())
+    if not isinstance(values, dict) or any(
+        not isinstance(value, str) or not allowed(key) for key, value in values.items()
+    ):
+        raise Refused("unexpected OpenTofu environment entries")
+    return values
 
 
 def configuration(credentials: Path, state_root=STATE_ROOT):
@@ -41,26 +51,31 @@ def configuration(credentials: Path, state_root=STATE_ROOT):
     if os.geteuid() in runners:
         raise Refused("the writer cannot share a runner UID")
 
-    environment = json.loads((credentials / "tofu-environment.json").read_bytes())
-    if not isinstance(environment, dict) or any(
-        not isinstance(value, str) or not (key.startswith("TF_VAR_") or key in PROVIDER_ENV)
-        for key, value in environment.items()
-    ):
-        raise Refused("unexpected OpenTofu environment entries")
-    environment |= {
+    inputs = tofu_inputs(credentials / "tofu-environment.json",
+                         lambda key: key.startswith("TF_VAR_") or key in PROVIDER_ENV)
+    read_inputs = tofu_inputs(credentials / "tofu-read-environment.json", PROVIDER_ENV.__contains__)
+    read_token = (credentials / "linode-read-token").read_text().strip()
+    if (not read_token or read_token == inputs["TF_VAR_linode_token"]
+            or any(not read_inputs.get(key) or not inputs.get(key) or read_inputs[key] == inputs[key]
+                   for key in PROVIDER_IDENTITIES)):
+        raise Refused("recovery requires distinct read-only provider credentials")
+    common = {
         "HOME": str(workspace), "PATH": "/usr/bin:/bin", "TF_WORKSPACE": f"box-{approval.slot}",
         "AWS_EC2_METADATA_DISABLED": "true", "TF_IN_AUTOMATION": "1",
     }
+    environment = common | inputs
+    read_environment = (common | {key: value for key, value in inputs.items() if key.startswith("TF_VAR_")}
+                        | read_inputs | {"TF_VAR_linode_token": read_token})
     permit = PostgresPermit(Path("/usr/bin/psql"), {
         "PATH": "/usr/bin:/bin", "PGSERVICE": "canary_writer",
         "PGSERVICEFILE": str(credentials / "pg-service"), "PGPASSFILE": str(credentials / "pg-pass"),
     })
     tofu = Path("/usr/bin/tofu")
     recovery = Recovery(
-        tofu=tofu, workspace=workspace, environment=environment, slot=approval.slot,
+        tofu=tofu, workspace=workspace, environment=read_environment, slot=approval.slot,
         lineage=UUID(manifest["state_lineage"]), label=manifest["linode_label"],
         region=manifest["linode_region"], size=manifest["linode_size"],
-        read_token=(credentials / "linode-read-token").read_text().strip(),
+        read_token=read_token,
     )
     receipt = DropReceipt(workspace / "reply-drop.json", approval.effect)
     relay = Relay(environment["TF_VAR_linode_token"], label=manifest["linode_label"],
