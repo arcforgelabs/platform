@@ -1,0 +1,1 @@
+import{_ as e}from"./index-BUx4SLDX.js";var t=e;export{t as component};
