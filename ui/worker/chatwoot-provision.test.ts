@@ -1,12 +1,16 @@
 import { createHmac } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
-import { enqueueChatwootConversation } from './chatwoot-inbound'
+import {
+  CHATWOOT_REVIEW_DELAY,
+  enqueueChatwootConversation,
+} from './chatwoot-inbound'
 import { processChatwootProvision } from './chatwoot-provision'
+import { listChatwootRecovery } from './chatwoot-recovery'
 import { processChatwootInbound } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
 import { migratedD1 } from './pg/d1-migrated'
-import { createTicket } from './support-tickets'
+import { createTicket, setState } from './support-tickets'
 
 const key = 'fixture-identity-key'
 const provision = { inboxId: 7, identityKey: key }
@@ -194,9 +198,32 @@ it('retries a rate-limited conversation creation after the cooldown', async () =
 it('checks for a missing conversation again before a staff-reviewed retry', async () => {
   const ticket = await openTicket('ctest1', 10)
   const desk = fakeDesk({ loseBeforeCreate: true })
+  const config = {
+    accountId: 42,
+    inboxIds: new Set([7]),
+    platformInboxId: 7,
+    provision,
+    reader: desk.reader,
+  }
   await expect(
     processChatwootProvision(db, desk.reader, provision, 20)
   ).rejects.toThrow('before Chatwoot created')
+  expect(await listChatwootRecovery(db, config, 900_020)).toEqual([
+    expect.objectContaining({
+      id: ticket.id,
+      kind: 'conversation',
+      canRetry: true,
+    }),
+  ])
+  expect(
+    await listChatwootRecovery(db, { ...config, provision: undefined }, 900_020)
+  ).toEqual([
+    expect.objectContaining({
+      id: ticket.id,
+      kind: 'conversation',
+      canRetry: false,
+    }),
+  ])
   expect(
     await processChatwootProvision(db, desk.reader, provision, 60_020)
   ).toBe('awaiting-receipt')
@@ -212,6 +239,9 @@ it('checks for a missing conversation again before a staff-reviewed retry', asyn
       attemptedAt: 20,
     })
   ).toBe('queued')
+  expect(await listChatwootRecovery(db, config, 900_020)).toEqual([
+    expect.objectContaining({ id: ticket.id, kind: 'queued', canRetry: false }),
+  ])
   expect(desk.conversations).toHaveLength(0)
   expect(
     await processChatwootProvision(db, desk.reader, provision, 900_021)
@@ -291,14 +321,64 @@ it('refuses to queue a retry when the exact reference points to multiple convers
   ).toBeNull()
 })
 
-it('never provisions a contact if the inbox does not enforce identity verification', async () => {
-  await openTicket('ctest1', 10)
+it('shows an unlinked request in Staff after the inbox fails verification', async () => {
+  const openedAt = 10
+  const ticket = await openTicket('ctest1', openedAt)
   const desk = fakeDesk({ verify: false })
+  const config = {
+    accountId: 42,
+    inboxIds: new Set([7]),
+    platformInboxId: 7,
+    provision,
+    reader: desk.reader,
+  }
   await expect(
     processChatwootProvision(db, desk.reader, provision, 20)
   ).rejects.toMatchObject({ status: 409 })
   expect(desk.contacts).toHaveLength(0)
   expect(desk.conversations).toHaveLength(0)
+  const due = openedAt + CHATWOOT_REVIEW_DELAY
+  expect(await listChatwootRecovery(db, config, due - 1)).toEqual([])
+  expect(await listChatwootRecovery(db, config, due)).toEqual([
+    {
+      id: ticket.id,
+      ticketId: ticket.id,
+      account: 'ctest1',
+      title: ticket.title,
+      kind: 'queued',
+      canRetry: false,
+      attemptedAt: null,
+      conversationId: null,
+      contactId: null,
+      excerpt: null,
+    },
+  ])
+  // The Platform inbox still has work queued when the identity key is missing.
+  expect(
+    await listChatwootRecovery(db, { ...config, provision: undefined }, due)
+  ).toHaveLength(1)
+  expect(
+    await processChatwootProvision(db, fakeDesk().reader, provision, due)
+  ).toBe('linked')
+  expect(await listChatwootRecovery(db, config, due)).toEqual([])
+})
+
+it('keeps open requests ahead of waiting requests in the recovery list', async () => {
+  const closed = await openTicket('ctest1', 10)
+  const waiting = await openTicket('ctest1', 11)
+  const open = await openTicket('ctest1', 12)
+  await setState(db, closed.id, 'closed', 20)
+  await setState(db, waiting.id, 'waiting', 20)
+  const config = {
+    accountId: 42,
+    inboxIds: new Set([7]),
+    platformInboxId: 7,
+    provision,
+    reader: fakeDesk().reader,
+  }
+  expect(
+    (await listChatwootRecovery(db, config, 900_020)).map((send) => send.id)
+  ).toEqual([open.id, waiting.id])
 })
 
 it('recovers a lost receipt from the exact conversation reported by a webhook', async () => {

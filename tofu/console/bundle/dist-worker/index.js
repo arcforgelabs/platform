@@ -35224,10 +35224,10 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
-  const [messages2, conversations, held2] = await Promise.all([
+  const [messages2, provisioned, held2] = await Promise.all([
     db.prepare(
       `
-      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.title,
+      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
              'message' AS kind, d.attempted_at AS "attemptedAt",
              l.conversation_id AS "conversationId", l.contact_id AS "contactId",
              SUBSTR(m.body, 1, 120) AS excerpt
@@ -35240,20 +35240,33 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
        ORDER BY d.attempted_at, d.message_id LIMIT 30
     `
     ).bind(due, desk.accountId, ...inboxes).all(),
-    desk.provision ? db.prepare(
+    desk.inboxIds.has(desk.platformInboxId) ? db.prepare(
       `
-      SELECT p.ticket_id AS id, p.ticket_id AS "ticketId", t.title,
-             'conversation' AS kind, p.attempted_at AS "attemptedAt",
-             NULL AS "conversationId", p.contact_id AS "contactId", NULL AS excerpt
-        FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-       WHERE p.attempted_at <= ?
-         AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
-       ORDER BY p.attempted_at, p.ticket_id LIMIT 30
+      WITH due AS (
+        SELECT p.ticket_id, t.account_id, t.title, p.attempted_at, p.contact_id,
+               COALESCE(p.attempted_at, t.created_at) AS since,
+               ROW_NUMBER() OVER (
+                 PARTITION BY (p.attempted_at IS NULL)
+                 ORDER BY CASE WHEN p.attempted_at IS NULL AND t.state <> 'open' THEN 1 ELSE 0 END,
+                          COALESCE(p.attempted_at, t.created_at), p.ticket_id
+               ) AS position
+          FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+         WHERE COALESCE(p.attempted_at, t.created_at) <= ?
+           AND (p.attempted_at IS NOT NULL OR t.state <> 'closed')
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+      )
+      SELECT ticket_id AS id, ticket_id AS "ticketId", account_id AS account, title,
+             CASE WHEN attempted_at IS NULL THEN 'queued' ELSE 'conversation' END AS kind,
+             attempted_at AS "attemptedAt", NULL AS "conversationId",
+             CASE WHEN attempted_at IS NOT NULL THEN contact_id END AS "contactId", NULL AS excerpt
+        FROM due
+       WHERE position <= 30
+       ORDER BY position, since, ticket_id
     `
     ).bind(due).all() : void 0,
     db.prepare(
       `
-        SELECT t.id, t.id AS "ticketId", t.title,
+        SELECT t.id, t.id AS "ticketId", t.account_id AS account, t.title,
                'destination' AS kind, l.destination_blocked AS "attemptedAt",
                l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
           FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
@@ -35263,11 +35276,19 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
       `
     ).bind(desk.accountId, ...inboxes).all()
   ]);
+  const provisions = provisioned?.results ?? [];
   const uncertainSends = [
     ...messages2.results,
-    ...conversations?.results ?? []
-  ].sort((a, b2) => a.attemptedAt - b2.attemptedAt).slice(0, 30);
-  return [...held2.results, ...uncertainSends];
+    ...provisions.filter((send2) => send2.kind === "conversation")
+  ].sort((a, b2) => (a.attemptedAt ?? 0) - (b2.attemptedAt ?? 0)).slice(0, 30);
+  return [
+    ...held2.results,
+    ...provisions.filter((send2) => send2.kind === "queued"),
+    ...uncertainSends
+  ].map((send2) => ({
+    ...send2,
+    canRetry: send2.kind === "message" || send2.kind === "conversation" && !!desk.provision
+  }));
 }
 __name(listChatwootRecovery, "listChatwootRecovery");
 async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {

@@ -9,11 +9,12 @@ type Desk = NonNullable<ReturnType<typeof chatwootClaimsConfig>>
 type PendingReview = {
   id: string
   ticketId: string
+  account: string
   title: string
-  kind: 'message' | 'conversation' | 'destination'
-  attemptedAt: number
+  kind: 'message' | 'conversation' | 'destination' | 'queued'
+  attemptedAt: number | null
   conversationId: number | null
-  contactId: number
+  contactId: number | null
   excerpt: string | null
 }
 
@@ -24,11 +25,11 @@ export async function listChatwootRecovery(
 ) {
   const inboxes = [...desk.inboxIds]
   const due = now - CHATWOOT_REVIEW_DELAY
-  const [messages, conversations, held] = await Promise.all([
+  const [messages, provisioned, held] = await Promise.all([
     db
       .prepare(
         `
-      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.title,
+      SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.account_id AS account, t.title,
              'message' AS kind, d.attempted_at AS "attemptedAt",
              l.conversation_id AS "conversationId", l.contact_id AS "contactId",
              SUBSTR(m.body, 1, 120) AS excerpt
@@ -43,17 +44,30 @@ export async function listChatwootRecovery(
       )
       .bind(due, desk.accountId, ...inboxes)
       .all<PendingReview>(),
-    desk.provision
+    desk.inboxIds.has(desk.platformInboxId)
       ? db
           .prepare(
             `
-      SELECT p.ticket_id AS id, p.ticket_id AS "ticketId", t.title,
-             'conversation' AS kind, p.attempted_at AS "attemptedAt",
-             NULL AS "conversationId", p.contact_id AS "contactId", NULL AS excerpt
-        FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-       WHERE p.attempted_at <= ?
-         AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
-       ORDER BY p.attempted_at, p.ticket_id LIMIT 30
+      WITH due AS (
+        SELECT p.ticket_id, t.account_id, t.title, p.attempted_at, p.contact_id,
+               COALESCE(p.attempted_at, t.created_at) AS since,
+               ROW_NUMBER() OVER (
+                 PARTITION BY (p.attempted_at IS NULL)
+                 ORDER BY CASE WHEN p.attempted_at IS NULL AND t.state <> 'open' THEN 1 ELSE 0 END,
+                          COALESCE(p.attempted_at, t.created_at), p.ticket_id
+               ) AS position
+          FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+         WHERE COALESCE(p.attempted_at, t.created_at) <= ?
+           AND (p.attempted_at IS NOT NULL OR t.state <> 'closed')
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+      )
+      SELECT ticket_id AS id, ticket_id AS "ticketId", account_id AS account, title,
+             CASE WHEN attempted_at IS NULL THEN 'queued' ELSE 'conversation' END AS kind,
+             attempted_at AS "attemptedAt", NULL AS "conversationId",
+             CASE WHEN attempted_at IS NOT NULL THEN contact_id END AS "contactId", NULL AS excerpt
+        FROM due
+       WHERE position <= 30
+       ORDER BY position, since, ticket_id
     `
           )
           .bind(due)
@@ -62,7 +76,7 @@ export async function listChatwootRecovery(
     db
       .prepare(
         `
-        SELECT t.id, t.id AS "ticketId", t.title,
+        SELECT t.id, t.id AS "ticketId", t.account_id AS account, t.title,
                'destination' AS kind, l.destination_blocked AS "attemptedAt",
                l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
           FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
@@ -74,13 +88,23 @@ export async function listChatwootRecovery(
       .bind(desk.accountId, ...inboxes)
       .all<PendingReview>(),
   ])
+  const provisions = provisioned?.results ?? []
   const uncertainSends = [
     ...messages.results,
-    ...(conversations?.results ?? []),
+    ...provisions.filter((send) => send.kind === 'conversation'),
   ]
-    .sort((a, b) => a.attemptedAt - b.attemptedAt)
+    .sort((a, b) => (a.attemptedAt ?? 0) - (b.attemptedAt ?? 0))
     .slice(0, 30)
-  return [...held.results, ...uncertainSends]
+  return [
+    ...held.results,
+    ...provisions.filter((send) => send.kind === 'queued'),
+    ...uncertainSends,
+  ].map((send) => ({
+    ...send,
+    canRetry:
+      send.kind === 'message' ||
+      (send.kind === 'conversation' && !!desk.provision),
+  }))
 }
 
 export async function retryChatwootSend(

@@ -467,9 +467,10 @@ as each channel is ready for testing.
    the Chatwoot panel or Staff → Tickets. Send the code in that conversation and
    redeem it from the intended account's Support page. If the contact's email
    address or number changed since issuance, generate a fresh code.
-6. For a send with an uncertain outcome, open Staff → Tickets. After 15 minutes
-   the review list links to the relevant Chatwoot conversation or contact.
-   Check the desk before retrying. Platform checks for a receipt again before
+6. In **Staff → Tickets**, open a queued or held request in Platform to reply
+   while Chatwoot sync is delayed. The list shows requests still queued after
+   15 minutes. For an uncertain send, check the linked Chatwoot conversation
+   or contact before retrying. Platform checks for a receipt again before
    it queues another attempt.
 
 Platform checks the API inbox's verification setting and the contact's verified

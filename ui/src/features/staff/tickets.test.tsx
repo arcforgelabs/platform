@@ -37,7 +37,10 @@ describe('Staff support tickets', () => {
           : [
               {
                 id: '170',
+                ticketId: ticket.id,
+                account: ticket.account,
                 kind: 'message',
+                canRetry: true,
                 attemptedAt: 1700000,
                 title: 'Help with setup',
                 conversationId: 113,
@@ -89,8 +92,11 @@ describe('Staff support tickets', () => {
               accountId: 42,
               sends: [
                 {
-                  id: 'sa000000000',
+                  id: ticket.id,
+                  ticketId: ticket.id,
+                  account: ticket.account,
                   kind: 'destination',
+                  canRetry: false,
                   attemptedAt: 1700000,
                   title: 'Setup request',
                   conversationId: 113,
@@ -127,6 +133,78 @@ describe('Staff support tickets', () => {
     await expect
       .element(s.getByRole('button', { name: 'Retry send' }))
       .not.toBeInTheDocument()
+  })
+
+  it('opens a queued request for a Platform reply before it reaches Chatwoot', async () => {
+    const path = `/api/staff/tickets/${ticket.id}`
+    const reply = vi.fn()
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/staff/tickets/chatwoot-recovery')
+        return Response.json({
+          accountId: 42,
+          sends: [
+            {
+              id: ticket.id,
+              ticketId: ticket.id,
+              account: ticket.account,
+              title: ticket.title,
+              kind: 'queued',
+              canRetry: false,
+              attemptedAt: null,
+              conversationId: null,
+              contactId: null,
+              excerpt: null,
+            },
+          ],
+        })
+      if (url === path)
+        return Response.json({
+          ticket,
+          messages: [
+            {
+              id: 1,
+              author: 'Reef',
+              kind: 'agent',
+              body: 'OpenClaw could not finish setup.',
+              at: ticket.created,
+            },
+          ],
+        })
+      if (url === path + '/messages' && init?.method === 'POST') {
+        reply(JSON.parse(String(init.body)))
+        return Response.json({ ok: true }, { status: 201 })
+      }
+      return Response.json({})
+    })
+    const s = await renderRoute('/staff/tickets', {
+      me: {
+        email: 'staff@example.com',
+        name: 'Staff',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: 'https://support.example',
+        supportClaims: true,
+      },
+    })
+    const open = s.getByRole('button', { name: 'Open in Platform' })
+    await expect.element(open).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Check in Chatwoot' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(s.getByRole('button', { name: 'Retry send' }))
+      .not.toBeInTheDocument()
+    await open.click()
+    const dialog = s.getByRole('dialog', { name: ticket.title })
+    await expect
+      .element(dialog.getByText('OpenClaw could not finish setup.'))
+      .toBeVisible()
+    await dialog.getByLabelText('Reply').fill('We will check the setup.')
+    await dialog.getByRole('button', { name: 'Send to customer' }).click()
+    await expect
+      .poll(() => reply.mock.calls)
+      .toEqual([[{ body: 'We will check the setup.' }]])
   })
 
   it('creates a support code when staff paste a link from the connected Chatwoot account', async () => {

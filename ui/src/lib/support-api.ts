@@ -167,20 +167,32 @@ export function useIssueSupportCode() {
   })
 }
 
-export type ChatwootPendingSend = {
+export type ChatwootRetry = {
   id: string
-  title: string
-  kind: 'message' | 'conversation' | 'destination'
+  kind: 'message' | 'conversation'
   attemptedAt: number
-  conversationId: number | null
-  contactId: number
-  excerpt: string | null
 }
 
+export type ChatwootPendingSend = {
+  id: string
+  ticketId: string
+  account: string
+  title: string
+  conversationId: number | null
+  contactId: number | null
+  excerpt: string | null
+  canRetry: boolean
+} & (
+  | ChatwootRetry
+  | { kind: 'destination'; attemptedAt: number }
+  | { kind: 'queued'; attemptedAt: null }
+)
+
+const pendingSendsKey = ['chatwoot-pending-sends'] as const
 const recoveryPath = '/api/staff/tickets/chatwoot-recovery'
 export function useChatwootPendingSends() {
   return useQuery({
-    queryKey: ['chatwoot-pending-sends'],
+    queryKey: pendingSendsKey,
     queryFn: () =>
       getJson<{ accountId: number; sends: ChatwootPendingSend[] }>(
         recoveryPath
@@ -192,19 +204,14 @@ export function useChatwootPendingSends() {
 export function useRetryChatwootSend() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({
-      id,
-      kind,
-      attemptedAt,
-    }: Pick<ChatwootPendingSend, 'id' | 'kind' | 'attemptedAt'>) =>
+    mutationFn: ({ id, kind, attemptedAt }: ChatwootRetry) =>
       sendJson<{ result: string }>('POST', recoveryPath, {
         id,
         kind,
         attemptedAt,
         checked: true,
       }),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ['chatwoot-pending-sends'] }),
+    onSuccess: () => client.invalidateQueries({ queryKey: pendingSendsKey }),
   })
 }
 
@@ -229,6 +236,7 @@ export function useTicketAction(
         client.invalidateQueries({ queryKey: ['ticket', ticket.id] }),
         client.invalidateQueries({ queryKey: ['tickets'] }),
         client.invalidateQueries({ queryKey: ['staff-tickets'] }),
+        client.invalidateQueries({ queryKey: pendingSendsKey }),
       ]),
   })
 }
