@@ -162,6 +162,35 @@ class RaftTest(unittest.TestCase):
         )
         self.assertIn('tcp dport 8445 meta skuid != "openbao" reject', enabled)
 
+    def test_support_discovery_checks_the_live_route_only_on_apply(self):
+        tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+        probe = next(task for task in tasks if task["name"] ==
+                     "Verify Staff discovery through this voter's private OpenBao route")
+        self.assertGreater(tasks.index(probe), next(i for i, task in enumerate(tasks) if task["name"] ==
+                           "Apply the OpenBao port guard rules without a service restart"))
+        argv = probe["block"][0]["ansible.builtin.command"]["argv"]
+        self.assertEqual(argv[:6], ["/usr/sbin/runuser", "--user", "openbao", "--", "/usr/bin/curl", "--disable"])
+        self.assertNotIn("--insecure", argv)
+        probe["block"][0]["ansible.builtin.command"]["argv"] = ["/usr/bin/printf", "%s", "{{ discovery_fixture | to_json }}"]
+        issuer = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+        fixture = {"issuer": issuer, "authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+                   "jwks_uri": issuer + "/protocol/openid-connect/certs",
+                   "token_endpoint": issuer + "/protocol/openid-connect/token"}
+        wrong = {**fixture, "token_endpoint": "https://wrong.example/token"}
+        wrong_login = {**fixture, "authorization_endpoint": "https://wrong.example/authorize"}
+        with tempfile.TemporaryDirectory() as tmp:
+            playbook = Path(tmp) / "play.yml"
+            for enabled, body, check, result in ((True, fixture, False, 0), (True, wrong, False, 2),
+                                                  (True, wrong_login, False, 2),
+                                                  (False, wrong, False, 0), (True, wrong, True, 0)):
+                with self.subTest(enabled=enabled, check=check, body=body):
+                    playbook.write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                        "vars": {"openbao_support_oidc_backchannel_enabled": enabled, "discovery_fixture": body},
+                        "tasks": [probe]}]))
+                    command = [str(Path(sys.executable).parent / "ansible-playbook"), "-i", "localhost,", str(playbook)]
+                    run = subprocess.run(command + (["--check"] if check else []), capture_output=True, text=True)
+                    self.assertEqual(run.returncode, result, run.stdout + run.stderr)
+
     def test_snapshot_only_leader_uploads_and_unknown_state_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
