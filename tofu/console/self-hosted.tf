@@ -171,6 +171,8 @@ output "self_hosted_pilot_credentials" {
   description = "Scoped tunnel token and report credentials, delivered to the paired Linux user through the approved secret channel."
   sensitive   = true
   value = var.self_hosted_pilot == null ? null : {
+    account = var.self_hosted_pilot.account
+    id      = var.self_hosted_pilot.id
     tunnel_token = base64encode(jsonencode({
       a = var.account_id
       t = cloudflare_zero_trust_tunnel_cloudflared.self_hosted["pilot"].id

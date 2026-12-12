@@ -1,0 +1,4 @@
+bucket               = "arcforge-platform-tfstate-runner-canary"
+key                  = "terraform.tfstate"
+workspace_key_prefix = "boxes"
+use_lockfile         = true

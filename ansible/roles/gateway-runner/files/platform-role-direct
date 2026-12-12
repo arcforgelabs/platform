@@ -85,13 +85,24 @@ ARCHIVE_CAPTURE_STOPS = (
     (r"the worktree archive (?:contains an unsupported entry|has a hardlink without its original file|could not be read)|"
      r"the archived worktree payload is not a regular file", "archive-worktree-payload-invalid"),
     (r"the backup omits or changes stopped Knowledge or Lossless data", "archive-knowledge-lossless-mismatch"),
-    (r"the Knowledge registry|the Knowledge vault|a Knowledge store|Knowledge SQLite|"
-     r"a restored Lossless file has the wrong size|Lossless SQLite", "archive-knowledge-lossless-invalid"),
+    (r"the Knowledge registry|the Knowledge vault|a Knowledge store|"
+     r"(?:Knowledge registry|Knowledge store|Lossless) (?:has an unsafe SQLite sidecar|SQLite)|"
+     r"a restored Lossless file has the wrong size", "archive-knowledge-lossless-invalid"),
+    (r"a required recovery file or directory is missing", "archive-recovery-file-missing"),
+    (r"a recovery path leaves the restored state or uses a symbolic link|"
+     r"a required recovery folder has a symbolic link|a recovery path is invalid", "archive-recovery-path-invalid"),
+    (r"the restore has [0-9]+ manifests, not 1|the manifest lists [0-9]+ state assets, not 1|"
+     r"the state asset is not a folder inside the restore|the manifest does not name the source state folder",
+     "archive-recovery-manifest-invalid"),
     (r"the backup omits or changes stopped workspace or other agent state", "archive-workspace-mismatch"),
+    (r"the recovery payload contains an unsupported file type|a durable SQLite database could not be compared",
+     "archive-recovery-payload-invalid"),
     (r"the archive has external state or a different service home|a recovery path is outside the archived state|"
      r"a recoverable agent path uses a link outside its archived state", "archive-external-state"),
     (r"the archive filesystem could not be synced", "archive-filesystem-sync-failed"),
-    (r"the Gateway service is not inactive and disabled|the Gateway did not stop", "archive-service-stop-failed"),
+    (r"the Gateway service is not inactive and disabled|the Gateway did not stop|"
+     r"the Gateway service activation timestamp is unavailable|the Gateway restarted during archive verification",
+     "archive-service-stop-failed"),
     (r"the original Gateway service could not be resumed", "archive-service-resume-failed"),
     (r"openclaw backup create exited [1-9][0-9]*", "archive-backup-create-failed"),
     (r"openclaw backup (restore|list) exited [1-9][0-9]*", "archive-backup-read-failed"),
@@ -99,12 +110,21 @@ ARCHIVE_CAPTURE_STOPS = (
     (r"files disappeared during the final archive capture", "archive-source-files-changed"),
     (r"the offsite recovery inspection could not finish", "archive-backup-inspection-incomplete"),
     (r"the previous archive receipt needs reconciliation", "archive-receipt-needs-reconciliation"),
+    (r"The final archive could not be verified\.", "archive-checker-receipt-incomplete"),
+    (r"the pinned archive is missing or its stored size changed|"
+     r"the archive or its source service changed after verification|the worktree verification changed after the archive receipt",
+     "archive-recovery-point-changed"),
+    (r"the Gateway stop for this archive needs reconciliation|the archive cannot prove the original service state",
+     "archive-original-service-state-unknown"),
     (r"Host key verification failed|Permission denied \(publickey\)", "archive-host-ssh-refused"),
     (r"UNREACHABLE!", "archive-host-unreachable"),
     (r"missing; mint the scoped backup key|OpenBao scoped backup writer is missing", "archive-backup-credentials-unavailable"),
     (r"Keycloak request failed; nothing deployed|Keycloak gave no token", "archive-host-access-lookup-unavailable"),
     (r"roboforge_instance\.stdout == roboforge_server_id|roboforge_hostname\.stdout == inventory_hostname",
      "archive-host-identity-mismatch"),
+)
+ARCHIVE_RECEIPT_PARSE_FAILURE = re.compile(
+    r"filter plugin '(?:ansible\.builtin\.)?from_json' failed", re.IGNORECASE
 )
 ARCHIVE_CAPTURE_TASKS = {
     "Read the static hostname": "archive-host-identity-read-failed",
@@ -223,6 +243,7 @@ def archive_capture_stop(journalctl, invocation):
     cleanup_finished = False
     details = None
     summary = None
+    receipt_parse_failed = False
     for line in result.stdout.split("\n"):
         if line.startswith("TASK ["):
             match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
@@ -232,12 +253,16 @@ def archive_capture_stop(journalctl, invocation):
             if task == "Stop the Archive job after capture or recheck fails":
                 cleanup_finished = True
                 summary, details = details, None
+                receipt_parse_failed = False
                 continue
             if task in ARCHIVE_CLEANUP_TASKS:
                 if not cleanup_finished:
                     return ARCHIVE_CLEANUP_TASKS[task]
                 details = None
+                receipt_parse_failed = False
                 continue
+            if task == "Require the verified archive receipt" and receipt_parse_failed and details is None:
+                return "archive-receipt-output-invalid"
             return details or summary or ARCHIVE_CAPTURE_TASKS.get(task, fallback)
         if details is not None:
             continue
@@ -256,6 +281,7 @@ def archive_capture_stop(journalctl, invocation):
         for message in messages:
             if not isinstance(message, str):
                 continue
+            receipt_parse_failed |= bool(ARCHIVE_RECEIPT_PARSE_FAILURE.search(message))
             details = next((code for pattern, code in ARCHIVE_CAPTURE_STOPS if re.search(pattern, message)), None)
             if details is not None:
                 break

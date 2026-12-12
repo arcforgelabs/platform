@@ -1,4 +1,4 @@
-import { type CSSProperties } from 'react'
+import { type CSSProperties, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
@@ -6,6 +6,8 @@ import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -135,9 +137,56 @@ function FootLink({
 // The main agent: the first that is online. The accent tint sits over the
 // card, and the mascot has no fill of its own (the platform mascot rule).
 function AgentTile() {
-  const { data: claws } = useClaws()
+  const { data: claws, isPending, refetch } = useClaws()
+  const [retrying, setRetrying] = useState(false)
   const claw: Claw | undefined =
     claws?.find((c) => c.status === 'online') ?? claws?.[0]
+
+  async function retry() {
+    if (retrying) return
+    setRetrying(true)
+    try {
+      await refetch()
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  return (
+    <>
+      <div role='status' className='sr-only'>
+        {isPending || retrying
+          ? 'Loading agents'
+          : claws === undefined
+            ? 'Couldn’t load agents. Try again.'
+            : claw
+              ? 'Agent loaded'
+              : 'Agent list is empty'}
+      </div>
+      <AgentCard
+        claw={claw}
+        loaded={claws !== undefined}
+        isPending={isPending}
+        retrying={retrying}
+        retry={() => void retry()}
+      />
+    </>
+  )
+}
+
+function AgentCard({
+  claw,
+  loaded,
+  isPending,
+  retrying,
+  retry,
+}: {
+  claw?: Claw
+  loaded: boolean
+  isPending: boolean
+  retrying: boolean
+  retry: () => void
+}) {
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -147,6 +196,47 @@ function AgentTile() {
       text='Every member can use every agent.'
     />
   )
+  if (isPending && !retrying)
+    return (
+      <Tile
+        className={tint}
+        picture={
+          <Skeleton
+            aria-hidden
+            className='size-24 motion-reduce:animate-none'
+          />
+        }
+        title='Loading agents'
+        action={
+          <Skeleton
+            aria-hidden
+            className='h-8 w-24 rounded-full motion-reduce:animate-none'
+          />
+        }
+        foot={foot}
+      />
+    )
+
+  if (!loaded)
+    return (
+      <Tile
+        className={tint}
+        picture={null}
+        title={retrying ? 'Loading agents' : 'Couldn’t load agents'}
+        action={
+          <Button
+            size='sm'
+            className='rounded-full'
+            aria-disabled={retrying}
+            onClick={retry}
+          >
+            {retrying ? 'Retrying' : 'Try again'}
+          </Button>
+        }
+        foot={foot}
+      />
+    )
+
   if (!claw)
     return (
       <Tile

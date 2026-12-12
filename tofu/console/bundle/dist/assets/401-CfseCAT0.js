@@ -1,0 +1,1 @@
+import{t as e}from"./unauthorized-error-CkX0-oBN.js";var t=e;export{t as component};

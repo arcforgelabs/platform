@@ -982,6 +982,26 @@ class RoleSelfTests(unittest.TestCase):
                  "TASK [openclaw-gateway : Return the worktree filesystem and its boot mount to their original mode] *****\n"
                  'fatal: [box]: FAILED! => {"msg": "the worktree archive could not be read"}',
                  "archive-worktree-thaw-failed"),
+                ("[ERROR]: Task failed: Action failed: Archive stopped in Require the verified archive receipt. "
+                 "a required recovery file or directory is missing\n"
+                 "TASK [openclaw-gateway : Stop the Archive job after capture or recheck fails] *****\n"
+                 "[ERROR]: Task failed: Action failed: a required recovery file or directory is missing\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-file-missing"),
+                ("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.assert' failed: "
+                 "Error while resolving value for 'fail_msg': The filter plugin 'ansible.builtin.from_json' "
+                 "failed: Expecting value: line 1 column 1 (char 0)\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-receipt-output-invalid"),
+                ("[ERROR]: Task failed: Error while resolving value for 'fail_msg': 'receipt' is undefined\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-receipt-rejected"),
+                ("[ERROR]: Task failed: Action failed: Lossless has an unsafe SQLite sidecar\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-knowledge-lossless-invalid"),
+                ("[ERROR]: Task failed: Action failed: the restore has 2 manifests, not 1\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-manifest-invalid"),
             ):
                 with self.subTest(expected=expected):
                     run.reset_mock()

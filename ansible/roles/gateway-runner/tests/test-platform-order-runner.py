@@ -5,6 +5,7 @@ Gate: an order builds at most one box, the runner writes and reads only its
 own canonical file, a plan that changes anything but the new box is refused,
 and the runner does not run while any gate is missing.
 """
+import base64
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -2076,6 +2077,63 @@ class StopErrorLines(unittest.TestCase):
             self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
+class StaffClaim(unittest.TestCase):
+    def test_signature_expiry_takeover_and_unsigned_fallback(self):
+        import base64
+        import io
+        import shutil
+        import subprocess
+
+        ssh_keygen = shutil.which("ssh-keygen")
+        self.assertIsNotNone(ssh_keygen)
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(r, "STAFF_CLAIM_SSH_KEYGEN", ssh_keygen):
+            root = Path(temp)
+
+            def signed(runner, generation, key):
+                claim = dict(audience="prod-forge-gateway", runner=runner, grant_id=ORDER_B, box="b11111",
+                             source="a" * 40, changes_sha256="b" * 64, generation=generation,
+                             not_before=100, expires=200)
+                path = root / runner
+                body = json.dumps(claim).encode()
+                path.write_bytes(body)
+                subprocess.run([ssh_keygen, "-Y", "sign", "-f", str(key), "-n", r.STAFF_CLAIM_NAMESPACE, str(path)],
+                               check=True, capture_output=True)
+                signature = path.with_suffix(".sig").read_bytes()
+                envelope = json.dumps({field: base64.b64encode(value).decode()
+                                       for field, value in (("body", body), ("signature", signature))}).encode()
+                return r.read_staff_claim(io.BytesIO(envelope))
+
+            a, b = root / "key-a", root / "key-b"
+            for key in (a, b):
+                subprocess.run([ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
+                               check=True, capture_output=True)
+            old, new = signed("worker-a", 1, a), signed("worker-b", 2, b)
+            pinned_key = lambda key: " ".join(key.with_suffix(".pub").read_text().split()[:2])
+            with mock.patch.object(r, "staff_claim_record", return_value={
+                    "claim": old[0], "public_key": pinned_key(a)}) as record:
+                with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 150):
+                    pass
+                with self.assertRaisesRegex(r.Refused, "expired|superseded"):
+                    with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 200):
+                        self.fail("an expired runner entered the effect boundary")
+                with self.assertRaisesRegex(r.Refused, "signed handoff"):
+                    with r.staff_claim_guard(root, ORDER_B, None):
+                        self.fail("the unsigned gateway timer entered the claimed slot")
+                record.return_value = {"claim": new[0], "public_key": pinned_key(b)}
+                with self.assertRaisesRegex(r.Refused, "superseded"):
+                    with r.staff_claim_guard(root, ORDER_B, old, now=lambda: 150):
+                        self.fail("a superseded runner entered the effect boundary")
+                with self.assertRaisesRegex(r.Refused, "signature refused"):
+                    with r.staff_claim_guard(root, ORDER_B, (new[0], new[1], old[2]), now=lambda: 150):
+                        self.fail("the old runner signed for the replacement")
+                now = iter((199, 200))
+                with self.assertRaisesRegex(r.Refused, "expired during verification"):
+                    with r.staff_claim_guard(root, ORDER_B, new, now=lambda: next(now)):
+                        self.fail("a claim expired while signature verification ran")
+                with r.staff_claim_guard(root, ORDER_B, new, now=lambda: 150):
+                    pass
+
+
 class FixedGrant(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2109,6 +2167,67 @@ class FixedGrant(unittest.TestCase):
     def provision(self, box=None):
         return r.provision_grant(ORDER_B, box or self.box, **self.deps)
 
+    def test_gateway_refuses_a_grant_assigned_to_an_independent_writer(self):
+        root = Path(self.ledger).parent
+        grant = self.g | {"staff_request": True, "slots": {self.box: "Client"}}
+        path = f"config/fixed-grants/{ORDER_B}.json"
+        installed, main = root / "installed", root / "main"
+        for tree in (installed, main):
+            (tree / path).parent.mkdir(parents=True)
+        sha = "a" * 40
+
+        def gh(method, request):
+            self.assertEqual((method, request), ("GET", f"/repos/{r.REPO}/contents/{path}?ref={sha}"))
+            return {"encoding": "base64", "content": base64.b64encode((main / path).read_bytes()).decode()}
+
+        deps = dict(main=lambda: sha, halt=root / "HALT", gh=gh, tofu=mock.Mock())
+        for signed_claim in (None, object()):
+            grant["runner_handoff"] = signed_claim is not None
+            for installed_grant, main_grant, reason in (
+                    (grant, grant | {"write_owner": "runner-takeover-canary"}, "assigned outside the gateway"),
+                    (grant | {"write_owner": "runner-takeover-canary"}, grant, "assigned outside the gateway"),
+                    (grant, grant | {"write_owner": ""}, "assigned outside the gateway"),
+                    (grant, grant | {"write_owner": None}, "assigned outside the gateway"),
+                    (grant, grant | {"monthly_usd_cents": 1500}, "installed grant differs from reviewed main"),
+                    (grant, None, "missing or invalid reviewed grant")):
+                with self.subTest(main=main_grant, signed=signed_claim is not None):
+                    (installed / path).write_text(json.dumps(installed_grant))
+                    (main / path).write_text(json.dumps(main_grant))
+                    with self.assertRaisesRegex(Refused, reason):
+                        r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), installed, sha, deps,
+                                          signed_claim=signed_claim)
+        deps["tofu"].assert_not_called()
+
+    def test_console_grant_check_uses_the_commit_that_supplies_plan_data(self):
+        root = Path(self.ledger).parent
+        path = f"config/fixed-grants/{ORDER_B}.json"
+        (root / path).parent.mkdir(parents=True)
+        grant = self.g | {"staff_request": True, "slots": {self.box: "Client"}}
+        (root / path).write_text(json.dumps(grant))
+        source, console_data = "a" * 40, "b" * 40
+
+        def gh(method, request):
+            if request == f"/repos/{r.REPO}/contents/{path}?ref={source}":
+                selected = grant
+            elif request == f"/repos/{r.REPO}/contents/{path}?ref={console_data}":
+                selected = grant | {"write_owner": "runner-takeover-canary"}
+            else:
+                return dict(state="open", labels=[dict(name="deploy")],
+                            body=f"<!-- fixed-grant:{ORDER_B} -->")
+            return {"encoding": "base64", "content": base64.b64encode(json.dumps(selected).encode()).decode()}
+
+        def register(deps, *_args, **_kwargs):
+            deps["grant"]["setup"][1]()
+
+        deps = dict(main=lambda: source, halt=root / "HALT", state=str(root), gh=gh,
+                    console_lock=contextlib.nullcontext)
+        with mock.patch.object(r, "tick", side_effect=register), \
+                mock.patch.object(r, "console_tree", return_value=contextlib.nullcontext(
+                    (root, "c" * 40, console_data))), mock.patch.object(r, "list_box") as listed:
+            with self.assertRaisesRegex(Refused, "grant changed at console plan data commit"):
+                r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, source, deps)
+            listed.assert_not_called()
+
     def test_production_caller_applies_only_the_reviewed_quote(self):
         import hashlib
         import contextlib
@@ -2136,9 +2255,18 @@ class FixedGrant(unittest.TestCase):
             self.assertTrue(locked)
             self.assertEqual(sha, "latest")
             return contextlib.nullcontext(root)
+        issue = mock.Mock(return_value=dict(
+            state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->"))
+
+        def gh(method, path, *args):
+            if path.startswith(f"/repos/{r.REPO}/contents/config/fixed-grants/"):
+                self.assertIn(path.rsplit("?ref=", 1)[-1], {"sha", "latest"})
+                return {"encoding": "base64", "content": base64.b64encode(
+                    (folder / (ORDER_B + ".json")).read_bytes()).decode()}
+            return issue(method, path, *args)
+
         deps = dict(main=lambda: "latest" if locked else "sha", halt=root / "HALT", state=str(root),
-                    owner=lambda a, u: u == BUYER, gh=mock.Mock(return_value=dict(
-                        state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->")),
+                    owner=lambda a, u: u == BUYER, gh=gh,
                     tofu=tofu, checkout=checkout,
                     console_lock=console_lock, keycloak_new_box=mock.Mock(),
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
@@ -2166,10 +2294,10 @@ class FixedGrant(unittest.TestCase):
             staff_api.report_staff_box.side_effect = None
             # The Deploy closes after plan creation. A fresh request must
             # still be able to reserve the slot once approval is restored.
-            approval = deps["gh"].return_value
-            deps["gh"].side_effect = [approval, approval, approval, dict(approval, state="closed")]
+            approval = issue.return_value
+            issue.side_effect = [approval, approval, approval, dict(approval, state="closed")]
             self.assertEqual(run(), 1)
-            deps["gh"].side_effect = None
+            issue.side_effect = None
             deps["backup_key"].side_effect = [Refused("mint unavailable"), None]
             self.assertEqual(run(), 1)
             # The host apply succeeded, but verification failed. The retry
@@ -2218,6 +2346,76 @@ class FixedGrant(unittest.TestCase):
         self.deps["prepare"] = prepare
         self.provision()
         self.assertEqual(self.writes, [self.box])
+
+    def test_staff_effect_is_durable_before_apply_and_grant_cannot_move(self):
+        import sqlite3
+        from contextlib import closing
+        self.g.update(staff_request=True, slots={self.box: "Client"}, monthly_usd_cents=4000)
+        self.deps.update(source_sha="a" * 40, admit=lambda: None)
+        original_apply = self.deps["apply"]
+
+        def inspect_and_lose_reply(handle):
+            original_apply(handle)
+            with closing(sqlite3.connect(self.ledger)) as db:
+                effect = db.execute(
+                    """SELECT grant_id,box,effect_id,source_sha,changes_sha256,state_scope,host_address
+                       FROM staff_grant_effects""").fetchone()
+            self.assertEqual(effect[:2], (ORDER_B, self.box))
+            self.assertRegex(effect[2], r"^[a-f0-9]{64}$")
+            self.assertEqual(effect[3], "a" * 40)
+            self.assertRegex(effect[4], r"^[a-f0-9]{64}$")
+            self.assertEqual(effect[5], r.box_state(self.box))
+            self.assertEqual(effect[6], f'module.gateway["{self.box}"].module.host.linode_instance.gateway')
+            raise TimeoutError("provider reply lost")
+
+        self.deps["apply"] = inspect_and_lose_reply
+        with self.assertRaises(TimeoutError):
+            self.provision()
+        with self.assertRaises(r.UncertainGrant):
+            self.provision()
+        self.g["slots"] = {"b22222": "Client"}
+        with self.assertRaisesRegex(Refused, "already has a provider effect"):
+            self.provision("b22222")
+        self.assertEqual(self.writes, [self.box])
+
+    def test_older_staff_reservation_still_blocks_a_new_slot(self):
+        import sqlite3
+        from contextlib import closing
+        self.g.update(staff_request=True, slots={self.box: "Client"}, monthly_usd_cents=4000)
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute("""CREATE TABLE reservations (
+                box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
+                cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
+            db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)",
+                       (self.box, ORDER_B, json.dumps(self.g, sort_keys=True), 2000))
+            db.commit()
+        self.g["slots"] = {"b22222": "Client"}
+        self.deps.update(source_sha="a" * 40, admit=lambda: None)
+        with self.assertRaisesRegex(Refused, "already reserved for another slot"):
+            self.provision("b22222")
+        del self.g["staff_request"]
+        self.deps["admit"] = None
+        with self.assertRaisesRegex(Refused, "already reserved for another slot"):
+            self.provision("b22222")
+        self.assertEqual(self.writes, [])
+
+    def test_claim_refusal_after_reservation_never_calls_provider(self):
+        entered = 0
+
+        @contextlib.contextmanager
+        def guard():
+            nonlocal entered
+            entered += 1
+            if entered > 1:
+                raise Refused("runner claim expired")
+            yield
+
+        self.deps["effect_guard"] = guard
+        with self.assertRaisesRegex(Refused, "expired"):
+            self.provision()
+        with self.assertRaises(r.UncertainGrant):
+            self.provision()
+        self.assertEqual(self.writes, [])
 
     def test_replay_budget_and_retirement(self):
         mixed = self.provision()
