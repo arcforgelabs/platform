@@ -54,6 +54,7 @@
   'agents': {'defaults': {'sandbox': {
     'mode': 'all', 'backend': 'docker', 'scope': 'session',
     'workspaceAccess': 'rw',
+    'sessionToolsVisibility': 'all',
     'docker': {'network': 'none', 'image': openclaw_gateway_sandbox_image},
   }}},
   'tools': {
@@ -113,7 +114,9 @@
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
     read ~/.arcforge/secrets.json. 'rw' mounts the agent folder, because memory
-    notes need a writable folder. The also-allow list gives sandboxed chats the
+    notes need a writable folder. Gateway-side session tools follow
+    tools.sessions.visibility ('agent').
+    The also-allow list gives sandboxed chats the
     Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
     same name off the stock deny list. Only 'automations' from the automation
     group: 'group:automation' would also give every chat the gateway tool,

@@ -134,6 +134,7 @@ class BoxSettings(unittest.TestCase):
         self.assertEqual(out['want'].get('agents', {}).get('defaults', {}).pop('decisionModel'),
                          'clawrouter/openai/gpt-6-luna')
         self.assertEqual(get(out['want'], 'tools.sessions.visibility'), 'agent')
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.sessionToolsVisibility'), 'all')
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
 
@@ -143,6 +144,14 @@ class BoxSettings(unittest.TestCase):
                 out = self.merge({'tools': {'sessions': saved}})
                 self.assertEqual(get(out['want'], 'tools.sessions.visibility'), expected)
                 self.assertNotIn('tools.sessions.visibility', out['reset'])
+
+    def test_sandbox_session_tool_visibility_respects_explicit_settings(self):
+        path = 'agents.defaults.sandbox.sessionToolsVisibility'
+        for saved, expected in (({}, 'all'), ({'sessionToolsVisibility': 'spawned'}, 'spawned')):
+            with self.subTest(saved=saved):
+                out = self.merge({'agents': {'defaults': {'sandbox': saved}}})
+                self.assertEqual(get(out['want'], path), expected)
+                self.assertNotIn(path, out['reset'])
 
     def check_changed_box(self, switches, **kwargs):
         recommended = self.merge({}, **kwargs)['recommended']
