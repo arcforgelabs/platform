@@ -66,9 +66,11 @@ class IntegrationTests(unittest.TestCase):
         for slot in client.LOCAL_PILOT_SLOTS:
             wire = "1166 order-replace-key-" + slot
             rows = forced.commands(wire)
+            sitting = "sitting - - | " + wire
             self.assertTrue(forced.takes_input(rows))
             for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
                 self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
+                self.assertEqual(forced.admitted(forced.commands(sitting), account), account == "arc-operator")
                 self.assertEqual(any("local-pilot-plan|local-pilot-apply" in row for row in sudo_rows(account)),
                                  account == "arc-operator")
             for data in (packed, b"null"):
@@ -81,6 +83,8 @@ class IntegrationTests(unittest.TestCase):
                 client.request(wire, {"machine_identity": "prod-arc-haven"}, packed + b"\n")
             with self.assertRaisesRegex(client.Refused, "Haven only"):
                 client.request(wire, {"machine_identity": "prod-gw-c235hc-01"}, packed + b"\n")
+            with self.assertRaisesRegex(client.Refused, "Haven only"):
+                client.request(sitting, {"machine_identity": "prod-gw-c235hc-01"})
 
     def test_reset_id_arities_and_human_view_are_not_generic_routes(self):
         sha, ident = 'a' * 40, 'b' * 64

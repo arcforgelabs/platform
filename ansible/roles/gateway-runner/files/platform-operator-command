@@ -496,10 +496,14 @@ def own_box(rows):
     return False
 
 
+def local_pilot_placement(row):
+    return (row[0] == "/usr/local/sbin/platform-order-setup"
+            and row[-1] in ("local-pilot-plan", "local-pilot-apply"))
+
+
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
-    if (rows[0][0] == "/usr/local/sbin/platform-order-setup"
-            and rows[0][-1] in ("local-pilot-plan", "local-pilot-apply")):
+    if local_pilot_placement(rows[0]):
         return account == "arc-operator"
     if rows[0][1] in KEYCLOAK_TUNNEL_STEPS:
         return account == "arc-operator"
@@ -523,7 +527,8 @@ def admitted(rows, account):
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
             if wire.startswith("support-git-repair ") and account not in ("arc-operator", "roboforge-operator"):
                 return False
-            if (route(wire)[0][1] in KEYCLOAK_TUNNEL_STEPS and account != "arc-operator"):
+            nested = route(wire)[0]
+            if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
                 return False
             if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False

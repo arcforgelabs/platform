@@ -290,7 +290,9 @@ def request(command, config, data=None):
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
-    if keyed and keyed[2] in LOCAL_PILOT_SLOTS and identity != "prod-arc-haven":
+    if identity != "prod-arc-haven" and any(
+            match and match[2] in LOCAL_PILOT_SLOTS
+            for match in (re.fullmatch(KEYED, wire) for wire in (command_checked, *wires))):
         raise Refused("Console Local pilot binding is Arc/Haven only")
     if identity != "prod-arc-haven" and (command_checked.startswith("console-list-b2ka0z ")
             or any(wire.startswith("console-list-b2ka0z ") for wire in wires)):
