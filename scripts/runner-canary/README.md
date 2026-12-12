@@ -23,6 +23,14 @@ Run `test-admission.sql` only in a disposable PostgreSQL database after
 `admission.sql`. It uses synthetic logins and grant data. Production
 transport, credentials, deployment and provider calls are separate work.
 
+`test-integration.py` uses that same disposable Unix-socket database and
+the fixture roles. It requires `PGHOST` under a temporary
+`arcforge-canary-db.*` directory, `PGDATABASE=postgres`, and
+`PSQL_FIXTURE` pointing to the local psql binary. Run it as root in
+disposable Linux so the two runner subprocesses can use distinct UIDs.
+It exercises the assembled bridge, writer and database permit with a
+substitute apply executable and synthetic provider readback.
+
 `writer.py` is the saved-plan entry point for the service. Give it only a
 trusted approval and private, initialized execution directory. Build the
 saved plan there with the dedicated backend from the state PR. Use the
