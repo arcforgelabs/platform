@@ -299,4 +299,22 @@ ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
 ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
 `,
   },
+  {
+    version: 16,
+    d1: ['0040'],
+    sql: `
+CREATE TABLE support_chatwoot_webhook_receipts (
+  receipt TEXT PRIMARY KEY,
+  revision TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_webhook_receipts_expiry
+  ON support_chatwoot_webhook_receipts (expires_at);
+ALTER TABLE support_chatwoot_webhook_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
+`,
+  },
 ]

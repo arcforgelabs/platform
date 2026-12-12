@@ -436,9 +436,9 @@ Use `chatwoot_bridge` for the Chatwoot Cloud account and its approved inbox IDs.
 Set `platform_inbox_id` to the API inbox that requires identity verification.
 The bridge runs with or without the website widget.
 
-1. Apply console database migrations through `0039` on the database the Worker uses before enabling the bridge.
+1. Apply console database migrations through `0040` on the database the Worker uses before enabling the bridge.
 2. Place the three Cloud credentials through the console apply environment as recorded under issue #2278 in the [secret register](../../docs/secrets/register.toml).
-3. Apply the console configuration. Point the Chatwoot account webhook at the console's `/webhooks/chatwoot` endpoint. Enable conversation creation, conversation status changes, message creation and message updates. The Worker verifies the signature and processes the durable queue every minute. When the queue has spare capacity, the Worker rechecks the longest-waiting linked conversation it last reconciled at least 15 minutes ago.
+3. Apply the console configuration. Point the Chatwoot account webhook at the console's `/webhooks/chatwoot` endpoint. Enable conversation creation, conversation status changes, message creation and message updates. The Worker verifies the signature, keeps retry fingerprints for 24 hours and processes the durable queue every minute. When the queue has spare capacity, the Worker rechecks the longest-waiting linked conversation it last reconciled at least 15 minutes ago.
 4. Check a signed-in request and an OpenClaw request. Verify staff replies, closure and reopening in both systems. For an email or SMS request, generate a code from the Chatwoot panel or Staff → Tickets. Send the code in that conversation and redeem it from the intended account's Support page. If the contact's email address or number changed since issuance, generate a fresh code.
 5. For a send with an uncertain outcome, open Staff → Tickets. After 15 minutes the review list links to the relevant Chatwoot conversation or contact. Check the desk before retrying. Platform checks for a receipt again before it queues another attempt.
 

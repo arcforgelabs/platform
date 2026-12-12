@@ -8,6 +8,7 @@ import { json } from './routes/context'
 
 export const CHATWOOT_REVIEW_DELAY = 15 * 60_000
 export const CHATWOOT_RECONCILE_INTERVAL = 15 * 60_000
+const WEBHOOK_RECEIPT_LIFETIME = 24 * 60 * 60_000
 
 export type ChatwootInboundEnv = {
   CHATWOOT_WEBHOOK_SECRET?: string
@@ -40,6 +41,64 @@ export async function enqueueChatwootConversation(
   `
     )
     .bind(...referenceValues(ref), crypto.randomUUID(), now)
+    .run()
+}
+
+async function queueWebhook(
+  db: ConsoleDb,
+  ref: ChatwootSyncHint & { receipt: string; deliveryReceipt?: string },
+  now: number
+) {
+  const revision = crypto.randomUUID()
+  const keys = ref.deliveryReceipt
+    ? [ref.receipt, ref.deliveryReceipt]
+    : [ref.receipt]
+  const receipt = db.prepare(`
+    INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
+    WHERE support_chatwoot_webhook_receipts.expires_at <= ?
+  `)
+  await db.batch([
+    ...keys.map((key) =>
+      receipt.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+    ),
+    db
+      .prepare(
+        `
+        INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+        SELECT ?, ?, ?, revision, ? FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?
+          AND EXISTS (SELECT 1 FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?)
+        ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+          revision = excluded.revision, available_at = excluded.available_at
+      `
+      )
+      .bind(
+        ...referenceValues(ref),
+        now,
+        ref.receipt,
+        revision,
+        ref.deliveryReceipt ?? ref.receipt,
+        revision
+      ),
+  ])
+}
+
+export async function pruneChatwootWebhookReceipts(
+  db: ConsoleDb,
+  now = Date.now()
+) {
+  await db
+    .prepare(
+      `
+    DELETE FROM support_chatwoot_webhook_receipts
+     WHERE receipt IN (
+       SELECT receipt FROM support_chatwoot_webhook_receipts
+        WHERE expires_at <= ? ORDER BY expires_at LIMIT 500
+     ) AND expires_at <= ?
+  `
+    )
+    .bind(now, now)
     .run()
 }
 
@@ -203,7 +262,7 @@ export async function handleChatwootInbound(
     if (reference) {
       const queue = db()
       if (!queue) return json({ error: 'webhook temporarily unavailable' }, 503)
-      await enqueueChatwootConversation(queue, reference, now)
+      await queueWebhook(queue, reference, now)
     }
     return new Response(null, { status: 204 })
   } catch (error) {

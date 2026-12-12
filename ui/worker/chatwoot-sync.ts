@@ -11,6 +11,7 @@ import {
   claimChatwootConversation,
   completeChatwootConversation,
   enqueueChatwootRecheck,
+  pruneChatwootWebhookReceipts,
   retryChatwootConversation,
   type ClaimedConversation,
 } from './chatwoot-inbound'
@@ -314,6 +315,7 @@ export async function flushChatwootInbound(
   const provision = chatwootProvisionConfig(env)
   const syncToDesk = chatwootStatusConfigured(env)
   const outcomes = await Promise.allSettled([
+    pruneChatwootWebhookReceipts(db),
     (async () => {
       const result = await processChatwootInbound(
         db,

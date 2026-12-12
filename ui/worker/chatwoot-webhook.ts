@@ -28,6 +28,10 @@ const CONVERSATION_EVENTS = new Set([
   'conversation_status_changed',
 ])
 const encoder = new TextEncoder()
+type VerifiedChatwootWebhook = ChatwootSyncHint & {
+  receipt: string
+  deliveryReceipt?: string
+}
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   if (!request.body) throw new ChatwootWebhookError(400, 'missing webhook body')
@@ -116,7 +120,7 @@ export async function receiveChatwootWebhook(
   request: Request,
   config: WebhookConfig,
   now = Math.floor(Date.now() / 1000)
-): Promise<ChatwootSyncHint | null> {
+): Promise<VerifiedChatwootWebhook | null> {
   const timestamp = request.headers.get('X-Chatwoot-Timestamp') ?? ''
   const signature = /^sha256=([a-f0-9]{64})$/.exec(
     request.headers.get('X-Chatwoot-Signature') ?? ''
@@ -142,18 +146,38 @@ export async function receiveChatwootWebhook(
     encoder.encode(config.secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['verify']
+    ['verify', 'sign']
   )
   if (!(await crypto.subtle.verify('HMAC', key, supplied, signed)))
     throw new ChatwootWebhookError(401, 'invalid webhook signature')
 
+  let reference: ChatwootSyncHint | null
   try {
     const text = new TextDecoder('utf-8', {
       fatal: true,
       ignoreBOM: false,
     }).decode(body)
-    return syncHint(JSON.parse(text) as unknown, config)
+    reference = syncHint(JSON.parse(text) as unknown, config)
   } catch {
     throw new ChatwootWebhookError(400, 'invalid webhook body')
   }
+  if (!reference) return null
+
+  // The signature covers timestamp and body. The unsigned delivery ID can
+  // only supplement it to recognize the same delivery re-signed by Chatwoot.
+  const result = { ...reference, receipt: signature }
+  const delivery = request.headers.get('X-Chatwoot-Delivery') ?? ''
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
+    return result
+  const receiptPrefix = encoder.encode(
+    `chatwoot-delivery-v1.${delivery.toLowerCase()}.`
+  )
+  const receiptBytes = new Uint8Array(receiptPrefix.length + body.length)
+  receiptBytes.set(receiptPrefix)
+  receiptBytes.set(body, receiptPrefix.length)
+  const mac = await crypto.subtle.sign('HMAC', key, receiptBytes)
+  const deliveryReceipt = Array.from(new Uint8Array(mac), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
+  return { ...result, deliveryReceipt }
 }

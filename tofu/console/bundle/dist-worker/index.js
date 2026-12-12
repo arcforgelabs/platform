@@ -2621,25 +2621,44 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
     encoder2.encode(config.secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["verify"]
+    ["verify", "sign"]
   );
   if (!await crypto.subtle.verify("HMAC", key, supplied, signed))
     throw new ChatwootWebhookError(401, "invalid webhook signature");
+  let reference;
   try {
     const text6 = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: false
     }).decode(body8);
-    return syncHint(JSON.parse(text6), config);
+    reference = syncHint(JSON.parse(text6), config);
   } catch {
     throw new ChatwootWebhookError(400, "invalid webhook body");
   }
+  if (!reference) return null;
+  const result = { ...reference, receipt: signature };
+  const delivery = request.headers.get("X-Chatwoot-Delivery") ?? "";
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
+    return result;
+  const receiptPrefix = encoder2.encode(
+    `chatwoot-delivery-v1.${delivery.toLowerCase()}.`
+  );
+  const receiptBytes = new Uint8Array(receiptPrefix.length + body8.length);
+  receiptBytes.set(receiptPrefix);
+  receiptBytes.set(body8, receiptPrefix.length);
+  const mac = await crypto.subtle.sign("HMAC", key, receiptBytes);
+  const deliveryReceipt = Array.from(
+    new Uint8Array(mac),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  return { ...result, deliveryReceipt };
 }
 __name(receiveChatwootWebhook, "receiveChatwootWebhook");
 
 // worker/chatwoot-inbound.ts
 var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
 var CHATWOOT_RECONCILE_INTERVAL = 15 * 6e4;
+var WEBHOOK_RECEIPT_LIFETIME = 24 * 60 * 6e4;
 function referenceValues(ref) {
   return [ref.accountId, ref.inboxId, ref.conversationId];
 }
@@ -2656,6 +2675,50 @@ async function enqueueChatwootConversation(db, ref, now = Date.now()) {
   ).bind(...referenceValues(ref), crypto.randomUUID(), now).run();
 }
 __name(enqueueChatwootConversation, "enqueueChatwootConversation");
+async function queueWebhook(db, ref, now) {
+  const revision = crypto.randomUUID();
+  const keys = ref.deliveryReceipt ? [ref.receipt, ref.deliveryReceipt] : [ref.receipt];
+  const receipt = db.prepare(`
+    INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
+    WHERE support_chatwoot_webhook_receipts.expires_at <= ?
+  `);
+  await db.batch([
+    ...keys.map(
+      (key) => receipt.bind(key, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+    ),
+    db.prepare(
+      `
+        INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+        SELECT ?, ?, ?, revision, ? FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?
+          AND EXISTS (SELECT 1 FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?)
+        ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+          revision = excluded.revision, available_at = excluded.available_at
+      `
+    ).bind(
+      ...referenceValues(ref),
+      now,
+      ref.receipt,
+      revision,
+      ref.deliveryReceipt ?? ref.receipt,
+      revision
+    )
+  ]);
+}
+__name(queueWebhook, "queueWebhook");
+async function pruneChatwootWebhookReceipts(db, now = Date.now()) {
+  await db.prepare(
+    `
+    DELETE FROM support_chatwoot_webhook_receipts
+     WHERE receipt IN (
+       SELECT receipt FROM support_chatwoot_webhook_receipts
+        WHERE expires_at <= ? ORDER BY expires_at LIMIT 500
+     ) AND expires_at <= ?
+  `
+  ).bind(now, now).run();
+}
+__name(pruneChatwootWebhookReceipts, "pruneChatwootWebhookReceipts");
 async function enqueueChatwootRecheck(db, scope, now = Date.now()) {
   const inboxes = [...scope.inboxIds];
   if (!inboxes.length) return false;
@@ -2767,7 +2830,7 @@ async function handleChatwootInbound(request, env, db, now = Date.now()) {
     if (reference) {
       const queue = db();
       if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
-      await enqueueChatwootConversation(queue, reference, now);
+      await queueWebhook(queue, reference, now);
     }
     return new Response(null, { status: 204 });
   } catch (error) {
@@ -3725,6 +3788,7 @@ async function flushChatwootInbound(env, db) {
   const provision = chatwootProvisionConfig(env);
   const syncToDesk = chatwootStatusConfigured(env);
   const outcomes = await Promise.allSettled([
+    pruneChatwootWebhookReceipts(db),
     (async () => {
       const result = await processChatwootInbound(
         db,
@@ -29823,6 +29887,24 @@ ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
     sql: `
 ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
 ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
+`
+  },
+  {
+    version: 16,
+    d1: ["0040"],
+    sql: `
+CREATE TABLE support_chatwoot_webhook_receipts (
+  receipt TEXT PRIMARY KEY,
+  revision TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_webhook_receipts_expiry
+  ON support_chatwoot_webhook_receipts (expires_at);
+ALTER TABLE support_chatwoot_webhook_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
 `
   }
 ];

@@ -43,7 +43,12 @@ describe('Chatwoot webhook admission', () => {
     )
     await expect(
       receiveChatwootWebhook(signedRequest(raw), config, now)
-    ).resolves.toEqual({ accountId: 42, inboxId: 7, conversationId: 113 })
+    ).resolves.toEqual({
+      accountId: 42,
+      inboxId: 7,
+      conversationId: 113,
+      receipt: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
     await expect(
       receiveChatwootWebhook(signedRequest(raw, now, raw + ' '), config, now)
     ).rejects.toMatchObject({ status: 401 })
@@ -89,7 +94,7 @@ describe('Chatwoot webhook admission', () => {
           config,
           now
         )
-      ).resolves.toEqual(hint)
+      ).resolves.toMatchObject(hint)
     }
   })
 

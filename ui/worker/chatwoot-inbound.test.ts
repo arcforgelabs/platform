@@ -4,12 +4,15 @@ import {
   claimChatwootConversation,
   completeChatwootConversation,
   enqueueChatwootConversation,
+  handleChatwootInbound,
+  pruneChatwootWebhookReceipts,
   retryChatwootConversation,
 } from './chatwoot-inbound'
 import { consoleData } from './data'
-import type { ConsoleDb } from './db'
+import { pgDatabase, type ConsoleDb } from './db'
 import worker, { type Env } from './index'
 import { migratedD1 } from './pg/d1-migrated'
+import { testPools } from './pg/test-pool'
 
 const scope = { accountId: 42, inboxId: 7, conversationId: 113 }
 const secret = 'fixture-signing-secret'
@@ -39,6 +42,7 @@ beforeAll(async () => {
 }, 60_000)
 
 beforeEach(async () => {
+  await db.prepare('DELETE FROM support_chatwoot_webhook_receipts').run()
   await db.prepare('DELETE FROM support_chatwoot_inbound').run()
 })
 
@@ -46,8 +50,13 @@ afterAll(async () => {
   await fixture?.dispose()
 })
 
-function request(payload: unknown, signingKey = secret) {
-  const timestamp = Math.floor(Date.now() / 1000)
+function request(
+  payload: unknown,
+  signingKey = secret,
+  now = Date.now(),
+  deliveryId = crypto.randomUUID()
+) {
+  const timestamp = Math.floor(now / 1000)
   const body = JSON.stringify(payload)
   const signature = createHmac('sha256', signingKey)
     .update(`${timestamp}.${body}`)
@@ -57,6 +66,7 @@ function request(payload: unknown, signingKey = secret) {
     headers: {
       'X-Chatwoot-Timestamp': String(timestamp),
       'X-Chatwoot-Signature': `sha256=${signature}`,
+      'X-Chatwoot-Delivery': deliveryId,
       'Content-Type': 'application/json',
     },
     body,
@@ -102,6 +112,108 @@ it('leaves a signal arriving during reconciliation ready for another pass', asyn
   expect(second!.revision).not.toBe(first!.revision)
   await completeChatwootConversation(db, second!)
   expect(await claimChatwootConversation(db, 101, 30)).toBeNull()
+})
+
+it('deduplicates a re-signed retry while leased and after completion', async () => {
+  const now = Date.now()
+  const delivery = crypto.randomUUID()
+  const receive = (payload: unknown, at: number, id = delivery) =>
+    handleChatwootInbound(request(payload, secret, at, id), env, () => db, at)
+  const initial = await Promise.all([receive(event, now), receive(event, now)])
+  expect(initial.map(({ status }) => status)).toEqual([204, 204])
+  const first = await claimChatwootConversation(db, now)
+  expect(first).toMatchObject(scope)
+  expect((await receive(event, now + 1_000)).status).toBe(204)
+  await completeChatwootConversation(db, first!)
+  expect(await claimChatwootConversation(db, now + 1_000)).toBeNull()
+  expect((await receive(event, now + 1_000, crypto.randomUUID())).status).toBe(
+    204
+  )
+  expect((await receive(event, now + 2_000)).status).toBe(204)
+  expect(await claimChatwootConversation(db, now + 2_000)).toBeNull()
+  expect((await receive({ ...event, id: 54 }, now + 3_000)).status).toBe(204)
+  expect(await claimChatwootConversation(db, now + 3_000)).toMatchObject(scope)
+})
+
+it('accepts a new delivery when an edited message returns to its original content', async () => {
+  const now = Date.now()
+  const first = { ...event, event: 'message_updated', content: 'Original' }
+  const next = { ...first, content: 'Changed' }
+  const revisions: string[] = []
+  for (const [index, payload] of [first, next, first].entries()) {
+    const at = now + index * 1_000
+    const response = await handleChatwootInbound(
+      request(payload, secret, at),
+      env,
+      () => db,
+      at
+    )
+    expect(response.status).toBe(204)
+    const claimed = await claimChatwootConversation(db, at)
+    expect(claimed).toMatchObject(scope)
+    revisions.push(claimed!.revision)
+    await completeChatwootConversation(db, claimed!)
+  }
+  expect(new Set(revisions).size).toBe(3)
+})
+
+it('rolls receipts back with the queue write and deduplicates concurrent attempts on Postgres', async () => {
+  const pools = await testPools()
+  try {
+    const system = pgDatabase(pools.system, { role: 'system' })
+    const failing: ConsoleDb = {
+      prepare: system.prepare.bind(system),
+      batch: (statements) =>
+        system.batch([...statements, system.prepare('SELECT 1 / 0')]),
+    }
+    const now = Date.now()
+    const delivery = crypto.randomUUID()
+    const receive = (data: ConsoleDb, at: number) =>
+      handleChatwootInbound(
+        request(event, secret, at, delivery),
+        env,
+        () => data,
+        at
+      )
+    await expect(receive(failing, now)).rejects.toThrow('division by zero')
+    expect(await claimChatwootConversation(system, now)).toBeNull()
+    const attempts = await Promise.all([
+      receive(system, now),
+      receive(system, now + 1_000),
+    ])
+    expect(attempts.map(({ status }) => status)).toEqual([204, 204])
+    const claim = await claimChatwootConversation(system, now + 1_000)
+    expect(claim).toMatchObject(scope)
+    await completeChatwootConversation(system, claim!)
+    await receive(system, now + 2_000)
+    expect(await claimChatwootConversation(system, now + 2_000)).toBeNull()
+  } finally {
+    await pools.pg.close()
+  }
+}, 60_000)
+
+it('removes expired receipts and accepts a freshly signed event after retention ends', async () => {
+  const now = Date.now()
+  const receive = (at: number) =>
+    handleChatwootInbound(request(event, secret, at), env, () => db, at)
+  await receive(now)
+  await completeChatwootConversation(
+    db,
+    (await claimChatwootConversation(db, now))!
+  )
+  const nextDay = now + 24 * 60 * 60_000
+  await pruneChatwootWebhookReceipts(db, nextDay - 1)
+  const count = () =>
+    db
+      .prepare(
+        'SELECT COUNT(*) AS count FROM support_chatwoot_webhook_receipts'
+      )
+      .first()
+  expect(await count()).toMatchObject({ count: 2 })
+  await pruneChatwootWebhookReceipts(db, nextDay)
+  expect(await count()).toMatchObject({ count: 0 })
+  expect((await receive(nextDay)).status).toBe(204)
+  expect(await claimChatwootConversation(db, nextDay)).toMatchObject(scope)
 })
 
 it('recovers an expired lease and ignores stale completion and retry calls', async () => {
