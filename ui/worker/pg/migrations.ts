@@ -284,4 +284,11 @@ CREATE INDEX support_chatwoot_links_reconcile
   ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
 `,
   },
+  {
+    version: 14,
+    d1: ['0038'],
+    sql: `
+ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
+`,
+  },
 ]

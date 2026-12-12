@@ -90,7 +90,17 @@ function chatwoot() {
     status: 'resolved',
     updated_at: 1797089000.25,
     additional_attributes: { mail_subject: '' },
-    meta: { sender: { id: 500 }, channel: 'Channel::Api' },
+    last_non_activity_message: {
+      conversation: { contact_inbox: { source_id: '+61400000001' } },
+    },
+    meta: {
+      sender: {
+        id: 500,
+        email: 'customer@example.test',
+        phone_number: '+61400000001',
+      },
+      channel: 'Channel::Api',
+    },
   }
   let messages = [
     message(1, 'Staff replied.'),
@@ -163,7 +173,27 @@ function chatwoot() {
       messages = value
     },
     setContact(id: number) {
-      snapshot = { ...snapshot, meta: { ...snapshot.meta, sender: { id } } }
+      snapshot = {
+        ...snapshot,
+        meta: { ...snapshot.meta, sender: { ...snapshot.meta.sender, id } },
+      }
+    },
+    setContactAddress(email: string, phone_number: string) {
+      snapshot = {
+        ...snapshot,
+        meta: {
+          ...snapshot.meta,
+          sender: { ...snapshot.meta.sender, email, phone_number },
+        },
+      }
+    },
+    setSmsDestination(sourceId: string) {
+      snapshot = {
+        ...snapshot,
+        last_non_activity_message: {
+          conversation: { contact_inbox: { source_id: sourceId } },
+        },
+      }
     },
     setChannel(channel: string) {
       snapshot = { ...snapshot, meta: { ...snapshot.meta, channel } }
@@ -347,6 +377,49 @@ it('replaces an SMS code and rejects expiry or changes to the remote contact', a
     claimChatwootTicket(db, desk.reader, { ...input, code: reissued.code })
   ).rejects.toThrow('invalid')
   expect(await processChatwootInbound(db, desk.reader)).toBe('idle')
+})
+
+it.each(['Channel::Email', 'Channel::TwilioSms'])(
+  'requires a fresh code when the destination changes on the same %s contact',
+  async (channel) => {
+    const desk = chatwoot()
+    desk.setChannel(channel)
+    const issued = await issueChatwootClaim(db, desk.reader, ref)
+    if (channel === 'Channel::Email') {
+      desk.setContactAddress('new@example.test', '+61400000001')
+    } else {
+      desk.setSmsDestination('+61400000002')
+    }
+    const input = { account: 'ctest1', uid: 'signed-user', name: 'Customer' }
+    await expect(
+      claimChatwootTicket(db, desk.reader, { ...input, code: issued.code })
+    ).rejects.toThrow('invalid')
+
+    const { code } = await issueChatwootClaim(db, desk.reader, ref)
+    await expect(
+      claimChatwootTicket(db, desk.reader, { ...input, code })
+    ).resolves.toHaveProperty('id')
+    expect(
+      await db
+        .prepare('SELECT address_proof FROM support_chatwoot_claims')
+        .first()
+    ).toEqual({ address_proof: null })
+  }
+)
+
+it('accepts an SMS code after the profile phone changes if the inbox destination is unchanged', async () => {
+  const desk = chatwoot()
+  desk.setChannel('Channel::TwilioSms')
+  const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  desk.setContactAddress('customer@example.test', '+61400000002')
+  await expect(
+    claimChatwootTicket(db, desk.reader, {
+      code,
+      account: 'ctest1',
+      uid: 'signed-user',
+      name: 'Customer',
+    })
+  ).resolves.toHaveProperty('id')
 })
 
 it('delivers a Platform reply on a linked SMS request as one staff note', async () => {

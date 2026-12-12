@@ -10,6 +10,7 @@ export type ChatwootConversation = {
   contactId: number
   verifiedIdentifier: string | null
   channel: string | null
+  externalAddress?: string
   emailSubject?: string
 }
 
@@ -293,6 +294,19 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       const sender = object(meta.sender)
       if (!positiveId(sender.id))
         throw new ChatwootApiError(502, 'Chatwoot conversation has no contact')
+      const channel = typeof meta.channel === 'string' ? meta.channel : null
+      const externalChannel = chatwootExternalChannel(channel)
+      let externalAddress = externalChannel === 'email' ? sender.email : null
+      if (externalChannel === 'sms') {
+        const lastMessage = Array.isArray(payload.messages)
+          ? payload.messages[0]
+          : undefined
+        const message = object(
+          payload.last_non_activity_message ?? lastMessage ?? {}
+        )
+        const conversation = object(message.conversation ?? {})
+        externalAddress = object(conversation.contact_inbox ?? {}).source_id
+      }
       const emailSubject =
         meta.channel === 'Channel::Email'
           ? object(payload.additional_attributes ?? {}).mail_subject
@@ -309,7 +323,10 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           ? payload.last_message_at
           : null,
         contactId: sender.id,
-        channel: typeof meta.channel === 'string' ? meta.channel : null,
+        channel,
+        ...(typeof externalAddress === 'string' && externalAddress.trim()
+          ? { externalAddress: externalAddress.trim().toLowerCase() }
+          : {}),
         ...(subject ? { emailSubject: subject } : {}),
         verifiedIdentifier:
           meta.hmac_verified === true &&
@@ -608,6 +625,7 @@ async function readConversationMessages(
         latest.state !== current.state ||
         latest.contactId !== current.contactId ||
         latest.channel !== current.channel ||
+        latest.externalAddress !== current.externalAddress ||
         latest.verifiedIdentifier !== current.verifiedIdentifier
       )
         throw new ChatwootApiError(

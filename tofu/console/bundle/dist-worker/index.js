@@ -2162,6 +2162,17 @@ function createChatwootReader(config, fetchImpl = fetch) {
       const sender = object(meta.sender);
       if (!positiveId(sender.id))
         throw new ChatwootApiError(502, "Chatwoot conversation has no contact");
+      const channel = typeof meta.channel === "string" ? meta.channel : null;
+      const externalChannel = chatwootExternalChannel(channel);
+      let externalAddress = externalChannel === "email" ? sender.email : null;
+      if (externalChannel === "sms") {
+        const lastMessage = Array.isArray(payload.messages) ? payload.messages[0] : void 0;
+        const message2 = object(
+          payload.last_non_activity_message ?? lastMessage ?? {}
+        );
+        const conversation = object(message2.conversation ?? {});
+        externalAddress = object(conversation.contact_inbox ?? {}).source_id;
+      }
       const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
       const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
       return {
@@ -2170,7 +2181,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
         updatedAt: payload.updated_at,
         lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
         contactId: sender.id,
-        channel: typeof meta.channel === "string" ? meta.channel : null,
+        channel,
+        ...typeof externalAddress === "string" && externalAddress.trim() ? { externalAddress: externalAddress.trim().toLowerCase() } : {},
         ...subject ? { emailSubject: subject } : {},
         verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
       };
@@ -2376,7 +2388,7 @@ async function readConversationMessages(reader, link, privateReceipts) {
     for (const message2 of page.messages) messages2.set(message2.id, message2);
     if (page.before === null) {
       const latest3 = await reader.conversation(link);
-      if (latest3.updatedAt !== current2.updatedAt || latest3.lastMessageAt !== current2.lastMessageAt || latest3.state !== current2.state || latest3.contactId !== current2.contactId || latest3.channel !== current2.channel || latest3.verifiedIdentifier !== current2.verifiedIdentifier)
+      if (latest3.updatedAt !== current2.updatedAt || latest3.lastMessageAt !== current2.lastMessageAt || latest3.state !== current2.state || latest3.contactId !== current2.contactId || latest3.channel !== current2.channel || latest3.externalAddress !== current2.externalAddress || latest3.verifiedIdentifier !== current2.verifiedIdentifier)
         throw new ChatwootApiError(
           409,
           "Chatwoot conversation changed during reconciliation"
@@ -2892,18 +2904,24 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
   });
   const channel = chatwootExternalChannel(current2.channel);
   if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
+  if (!current2.externalAddress)
+    throw new HttpError(
+      400,
+      "This conversation has no contact address for the selected channel."
+    );
   const code = hex(crypto.getRandomValues(new Uint8Array(16)));
   const issued = await db.prepare(
     `
       INSERT INTO support_chatwoot_claims
-        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, expires_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?
+        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, address_proof, expires_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
        WHERE NOT EXISTS (
          SELECT 1 FROM support_chatwoot_links WHERE account_id = ? AND conversation_id = ?
        )
       ON CONFLICT (account_id, conversation_id) DO UPDATE SET
         inbox_id = excluded.inbox_id, contact_id = excluded.contact_id,
-        channel = excluded.channel, code_digest = excluded.code_digest, expires_at = excluded.expires_at
+        channel = excluded.channel, code_digest = excluded.code_digest, address_proof = excluded.address_proof,
+        expires_at = excluded.expires_at
       WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
     `
   ).bind(
@@ -2913,6 +2931,7 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
     current2.contactId,
     channel,
     await digest(code),
+    await digest(JSON.stringify([code, current2.externalAddress])),
     now + LIFETIME,
     ref.accountId,
     ref.conversationId
@@ -2928,7 +2947,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   const codeDigest = await digest(code);
   const stored = await db.prepare(
     `
-      SELECT account_id, inbox_id, conversation_id, contact_id, channel
+      SELECT account_id, inbox_id, conversation_id, contact_id, channel, address_proof
         FROM support_chatwoot_claims
        WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
     `
@@ -2944,7 +2963,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
       throw unavailable();
     throw error;
   });
-  if (current2.contactId !== stored.contact_id || chatwootExternalChannel(current2.channel) !== stored.channel)
+  if (current2.contactId !== stored.contact_id || chatwootExternalChannel(current2.channel) !== stored.channel || !current2.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current2.externalAddress])))
     throw unavailable();
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
@@ -2952,7 +2971,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   const [take] = await db.batch([
     db.prepare(
       `
-      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?
+      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?, address_proof = NULL
        WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
          AND NOT EXISTS (
            SELECT 1 FROM support_chatwoot_links
@@ -29577,6 +29596,13 @@ CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id
 ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX support_chatwoot_links_reconcile
   ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
+`
+  },
+  {
+    version: 14,
+    d1: ["0038"],
+    sql: `
+ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
 `
   }
 ];

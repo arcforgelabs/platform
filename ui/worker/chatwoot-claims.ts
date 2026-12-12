@@ -20,6 +20,7 @@ type Claim = {
   conversation_id: number
   contact_id: number
   channel: Channel
+  address_proof: string | null
 }
 
 const CODE = /^[a-f0-9]{32}$/
@@ -72,19 +73,25 @@ export async function issueChatwootClaim(
   })
   const channel = chatwootExternalChannel(current.channel)
   if (!channel) throw new HttpError(400, 'Pick an email or SMS conversation.')
+  if (!current.externalAddress)
+    throw new HttpError(
+      400,
+      'This conversation has no contact address for the selected channel.'
+    )
   const code = hex(crypto.getRandomValues(new Uint8Array(16)))
   const issued = await db
     .prepare(
       `
       INSERT INTO support_chatwoot_claims
-        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, expires_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?
+        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, address_proof, expires_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
        WHERE NOT EXISTS (
          SELECT 1 FROM support_chatwoot_links WHERE account_id = ? AND conversation_id = ?
        )
       ON CONFLICT (account_id, conversation_id) DO UPDATE SET
         inbox_id = excluded.inbox_id, contact_id = excluded.contact_id,
-        channel = excluded.channel, code_digest = excluded.code_digest, expires_at = excluded.expires_at
+        channel = excluded.channel, code_digest = excluded.code_digest, address_proof = excluded.address_proof,
+        expires_at = excluded.expires_at
       WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
     `
     )
@@ -95,6 +102,7 @@ export async function issueChatwootClaim(
       current.contactId,
       channel,
       await digest(code),
+      await digest(JSON.stringify([code, current.externalAddress])),
       now + LIFETIME,
       ref.accountId,
       ref.conversationId
@@ -118,7 +126,7 @@ export async function claimChatwootTicket(
   const stored = await db
     .prepare(
       `
-      SELECT account_id, inbox_id, conversation_id, contact_id, channel
+      SELECT account_id, inbox_id, conversation_id, contact_id, channel, address_proof
         FROM support_chatwoot_claims
        WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
     `
@@ -139,7 +147,10 @@ export async function claimChatwootTicket(
   })
   if (
     current.contactId !== stored.contact_id ||
-    chatwootExternalChannel(current.channel) !== stored.channel
+    chatwootExternalChannel(current.channel) !== stored.channel ||
+    !current.externalAddress ||
+    stored.address_proof !==
+      (await digest(JSON.stringify([code, current.externalAddress])))
   )
     throw unavailable()
   const ticket = newTicketId()
@@ -152,7 +163,7 @@ export async function claimChatwootTicket(
     db
       .prepare(
         `
-      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?
+      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?, address_proof = NULL
        WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
          AND NOT EXISTS (
            SELECT 1 FROM support_chatwoot_links
