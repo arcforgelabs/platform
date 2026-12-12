@@ -19,6 +19,8 @@
 // Each staff change is also written to the customer's audit list.
 import { audit } from '../audit'
 import { authorize, blockedFrom, blockedPath, HttpError } from '../authz'
+import { ChatwootApiError } from '../chatwoot-api'
+import { claimChatwootTicket, issueChatwootClaim } from '../chatwoot-claims'
 import { parseClaws } from '../claws'
 import type { ConsoleDb } from '../db'
 import { authorizeStaff } from '../staff'
@@ -47,6 +49,7 @@ const ACCOUNT = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets${TAIL}`
 )
 const STAFF = new RegExp(`^/api/staff/tickets${TAIL}`)
+const CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const PICK_BOX = "Pick one of the account's agents, or none."
 
@@ -69,11 +72,79 @@ async function accountBox(
 
 export const handleTickets: Route = async (request, ctx) => {
   const path = ctx.url.pathname
+  const claim = CLAIM.exec(path)
+  if (claim || path === '/api/staff/tickets/issue-claim') {
+    if (request.method !== 'POST')
+      return json({ error: 'method not allowed' }, 405)
+    try {
+      return claim
+        ? await claimRoute(request, ctx, claim[1])
+        : await issueClaimRoute(request, ctx)
+    } catch (error) {
+      if (error instanceof ChatwootApiError)
+        return json({ error: 'Support inbox is temporarily unavailable.' }, 502)
+      throw error
+    }
+  }
   const staff = STAFF.exec(path)
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3])
   const m = ACCOUNT.exec(path)
   if (!m) return null
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4])
+}
+
+async function issueClaimRoute(request: Request, ctx: RouteContext) {
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!ctx.data || !desk)
+    throw new HttpError(404, 'Support inbox is not connected.')
+  const body = await readBody(
+    request,
+    ['inboxId', 'conversationId'],
+    'Send an inbox and conversation ID.'
+  )
+  const { inboxId, conversationId } = body
+  if (
+    typeof inboxId !== 'number' ||
+    !Number.isSafeInteger(inboxId) ||
+    inboxId < 1 ||
+    typeof conversationId !== 'number' ||
+    !Number.isSafeInteger(conversationId) ||
+    conversationId < 1
+  )
+    throw new HttpError(400, 'Enter valid inbox and conversation IDs.')
+  const issued = await issueChatwootClaim(ctx.data.system(), desk.reader, {
+    accountId: desk.accountId,
+    inboxId,
+    conversationId,
+  })
+  return json(issued, 201)
+}
+
+async function claimRoute(
+  request: Request,
+  ctx: RouteContext,
+  account: string
+) {
+  if (!ctx.dir || !ctx.data) throw new HttpError(404, 'not found')
+  const uid = ctx.identity.uid
+  if (!uid) throw new HttpError(404, 'not found')
+  await authorize(ctx.dir, ctx.identity, account, 'support.tickets')
+  const desk = ctx.chatwootClaims?.()
+  if (!desk) throw new HttpError(404, 'Support inbox is not connected.')
+  const body = await readBody(request, ['code'], 'Send a support code.')
+  if (typeof body.code !== 'string' || body.code.length > 64)
+    throw new HttpError(400, 'Enter a support code.')
+  // The code is scoped to one external conversation and must be looked up
+  // before any Platform account ID exists on its row.
+  const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
+    code: body.code,
+    account,
+    uid,
+    name: ctx.identity.name || 'Customer',
+  })
+  await audit(ctx, account, 'support.claim', ticket.id)
+  return json({ ticket }, 201)
 }
 
 async function openTicketSession(

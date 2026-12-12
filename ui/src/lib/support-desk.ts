@@ -11,6 +11,10 @@ export function identifierFrom(
   origin: string,
   event: MessageEvent
 ): string | null | undefined {
+  return deskContextFrom(origin, event)?.uid
+}
+
+export function deskContextFrom(origin: string, event: MessageEvent) {
   if (event.origin !== origin || typeof event.data !== 'string')
     return undefined
   try {
@@ -18,14 +22,39 @@ export function identifierFrom(
       event?: string
       data?: {
         contact?: { identifier?: unknown }
-        conversation?: { meta?: { hmac_verified?: unknown } }
+        conversation?: {
+          id?: unknown
+          inbox_id?: unknown
+          meta?: { hmac_verified?: unknown; channel?: unknown }
+        }
       }
     }
     if (m.event !== 'appContext') return undefined
-    if (m.data?.conversation?.meta?.hmac_verified !== true) return null
+    const conversation = m.data?.conversation
     const id = m.data?.contact?.identifier
-    return typeof id === 'string' && UID.test(id) ? id : null
+    const uid =
+      conversation?.meta?.hmac_verified === true &&
+      typeof id === 'string' &&
+      UID.test(id)
+        ? id
+        : null
+    const inboxId = conversation?.inbox_id
+    const conversationId = conversation?.id
+    const channel = conversation?.meta?.channel
+    const external =
+      (channel === 'Channel::Email' ||
+        channel === 'Channel::TwilioSms' ||
+        channel === 'Channel::Sms') &&
+      validId(inboxId) &&
+      validId(conversationId)
+        ? { inboxId, conversationId }
+        : undefined
+    return { uid, external }
   } catch {
     return undefined
   }
+}
+
+function validId(id: unknown): id is number {
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0
 }

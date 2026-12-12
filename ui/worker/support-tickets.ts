@@ -48,7 +48,7 @@ const MESSAGES_MAX = 200
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
 
-function newId(): string {
+export function newTicketId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(9))
   return 's' + [...bytes].map((b) => ALPHABET[b % 32]).join('')
 }
@@ -207,7 +207,7 @@ export async function createTicket(
       400,
       `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
     )
-  const id = newId()
+  const id = newTicketId()
   const source = input.kind === 'agent' ? 'agent' : 'console'
   await db.batch([
     db

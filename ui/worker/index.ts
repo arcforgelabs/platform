@@ -25,6 +25,7 @@ import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
+import { chatwootClaimsConfig } from './chatwoot-claims'
 import { handleChatwootInbound } from './chatwoot-inbound'
 import { chatwootProvisionConfig } from './chatwoot-provision'
 import { chatwootStatusConfigured } from './chatwoot-status'
@@ -414,6 +415,7 @@ async function routeApi(
     resizeSizes: env.BOX_SIZES,
     provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
     syncStatusInChatwoot: chatwootStatusConfigured(env),
+    chatwootClaims: () => chatwootClaimsConfig(env),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
     ),
@@ -509,7 +511,10 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
-        supportDesk: deskOrigin(env),
+        supportDesk:
+          deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ??
+          deskOrigin(env),
+        supportClaims: ctx.syncStatusInChatwoot ? true : undefined,
         supportChat: staff ? null : await supportChat(env, identity.uid),
       })
     }
@@ -681,8 +686,9 @@ export default {
           'connect-src ',
           'connect-src https://challenges.cloudflare.com '
         )
-    const desk = deskOrigin(env)
-    csp = withDesk(csp, desk)
+    const desk =
+      deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env)
+    csp = withDesk(csp, deskOrigin(env))
     if (desk && url.pathname === SUPPORT_DESK_PAGE) {
       csp = framedByDesk(csp, desk)
       out.headers.delete('x-frame-options')

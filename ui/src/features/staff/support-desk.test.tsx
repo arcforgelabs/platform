@@ -16,6 +16,7 @@ const from = (origin: string, data: unknown) =>
   identifierFrom(DESK, new MessageEvent('message', { origin, data }))
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   document.getElementById('support-chat-sdk')?.remove()
   const w = window as unknown as Record<string, unknown>
   delete w.chatwootSDK
@@ -23,6 +24,52 @@ afterEach(() => {
 })
 
 describe('support desk panel', () => {
+  it('issues a support code for the email thread shown by Chatwoot', async () => {
+    const s = await renderRoute('/desk-panel', {
+      me: {
+        email: 'sam@arcforge.example',
+        name: 'sam',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: DESK,
+        supportClaims: true,
+      },
+    })
+    await expect.element(s.getByText('Waiting for the ticket…')).toBeVisible()
+    const fetcher = vi.fn(async () =>
+      Response.json({ code: 'a'.repeat(32), channel: 'email' })
+    )
+    vi.stubGlobal('fetch', fetcher)
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: DESK,
+        source: window.parent,
+        data: JSON.stringify({
+          event: 'appContext',
+          data: {
+            conversation: {
+              id: 113,
+              inbox_id: 7,
+              meta: { channel: 'Channel::Email' },
+            },
+          },
+        }),
+      })
+    )
+    await s.getByRole('button', { name: 'Generate support code' }).click()
+    await expect
+      .element(s.getByLabelText('Reply in this conversation with this message'))
+      .toHaveValue(expect.stringContaining('a'.repeat(32)))
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/staff/tickets/issue-claim',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ inboxId: 7, conversationId: 113 }),
+      })
+    )
+  })
+
   it("takes only the desk's ticket context, and only the contact's identifier", () => {
     expect(from(DESK, context({ identifier: UID }))).toBe(UID)
     // Name, email and attributes come from the customer's browser.

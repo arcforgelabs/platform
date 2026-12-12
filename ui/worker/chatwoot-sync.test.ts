@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
+import { claimChatwootTicket, issueChatwootClaim } from './chatwoot-claims'
 import { processChatwootDelivery } from './chatwoot-delivery'
 import { enqueueChatwootConversation } from './chatwoot-inbound'
 import { linkChatwootTicket } from './chatwoot-links'
@@ -31,6 +32,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   for (const table of [
+    'support_chatwoot_claims',
     'support_chatwoot_delivery',
     'support_chatwoot_inbound',
     'support_chatwoot_links',
@@ -136,6 +138,9 @@ function chatwoot() {
     setContact(id: number) {
       snapshot = { ...snapshot, meta: { ...snapshot.meta, sender: { id } } }
     },
+    setChannel(channel: string) {
+      snapshot = { ...snapshot, meta: { ...snapshot.meta, channel } }
+    },
     dropMessageReceipt() {
       dropReply = true
     },
@@ -154,6 +159,68 @@ function chatwoot() {
     fetcher,
   }
 }
+
+it('links one email conversation after a signed-in account redeems its code', async () => {
+  const desk = chatwoot()
+  desk.setChannel('Channel::Email')
+  const issued = await issueChatwootClaim(db, desk.reader, ref)
+  const input = {
+    code: issued.code,
+    account: 'ctest1',
+    uid: 'signed-user',
+    name: 'Customer',
+  }
+  expect(issued.channel).toBe('email')
+  const stored = await db
+    .prepare('SELECT code_digest FROM support_chatwoot_claims')
+    .first<{ code_digest: string }>()
+  expect(stored?.code_digest).toMatch(/^[a-f0-9]{64}$/)
+  expect(stored?.code_digest).not.toContain(issued.code)
+  const claims = await Promise.allSettled([
+    claimChatwootTicket(db, desk.reader, input),
+    claimChatwootTicket(db, desk.reader, { ...input, account: 'ctest2' }),
+  ])
+  const accepted = claims.flatMap((result) =>
+    result.status === 'fulfilled' ? [result.value] : []
+  )
+  expect(accepted).toHaveLength(1)
+  const id = accepted[0]!.id
+  expect((await getTicket(db, id))?.openedBy).toBe('signed-user')
+  expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
+  expect(await ticketMessages(db, id)).toEqual([
+    expect.objectContaining({ body: 'Staff replied.' }),
+  ])
+  await expect(issueChatwootClaim(db, desk.reader, ref)).rejects.toThrow(
+    'already linked'
+  )
+})
+
+it('replaces an SMS code and rejects expiry or changes to the remote contact', async () => {
+  const desk = chatwoot()
+  await expect(issueChatwootClaim(db, desk.reader, ref)).rejects.toThrow(
+    'email or SMS'
+  )
+  desk.setChannel('Channel::TwilioSms')
+  const first = await issueChatwootClaim(db, desk.reader, ref)
+  const reissued = await issueChatwootClaim(db, desk.reader, ref)
+  const input = { account: 'ctest1', uid: 'signed-user', name: 'Customer' }
+  await expect(
+    claimChatwootTicket(db, desk.reader, { ...input, code: first.code })
+  ).rejects.toThrow('invalid')
+  await expect(
+    claimChatwootTicket(
+      db,
+      desk.reader,
+      { ...input, code: reissued.code },
+      reissued.expiresAt
+    )
+  ).rejects.toThrow('invalid')
+  desk.setContact(999)
+  await expect(
+    claimChatwootTicket(db, desk.reader, { ...input, code: reissued.code })
+  ).rejects.toThrow('invalid')
+  expect(await processChatwootInbound(db, desk.reader)).toBe('idle')
+})
 
 it('delivers queued messages before status and recovers a lost status receipt', async () => {
   const initial = await ticket()

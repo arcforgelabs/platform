@@ -27,6 +27,48 @@ const me = {
 }
 
 describe('Support page', () => {
+  it('links a support code to the selected account and opens the claimed ticket', async () => {
+    const code = 'f'.repeat(32)
+    const request = ticket({
+      account: 'cqrs01',
+      title: 'Email support request',
+    })
+    const writes: { path: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        writes.push({ path, body: JSON.parse(String(init.body)) })
+        return Response.json({ ticket: { id: request.id } }, { status: 201 })
+      }
+      if (path.endsWith(`/tickets/${request.id}`))
+        return Response.json({ ticket: request, messages: [] })
+      return Response.json({ tickets: [] })
+    })
+    const s = await renderRoute('/support?account=cqrs01', {
+      me: {
+        ...me,
+        supportClaims: true,
+        accounts: [
+          ...me.accounts,
+          { id: 'cqrs01', name: 'Second account', role: 'member' },
+        ],
+      },
+    })
+    await userEvent.click(s.getByRole('button', { name: 'Link a request' }))
+    await expect
+      .element(s.getByText(/will be added to Second account/))
+      .toBeVisible()
+    await userEvent.fill(s.getByLabelText('Support code'), code)
+    await userEvent.click(
+      s.getByRole('button', { name: 'Link request', exact: true })
+    )
+    await expect
+      .element(s.getByRole('dialog', { name: request.title }))
+      .toBeVisible()
+    expect(writes).toEqual([
+      { path: '/api/accounts/cqrs01/tickets/claim', body: { code } },
+    ])
+  })
+
   it('lists open tickets, keeps closed ones behind a tap, and searches', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (path: string) => {

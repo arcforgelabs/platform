@@ -246,4 +246,26 @@ ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PR
 UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
 `,
   },
+  {
+    version: 11,
+    d1: ['0035'],
+    sql: `
+CREATE TABLE support_chatwoot_claims (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  code_digest TEXT NOT NULL UNIQUE,
+  expires_at BIGINT NOT NULL,
+  claimed_ticket_id TEXT,
+  PRIMARY KEY (account_id, conversation_id)
+);
+ALTER TABLE support_chatwoot_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_claims FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_claims TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
+`,
+  },
 ]

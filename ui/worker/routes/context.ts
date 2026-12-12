@@ -1,6 +1,7 @@
 // What every account route gets. index.ts builds it once per request; each
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
+import type { createChatwootReader } from '../chatwoot-api'
 import type { CheckoutEnv } from '../checkout'
 import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
@@ -39,6 +40,12 @@ export type RouteContext = {
   resizeSizes?: string
   provisionInChatwoot?: boolean
   syncStatusInChatwoot?: boolean
+  chatwootClaims?: () =>
+    | {
+        accountId: number
+        reader: ReturnType<typeof createChatwootReader>
+      }
+    | undefined
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

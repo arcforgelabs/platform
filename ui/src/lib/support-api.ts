@@ -102,6 +102,32 @@ export function useCreateTicket() {
   })
 }
 
+export function useClaimSupportRequest(account?: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (code: string) => {
+      if (!account || demo) throw new ApiError(404)
+      return sendJson<{ ticket: { id: string } }>(
+        'POST',
+        `/api/accounts/${account}/tickets/claim`,
+        { code }
+      )
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),
+  })
+}
+
+export function useIssueSupportCode() {
+  return useMutation({
+    mutationFn: (input: { inboxId: number; conversationId: number }) =>
+      sendJson<{ code: string; channel: 'email' | 'sms'; expiresAt: number }>(
+        'POST',
+        '/api/staff/tickets/issue-claim',
+        input
+      ),
+  })
+}
+
 // A reply, or a state change. A staff reply may also set the state.
 export function useTicketAction(
   ticket: Pick<Ticket, 'id' | 'account'>,
