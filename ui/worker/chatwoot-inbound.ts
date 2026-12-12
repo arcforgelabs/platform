@@ -7,6 +7,7 @@ import type { ConsoleDb } from './db'
 import { json } from './routes/context'
 
 export const CHATWOOT_REVIEW_DELAY = 15 * 60_000
+export const CHATWOOT_RECONCILE_INTERVAL = 15 * 60_000
 
 export type ChatwootInboundEnv = {
   CHATWOOT_WEBHOOK_SECRET?: string
@@ -40,6 +41,36 @@ export async function enqueueChatwootConversation(
     )
     .bind(...referenceValues(ref), crypto.randomUUID(), now)
     .run()
+}
+
+/** Schedule one known conversation when the webhook queue has spare capacity. */
+export async function enqueueChatwootRecheck(
+  db: ConsoleDb,
+  scope: { accountId: number; inboxIds: ReadonlySet<number> },
+  now = Date.now()
+) {
+  const inboxes = [...scope.inboxIds]
+  if (!inboxes.length) return false
+  const result = await db
+    .prepare(
+      `
+      INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+      SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
+        FROM support_chatwoot_links l
+       WHERE l.account_id = ? AND l.reconcile_after <= ?
+         AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
+         AND NOT EXISTS (
+           SELECT 1 FROM support_chatwoot_inbound q
+            WHERE q.account_id = l.account_id AND q.inbox_id = l.inbox_id
+              AND q.conversation_id = l.conversation_id
+         )
+       ORDER BY l.reconcile_after, l.inbox_id, l.conversation_id LIMIT 1
+      ON CONFLICT (account_id, inbox_id, conversation_id) DO NOTHING
+    `
+    )
+    .bind(crypto.randomUUID(), now, scope.accountId, now, ...inboxes)
+    .run()
+  return result.meta.changes === 1
 }
 
 /** Multiple workers can claim jobs, but only one can hold each live lease. */

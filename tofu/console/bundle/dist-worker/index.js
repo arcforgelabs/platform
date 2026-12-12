@@ -2226,6 +2226,7 @@ __name(receiveChatwootWebhook, "receiveChatwootWebhook");
 
 // worker/chatwoot-inbound.ts
 var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
+var CHATWOOT_RECONCILE_INTERVAL = 15 * 6e4;
 function referenceValues(ref) {
   return [ref.accountId, ref.inboxId, ref.conversationId];
 }
@@ -2242,6 +2243,28 @@ async function enqueueChatwootConversation(db, ref, now = Date.now()) {
   ).bind(...referenceValues(ref), crypto.randomUUID(), now).run();
 }
 __name(enqueueChatwootConversation, "enqueueChatwootConversation");
+async function enqueueChatwootRecheck(db, scope, now = Date.now()) {
+  const inboxes = [...scope.inboxIds];
+  if (!inboxes.length) return false;
+  const result = await db.prepare(
+    `
+      INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+      SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
+        FROM support_chatwoot_links l
+       WHERE l.account_id = ? AND l.reconcile_after <= ?
+         AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+         AND NOT EXISTS (
+           SELECT 1 FROM support_chatwoot_inbound q
+            WHERE q.account_id = l.account_id AND q.inbox_id = l.inbox_id
+              AND q.conversation_id = l.conversation_id
+         )
+       ORDER BY l.reconcile_after, l.inbox_id, l.conversation_id LIMIT 1
+      ON CONFLICT (account_id, inbox_id, conversation_id) DO NOTHING
+    `
+  ).bind(crypto.randomUUID(), now, scope.accountId, now, ...inboxes).run();
+  return result.meta.changes === 1;
+}
+__name(enqueueChatwootRecheck, "enqueueChatwootRecheck");
 async function claimChatwootConversation(db, now = Date.now(), leaseMs = 12e4) {
   const leaseToken = crypto.randomUUID();
   const row = await db.prepare(
@@ -3351,6 +3374,17 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
     ),
     db.prepare(
       `
+        UPDATE support_chatwoot_links SET reconcile_after = ?
+         WHERE ticket_id = ? AND contact_id = ? AND ${hasLease}
+      `
+    ).bind(
+      now + CHATWOOT_RECONCILE_INTERVAL,
+      link.ticket_id,
+      link.contact_id,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
       UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
        WHERE ticket_id = ? AND contact_id = ?
          AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
@@ -3449,7 +3483,15 @@ async function flushChatwootInbound(env, db) {
   const provision = chatwootProvisionConfig(env);
   const syncToDesk = chatwootStatusConfigured(env);
   const outcomes = await Promise.allSettled([
-    processChatwootInbound(db, reader, provision?.inboxId),
+    (async () => {
+      const result = await processChatwootInbound(
+        db,
+        reader,
+        provision?.inboxId
+      );
+      if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope))
+        await processChatwootInbound(db, reader, provision?.inboxId);
+    })(),
     syncToDesk ? processChatwootDelivery(db, reader, scope, platformInbox) : void 0,
     provision ? processChatwootProvision(db, reader, provision) : void 0,
     syncToDesk ? processChatwootStatus(db, reader, scope, platformInbox) : void 0
@@ -29515,6 +29557,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_syste
     d1: ["0036"],
     sql: `
 CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
+`
+  },
+  {
+    version: 13,
+    d1: ["0037"],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX support_chatwoot_links_reconcile
+  ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
 `
   }
 ];

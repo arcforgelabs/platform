@@ -275,4 +275,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_syste
 CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
 `,
   },
+  {
+    version: 13,
+    d1: ['0037'],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX support_chatwoot_links_reconcile
+  ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
+`,
+  },
 ]

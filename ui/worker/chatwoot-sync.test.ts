@@ -2,11 +2,18 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from './chatwoot-claims'
 import { processChatwootDelivery } from './chatwoot-delivery'
-import { enqueueChatwootConversation } from './chatwoot-inbound'
+import {
+  enqueueChatwootConversation,
+  enqueueChatwootRecheck,
+} from './chatwoot-inbound'
 import { linkChatwootTicket } from './chatwoot-links'
 import { listChatwootRecovery, retryChatwootSend } from './chatwoot-recovery'
 import { processChatwootStatus } from './chatwoot-status'
-import { CHATWOOT_INBOUND_CRON, processChatwootInbound } from './chatwoot-sync'
+import {
+  CHATWOOT_INBOUND_CRON,
+  flushChatwootInbound,
+  processChatwootInbound,
+} from './chatwoot-sync'
 import type { ConsoleDb } from './db'
 import worker, { type Env } from './index'
 import { migratedD1 } from './pg/d1-migrated'
@@ -577,6 +584,66 @@ it('checks the longest-waiting receipt first even when another message has a low
     )
     .first('message_id')
   expect(saved).toBe(later!.id)
+})
+
+it('repairs a missed webhook and gives a recently reconciled ticket a cooldown', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  await processChatwootInbound(db, desk.reader)
+  desk.setStatus('open', 1797089009)
+  desk.setMessages([
+    message(9, 'A later reply whose webhook was lost.'),
+    message(10, 'Staff note', true),
+  ])
+
+  const env = {
+    CHATWOOT_BRIDGE_URL: 'https://chatwoot.example',
+    CHATWOOT_BRIDGE_API_TOKEN: 'fixture-token',
+    CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+    CHATWOOT_BRIDGE_INBOX_IDS: '7',
+    CHATWOOT_WEBHOOK_SECRET: 'fixture-webhook',
+  }
+  vi.stubGlobal('fetch', desk.fetcher)
+  try {
+    const before = desk.fetcher.mock.calls.length
+    await flushChatwootInbound(env, db)
+    expect(desk.fetcher.mock.calls).toHaveLength(before)
+    expect((await getTicket(db, initial.id))?.state).toBe('closed')
+
+    await db
+      .prepare(
+        'UPDATE support_chatwoot_links SET reconcile_after = 0 WHERE ticket_id = ?'
+      )
+      .bind(initial.id)
+      .run()
+    await flushChatwootInbound(env, db)
+    expect((await getTicket(db, initial.id))?.state).toBe('open')
+    expect(
+      (await ticketMessages(db, initial.id)).map((entry) => entry.body)
+    ).toContain('A later reply whose webhook was lost.')
+    expect(
+      (await ticketMessages(db, initial.id)).map((entry) => entry.body)
+    ).not.toContain('Staff note')
+    expect(await enqueueChatwootRecheck(db, scope)).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps pending webhook priority and only schedules known inboxes', async () => {
+  const initial = await ticket()
+  await linkChatwootTicket(db, ref, initial, 500)
+  expect(await enqueueChatwootRecheck(db, scope)).toBe(false)
+  await db.prepare('DELETE FROM support_chatwoot_inbound').run()
+  expect(
+    await enqueueChatwootRecheck(db, { ...scope, inboxIds: new Set([8]) })
+  ).toBe(false)
+  const candidates = await Promise.all([
+    enqueueChatwootRecheck(db, scope),
+    enqueueChatwootRecheck(db, scope),
+  ])
+  expect(candidates.filter(Boolean)).toHaveLength(1)
 })
 
 it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {

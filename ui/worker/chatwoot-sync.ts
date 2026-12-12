@@ -5,9 +5,11 @@ import {
 } from './chatwoot-api'
 import { processChatwootDelivery } from './chatwoot-delivery'
 import {
+  CHATWOOT_RECONCILE_INTERVAL,
   chatwootBridgeScope,
   claimChatwootConversation,
   completeChatwootConversation,
+  enqueueChatwootRecheck,
   retryChatwootConversation,
   type ClaimedConversation,
 } from './chatwoot-inbound'
@@ -151,6 +153,19 @@ async function applySnapshot(
     db
       .prepare(
         `
+        UPDATE support_chatwoot_links SET reconcile_after = ?
+         WHERE ticket_id = ? AND contact_id = ? AND ${hasLease}
+      `
+      )
+      .bind(
+        now + CHATWOOT_RECONCILE_INTERVAL,
+        link.ticket_id,
+        link.contact_id,
+        ...leaseArgs
+      ),
+    db
+      .prepare(
+        `
       UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
        WHERE ticket_id = ? AND contact_id = ?
          AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
@@ -268,7 +283,19 @@ export async function flushChatwootInbound(
   const provision = chatwootProvisionConfig(env)
   const syncToDesk = chatwootStatusConfigured(env)
   const outcomes = await Promise.allSettled([
-    processChatwootInbound(db, reader, provision?.inboxId),
+    (async () => {
+      const result = await processChatwootInbound(
+        db,
+        reader,
+        provision?.inboxId
+      )
+      if (
+        result === 'idle' &&
+        syncToDesk &&
+        (await enqueueChatwootRecheck(db, scope))
+      )
+        await processChatwootInbound(db, reader, provision?.inboxId)
+    })(),
     syncToDesk
       ? processChatwootDelivery(db, reader, scope, platformInbox)
       : undefined,
