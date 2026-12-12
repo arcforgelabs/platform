@@ -79,6 +79,9 @@ def _owner_wire(tool, args):
         return tool.removeprefix("platform-") + "-" + args[0] + " " + args[1]
     if tool == "platform-console" and len(args) == 2 and args[0] == "migrate" and re.fullmatch(sha, args[1]):
         return "1166 console-migrate " + args[1]
+    if (tool == "platform-console" and len(args) == 3 and args[0] == "local-pilot-handoff"
+            and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", args[1]) and re.fullmatch(sha, args[2])):
+        return "1580 console-local-pilot-handoff " + " ".join(args[1:])
     if tool == "platform-gateway-widgets" and len(args) == 2 and re.fullmatch(sha, args[1]):
         return "1184 widgets-" + args[0] + " " + args[1]
     if tool == "platform-stripe-cleanup" and len(args) == 2 and args[0] in ("check", "apply") and re.fullmatch(sha, args[1]):

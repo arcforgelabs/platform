@@ -61,6 +61,37 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused):
                 client.request(bad, {"machine_identity": "prod-arc-haven"})
 
+    def test_local_pilot_handoff_requires_an_exact_haven_owner_approval(self):
+        pairing = "11111111-2222-4333-8444-555555555555"
+        sha = "a" * 40
+        wire = f"1580 console-local-pilot-handoff {pairing} {sha}"
+        owner = "/usr/local/sbin/platform-console"
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [(owner, "local-pilot-handoff", pairing, sha)])
+        self.assertEqual(forced.lane_key(rows), "console.local-pilot-handoff")
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        self.assertIsNone(forced.gate(wire, rows))
+        for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+            self.assertEqual(any("^local-pilot-handoff " in row for row in sudo_rows(account)),
+                             account == "arc-operator")
+        for form in (wire, "admit " + wire, "sitting - - | " + wire):
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, {"machine_identity": "prod-arc-haven"})
+            for machine in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                with self.assertRaisesRegex(client.Refused, "Haven only"):
+                    client.request(form, {"machine_identity": machine})
+            if not form.startswith("admit "):
+                selected = forced.commands(form)
+                self.assertTrue(forced.admitted(selected, "arc-operator"))
+                self.assertFalse(forced.admitted(selected, "roboforge-operator"))
+                self.assertFalse(forced.admitted(selected, "aegis-operator"))
+        for bad in (wire + " extra", wire.replace(sha, "main"), wire.replace(pairing, "other")):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaises(client.Refused):
+                client.request(bad, {"machine_identity": "prod-arc-haven"})
+
     def test_local_pilot_binding_is_placed_only_by_arc(self):
         packed = b'{"account":"cabc12","id":"11111111-2222-4333-8444-555555555555","owner":"owner@example.test"}'
         for slot in client.LOCAL_PILOT_SLOTS:

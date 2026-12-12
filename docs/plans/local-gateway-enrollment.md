@@ -33,6 +33,14 @@ The Worker terminates both sides of the chat WebSocket. It stops forwarding at a
 
 The pilot input uses compact JSON with the fields `account`, `id` and `owner`, in that order. Review the exact existing pairing and Owner with the plan. The `place-key` validator is scoped to the console plan and apply files. Use the fixed operator slots `1166 order-replace-key-local-pilot-plan` and `1166 order-replace-key-local-pilot-apply` once the reviewed runner is installed. Send the same one-line input to both slots through the approved operator session. The slots only write `TF_VAR_self_hosted_pilot` in their respective console files. For rollback, pause access and verify that the stored remote grant cleared. Then place `null` in both slots and apply the reviewed removal plan. Review the exact Console credential rotation plan before applying it. It names the account groups for Tunnel and Workers VPC and the zone groups for arcforge.space. Use a private handoff for the two credentials the PC uses. A local Workers fixture exercises the socket upgrade, relay and cutoff. The hosted test still needs to prove the Cloudflare path and reconnect behavior.
 
+### Sealed handoff for Cato
+
+After the pilot apply, open an Arc/Haven approval sitting that names the exact pairing and active installed SHA. Send `sitting - - | 1580 console-local-pilot-handoff <pairing-id> <full-main-SHA>` as one operator command. Wait for the designated approver to complete the private YubiKey prompt. Then run the exact `1580 console-local-pilot-handoff <pairing-id> <full-main-SHA>` command in the foreground and save its standard output to a private file. The job checks the pairing in the Console output and seals only its two connector credentials to the active keychain YubiKey.
+
+While signed in as the configured Owner, get the pilot's `connectorPublicKey` from `GET /api/accounts/<account>/local-gateways`. Use the keychain YubiKey to decrypt the bundle. Pipe the decrypted bytes directly to `python3 scripts/workstation/cato-inkling/receive-browser-pilot.py ACCOUNT PAIRING_ID CONNECTOR_PUBLIC_KEY` as the `arcforge-local-pilot` user. The receiver compares both IDs and the local Ed25519 key to the account record before placing the files together in the private pairing profile. An existing delivery requires a separate rotation.
+
+After verifying the local Gateway and the paused browser route, start the dedicated QUIC tunnel and readiness timer as described above. The existing OpenClaw authentication and device approval still apply when the Owner opens Cato.
+
 ## Explicit exclusions
 
 - No Arc Forge SSH, shell, desktop, fleet identity, update, support, or backup authority.

@@ -785,6 +785,10 @@ why = "adds the reviewed order database tables in their pinned order; a migratio
 owner = "Samuel"
 control = "applies only reviewed migrations in pinned order; a migration that deletes goes to yubikey"
 
+[job."console.local-pilot-handoff"]
+lane = "yubikey"
+why = "seals one reviewed Local pairing's credentials to the keychain YubiKey after one exact owner approval"
+
 [job."console.stripe-values"]
 lane = "yubikey"
 why = "root copies the Stripe webhook secret and price IDs from state to the console env files; no person sees the secret"
