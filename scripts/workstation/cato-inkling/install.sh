@@ -4,6 +4,7 @@ set -euo pipefail
 kit=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 archive=cato-openclaw-runtime-2026.12.4.tar.gz
 runtime_dir=${CATO_RUNTIME_DIR:-$kit}
+archive_sha=7823c2ef8f804bee52ac14cf99c1df308536aabff320760c902fd62062d86079
 ollama_version=0.40.21
 ollama_sha=cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b
 weights_sha=e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639
@@ -47,14 +48,15 @@ PY
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 verify_archive() {
-    (cd "$runtime_dir" && sha256sum --check "$kit/SHA256SUMS")
+    printf '%s  %s\n' "$archive_sha" "$1" | sha256sum --check
 }
 
 if [[ ${1:-} == --check ]]; then
-    verify_archive
     scratch=$(mktemp -d)
     trap 'rm -rf -- "$scratch"' EXIT
-    tar -xzf "$runtime_dir/$archive" -C "$scratch" bin/bun share/arcforge-openclaw/package
+    cp -- "$runtime_dir/$archive" "$scratch/$archive"
+    verify_archive "$scratch/$archive"
+    tar -xzf "$scratch/$archive" -C "$scratch" bin/bun share/arcforge-openclaw/package
     generate_config > "$scratch/config.json"
     OPENCLAW_CONFIG_PATH="$scratch/config.json" OPENCLAW_STATE_DIR="$scratch/state" \
       "$scratch/bin/bun" "$scratch/share/arcforge-openclaw/package/node_modules/openclaw/openclaw.mjs" config validate
@@ -62,7 +64,7 @@ if [[ ${1:-} == --check ]]; then
     exit 0
 fi
 
-[[ $# == 1 && $1 == /* ]] || fail "Usage: $0 /absolute/path/to/model-cache (or --check)"
+[[ $# == 0 ]] || fail "Usage: $0 [--check]"
 [[ $EUID == 0 ]] || fail 'Run as root in the fresh WSL distribution.'
 [[ $(uname -m) == x86_64 && $(ps -p 1 -o comm=) == systemd ]] ||
     fail 'This kit requires x86-64 WSL2 with systemd enabled.'
@@ -79,9 +81,14 @@ for path in "$pilot_home" "$ollama_state" "$ollama_runtime" "/etc/systemd/system
 done
 [[ -z $(ss -ltnH 'sport = :11434 or sport = :18789') ]] ||
     fail 'Ollama or Gateway port is already in use.'
-verify_archive
-install -d -- "$1"
-cache=$(realpath -- "$1")
+scratch=$(mktemp -d /var/tmp/cato-inkling.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+cp -- "$runtime_dir/$archive" "$scratch/$archive"
+verify_archive "$scratch/$archive"
+cache=/var/cache/arcforge-cato-inkling
+[[ ! -L "$cache" ]] || fail 'The download cache must be a private Linux directory.'
+install -d -m 0700 -- "$cache"
+[[ $(stat -c '%u:%a' "$cache") == 0:700 ]] || fail 'The download cache must be root-owned and mode 0700.'
 
 fetch_verified() {
     local url=$1 sha=$2 file=$3
@@ -108,23 +115,20 @@ useradd --system --user-group --home-dir "$ollama_state" --shell /usr/sbin/nolog
 useradd --create-home --user-group --shell /bin/bash "$pilot"
 chmod 0700 "$pilot_home"
 install -d -m 0755 "$ollama_runtime"
-tar --zstd -xf "$ollama_archive" --no-same-owner -C "$ollama_runtime"
+cp -- "$ollama_archive" "$scratch/ollama.tar.zst"
+printf '%s  %s\n' "$ollama_sha" "$scratch/ollama.tar.zst" | sha256sum --check
+tar --zstd -xf "$scratch/ollama.tar.zst" --no-same-owner -C "$ollama_runtime"
 install -d -m 0700 -o "$ollama_user" -g "$ollama_user" "$ollama_state" "$ollama_state/models" "$ollama_state/models/blobs"
 for digest in "$weights_sha" "$projector_sha"; do
     blob=$cache/sha256-$digest
-    if ! runuser -u "$ollama_user" -- test -r "$blob"; then
-        # A private cache is valid. Give the service its own copy if necessary.
-        install -m 0600 -o "$ollama_user" -g "$ollama_user" "$blob" "$ollama_state/models/blobs/sha256-$digest"
-    else
-        runuser -u "$ollama_user" -- ln -s -- "$blob" "$ollama_state/models/blobs/sha256-$digest"
-    fi
+    installed_blob=$ollama_state/models/blobs/sha256-$digest
+    install -m 0600 -o "$ollama_user" -g "$ollama_user" "$blob" "$installed_blob"
+    printf '%s  %s\n' "$digest" "$installed_blob" | sha256sum --check
 done
-mount_unit=$(systemd-escape --path --suffix=mount "$(findmnt -n -o TARGET -T "$cache")")
 cat > "/etc/systemd/system/$ollama_unit" <<EOF
 [Unit]
 Description=Cato local Ollama (Inkling 2 Mini)
-After=network-online.target $mount_unit
-Wants=$mount_unit
+After=network-online.target
 
 [Service]
 User=$ollama_user
@@ -180,7 +184,7 @@ assert result.get('status') == 'success', result
 PY
 
 install -d -m 0700 -o "$pilot" -g "$pilot" "$pilot_home/.local" "$local_state"
-tar -xzf "$runtime_dir/$archive" --no-same-owner -C "$pilot_home/.local"
+tar -xzf "$scratch/$archive" --no-same-owner -C "$pilot_home/.local"
 chown -R "$pilot:$pilot" "$pilot_home/.local"
 generate_config | runuser -u "$pilot" -- bash -c 'umask 077; cat > "$1"' _ "$local_state/openclaw.json"
 pilot_cli=(runuser -u "$pilot" -- "$pilot_home/.local/bin/openclaw")

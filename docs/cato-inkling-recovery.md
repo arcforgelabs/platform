@@ -15,11 +15,11 @@ This kit recreates Cato's local inference setup on an x86-64 Windows PC with WSL
 
 1. Install the Windows NVIDIA driver and WSL2 Ubuntu. This PC uses Ubuntu 26.04.1 LTS. Set `[boot]` and `systemd=true` in Ubuntu's `/etc/wsl.conf` if needed, then restart that distribution. Check that `/usr/lib/wsl/lib/nvidia-smi` can see the GPU from Ubuntu. [Microsoft WSL commands](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
 2. Clone the private Platform repository and download the [Cato runtime archive](https://github.com/arcforgelabs/platform/releases/tag/cato-inkling-runtime-2026.12.4-v1) into `scripts/workstation/cato-inkling` next to `SHA256SUMS`. Keep the archive filename as published. In Ubuntu, install `curl`, `zstd`, `python3`, `iproute2`, and `ca-certificates` with your package manager if missing. Use a fresh distribution or one without the two Cato service users and ports 11434 and 18789.
-3. From the kit directory inside Ubuntu, run the check and installer. Choose a model-cache directory on the target disk. Allow at least 25 GiB free for the download cache and additional room in the WSL distribution for the extracted runtimes. A volume with no D: drive can use another mounted disk or a Linux path.
+3. From the kit directory inside Ubuntu, run the check and installer. Allow at least 45 GiB free in the Ubuntu distribution for both the download cache and the installed model and runtimes. If C: is tight, place the WSL distribution on a larger Windows drive before installation.
 
    ```bash
    bash ./install.sh --check
-   sudo bash ./install.sh /mnt/d/CatoInklingCache
+   sudo bash ./install.sh
    ```
 
 4. Verify a reply through the Gateway.
@@ -33,11 +33,11 @@ This kit recreates Cato's local inference setup on an x86-64 Windows PC with WSL
 
 5. Open the local Control UI or connect the Arc Forge desktop app to this Gateway. The installer generates a new local credential. Pair the replacement desktop with the Gateway using its normal pairing flow. Arc Forge fleet enrollment and remote access are separate host setup steps if you use them. [OpenClaw pairing](https://docs.openclaw.ai/channels/pairing)
 
-The installer downloads the exact model and Ollama runtime and checks SHA-256. Keep the populated cache off-PC too if you want to restore without downloading those files again. The kit includes the Gateway runtime. The Arc Forge desktop client can be installed separately from your normal distribution channel.
+The installer downloads the exact model and Ollama runtime and checks SHA-256. Keep a private copy of `/var/cache/arcforge-cato-inkling` off-PC to reuse the verified downloads. The installed services have their own copies and can run after the cache is cleared. The kit includes the Gateway runtime. The Arc Forge desktop client can be installed separately from your normal distribution channel.
 
 If setup fails after creating the service users, check the failing command and
-the service journals. Retry with a fresh Ubuntu distribution and the same
-verified download cache. Stop the failed distribution before starting the new
+the service journals. Retry with a fresh Ubuntu distribution. If you copy the cache into the new
+distribution, keep it root-owned with mode `0700`. The installer rechecks it. Stop the failed distribution before starting the new
 one so it releases the localhost ports. Keep any existing Cato state until you
 have a verified backup.
 
