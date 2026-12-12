@@ -43,6 +43,11 @@ variable "chatwoot_bridge_platform_identity_key" {
   default     = ""
 }
 
+resource "random_password" "chatwoot_bridge_destination" {
+  length  = 48
+  special = false
+}
+
 locals {
   chatwoot_bridge_on = var.chatwoot_bridge != null
   chatwoot_bridge_bindings = [for binding in [
@@ -54,6 +59,9 @@ locals {
     { type = "secret_text", name = "CHATWOOT_BRIDGE_API_TOKEN", text = var.chatwoot_bridge_api_token, set = nonsensitive(var.chatwoot_bridge_api_token != "") },
     { type = "secret_text", name = "CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY", text = var.chatwoot_bridge_platform_identity_key, set = nonsensitive(var.chatwoot_bridge_platform_identity_key != "") },
   ] : { for key, value in binding : key => value if key != "set" } if local.chatwoot_bridge_on && try(binding.set, true)]
+  chatwoot_bridge_destination_bindings = local.chatwoot_bridge_on ? [
+    { type = "secret_text", name = "CHATWOOT_BRIDGE_DESTINATION_KEY", text = random_password.chatwoot_bridge_destination.result }
+  ] : []
 }
 
 resource "cloudflare_zero_trust_access_policy" "chatwoot_webhook" {

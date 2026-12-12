@@ -27,7 +27,10 @@ type ChatwootMessagePage = {
   before: number | null
 }
 
-type LinkedChatwootConversation = ChatwootSyncHint & { contactId: number }
+type LinkedChatwootConversation = ChatwootSyncHint & {
+  contactId: number
+  destinationProof?: string | null
+}
 type ConversationAddress = Omit<ChatwootSyncHint, 'inboxId'> & {
   inboxId?: number
 }
@@ -57,6 +60,7 @@ type Config = {
   token: string
   accountId: number
   inboxIds: ReadonlySet<number>
+  destinationKey?: string
 }
 
 export class ChatwootApiError extends Error {
@@ -65,6 +69,12 @@ export class ChatwootApiError extends Error {
     message: string
   ) {
     super(message)
+  }
+}
+
+export class ChatwootDestinationChanged extends ChatwootApiError {
+  constructor() {
+    super(409, 'Chatwoot delivery destination changed')
   }
 }
 
@@ -169,6 +179,46 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   const base = new URL(origin)
   const accountPath = `/api/v1/accounts/${config.accountId}`
 
+  async function destinationProof(
+    ref: ConversationAddress,
+    conversation: ChatwootConversation
+  ) {
+    const channel = chatwootExternalChannel(conversation.channel)
+    if (!channel || !conversation.externalAddress || !config.destinationKey)
+      return
+    return hmac(
+      config.destinationKey,
+      JSON.stringify([
+        'chatwoot-external-destination-v1',
+        ref.accountId,
+        conversation.inboxId,
+        ref.conversationId,
+        conversation.contactId,
+        channel,
+        conversation.externalAddress,
+      ])
+    )
+  }
+
+  async function verifyLinkedContact(
+    link: LinkedChatwootConversation,
+    conversation: ChatwootConversation
+  ) {
+    if (conversation.contactId !== link.contactId)
+      throw new ChatwootApiError(409, 'Chatwoot contact changed')
+    const channel = chatwootExternalChannel(conversation.channel)
+    if (!link.destinationProof && !channel) return
+    if (!channel) throw new ChatwootDestinationChanged()
+    const currentProof = await destinationProof(link, conversation)
+    if (!link.destinationProof || !currentProof)
+      throw new ChatwootApiError(
+        409,
+        'Chatwoot delivery destination is unverified'
+      )
+    if (currentProof !== link.destinationProof)
+      throw new ChatwootDestinationChanged()
+  }
+
   function conversationPath(ref: ConversationAddress) {
     if (
       ref.accountId !== config.accountId ||
@@ -267,6 +317,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   }
 
   const reader = {
+    destinationProof,
+    verifyLinkedContact,
     async conversation(
       ref: ConversationAddress
     ): Promise<ChatwootConversation> {
@@ -496,15 +548,15 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       beforeSend: () => Promise<boolean>
     ): Promise<ChatwootConversation | undefined> {
       const current = await reader.conversation(link)
-      if (current.contactId !== link.contactId)
-        throw new ChatwootApiError(409, 'Chatwoot contact changed')
+      await verifyLinkedContact(link, current)
       if (current.state === state) return current
       if (!(await beforeSend())) return
       await request(`${conversationPath(link)}/toggle_status`, {
         status: DESK_STATE[state],
       })
       const confirmed = await reader.conversation(link)
-      if (confirmed.contactId !== link.contactId || confirmed.state !== state)
+      await verifyLinkedContact(link, confirmed)
+      if (confirmed.state !== state)
         throw new ChatwootApiError(409, 'Chatwoot status was not confirmed')
       return confirmed
     },
@@ -516,8 +568,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       if (!PLATFORM_SOURCE.test(message.sourceId) || !message.text.trim())
         throw new ChatwootApiError(400, 'invalid Platform support message')
       const conversation = await reader.conversation(link)
-      if (conversation.contactId !== link.contactId)
-        throw new ChatwootApiError(409, 'Chatwoot contact changed')
+      await verifyLinkedContact(link, conversation)
       const privateNote = message.noteChannel !== undefined
       if (
         privateNote
@@ -608,8 +659,7 @@ async function readConversationMessages(
   privateReceipts: boolean
 ): Promise<ChatwootConversation & { messages: ChatwootPublicMessage[] }> {
   const current = await reader.conversation(link)
-  if (current.contactId !== link.contactId)
-    throw new ChatwootApiError(409, 'Chatwoot contact changed')
+  await reader.verifyLinkedContact(link, current)
 
   const messages = new Map<number, ChatwootPublicMessage>()
   let before: number | undefined
@@ -619,6 +669,7 @@ async function readConversationMessages(
     if (page.before === null) {
       // Reject a mixed snapshot if the desk changes while we read its pages.
       const latest = await reader.conversation(link)
+      await reader.verifyLinkedContact(link, latest)
       if (
         latest.updatedAt !== current.updatedAt ||
         latest.lastMessageAt !== current.lastMessageAt ||

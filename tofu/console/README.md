@@ -436,7 +436,7 @@ Use `chatwoot_bridge` for the Chatwoot Cloud account and its approved inbox IDs.
 Set `platform_inbox_id` to the API inbox that requires identity verification.
 The bridge runs with or without the website widget.
 
-1. Apply console database migrations through `0038` on the database the Worker uses before enabling the bridge.
+1. Apply console database migrations through `0039` on the database the Worker uses before enabling the bridge.
 2. Place the three Cloud credentials through the console apply environment as recorded under issue #2278 in the [secret register](../../docs/secrets/register.toml).
 3. Apply the console configuration. Point the Chatwoot account webhook at the console's `/webhooks/chatwoot` endpoint. Enable conversation creation, conversation status changes, message creation and message updates. The Worker verifies the signature and processes the durable queue every minute. When the queue has spare capacity, the Worker rechecks the longest-waiting linked conversation it last reconciled at least 15 minutes ago.
 4. Check a signed-in request and an OpenClaw request. Verify staff replies, closure and reopening in both systems. For an email or SMS request, generate a code from the Chatwoot panel or Staff → Tickets. Send the code in that conversation and redeem it from the intended account's Support page. If the contact's email address or number changed since issuance, generate a fresh code.
@@ -453,6 +453,15 @@ Mail Send key as the password. Use a verified support sender address.
 
 Send an email link code only to the intended contact address. In Chatwoot,
 check the reply's To field and clear Cc and Bcc before sending the code.
+
+After a customer links an email or SMS conversation, the Worker holds the sync
+if it sees the destination change. Start a new conversation and verify the new
+destination with a new link code. Avoid switching an existing conversation to
+another customer and back, since the Chatwoot snapshot exposes the current
+destination. A hold stops later sync jobs and leaves existing Platform replies
+available in Staff → Tickets. A Chatwoot write already in flight can finish.
+The console stack retains its destination key in encrypted state
+even when the bridge is disabled. Keep the key when rotating Chatwoot credentials.
 
 For the live check, send a fresh email from a test mailbox, redeem the link code
 in the intended Platform account, and confirm the subject and first message

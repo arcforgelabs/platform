@@ -81,6 +81,52 @@ describe('Staff support tickets', () => {
     })
   })
 
+  it('flags a held destination with no resend action', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      Response.json(
+        url === '/api/staff/tickets/chatwoot-recovery'
+          ? {
+              accountId: 42,
+              sends: [
+                {
+                  id: 'sa000000000',
+                  kind: 'destination',
+                  attemptedAt: 1700000,
+                  title: 'Setup request',
+                  conversationId: 113,
+                  contactId: 20,
+                  excerpt: null,
+                },
+              ],
+            }
+          : {}
+      )
+    )
+    const s = await renderRoute('/staff/tickets', {
+      me: {
+        email: 'staff@example.com',
+        name: 'Staff',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: 'https://support.example',
+        supportClaims: true,
+      },
+    })
+    await expect
+      .element(s.getByText(/Sync paused because the destination changed/))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Check in Chatwoot' }))
+      .toHaveAttribute(
+        'href',
+        'https://support.example/app/accounts/42/conversations/113'
+      )
+    await expect
+      .element(s.getByRole('button', { name: 'Retry send' }))
+      .not.toBeInTheDocument()
+  })
+
   it('creates a support code when staff paste a link from the connected Chatwoot account', async () => {
     const desk = 'https://support.example'
     const fetcher = vi.fn(async () => Response.json({ code: 'b'.repeat(32) }))

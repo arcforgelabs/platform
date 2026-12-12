@@ -2001,6 +2001,14 @@ var ChatwootApiError = class extends Error {
     __name(this, "ChatwootApiError");
   }
 };
+var ChatwootDestinationChanged = class extends ChatwootApiError {
+  static {
+    __name(this, "ChatwootDestinationChanged");
+  }
+  constructor() {
+    super(409, "Chatwoot delivery destination changed");
+  }
+};
 var ChatwootRateLimit = class extends ChatwootApiError {
   constructor(retryAt2) {
     super(429, "Chatwoot rate limit");
@@ -2082,6 +2090,40 @@ function createChatwootReader(config, fetchImpl = fetch) {
     throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
   const base = new URL(origin);
   const accountPath = `/api/v1/accounts/${config.accountId}`;
+  async function destinationProof(ref, conversation) {
+    const channel = chatwootExternalChannel(conversation.channel);
+    if (!channel || !conversation.externalAddress || !config.destinationKey)
+      return;
+    return hmac2(
+      config.destinationKey,
+      JSON.stringify([
+        "chatwoot-external-destination-v1",
+        ref.accountId,
+        conversation.inboxId,
+        ref.conversationId,
+        conversation.contactId,
+        channel,
+        conversation.externalAddress
+      ])
+    );
+  }
+  __name(destinationProof, "destinationProof");
+  async function verifyLinkedContact(link, conversation) {
+    if (conversation.contactId !== link.contactId)
+      throw new ChatwootApiError(409, "Chatwoot contact changed");
+    const channel = chatwootExternalChannel(conversation.channel);
+    if (!link.destinationProof && !channel) return;
+    if (!channel) throw new ChatwootDestinationChanged();
+    const currentProof = await destinationProof(link, conversation);
+    if (!link.destinationProof || !currentProof)
+      throw new ChatwootApiError(
+        409,
+        "Chatwoot delivery destination is unverified"
+      );
+    if (currentProof !== link.destinationProof)
+      throw new ChatwootDestinationChanged();
+  }
+  __name(verifyLinkedContact, "verifyLinkedContact");
   function conversationPath(ref) {
     if (ref.accountId !== config.accountId || ref.inboxId !== void 0 && !config.inboxIds.has(ref.inboxId) || !positiveId(ref.conversationId))
       throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
@@ -2151,6 +2193,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(verifyProvisionedConversation, "verifyProvisionedConversation");
   const reader = {
+    destinationProof,
+    verifyLinkedContact,
     async conversation(ref) {
       const payload = await request(conversationPath(ref));
       const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
@@ -2310,15 +2354,15 @@ function createChatwootReader(config, fetchImpl = fetch) {
     },
     async setPlatformStatus(link, state, beforeSend) {
       const current2 = await reader.conversation(link);
-      if (current2.contactId !== link.contactId)
-        throw new ChatwootApiError(409, "Chatwoot contact changed");
+      await verifyLinkedContact(link, current2);
       if (current2.state === state) return current2;
       if (!await beforeSend()) return;
       await request(`${conversationPath(link)}/toggle_status`, {
         status: DESK_STATE[state]
       });
       const confirmed = await reader.conversation(link);
-      if (confirmed.contactId !== link.contactId || confirmed.state !== state)
+      await verifyLinkedContact(link, confirmed);
+      if (confirmed.state !== state)
         throw new ChatwootApiError(409, "Chatwoot status was not confirmed");
       return confirmed;
     },
@@ -2326,8 +2370,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       if (!PLATFORM_SOURCE.test(message2.sourceId) || !message2.text.trim())
         throw new ChatwootApiError(400, "invalid Platform support message");
       const conversation = await reader.conversation(link);
-      if (conversation.contactId !== link.contactId)
-        throw new ChatwootApiError(409, "Chatwoot contact changed");
+      await verifyLinkedContact(link, conversation);
       const privateNote = message2.noteChannel !== void 0;
       if (privateNote ? message2.direction !== "outgoing" || chatwootExternalChannel(conversation.channel) !== message2.noteChannel : conversation.channel !== "Channel::Api")
         throw new ChatwootApiError(
@@ -2379,8 +2422,7 @@ async function recoverPlatformMessage(reader, link, message2) {
 __name(recoverPlatformMessage, "recoverPlatformMessage");
 async function readConversationMessages(reader, link, privateReceipts) {
   const current2 = await reader.conversation(link);
-  if (current2.contactId !== link.contactId)
-    throw new ChatwootApiError(409, "Chatwoot contact changed");
+  await reader.verifyLinkedContact(link, current2);
   const messages2 = /* @__PURE__ */ new Map();
   let before;
   while (true) {
@@ -2388,6 +2430,7 @@ async function readConversationMessages(reader, link, privateReceipts) {
     for (const message2 of page.messages) messages2.set(message2.id, message2);
     if (page.before === null) {
       const latest3 = await reader.conversation(link);
+      await reader.verifyLinkedContact(link, latest3);
       if (latest3.updatedAt !== current2.updatedAt || latest3.lastMessageAt !== current2.lastMessageAt || latest3.state !== current2.state || latest3.contactId !== current2.contactId || latest3.channel !== current2.channel || latest3.externalAddress !== current2.externalAddress || latest3.verifiedIdentifier !== current2.verifiedIdentifier)
         throw new ChatwootApiError(
           409,
@@ -2544,7 +2587,7 @@ async function enqueueChatwootRecheck(db, scope, now = Date.now()) {
       INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
       SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
         FROM support_chatwoot_links l
-       WHERE l.account_id = ? AND l.reconcile_after <= ?
+       WHERE l.account_id = ? AND l.reconcile_after <= ? AND l.destination_blocked = 0
          AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
          AND NOT EXISTS (
            SELECT 1 FROM support_chatwoot_inbound q
@@ -2663,6 +2706,15 @@ function referenceValues2(ref) {
   return [ref.accountId, ref.inboxId, ref.conversationId];
 }
 __name(referenceValues2, "referenceValues");
+async function holdChatwootLink(db, ref) {
+  await db.prepare(
+    `
+      UPDATE support_chatwoot_links SET destination_blocked = ?
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ? AND destination_blocked = 0
+    `
+  ).bind(Date.now(), ...referenceValues2(ref)).run();
+}
+__name(holdChatwootLink, "holdChatwootLink");
 async function linkChatwootTicket(db, ref, ticket, verifiedContactId) {
   if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
     throw new Error("Verified Chatwoot contact required");
@@ -2871,7 +2923,12 @@ function chatwootClaimsConfig(env) {
     ...scope,
     platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
     provision: chatwootProvisionConfig(env),
-    reader: createChatwootReader({ ...scope, origin, token })
+    reader: createChatwootReader({
+      ...scope,
+      origin,
+      token,
+      destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
+    })
   };
 }
 __name(chatwootClaimsConfig, "chatwootClaimsConfig");
@@ -2908,6 +2965,11 @@ async function issueChatwootClaim(db, reader, ref, now = Date.now()) {
     throw new HttpError(
       400,
       "This conversation has no contact address for the selected channel."
+    );
+  if (!await reader.destinationProof(ref, current2))
+    throw new ChatwootApiError(
+      503,
+      "Support linking is temporarily unavailable."
     );
   const code = hex(crypto.getRandomValues(new Uint8Array(16)));
   const issued = await db.prepare(
@@ -2965,6 +3027,12 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   });
   if (current2.contactId !== stored.contact_id || chatwootExternalChannel(current2.channel) !== stored.channel || !current2.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current2.externalAddress])))
     throw unavailable();
+  const destinationProof = await reader.destinationProof(ref, current2);
+  if (!destinationProof)
+    throw new ChatwootApiError(
+      503,
+      "Support linking is temporarily unavailable."
+    );
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
   const title = stored.channel === "email" ? current2.emailSubject || "Email support request" : "SMS support request";
@@ -3001,11 +3069,11 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     db.prepare(
       `
       INSERT INTO support_chatwoot_links
-        (ticket_id, account_id, inbox_id, conversation_id, contact_id)
-      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id
+        (ticket_id, account_id, inbox_id, conversation_id, contact_id, destination_proof)
+      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id, ?
         FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
     `
-    ).bind(codeDigest, ticket),
+    ).bind(destinationProof, codeDigest, ticket),
     db.prepare(
       `
       INSERT INTO support_chatwoot_inbound
@@ -3042,6 +3110,7 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
        WHERE id = (
          SELECT t.id FROM support_tickets t JOIN support_chatwoot_links l ON l.ticket_id = t.id
           WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+            AND l.destination_blocked = 0
             AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
             AND ${unleased}
             AND ((l.inbox_id <> ? AND NOT EXISTS (
@@ -3094,12 +3163,14 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
     claimed.id,
     lease
   ), "release");
+  let link = null;
   try {
-    const link = await db.prepare(
+    link = await db.prepare(
       `
         SELECT account_id AS "accountId", inbox_id AS "inboxId",
-               conversation_id AS "conversationId", contact_id AS "contactId"
-          FROM support_chatwoot_links WHERE ticket_id = ?
+               conversation_id AS "conversationId", contact_id AS "contactId",
+               destination_proof AS "destinationProof"
+          FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
       `
     ).bind(claimed.id).first();
     const confirmed = link && await reader.setPlatformStatus(
@@ -3109,11 +3180,14 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
         await db.prepare(
           `
           SELECT 1 FROM support_tickets WHERE ${current2} AND chatwoot_status_lease_until > ?
+           AND EXISTS (
+             SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+           )
         `
         ).bind(...currentArgs, Math.max(now, Date.now())).first()
       )
     );
-    if (!confirmed) {
+    if (!link || !confirmed) {
       await release(now + RETRY_DELAY).run();
       return "superseded";
     }
@@ -3127,7 +3201,8 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
       db.prepare(
         `
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
            AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current2})
       `
       ).bind(
@@ -3141,6 +3216,11 @@ async function processChatwootStatus(db, reader, scope, platformInboxId, now = D
     await enqueueChatwootConversation(db, link);
     return "synced";
   } catch (error) {
+    if (link && error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link);
+      await release(null).run();
+      return "held";
+    }
     await release(now + RETRY_DELAY).run();
     throw error;
   }
@@ -3155,13 +3235,14 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
   const pending = await db.prepare(
     `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           m.author_kind, m.body, c.channel
+           l.destination_proof, m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
       LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
         AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
         AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+       AND l.destination_blocked = 0
        AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
        AND d.remote_message_id IS NULL
        AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
@@ -3205,7 +3286,8 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
     accountId: pending.account_id,
     inboxId: pending.inbox_id,
     conversationId: pending.conversation_id,
-    contactId: pending.contact_id
+    contactId: pending.contact_id,
+    destinationProof: pending.destination_proof
   };
   const message2 = {
     sourceId: delivery.source_id,
@@ -3222,8 +3304,11 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
           `
           UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
            WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+             )
         `
-        ).bind(now, pending.id, delivery.attempted_at),
+        ).bind(now, pending.id, delivery.attempted_at, pending.ticket_id),
         db.prepare(
           `
           UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
@@ -3231,6 +3316,9 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
              SELECT 1 FROM support_chatwoot_delivery
               WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
            )
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+             )
         `
         ).bind(crypto.randomUUID(), now, pending.ticket_id, pending.id, now)
       ]);
@@ -3243,13 +3331,20 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
             UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
              WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
                AND check_at <= ?
+               AND EXISTS (
+                 SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+               )
           `
-        ).bind(now, now + RECOVERY_DELAY, pending.id, now).run();
+        ).bind(now, now + RECOVERY_DELAY, pending.id, now, pending.ticket_id).run();
         attempted = result.meta.changes === 1;
         return attempted;
       });
     }
   } catch (error) {
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link);
+      return "held";
+    }
     if (attempted && error instanceof ChatwootRateLimit) {
       await db.prepare(
         `
@@ -3270,13 +3365,16 @@ async function processChatwootDelivery(db, reader, scope, platformInboxId, now =
     await delayCheck(db, pending.id, now);
     return "awaiting-receipt";
   }
-  await db.prepare(
+  const receipt = await db.prepare(
     `
     UPDATE support_chatwoot_delivery SET remote_message_id = ?
      WHERE message_id = ? AND remote_message_id IS NULL
+       AND EXISTS (
+         SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+       )
   `
-  ).bind(remoteId, pending.id).run();
-  return "delivered";
+  ).bind(remoteId, pending.id, pending.ticket_id).run();
+  return receipt.meta.changes ? "delivered" : "idle";
 }
 __name(processChatwootDelivery, "processChatwootDelivery");
 function platformMessage(pending) {
@@ -3314,7 +3412,8 @@ __name(referenceValues3, "referenceValues");
 async function findLink(db, ref) {
   return db.prepare(
     `
-    SELECT l.ticket_id, l.contact_id, t.updated_at AS ticket_updated_at
+    SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
+           t.updated_at AS ticket_updated_at
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -3336,6 +3435,7 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
   const applied = `EXISTS (
     SELECT 1 FROM support_chatwoot_links
      WHERE ticket_id = ? AND applied_revision = ? AND remote_updated_at = ?
+       AND destination_blocked = 0
   ) AND ${hasLease}`;
   const writeArgs = [
     link.ticket_id,
@@ -3361,6 +3461,13 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
          WHERE id = ? AND ${hasLease}
       `
     ).bind(link.ticket_id, ...leaseArgs),
+    // Keep the ticket-to-link lock order used by outbound status writes.
+    db.prepare(
+      `
+        UPDATE support_chatwoot_links SET destination_blocked = destination_blocked
+         WHERE ticket_id = ? AND destination_blocked = 0 AND ${hasLease}
+      `
+    ).bind(link.ticket_id, ...leaseArgs),
     db.prepare(
       `
       UPDATE support_tickets SET state = ?, updated_at = ?
@@ -3368,7 +3475,7 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
          AND chatwoot_status_revision IS NULL
          AND EXISTS (
            SELECT 1 FROM support_chatwoot_links
-            WHERE ticket_id = ?
+            WHERE ticket_id = ? AND destination_blocked = 0
               AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
          )
          AND ${hasLease}
@@ -3387,7 +3494,8 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
     db.prepare(
       `
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
            AND EXISTS (
              SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
                AND chatwoot_status_revision IS NULL
@@ -3416,7 +3524,7 @@ async function applySnapshot(db, claim2, link, snapshot, now) {
     db.prepare(
       `
       UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
-       WHERE ticket_id = ? AND contact_id = ?
+       WHERE ticket_id = ? AND contact_id = ? AND destination_blocked = 0
          AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
     `
     ).bind(
@@ -3489,14 +3597,24 @@ async function processChatwootInbound(db, reader, platformInboxId) {
       await retryChatwootConversation(db, claim2, Date.now() + 15 * 6e4);
       return "unmatched";
     }
+    if (link.destination_blocked) {
+      await completeChatwootConversation(db, claim2);
+      return "held";
+    }
     const snapshot = await readLinkedChatwootConversation(reader, {
       ...claim2,
-      contactId: link.contact_id
+      contactId: link.contact_id,
+      destinationProof: link.destination_proof
     });
     await applySnapshot(db, claim2, link, snapshot, Date.now());
     await completeChatwootConversation(db, claim2);
     return "processed";
   } catch (error) {
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, claim2);
+      await completeChatwootConversation(db, claim2);
+      return "held";
+    }
     const delay = error instanceof ChatwootApiError && error.status === 409 ? 6e4 : 5 * 6e4;
     await retryChatwootConversation(db, claim2, Date.now() + delay);
     throw error;
@@ -3508,7 +3626,12 @@ async function flushChatwootInbound(env, db) {
   const origin = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
   if (!scope || !origin || !token) return;
-  const reader = createChatwootReader({ ...scope, origin, token });
+  const reader = createChatwootReader({
+    ...scope,
+    origin,
+    token,
+    destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
+  });
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
   const provision = chatwootProvisionConfig(env);
   const syncToDesk = chatwootStatusConfigured(env);
@@ -29604,6 +29727,14 @@ CREATE INDEX support_chatwoot_links_reconcile
     sql: `
 ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
 `
+  },
+  {
+    version: 15,
+    d1: ["0039"],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
+`
   }
 ];
 
@@ -34875,7 +35006,7 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
 async function listChatwootRecovery(db, desk, now = Date.now()) {
   const inboxes = [...desk.inboxIds];
   const due = now - CHATWOOT_REVIEW_DELAY;
-  const [messages2, conversations] = await Promise.all([
+  const [messages2, conversations, held2] = await Promise.all([
     db.prepare(
       `
       SELECT CAST(d.message_id AS TEXT) AS id, t.id AS "ticketId", t.title,
@@ -34886,7 +35017,7 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
         JOIN support_messages m ON m.id = d.message_id
         JOIN support_tickets t ON t.id = m.ticket_id
         JOIN support_chatwoot_links l ON l.ticket_id = t.id
-       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ?
+       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ? AND l.destination_blocked = 0
          AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
        ORDER BY d.attempted_at, d.message_id LIMIT 30
     `
@@ -34901,9 +35032,24 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
          AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
        ORDER BY p.attempted_at, p.ticket_id LIMIT 30
     `
-    ).bind(due).all() : void 0
+    ).bind(due).all() : void 0,
+    db.prepare(
+      `
+        SELECT t.id, t.id AS "ticketId", t.title,
+               'destination' AS kind, l.destination_blocked AS "attemptedAt",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.destination_blocked > 0
+           AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+         ORDER BY l.destination_blocked DESC, l.ticket_id LIMIT 30
+      `
+    ).bind(desk.accountId, ...inboxes).all()
   ]);
-  return [...messages2.results, ...conversations?.results ?? []].sort((a, b2) => a.attemptedAt - b2.attemptedAt).slice(0, 30);
+  const uncertainSends = [
+    ...messages2.results,
+    ...conversations?.results ?? []
+  ].sort((a, b2) => a.attemptedAt - b2.attemptedAt).slice(0, 30);
+  return [...held2.results, ...uncertainSends];
 }
 __name(listChatwootRecovery, "listChatwootRecovery");
 async function retryChatwootSend(db, desk, kind, id2, attemptedAt, now = Date.now()) {

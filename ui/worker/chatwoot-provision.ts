@@ -14,6 +14,7 @@ type Reader = ReturnType<typeof createChatwootReader>
 export type ChatwootProvisionEnv = ChatwootInboundEnv & {
   CHATWOOT_BRIDGE_URL?: string
   CHATWOOT_BRIDGE_API_TOKEN?: string
+  CHATWOOT_BRIDGE_DESTINATION_KEY?: string
   CHATWOOT_BRIDGE_PLATFORM_INBOX_ID?: string
   CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY?: string
 }

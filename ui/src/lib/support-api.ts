@@ -156,7 +156,7 @@ export function useIssueSupportCode() {
 export type ChatwootPendingSend = {
   id: string
   title: string
-  kind: 'message' | 'conversation'
+  kind: 'message' | 'conversation' | 'destination'
   attemptedAt: number
   conversationId: number | null
   contactId: number

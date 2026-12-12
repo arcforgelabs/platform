@@ -86,9 +86,9 @@ it('prepares every console statement on Postgres', async () => {
     'agent-appearance.ts': 2,
     'chatwoot-delivery.ts': 1,
     'chatwoot-inbound.ts': 1,
-    'chatwoot-recovery.ts': 1,
+    'chatwoot-recovery.ts': 2,
     'chatwoot-status.ts': 4,
-    'chatwoot-sync.ts': 8,
+    'chatwoot-sync.ts': 9,
     'routes/box-build-requests.ts': 4,
     'support-tickets.ts': 4,
   })

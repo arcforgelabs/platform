@@ -1,9 +1,13 @@
-import type { createChatwootReader } from './chatwoot-api'
+import {
+  ChatwootDestinationChanged,
+  type createChatwootReader,
+} from './chatwoot-api'
 import {
   CHATWOOT_REVIEW_DELAY,
   chatwootBridgeScope,
   enqueueChatwootConversation,
 } from './chatwoot-inbound'
+import { holdChatwootLink } from './chatwoot-links'
 import type { ChatwootProvisionEnv } from './chatwoot-provision'
 import type { ConsoleDb } from './db'
 import type { TicketState } from './support-tickets'
@@ -41,6 +45,7 @@ export async function processChatwootStatus(
        WHERE id = (
          SELECT t.id FROM support_tickets t JOIN support_chatwoot_links l ON l.ticket_id = t.id
           WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
+            AND l.destination_blocked = 0
             AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
             AND ${unleased}
             AND ((l.inbox_id <> ? AND NOT EXISTS (
@@ -101,13 +106,15 @@ export async function processChatwootStatus(
         lease
       )
 
+  let link: Parameters<Reader['setPlatformStatus']>[0] | null = null
   try {
-    const link = await db
+    link = await db
       .prepare(
         `
         SELECT account_id AS "accountId", inbox_id AS "inboxId",
-               conversation_id AS "conversationId", contact_id AS "contactId"
-          FROM support_chatwoot_links WHERE ticket_id = ?
+               conversation_id AS "conversationId", contact_id AS "contactId",
+               destination_proof AS "destinationProof"
+          FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
       `
       )
       .bind(claimed.id)
@@ -120,13 +127,16 @@ export async function processChatwootStatus(
             .prepare(
               `
           SELECT 1 FROM support_tickets WHERE ${current} AND chatwoot_status_lease_until > ?
+           AND EXISTS (
+             SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+           )
         `
             )
             .bind(...currentArgs, Math.max(now, Date.now()))
             .first()
         )
       ))
-    if (!confirmed) {
+    if (!link || !confirmed) {
       await release(now + RETRY_DELAY).run()
       return 'superseded'
     }
@@ -144,7 +154,8 @@ export async function processChatwootStatus(
         .prepare(
           `
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
            AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current})
       `
         )
@@ -161,6 +172,11 @@ export async function processChatwootStatus(
     await enqueueChatwootConversation(db, link)
     return 'synced'
   } catch (error) {
+    if (link && error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link)
+      await release(null).run()
+      return 'held'
+    }
     await release(now + RETRY_DELAY).run()
     throw error
   }

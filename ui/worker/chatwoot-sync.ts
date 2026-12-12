@@ -1,5 +1,6 @@
 import {
   ChatwootApiError,
+  ChatwootDestinationChanged,
   createChatwootReader,
   readLinkedChatwootConversation,
 } from './chatwoot-api'
@@ -13,6 +14,7 @@ import {
   retryChatwootConversation,
   type ClaimedConversation,
 } from './chatwoot-inbound'
+import { holdChatwootLink } from './chatwoot-links'
 import {
   chatwootProvisionConfig,
   processChatwootProvision,
@@ -34,6 +36,8 @@ export const CHATWOOT_INBOUND_CRON = '* * * * *'
 type TicketLink = {
   ticket_id: string
   contact_id: number
+  destination_proof: string | null
+  destination_blocked: number
   ticket_updated_at: number
 }
 
@@ -45,7 +49,8 @@ async function findLink(db: ConsoleDb, ref: ChatwootSyncHint) {
   return db
     .prepare(
       `
-    SELECT l.ticket_id, l.contact_id, t.updated_at AS ticket_updated_at
+    SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
+           t.updated_at AS ticket_updated_at
       FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
   `
@@ -75,6 +80,7 @@ async function applySnapshot(
   const applied = `EXISTS (
     SELECT 1 FROM support_chatwoot_links
      WHERE ticket_id = ? AND applied_revision = ? AND remote_updated_at = ?
+       AND destination_blocked = 0
   ) AND ${hasLease}`
   const writeArgs = [
     link.ticket_id,
@@ -105,6 +111,15 @@ async function applySnapshot(
       `
       )
       .bind(link.ticket_id, ...leaseArgs),
+    // Keep the ticket-to-link lock order used by outbound status writes.
+    db
+      .prepare(
+        `
+        UPDATE support_chatwoot_links SET destination_blocked = destination_blocked
+         WHERE ticket_id = ? AND destination_blocked = 0 AND ${hasLease}
+      `
+      )
+      .bind(link.ticket_id, ...leaseArgs),
     db
       .prepare(
         `
@@ -113,7 +128,7 @@ async function applySnapshot(
          AND chatwoot_status_revision IS NULL
          AND EXISTS (
            SELECT 1 FROM support_chatwoot_links
-            WHERE ticket_id = ?
+            WHERE ticket_id = ? AND destination_blocked = 0
               AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
          )
          AND ${hasLease}
@@ -134,7 +149,8 @@ async function applySnapshot(
       .prepare(
         `
         UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
            AND EXISTS (
              SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
                AND chatwoot_status_revision IS NULL
@@ -167,7 +183,7 @@ async function applySnapshot(
       .prepare(
         `
       UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
-       WHERE ticket_id = ? AND contact_id = ?
+       WHERE ticket_id = ? AND contact_id = ? AND destination_blocked = 0
          AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
     `
       )
@@ -253,14 +269,24 @@ export async function processChatwootInbound(
       await retryChatwootConversation(db, claim, Date.now() + 15 * 60_000)
       return 'unmatched'
     }
+    if (link.destination_blocked) {
+      await completeChatwootConversation(db, claim)
+      return 'held'
+    }
     const snapshot = await readLinkedChatwootConversation(reader, {
       ...claim,
       contactId: link.contact_id,
+      destinationProof: link.destination_proof,
     })
     await applySnapshot(db, claim, link, snapshot, Date.now())
     await completeChatwootConversation(db, claim)
     return 'processed'
   } catch (error) {
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, claim)
+      await completeChatwootConversation(db, claim)
+      return 'held'
+    }
     const delay =
       error instanceof ChatwootApiError && error.status === 409
         ? 60_000
@@ -278,7 +304,12 @@ export async function flushChatwootInbound(
   const origin = env.CHATWOOT_BRIDGE_URL
   const token = env.CHATWOOT_BRIDGE_API_TOKEN
   if (!scope || !origin || !token) return
-  const reader = createChatwootReader({ ...scope, origin, token })
+  const reader = createChatwootReader({
+    ...scope,
+    origin,
+    token,
+    destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY,
+  })
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
   const provision = chatwootProvisionConfig(env)
   const syncToDesk = chatwootStatusConfigured(env)

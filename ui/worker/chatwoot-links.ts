@@ -5,6 +5,18 @@ function referenceValues(ref: ChatwootSyncHint) {
   return [ref.accountId, ref.inboxId, ref.conversationId]
 }
 
+export async function holdChatwootLink(db: ConsoleDb, ref: ChatwootSyncHint) {
+  await db
+    .prepare(
+      `
+      UPDATE support_chatwoot_links SET destination_blocked = ?
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ? AND destination_blocked = 0
+    `
+    )
+    .bind(Date.now(), ...referenceValues(ref))
+    .run()
+}
+
 /** The caller supplies a verified contact and an already-authorized Platform account. */
 export async function linkChatwootTicket(
   db: ConsoleDb,

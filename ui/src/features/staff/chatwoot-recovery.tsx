@@ -15,7 +15,7 @@ export function ChatwootRecovery({ desk }: { desk: string }) {
   if (!sends.length && !pending.error && !retry.data) return null
   return (
     <section className='max-w-xl space-y-4'>
-      <h2 className='text-lg font-semibold'>Chatwoot sends to review</h2>
+      <h2 className='text-lg font-semibold'>Chatwoot items to review</h2>
       {pending.error && (
         <p role='alert' className='text-sm text-destructive'>
           The review list is temporarily unavailable.
@@ -25,7 +25,11 @@ export function ChatwootRecovery({ desk }: { desk: string }) {
         <p role='status' className='text-sm text-muted-foreground'>
           {retry.data.result === 'queued'
             ? 'Queued to send again.'
-            : 'The send has been reconciled.'}
+            : retry.data.result === 'held'
+              ? 'Sync paused because the destination changed.'
+              : retry.data.result === 'idle'
+                ? 'This send is no longer available for retry.'
+                : 'The send has been reconciled.'}
         </p>
       )}
       {retry.error && (
@@ -82,34 +86,43 @@ function SendReview({
       >
         Check in Chatwoot
       </a>
-      <div className='flex items-start gap-2'>
-        <input
-          id={checkbox}
-          type='checkbox'
-          className='mt-0.5 size-4 shrink-0'
-          checked={checked}
-          onChange={(event) => setChecked(event.target.checked)}
-        />
-        <Label htmlFor={checkbox}>
-          I checked and found no{' '}
-          {send.kind === 'message'
-            ? 'copy of this message'
-            : 'conversation for this request'}
-          .
-        </Label>
-      </div>
-      <Button
-        type='button'
-        size='sm'
-        variant='outline'
-        disabled={busy || !checked}
-        onClick={() => {
-          setChecked(false)
-          onRetry()
-        }}
-      >
-        Retry send
-      </Button>
+      {send.kind === 'destination' ? (
+        <p className='text-sm text-muted-foreground'>
+          Sync paused because the destination changed. Start a new conversation
+          and verify the new destination with a new link code.
+        </p>
+      ) : (
+        <>
+          <div className='flex items-start gap-2'>
+            <input
+              id={checkbox}
+              type='checkbox'
+              className='mt-0.5 size-4 shrink-0'
+              checked={checked}
+              onChange={(event) => setChecked(event.target.checked)}
+            />
+            <Label htmlFor={checkbox}>
+              I checked and found no{' '}
+              {send.kind === 'message'
+                ? 'copy of this message'
+                : 'conversation for this request'}
+              .
+            </Label>
+          </div>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            disabled={busy || !checked}
+            onClick={() => {
+              setChecked(false)
+              onRetry()
+            }}
+          >
+            Retry send
+          </Button>
+        </>
+      )}
     </div>
   )
 }

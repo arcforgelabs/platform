@@ -10,7 +10,7 @@ type PendingReview = {
   id: string
   ticketId: string
   title: string
-  kind: 'message' | 'conversation'
+  kind: 'message' | 'conversation' | 'destination'
   attemptedAt: number
   conversationId: number | null
   contactId: number
@@ -24,7 +24,7 @@ export async function listChatwootRecovery(
 ) {
   const inboxes = [...desk.inboxIds]
   const due = now - CHATWOOT_REVIEW_DELAY
-  const [messages, conversations] = await Promise.all([
+  const [messages, conversations, held] = await Promise.all([
     db
       .prepare(
         `
@@ -36,7 +36,7 @@ export async function listChatwootRecovery(
         JOIN support_messages m ON m.id = d.message_id
         JOIN support_tickets t ON t.id = m.ticket_id
         JOIN support_chatwoot_links l ON l.ticket_id = t.id
-       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ?
+       WHERE d.remote_message_id IS NULL AND d.attempted_at <= ? AND l.destination_blocked = 0
          AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
        ORDER BY d.attempted_at, d.message_id LIMIT 30
     `
@@ -59,10 +59,28 @@ export async function listChatwootRecovery(
           .bind(due)
           .all<PendingReview>()
       : undefined,
+    db
+      .prepare(
+        `
+        SELECT t.id, t.id AS "ticketId", t.title,
+               'destination' AS kind, l.destination_blocked AS "attemptedAt",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId", NULL AS excerpt
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.destination_blocked > 0
+           AND l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
+         ORDER BY l.destination_blocked DESC, l.ticket_id LIMIT 30
+      `
+      )
+      .bind(desk.accountId, ...inboxes)
+      .all<PendingReview>(),
   ])
-  return [...messages.results, ...(conversations?.results ?? [])]
+  const uncertainSends = [
+    ...messages.results,
+    ...(conversations?.results ?? []),
+  ]
     .sort((a, b) => a.attemptedAt - b.attemptedAt)
     .slice(0, 30)
+  return [...held.results, ...uncertainSends]
 }
 
 export async function retryChatwootSend(

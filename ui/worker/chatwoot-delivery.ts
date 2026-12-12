@@ -1,4 +1,5 @@
 import {
+  ChatwootDestinationChanged,
   ChatwootRateLimit,
   recoverPlatformMessage,
   type ChatwootPlatformMessage,
@@ -8,6 +9,7 @@ import {
   CHATWOOT_REVIEW_DELAY,
   type chatwootBridgeScope,
 } from './chatwoot-inbound'
+import { holdChatwootLink } from './chatwoot-links'
 import type { ConsoleDb } from './db'
 
 type Reader = ReturnType<typeof createChatwootReader>
@@ -21,6 +23,7 @@ type PendingMessage = {
   inbox_id: number
   conversation_id: number
   contact_id: number
+  destination_proof: string | null
   author_kind: string
   body: string
   channel: 'email' | 'sms' | null
@@ -40,13 +43,14 @@ export async function processChatwootDelivery(
     .prepare(
       `
     SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           m.author_kind, m.body, c.channel
+           l.destination_proof, m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
       LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
         AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
         AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
      WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
+       AND l.destination_blocked = 0
        AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
        AND d.remote_message_id IS NULL
        AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
@@ -105,6 +109,7 @@ export async function processChatwootDelivery(
     inboxId: pending.inbox_id,
     conversationId: pending.conversation_id,
     contactId: pending.contact_id,
+    destinationProof: pending.destination_proof,
   }
   const message: ChatwootPlatformMessage = {
     sourceId: delivery.source_id,
@@ -126,9 +131,12 @@ export async function processChatwootDelivery(
             `
           UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
            WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+             )
         `
           )
-          .bind(now, pending.id, delivery.attempted_at),
+          .bind(now, pending.id, delivery.attempted_at, pending.ticket_id),
         db
           .prepare(
             `
@@ -137,6 +145,9 @@ export async function processChatwootDelivery(
              SELECT 1 FROM support_chatwoot_delivery
               WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
            )
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+             )
         `
           )
           .bind(crypto.randomUUID(), now, pending.ticket_id, pending.id, now),
@@ -151,15 +162,22 @@ export async function processChatwootDelivery(
             UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
              WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
                AND check_at <= ?
+               AND EXISTS (
+                 SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+               )
           `
           )
-          .bind(now, now + RECOVERY_DELAY, pending.id, now)
+          .bind(now, now + RECOVERY_DELAY, pending.id, now, pending.ticket_id)
           .run()
         attempted = result.meta.changes === 1
         return attempted
       })
     }
   } catch (error) {
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link)
+      return 'held'
+    }
     if (attempted && error instanceof ChatwootRateLimit) {
       await db
         .prepare(
@@ -184,16 +202,19 @@ export async function processChatwootDelivery(
     await delayCheck(db, pending.id, now)
     return 'awaiting-receipt'
   }
-  await db
+  const receipt = await db
     .prepare(
       `
     UPDATE support_chatwoot_delivery SET remote_message_id = ?
      WHERE message_id = ? AND remote_message_id IS NULL
+       AND EXISTS (
+         SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+       )
   `
     )
-    .bind(remoteId, pending.id)
+    .bind(remoteId, pending.id, pending.ticket_id)
     .run()
-  return 'delivered'
+  return receipt.meta.changes ? 'delivered' : 'idle'
 }
 
 function platformMessage(

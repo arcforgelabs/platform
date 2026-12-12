@@ -161,6 +161,7 @@ function chatwoot() {
       {
         origin: 'https://chatwoot.example',
         token: 'fixture-token',
+        destinationKey: 'fixture-destination-key',
         accountId: 42,
         inboxIds: new Set([7]),
       },
@@ -421,6 +422,73 @@ it('accepts an SMS code after the profile phone changes if the inbox destination
     })
   ).resolves.toHaveProperty('id')
 })
+
+it.each(['inbound', 'delivery', 'status'])(
+  'holds a linked SMS ticket after its destination changes during %s',
+  async (flow) => {
+    const desk = chatwoot()
+    desk.setChannel('Channel::TwilioSms')
+    const { code } = await issueChatwootClaim(db, desk.reader, ref)
+    const { id } = await claimChatwootTicket(db, desk.reader, {
+      code,
+      account: 'ctest1',
+      uid: 'signed-user',
+      name: 'Customer',
+    })
+    expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
+    const now = Date.now()
+    const linked = (await getTicket(db, id))!
+    desk.setSmsDestination('+61400000002')
+    desk.setMessages([message(5, 'Message for the new destination')])
+    if (flow === 'delivery') {
+      await reply(
+        db,
+        linked,
+        {
+          by: 'signed-user',
+          name: 'Customer',
+          kind: 'customer',
+          body: 'Message from original customer',
+          state: linked.state,
+        },
+        now
+      )
+      expect(
+        await processChatwootDelivery(db, desk.reader, scope, 0, now)
+      ).toBe('held')
+    } else if (flow === 'status') {
+      await setState(db, id, 'open', now, true)
+      expect(await processChatwootStatus(db, desk.reader, scope, 0, now)).toBe(
+        'held'
+      )
+    } else {
+      await enqueueChatwootConversation(db, ref)
+      expect(await processChatwootInbound(db, desk.reader)).toBe('held')
+    }
+    expect(
+      desk.fetcher.mock.calls.some(([, request]) => request?.method === 'POST')
+    ).toBe(false)
+    const deskConfig = {
+      ...scope,
+      reader: desk.reader,
+      platformInboxId: 0,
+      provision: undefined,
+    }
+    expect(await listChatwootRecovery(db, deskConfig)).toEqual([
+      expect.objectContaining({
+        kind: 'destination',
+        ticketId: id,
+        conversationId: ref.conversationId,
+      }),
+    ])
+    desk.setSmsDestination('+61400000001')
+    await enqueueChatwootConversation(db, ref)
+    expect(await processChatwootInbound(db, desk.reader)).toBe('held')
+    expect(
+      (await ticketMessages(db, id)).map((message) => message.body)
+    ).not.toContain('Message for the new destination')
+  }
+)
 
 it('delivers a Platform reply on a linked SMS request as one staff note', async () => {
   const desk = chatwoot()

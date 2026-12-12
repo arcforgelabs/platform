@@ -57,7 +57,7 @@ export async function enqueueChatwootRecheck(
       INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
       SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
         FROM support_chatwoot_links l
-       WHERE l.account_id = ? AND l.reconcile_after <= ?
+       WHERE l.account_id = ? AND l.reconcile_after <= ? AND l.destination_blocked = 0
          AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
          AND NOT EXISTS (
            SELECT 1 FROM support_chatwoot_inbound q

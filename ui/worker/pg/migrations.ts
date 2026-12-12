@@ -291,4 +291,12 @@ CREATE INDEX support_chatwoot_links_reconcile
 ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
 `,
   },
+  {
+    version: 15,
+    d1: ['0039'],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
+`,
+  },
 ]

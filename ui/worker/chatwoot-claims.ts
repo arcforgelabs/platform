@@ -35,7 +35,12 @@ export function chatwootClaimsConfig(env: ChatwootProvisionEnv) {
     ...scope,
     platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
     provision: chatwootProvisionConfig(env),
-    reader: createChatwootReader({ ...scope, origin, token }),
+    reader: createChatwootReader({
+      ...scope,
+      origin,
+      token,
+      destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY,
+    }),
   }
 }
 
@@ -77,6 +82,11 @@ export async function issueChatwootClaim(
     throw new HttpError(
       400,
       'This conversation has no contact address for the selected channel.'
+    )
+  if (!(await reader.destinationProof(ref, current)))
+    throw new ChatwootApiError(
+      503,
+      'Support linking is temporarily unavailable.'
     )
   const code = hex(crypto.getRandomValues(new Uint8Array(16)))
   const issued = await db
@@ -153,6 +163,12 @@ export async function claimChatwootTicket(
       (await digest(JSON.stringify([code, current.externalAddress])))
   )
     throw unavailable()
+  const destinationProof = await reader.destinationProof(ref, current)
+  if (!destinationProof)
+    throw new ChatwootApiError(
+      503,
+      'Support linking is temporarily unavailable.'
+    )
   const ticket = newTicketId()
   const claimedAt = Math.max(now, Date.now())
   const title =
@@ -197,12 +213,12 @@ export async function claimChatwootTicket(
       .prepare(
         `
       INSERT INTO support_chatwoot_links
-        (ticket_id, account_id, inbox_id, conversation_id, contact_id)
-      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id
+        (ticket_id, account_id, inbox_id, conversation_id, contact_id, destination_proof)
+      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id, ?
         FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
     `
       )
-      .bind(codeDigest, ticket),
+      .bind(destinationProof, codeDigest, ticket),
     db
       .prepare(
         `
