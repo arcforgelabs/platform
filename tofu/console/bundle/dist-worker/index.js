@@ -2053,16 +2053,24 @@ function textMessage(row, privateNote = false) {
   const { id: id2, content, content_type, created_at, message_type } = row;
   const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
   const attributes = row.content_attributes == null ? void 0 : object(row.content_attributes);
-  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id2) || !timestamp(created_at) || typeof content !== "string" || !content.trim() || content_type !== "text" && content_type !== "incoming_email")
+  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id2) || !timestamp(created_at) || content_type !== "text" && content_type !== "incoming_email")
     return void 0;
   const sourceId = row.source_id;
   const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
   if (privateNote && (!platformSource || direction !== "outgoing"))
     return void 0;
+  let text6 = content;
+  if (direction === "incoming" && content_type === "incoming_email") {
+    const email = object(attributes?.email ?? {});
+    const plain = object(email.text_content ?? {}).quoted;
+    const fromHtml = object(email.html_content ?? {}).quoted;
+    text6 = typeof plain === "string" ? plain : typeof fromHtml === "string" ? fromHtml : content;
+  }
+  if (typeof text6 !== "string" || !text6.trim()) return void 0;
   return {
     id: id2,
     direction,
-    text: content,
+    text: text6,
     createdAt: created_at,
     ...platformSource ? { sourceId } : {}
   };

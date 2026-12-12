@@ -130,8 +130,6 @@ function textMessage(
     !direction ||
     !positiveId(id) ||
     !timestamp(created_at) ||
-    typeof content !== 'string' ||
-    !content.trim() ||
     (content_type !== 'text' && content_type !== 'incoming_email')
   )
     return undefined
@@ -140,10 +138,24 @@ function textMessage(
     typeof sourceId === 'string' && PLATFORM_SOURCE.test(sourceId)
   if (privateNote && (!platformSource || direction !== 'outgoing'))
     return undefined
+  let text = content
+  if (direction === 'incoming' && content_type === 'incoming_email') {
+    const email = object(attributes?.email ?? {})
+    // Chatwoot sends the trimmed plain-text reply in either MIME part.
+    const plain = object(email.text_content ?? {}).quoted
+    const fromHtml = object(email.html_content ?? {}).quoted
+    text =
+      typeof plain === 'string'
+        ? plain
+        : typeof fromHtml === 'string'
+          ? fromHtml
+          : content
+  }
+  if (typeof text !== 'string' || !text.trim()) return undefined
   return {
     id,
     direction,
-    text: content,
+    text,
     createdAt: created_at,
     ...(platformSource ? { sourceId } : {}),
   }

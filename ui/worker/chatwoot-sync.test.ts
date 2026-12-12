@@ -237,7 +237,7 @@ it('links one email conversation after a signed-in account redeems its code', as
   )
 })
 
-it('keeps customer email replies in the same ticket while excluding staff forwards', async () => {
+it('keeps only the new email reply in the same ticket and excludes staff forwards', async () => {
   const desk = chatwoot()
   desk.setChannel('Channel::Email')
   desk.setMailSubject('  Cannot\n finish setup  ')
@@ -277,11 +277,34 @@ it('keeps customer email replies in the same ticket while excluding staff forwar
   expect((await getTicket(db, claimed.id))?.state).toBe('closed')
 
   const followup = {
-    ...message(4, 'The setup still fails.'),
+    ...message(4, 'The setup still fails.\n\n> Try the updated setup link.'),
     message_type: 0,
     content_type: 'incoming_email',
+    content_attributes: {
+      email: { text_content: { quoted: 'The setup still fails.' } },
+    },
   }
-  desk.setMessages([followup, staffForward, staffReply, firstEmail])
+  const htmlFollowup = {
+    ...message(5, 'I also tried a different browser.\n\n> Previous reply'),
+    message_type: 0,
+    content_type: 'incoming_email',
+    content_attributes: {
+      email: {
+        text_content: {},
+        html_content: {
+          full: '<p>I also tried a different browser.</p>',
+          quoted: 'I also tried a different browser.',
+        },
+      },
+    },
+  }
+  desk.setMessages([
+    htmlFollowup,
+    followup,
+    staffForward,
+    staffReply,
+    firstEmail,
+  ])
   desk.setStatus('open', 1797089004.5)
   await enqueueChatwootConversation(db, ref)
   await processChatwootInbound(db, desk.reader)
@@ -294,7 +317,8 @@ it('keeps customer email replies in the same ticket while excluding staff forwar
   ).toEqual([
     { body: firstEmail.content, kind: 'customer' },
     { body: staffReply.content, kind: 'staff' },
-    { body: followup.content, kind: 'customer' },
+    { body: 'The setup still fails.', kind: 'customer' },
+    { body: 'I also tried a different browser.', kind: 'customer' },
   ])
 })
 
