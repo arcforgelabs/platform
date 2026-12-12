@@ -13,7 +13,7 @@ import types
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 def load(name, path):
@@ -500,6 +500,56 @@ class IntegrationTests(unittest.TestCase):
             values[4] = 0
             return os.stat_result(values)
         return patch.object(os, "lstat", side_effect=lambda *a, **k: root(original_lstat(*a, **k))), patch.object(os, "fstat", side_effect=lambda *a, **k: root(original_fstat(*a, **k)))
+
+    def test_sure_delivery_prints_only_to_the_admitted_foreground_terminal(self):
+        argv = ["sure-state-bucket", "a" * 40]
+        native = types.SimpleNamespace(native_admission=Mock(return_value={"session": 1}))
+        switch = types.SimpleNamespace(read_text=lambda encoding: "prod-forge-gateway\n")
+        direct = types.SimpleNamespace(SWITCH="/fixture/direct-role-enabled", TARGET="prod-forge-gateway",
+                                       trusted_file=lambda path: switch,
+                                       require_tailnet=Mock(return_value="device"))
+        rs = types.SimpleNamespace(TOOLS="/installed", load=lambda name, path: native if name == "sure_native" else direct)
+        with tempfile.TemporaryDirectory() as directory:
+            base, file, pins, uri = self.fixture(directory)
+            a, b = self.ownership()
+            terminal = mock_open()
+            with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), \
+                 patch("builtins.open", terminal), patch.object(os, "tcgetpgrp", return_value=os.getpgrp()), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                child = types.SimpleNamespace(pid=os.getpid(), poll=lambda: None, terminate=Mock(), wait=Mock())
+                deliver = pickup.sure_terminal(rs, argv)
+                deliver(child, "mint")
+                deliver(child, "revoke")
+                native.native_admission.assert_called_with(argv, sure_setup=True)
+                text = "".join(args.args[0] for args in terminal().write.call_args_list)
+                self.assertEqual(text.count(uri), 2)
+                self.assertIn("revoke the temporary Sure bucket token", text)
+                self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", ""))
+                child.terminate.assert_not_called()
+
+    def test_sure_delivery_rejects_foreign_parent_session_and_terminal(self):
+        for stop in ("parent", "session", "foreground", "disabled", "unexpected"):
+            with self.subTest(stop=stop):
+                argv = ["keys", "sure-host", "a" * 40]
+                native = types.SimpleNamespace(native_admission=Mock(side_effect=[1, 2 if stop == "session" else 1]))
+                switch = types.SimpleNamespace(read_text=Mock(side_effect=[
+                    "prod-forge-gateway\n", "other-gateway\n" if stop == "disabled" else "prod-forge-gateway\n"]))
+                direct = types.SimpleNamespace(SWITCH="/fixture/direct-role-enabled", TARGET="prod-forge-gateway",
+                                               trusted_file=lambda path: switch,
+                                               require_tailnet=Mock(side_effect=["device", KeyError("Node") if stop == "unexpected" else "device"]))
+                rs = types.SimpleNamespace(TOOLS="/installed", load=lambda name, path: native if name == "sure_native" else direct)
+                child = types.SimpleNamespace(pid=871, poll=lambda: None, terminate=Mock(), wait=Mock())
+                terminal = mock_open()
+                pgrp = os.getpgrp()
+                record = {"request_path": ("kv-admin/data/linode/parent" if stop == "parent"
+                                           else "kv-admin/data/cloudflare/master")}
+                with patch("builtins.open", terminal), patch.object(pickup, "read_link", return_value=record), \
+                     patch.object(os, "tcgetpgrp", side_effect=[pgrp, pgrp + 1 if stop == "foreground" else pgrp]):
+                    deliver = pickup.sure_terminal(rs, argv)
+                    with self.assertRaises(KeyError if stop == "unexpected" else ValueError):
+                        deliver(child, "batch")
+                child.terminate.assert_called_once()
+                terminal().write.assert_not_called()
 
     def test_real_pickup_through_private_native_sender_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
