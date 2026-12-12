@@ -62,6 +62,16 @@ step. Linode provider 4.7.0 can omit `firewall_id` on import. Verify
 the actual attached firewall before any separately reviewed state
 correction. A matching Linode ID alone cannot clear the hold.
 
+`prepare-state-repair.py` can prepare that correction after an approved
+import. Give it the private state export, original plan JSON, independent
+Linode lookup, Linode's attached-firewall result for that exact ID, and
+the writer's drop receipt. Pin the slot, effect ID, lineage, current serial
+and original resource-change digest. It creates a private candidate and
+prints its digest and changed field names. It makes no provider or state
+API calls. Review the candidate against a fresh state pull before any
+approved push. Keep OpenTofu locking and lineage checks in force, and
+require an unchanged plan before marking completion.
+
 During the one approved apply, the service binds a short-lived loopback
 relay and directs the Linode provider to it. The relay checks the writer's
 pilot credential, permits only the matching firewall and one matching
