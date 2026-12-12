@@ -300,12 +300,32 @@ export async function ticketMessages(
   maySeeOrigin?: (box: string) => boolean | Promise<boolean>,
   sessionLink?: (messageId: number) => string
 ): Promise<TicketMessage[]> {
+  return (await ticketMessagePage(db, id, maySeeOrigin, sessionLink)).messages
+}
+
+export async function ticketMessagePage(
+  db: ConsoleDb,
+  id: string,
+  maySeeOrigin?: (box: string) => boolean | Promise<boolean>,
+  sessionLink?: (messageId: number) => string,
+  before?: string | null
+) {
+  const cursor =
+    before !== undefined && before !== null
+      ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before)
+      : null
+  const at = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER
+  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER
+  if ((before != null && !cursor) || !Number.isSafeInteger(messageId))
+    throw new HttpError(400, 'This message page is unavailable.')
   const includeSession = !!sessionLink && (await acceptsSessionOrigin(db))
   const rows = await db
     .prepare(
-      `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ', origin_session_key, origin_session_id, origin_session_revision' : ''} FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?`
+      `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ', origin_session_key, origin_session_id, origin_session_revision' : ''}
+       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
+       ORDER BY at DESC, id DESC LIMIT ?`
     )
-    .bind(id, MESSAGES_MAX)
+    .bind(id, at, messageId, MESSAGES_MAX + 1)
     .all<{
       id: number
       author_uid: string
@@ -317,8 +337,10 @@ export async function ticketMessages(
       origin_session_id?: string | null
       origin_session_revision?: string | null
     }>()
-  return Promise.all(
-    rows.results.map(async (m) => {
+  const page = rows.results.slice(0, MESSAGES_MAX).reverse()
+  const oldest = page[0]
+  const messages = await Promise.all(
+    page.map(async (m) => {
       const message: TicketMessage = {
         id: m.id,
         author: m.author_name,
@@ -343,6 +365,12 @@ export async function ticketMessages(
       return message
     })
   )
+  return {
+    messages,
+    ...(oldest && rows.results.length > MESSAGES_MAX
+      ? { before: `${oldest.at}.${oldest.id}` }
+      : {}),
+  }
 }
 
 export async function ticketMessageSession(
@@ -396,7 +424,9 @@ export async function reply(
   now = Date.now()
 ): Promise<void> {
   const count = await db
-    .prepare('SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ?')
+    .prepare(
+      "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+    )
     .bind(ticket.id)
     .first<{ n: number }>()
   if ((count?.n ?? 0) >= MESSAGES_MAX)

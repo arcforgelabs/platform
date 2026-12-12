@@ -37,7 +37,7 @@ import {
   text,
   type Ticket,
   ticketMessageSession,
-  ticketMessages,
+  ticketMessagePage,
   type TicketState,
   TITLE_MAX,
 } from '../support-tickets'
@@ -287,12 +287,13 @@ async function customerRoute(
   if (request.method === 'GET')
     return json({
       ticket,
-      messages: await ticketMessages(
+      ...(await ticketMessagePage(
         db,
         ticket.id,
         maySeeBox,
-        (message) => `${ctx.url.pathname}/messages/${message}/session`
-      ),
+        (message) => `${ctx.url.pathname}/messages/${message}/session`,
+        ctx.url.searchParams.get('before')
+      )),
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
@@ -367,12 +368,13 @@ async function staffRoute(
   if (request.method === 'GET')
     return json({
       ticket,
-      messages: await ticketMessages(
+      ...(await ticketMessagePage(
         db,
         ticket.id,
         maySeeBox,
-        (message) => `${ctx.url.pathname}/messages/${message}/session`
-      ),
+        (message) => `${ctx.url.pathname}/messages/${message}/session`,
+        ctx.url.searchParams.get('before')
+      )),
     })
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)

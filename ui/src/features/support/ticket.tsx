@@ -111,10 +111,35 @@ function TicketBody({
             This support request is unavailable.
           </p>
         ) : (
-          <QueryView query={thread} what='This ticket'>
+          <QueryView
+            query={
+              thread.isFetchNextPageError ? { ...thread, error: null } : thread
+            }
+            what='This ticket'
+          >
             {({ ticket: live, messages }) => (
               <>
                 <StateBadge state={live.state} staff={staff} />
+                {thread.hasNextPage && (
+                  <div>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      disabled={thread.isFetchingNextPage}
+                      onClick={() => void thread.fetchNextPage()}
+                    >
+                      {thread.isFetchingNextPage
+                        ? 'Loading…'
+                        : 'Show earlier messages'}
+                    </Button>
+                    {thread.isFetchNextPageError && (
+                      <p role='alert' className='mt-2 text-sm text-destructive'>
+                        Earlier messages are temporarily unavailable.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <ol className='space-y-3'>
                   {messages.map((m) => (
                     <li

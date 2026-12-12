@@ -15,6 +15,7 @@ import {
   reply,
   setState,
   ticketMessages,
+  ticketMessagePage,
 } from './support-tickets'
 
 const ref = { accountId: 42, inboxId: 7, conversationId: 113 }
@@ -44,16 +45,20 @@ beforeEach(async () => {
 })
 
 function ticket(account = 'ctest1') {
-  return createTicket(db, {
-    account,
-    box: null,
-    originBox: null,
-    title: 'Console support request',
-    body: 'Customer asks for help.',
-    by: 'fixture-user',
-    name: 'Customer',
-    kind: 'customer',
-  })
+  return createTicket(
+    db,
+    {
+      account,
+      box: null,
+      originBox: null,
+      title: 'Console support request',
+      body: 'Customer asks for help.',
+      by: 'fixture-user',
+      name: 'Customer',
+      kind: 'customer',
+    },
+    1797088000000
+  )
 }
 
 function message(id: number, body: string, privateMessage = false) {
@@ -285,8 +290,8 @@ it('delivers a Platform reply on a linked SMS request as one staff note', async 
   })
   await processChatwootInbound(db, desk.reader)
   expect((await ticketMessages(db, id)).map(({ body }) => body)).toEqual([
-    'The problem is still happening.',
     'Staff replied.',
+    'The problem is still happening.',
   ])
 })
 
@@ -375,6 +380,55 @@ it('does not send status to a reassigned Chatwoot contact', async () => {
     processChatwootStatus(db, desk.reader, scope, 0, now)
   ).rejects.toThrow('contact changed')
   expect(desk.statusWrites()).toEqual([])
+})
+
+it('keeps new replies visible and writable after a long external history is imported', async () => {
+  const initial = await ticket()
+  await reply(db, initial, {
+    by: 'fixture-user',
+    name: 'Customer',
+    kind: 'customer',
+    body: 'Before the import',
+    state: 'open',
+  })
+  await db
+    .prepare(
+      `
+    WITH RECURSIVE replies(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM replies WHERE n < 201)
+    INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at)
+    SELECT ?, 'chatwoot:42:7', 'Support', 'staff', 'Earlier reply ' || n, 100 FROM replies
+  `
+    )
+    .bind(initial.id)
+    .run()
+  await reply(db, initial, {
+    by: 'fixture-user',
+    name: 'Customer',
+    kind: 'customer',
+    body: 'After the import',
+    state: 'open',
+  })
+  const newest = await ticketMessagePage(db, initial.id)
+  expect(newest.messages).toHaveLength(200)
+  expect(newest.messages.slice(-2).map(({ body }) => body)).toEqual([
+    'Before the import',
+    'After the import',
+  ])
+  expect(newest.before).toBeTruthy()
+  const oldest = await ticketMessagePage(
+    db,
+    initial.id,
+    undefined,
+    undefined,
+    newest.before
+  )
+  expect(oldest.messages.map(({ body }) => body)).toEqual([
+    'Earlier reply 1',
+    'Earlier reply 2',
+    'Earlier reply 3',
+    'Earlier reply 4',
+  ])
+  expect(oldest.before).toBeUndefined()
 })
 
 it('retries a rejected message after the cooldown using the same source ID', async () => {

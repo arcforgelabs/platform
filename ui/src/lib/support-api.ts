@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { ApiError, demo, getJson, type Me, sendJson, useMe } from './api'
 import { pickedAccount } from './console-api'
 
@@ -29,7 +34,11 @@ type TicketMessage = {
   at: string
 }
 
-export type TicketThread = { ticket: Ticket; messages: TicketMessage[] }
+export type TicketThread = {
+  ticket: Ticket
+  messages: TicketMessage[]
+  before?: string
+}
 
 const demoNote = 'Demo only. Support tickets are not sent in the demo.'
 
@@ -73,10 +82,22 @@ export function useTicket(
 ) {
   const id = ticket?.id ?? ''
   const account = ticket?.account ?? ''
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['ticket', id, account, staff],
     enabled: !!id && !demo,
-    queryFn: () => getJson<TicketThread>(threadPath({ id, account }, staff)),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const query = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''
+      return getJson<TicketThread>(threadPath({ id, account }, staff) + query)
+    },
+    getNextPageParam: (page) => page.before,
+    select: ({ pages }) => {
+      const messages = new Map<number, TicketMessage>()
+      for (const page of [...pages].reverse()) {
+        for (const message of page.messages) messages.set(message.id, message)
+      }
+      return { ticket: pages[0]!.ticket, messages: [...messages.values()] }
+    },
   })
 }
 

@@ -27,6 +27,44 @@ const me = {
 }
 
 describe('Support page', () => {
+  it('adds an earlier page above the latest ticket messages', async () => {
+    const request = ticket({})
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (!path.includes(`/tickets/${request.id}`))
+        return Response.json({ tickets: [] })
+      const older = path.endsWith('?before=200.2')
+      return Response.json({
+        ticket: request,
+        messages: [
+          {
+            id: older ? 1 : 2,
+            author: 'Staff',
+            kind: 'staff',
+            body: older ? 'Earlier response' : 'Latest response',
+            at: request.created,
+          },
+        ],
+        ...(!older ? { before: '200.2' } : {}),
+      })
+    })
+    const s = await renderRoute(
+      `/support?account=cqrs00&ticket=${request.id}`,
+      { me }
+    )
+    await expect.element(s.getByText('Latest response')).toBeVisible()
+    await s.getByRole('button', { name: 'Show earlier messages' }).click()
+    await expect.element(s.getByText('Earlier response')).toBeVisible()
+    expect(
+      s
+        .getByRole('listitem')
+        .all()
+        .map((item) => item.element().textContent)
+    ).toEqual([
+      expect.stringContaining('Earlier response'),
+      expect.stringContaining('Latest response'),
+    ])
+  })
+
   it('links a support code to the selected account and opens the claimed ticket', async () => {
     const code = 'f'.repeat(32)
     const request = ticket({

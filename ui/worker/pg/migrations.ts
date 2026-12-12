@@ -268,4 +268,11 @@ CREATE POLICY system_all ON support_chatwoot_claims TO console_system
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
 `,
   },
+  {
+    version: 12,
+    d1: ['0036'],
+    sql: `
+CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
+`,
+  },
 ]
