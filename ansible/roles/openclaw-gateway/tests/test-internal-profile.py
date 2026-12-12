@@ -97,7 +97,7 @@ class InternalProfile(unittest.TestCase):
                 'memory': {'search': {'sources': ['sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'}}},
                 'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}},
                 'gateway': {
-                    'auth': {'trustedProxy': {'allowUsers': ['old-guest@example.com']}},
+                    'auth': {'mode': 'trusted-proxy', 'trustedProxy': {'allowUsers': ['old-guest@example.com']}},
                     'roles': {'default': 'observer', 'assignments': {'byGithubLogin': {'old-user': 'old-admin'}}, 'definitions': {
                         'observer': {'sessions': {'others': 'view'}, 'agents': [], 'scopes': ['operator.read']},
                         'old-admin': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
@@ -147,6 +147,7 @@ class InternalProfile(unittest.TestCase):
             root = Path(tmp);state = root / '.openclaw';state.mkdir()
             config = state / 'openclaw.json'
             config.write_text(json.dumps({
+                'gateway': {'auth': {'mode': 'trusted-proxy'}},
                 'memory': {'search': {'provider': 'openai-compatible', 'model': 'openai/text-embedding-3-large',
                     'sources': ['memory', 'sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'}}},
                 'plugins': {'entries': {
