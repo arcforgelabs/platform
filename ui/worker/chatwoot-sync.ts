@@ -266,13 +266,14 @@ export async function flushChatwootInbound(
   const reader = createChatwootReader({ ...scope, origin, token })
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
   const provision = chatwootProvisionConfig(env)
+  const syncToDesk = chatwootStatusConfigured(env)
   const outcomes = await Promise.allSettled([
     processChatwootInbound(db, reader, provision?.inboxId),
-    scope.inboxIds.has(platformInbox)
-      ? processChatwootDelivery(db, reader, scope.accountId, platformInbox)
+    syncToDesk
+      ? processChatwootDelivery(db, reader, scope, platformInbox)
       : undefined,
     provision ? processChatwootProvision(db, reader, provision) : undefined,
-    chatwootStatusConfigured(env)
+    syncToDesk
       ? processChatwootStatus(db, reader, scope, platformInbox)
       : undefined,
   ])

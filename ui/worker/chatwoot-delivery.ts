@@ -1,12 +1,13 @@
 import {
-  findPlatformMessage,
-  readLinkedChatwootConversation,
+  recoverPlatformMessage,
   type ChatwootPlatformMessage,
   type createChatwootReader,
 } from './chatwoot-api'
+import type { chatwootBridgeScope } from './chatwoot-inbound'
 import type { ConsoleDb } from './db'
 
 type Reader = ReturnType<typeof createChatwootReader>
+type Scope = NonNullable<ReturnType<typeof chatwootBridgeScope>>
 const RECOVERY_DELAY = 60_000
 
 type PendingMessage = {
@@ -17,29 +18,40 @@ type PendingMessage = {
   contact_id: number
   author_kind: string
   body: string
+  channel: 'email' | 'sms' | null
 }
 
 export async function processChatwootDelivery(
   db: ConsoleDb,
   reader: Reader,
-  accountId: number,
+  scope: Scope,
   platformInboxId: number,
   now = Date.now()
 ) {
+  const inboxes = [...scope.inboxIds]
   const pending = await db
     .prepare(
       `
     SELECT m.id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           m.author_kind, m.body
+           m.author_kind, m.body, c.channel
       FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
       LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
-     WHERE l.account_id = ? AND l.inbox_id = ? AND m.chatwoot_message_id IS NULL
+      LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
+        AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
+        AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
+       AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
        AND d.remote_message_id IS NULL AND (d.check_at IS NULL OR d.check_at <= ?)
      ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, m.id
      LIMIT 1
   `
     )
-    .bind(accountId, platformInboxId, now)
+    .bind(
+      scope.accountId,
+      ...inboxes,
+      scope.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+      now
+    )
     .first<PendingMessage>()
   if (!pending) return 'idle'
 
@@ -71,8 +83,7 @@ export async function processChatwootDelivery(
   }
   const message: ChatwootPlatformMessage = {
     sourceId: delivery.source_id,
-    text: pending.body,
-    direction: pending.author_kind === 'staff' ? 'outgoing' : 'incoming',
+    ...platformMessage(pending),
   }
   let remoteId: number | undefined
   try {
@@ -90,10 +101,7 @@ export async function processChatwootDelivery(
               .run()
             return result.meta.changes === 1
           })
-        : findPlatformMessage(
-            await readLinkedChatwootConversation(reader, link),
-            message
-          )
+        : await recoverPlatformMessage(reader, link, message)
   } catch (error) {
     await delayCheck(db, pending.id, now)
     throw error
@@ -113,6 +121,29 @@ export async function processChatwootDelivery(
     .bind(remoteId, pending.id)
     .run()
   return 'delivered'
+}
+
+function platformMessage(
+  pending: PendingMessage
+): Omit<ChatwootPlatformMessage, 'sourceId'> {
+  if (!pending.channel)
+    return {
+      text: pending.body,
+      direction: pending.author_kind === 'staff' ? 'outgoing' : 'incoming',
+    }
+  const label =
+    pending.author_kind === 'agent'
+      ? 'OpenClaw'
+      : pending.author_kind === 'staff'
+        ? 'Arc Forge Support'
+        : 'Customer'
+  // The customer already sees their message in Platform. Give staff the
+  // context in Chatwoot without sending the customer a second copy.
+  return {
+    text: `${label} replied in Platform Support:\n\n${pending.body}`,
+    direction: 'outgoing',
+    noteChannel: pending.channel,
+  }
 }
 
 async function delayCheck(db: ConsoleDb, messageId: number, now: number) {

@@ -42,7 +42,11 @@ export async function processChatwootStatus(
           WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => '?').join(', ')})
             AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
             AND ${unleased}
-            AND (l.inbox_id <> ? OR NOT EXISTS (
+            AND ((l.inbox_id <> ? AND NOT EXISTS (
+              SELECT 1 FROM support_chatwoot_claims c WHERE c.account_id = l.account_id
+                AND c.inbox_id = l.inbox_id AND c.conversation_id = l.conversation_id
+                AND c.contact_id = l.contact_id AND c.claimed_ticket_id = t.id
+            )) OR NOT EXISTS (
               SELECT 1 FROM support_messages m
                 LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
                WHERE m.ticket_id = t.id AND m.chatwoot_message_id IS NULL

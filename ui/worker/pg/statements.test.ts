@@ -84,6 +84,7 @@ it('prepares every console statement on Postgres', async () => {
   // Track them by file so a new dynamic statement requires an explicit review.
   expect(dynamic).toEqual({
     'agent-appearance.ts': 2,
+    'chatwoot-delivery.ts': 1,
     'chatwoot-status.ts': 4,
     'chatwoot-sync.ts': 7,
     'routes/box-build-requests.ts': 4,

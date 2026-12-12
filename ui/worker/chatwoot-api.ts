@@ -34,6 +34,7 @@ export type ChatwootPlatformMessage = {
   sourceId: string
   text: string
   direction: 'incoming' | 'outgoing'
+  noteChannel?: 'email' | 'sms'
 }
 
 const PLATFORM_SOURCE =
@@ -91,10 +92,17 @@ function timestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
-function publicMessage(
-  row: Record<string, unknown>
+export function chatwootExternalChannel(channel: string | null) {
+  if (channel === 'Channel::Email') return 'email'
+  if (channel === 'Channel::TwilioSms' || channel === 'Channel::Sms')
+    return 'sms'
+}
+
+function textMessage(
+  row: Record<string, unknown>,
+  privateNote = false
 ): ChatwootPublicMessage | undefined {
-  if (row.private !== false || row.status === 'failed') return undefined
+  if (row.private !== privateNote || row.status === 'failed') return undefined
   const { id, content, content_type, created_at, message_type } = row
   const direction =
     message_type === 0 ? 'incoming' : message_type === 1 ? 'outgoing' : null
@@ -111,14 +119,16 @@ function publicMessage(
   )
     return undefined
   const sourceId = row.source_id
+  const platformSource =
+    typeof sourceId === 'string' && PLATFORM_SOURCE.test(sourceId)
+  if (privateNote && (!platformSource || direction !== 'outgoing'))
+    return undefined
   return {
     id,
     direction,
     text: content,
     createdAt: created_at,
-    ...(typeof sourceId === 'string' && PLATFORM_SOURCE.test(sourceId)
-      ? { sourceId }
-      : {}),
+    ...(platformSource ? { sourceId } : {}),
   }
 }
 
@@ -272,7 +282,8 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
 
     async messages(
       ref: ChatwootSyncHint,
-      before?: number
+      before?: number,
+      privateReceipts = false
     ): Promise<ChatwootMessagePage> {
       if (before !== undefined && !positiveId(before))
         throw new ChatwootApiError(400, 'invalid Chatwoot message cursor')
@@ -293,7 +304,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         )
           throw new ChatwootApiError(502, 'unexpected Chatwoot message')
         cursor = cursor === null ? row.id : Math.min(cursor, row.id)
-        const message = publicMessage(row)
+        const message = textMessage(row, privateReceipts)
         if (message) messages.push(message)
       }
       messages.sort((a, b) => a.id - b.id)
@@ -442,10 +453,17 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       const conversation = await reader.conversation(link)
       if (conversation.contactId !== link.contactId)
         throw new ChatwootApiError(409, 'Chatwoot contact changed')
-      if (conversation.channel !== 'Channel::Api')
+      const privateNote = message.noteChannel !== undefined
+      if (
+        privateNote
+          ? message.direction !== 'outgoing' ||
+            chatwootExternalChannel(conversation.channel) !==
+              message.noteChannel
+          : conversation.channel !== 'Channel::Api'
+      )
         throw new ChatwootApiError(
           409,
-          'Platform messages require the connected API inbox'
+          'Platform message does not match the connected inbox'
         )
       if (beforeSend && !(await beforeSend()))
         throw new ChatwootApiError(409, 'Platform message is already claimed')
@@ -453,10 +471,10 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
         content: message.text,
         content_type: 'text',
         message_type: message.direction,
-        private: false,
+        private: privateNote,
         source_id: message.sourceId,
       })
-      const posted = publicMessage(result)
+      const posted = textMessage(result, privateNote)
       if (
         result.inbox_id !== link.inboxId ||
         result.conversation_id !== link.conversationId ||
@@ -497,6 +515,32 @@ export function findPlatformMessage(
 export async function readLinkedChatwootConversation(
   reader: ReturnType<typeof createChatwootReader>,
   link: LinkedChatwootConversation
+) {
+  return readConversationMessages(reader, link, false)
+}
+
+export async function recoverPlatformMessage(
+  reader: ReturnType<typeof createChatwootReader>,
+  link: LinkedChatwootConversation,
+  message: ChatwootPlatformMessage
+) {
+  const snapshot = await readConversationMessages(
+    reader,
+    link,
+    message.noteChannel !== undefined
+  )
+  if (
+    message.noteChannel &&
+    chatwootExternalChannel(snapshot.channel) !== message.noteChannel
+  )
+    throw new ChatwootApiError(409, 'Chatwoot channel changed')
+  return findPlatformMessage(snapshot, message)
+}
+
+async function readConversationMessages(
+  reader: ReturnType<typeof createChatwootReader>,
+  link: LinkedChatwootConversation,
+  privateReceipts: boolean
 ): Promise<ChatwootConversation & { messages: ChatwootPublicMessage[] }> {
   const current = await reader.conversation(link)
   if (current.contactId !== link.contactId)
@@ -505,7 +549,7 @@ export async function readLinkedChatwootConversation(
   const messages = new Map<number, ChatwootPublicMessage>()
   let before: number | undefined
   while (true) {
-    const page = await reader.messages(link, before)
+    const page = await reader.messages(link, before, privateReceipts)
     for (const message of page.messages) messages.set(message.id, message)
     if (page.before === null) {
       // Reject a mixed snapshot if the desk changes while we read its pages.

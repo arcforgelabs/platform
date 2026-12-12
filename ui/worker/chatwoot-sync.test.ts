@@ -12,6 +12,7 @@ import { migratedD1 } from './pg/d1-migrated'
 import {
   createTicket,
   getTicket,
+  reply,
   setState,
   ticketMessages,
 } from './support-tickets'
@@ -101,7 +102,7 @@ function chatwoot() {
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body))
         const accepted = {
-          ...message(100, body.content),
+          ...message(100, body.content, body.private),
           message_type: body.message_type === 'outgoing' ? 1 : 0,
           source_id: body.source_id,
         }
@@ -225,6 +226,62 @@ it('replaces an SMS code and rejects expiry or changes to the remote contact', a
   expect(await processChatwootInbound(db, desk.reader)).toBe('idle')
 })
 
+it('delivers a Platform reply on a linked SMS request as one staff note', async () => {
+  const desk = chatwoot()
+  desk.setChannel('Channel::TwilioSms')
+  const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  const { id } = await claimChatwootTicket(db, desk.reader, {
+    code,
+    account: 'ctest1',
+    uid: 'signed-user',
+    name: 'Customer',
+  })
+  const linked = (await getTicket(db, id))!
+  const now = Date.now()
+  await reply(
+    db,
+    linked,
+    {
+      by: 'signed-user',
+      name: 'Customer',
+      kind: 'customer',
+      body: 'The problem is still happening.',
+      state: 'open',
+      syncStatusInChatwoot: true,
+    },
+    now
+  )
+  expect(await processChatwootStatus(db, desk.reader, scope, 0, now)).toBe(
+    'idle'
+  )
+  desk.dropMessageReceipt()
+  await expect(
+    processChatwootDelivery(db, desk.reader, scope, 0, now)
+  ).rejects.toThrow('connection ended')
+  expect(
+    await processChatwootDelivery(db, desk.reader, scope, 0, now + 60_000)
+  ).toBe('delivered')
+  expect(
+    await processChatwootStatus(db, desk.reader, scope, 0, now + 60_001)
+  ).toBe('synced')
+  const notePosts = desk.fetcher.mock.calls.filter(
+    ([url, request]) =>
+      String(url).endsWith('/messages') && request?.method === 'POST'
+  )
+  expect(notePosts).toHaveLength(1)
+  expect(JSON.parse(String(notePosts[0]?.[1]?.body))).toMatchObject({
+    content:
+      'Customer replied in Platform Support:\n\nThe problem is still happening.',
+    private: true,
+    message_type: 'outgoing',
+  })
+  await processChatwootInbound(db, desk.reader)
+  expect((await ticketMessages(db, id)).map(({ body }) => body)).toEqual([
+    'The problem is still happening.',
+    'Staff replied.',
+  ])
+})
+
 it('delivers queued messages before status and recovers a lost status receipt', async () => {
   const initial = await ticket()
   const desk = chatwoot()
@@ -235,13 +292,7 @@ it('delivers queued messages before status and recovers a lost status receipt', 
     await processChatwootStatus(db, desk.reader, scope, ref.inboxId, now)
   ).toBe('idle')
   expect(
-    await processChatwootDelivery(
-      db,
-      desk.reader,
-      ref.accountId,
-      ref.inboxId,
-      now
-    )
+    await processChatwootDelivery(db, desk.reader, scope, ref.inboxId, now)
   ).toBe('delivered')
   desk.onStatusWrite(async () => {
     throw new Error('lost status receipt')
@@ -381,7 +432,7 @@ it('recovers an accepted outbound reply without sending or importing it twice', 
   desk.dropMessageReceipt()
   await linkChatwootTicket(db, ref, initial, 500)
   await expect(
-    processChatwootDelivery(db, desk.reader, 42, 7, 100)
+    processChatwootDelivery(db, desk.reader, scope, 7, 100)
   ).rejects.toThrow('connection ended')
 
   // The webhook can arrive before the outbound processor has its receipt.
@@ -390,15 +441,15 @@ it('recovers an accepted outbound reply without sending or importing it twice', 
     'Customer asks for help.',
     'Staff replied.',
   ])
-  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 59_999)).toBe(
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, 59_999)).toBe(
     'idle'
   )
-  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 60_100)).toBe(
+  expect(await processChatwootDelivery(db, desk.reader, scope, 7, 60_100)).toBe(
     'delivered'
   )
-  expect(await processChatwootDelivery(db, desk.reader, 42, 7, 120_200)).toBe(
-    'idle'
-  )
+  expect(
+    await processChatwootDelivery(db, desk.reader, scope, 7, 120_200)
+  ).toBe('idle')
   expect(
     desk.fetcher.mock.calls.filter(([, request]) => request?.method === 'POST')
   ).toHaveLength(1)

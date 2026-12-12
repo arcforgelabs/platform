@@ -1,5 +1,9 @@
 import { HttpError } from './authz'
-import { ChatwootApiError, createChatwootReader } from './chatwoot-api'
+import {
+  ChatwootApiError,
+  chatwootExternalChannel,
+  createChatwootReader,
+} from './chatwoot-api'
 import { chatwootBridgeScope } from './chatwoot-inbound'
 import type { ChatwootProvisionEnv } from './chatwoot-provision'
 import type { ConsoleDb } from './db'
@@ -27,12 +31,6 @@ export function chatwootClaimsConfig(env: ChatwootProvisionEnv) {
     accountId: scope.accountId,
     reader: createChatwootReader({ ...scope, origin, token }),
   }
-}
-
-function channelKind(channel: string | null): Channel | undefined {
-  if (channel === 'Channel::Email') return 'email'
-  if (channel === 'Channel::TwilioSms' || channel === 'Channel::Sms')
-    return 'sms'
 }
 
 function hex(bytes: Uint8Array) {
@@ -67,7 +65,7 @@ export async function issueChatwootClaim(
       throw new HttpError(404, 'Support conversation was not found.')
     throw error
   })
-  const channel = channelKind(current.channel)
+  const channel = chatwootExternalChannel(current.channel)
   if (!channel) throw new HttpError(400, 'Pick an email or SMS conversation.')
   const code = hex(crypto.getRandomValues(new Uint8Array(16)))
   const issued = await db
@@ -136,7 +134,7 @@ export async function claimChatwootTicket(
   })
   if (
     current.contactId !== stored.contact_id ||
-    channelKind(current.channel) !== stored.channel
+    chatwootExternalChannel(current.channel) !== stored.channel
   )
     throw unavailable()
   const ticket = newTicketId()
