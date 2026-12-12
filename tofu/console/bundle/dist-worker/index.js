@@ -1681,6 +1681,30 @@ function deskOrigin(env) {
   return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
 }
 __name(deskOrigin, "deskOrigin");
+function configuredDeskOrigin(env) {
+  return deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env);
+}
+__name(configuredDeskOrigin, "configuredDeskOrigin");
+function deskSignInLink(head) {
+  return new Response(
+    head ? null : `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc Forge staff ticket tools</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+</style>
+<main>
+  <p>To generate a support code, copy this conversation's link and paste it in Staff \u2192 Tickets.</p>
+  <a href="/staff/tickets" target="_blank" rel="noopener noreferrer">Open staff ticket tools in a new tab</a>
+</main>
+</html>`,
+    { headers: { "content-type": "text/html; charset=utf-8" } }
+  );
+}
+__name(deskSignInLink, "deskSignInLink");
 async function supportChat(env, uid2) {
   const url = deskOrigin(env);
   const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
@@ -36701,6 +36725,8 @@ async function pageGate(request, url, env) {
   if (PUBLIC_PAGE.test(url.pathname)) return null;
   if (!(request.headers.get("accept") ?? "").includes("text/html")) return null;
   if (await hasSession(request, env)) return null;
+  if (url.pathname === SUPPORT_DESK_PAGE && request.headers.get("sec-fetch-dest") === "iframe" && configuredDeskOrigin(env))
+    return deskSignInLink(request.method === "HEAD");
   const q = new URLSearchParams({ to: url.pathname + url.search });
   const headers2 = new Headers({
     location: `${SIGN_IN}?${q}`,
@@ -36807,7 +36833,7 @@ async function builtIn(url, env, ctx) {
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
-        supportDesk: deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env),
+        supportDesk: configuredDeskOrigin(env),
         supportClaims: ctx.syncStatusInChatwoot ? true : void 0,
         supportChat: staff ? null : await supportChat(env, identity.uid)
       });
@@ -36941,7 +36967,7 @@ var index_default = {
         "connect-src ",
         "connect-src https://challenges.cloudflare.com "
       );
-    const desk = deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env);
+    const desk = configuredDeskOrigin(env);
     csp = withDesk(csp, deskOrigin(env));
     if (desk && url.pathname === SUPPORT_DESK_PAGE) {
       csp = framedByDesk(csp, desk);

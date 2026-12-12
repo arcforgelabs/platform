@@ -109,7 +109,9 @@ import {
 } from './signin'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
+  configuredDeskOrigin,
   deskOrigin,
+  deskSignInLink,
   framedByDesk,
   SUPPORT_DESK_PAGE,
   supportChat,
@@ -374,6 +376,12 @@ async function pageGate(
   if (PUBLIC_PAGE.test(url.pathname)) return null
   if (!(request.headers.get('accept') ?? '').includes('text/html')) return null
   if (await hasSession(request, env)) return null
+  if (
+    url.pathname === SUPPORT_DESK_PAGE &&
+    request.headers.get('sec-fetch-dest') === 'iframe' &&
+    configuredDeskOrigin(env)
+  )
+    return deskSignInLink(request.method === 'HEAD')
   const q = new URLSearchParams({ to: url.pathname + url.search })
   const headers = new Headers({
     location: `${SIGN_IN}?${q}`,
@@ -512,9 +520,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
         // get no widget: they answer in the desk.
-        supportDesk:
-          deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ??
-          deskOrigin(env),
+        supportDesk: configuredDeskOrigin(env),
         supportClaims: ctx.syncStatusInChatwoot ? true : undefined,
         supportChat: staff ? null : await supportChat(env, identity.uid),
       })
@@ -688,8 +694,7 @@ export default {
           'connect-src ',
           'connect-src https://challenges.cloudflare.com '
         )
-    const desk =
-      deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env)
+    const desk = configuredDeskOrigin(env)
     csp = withDesk(csp, deskOrigin(env))
     if (desk && url.pathname === SUPPORT_DESK_PAGE) {
       csp = framedByDesk(csp, desk)

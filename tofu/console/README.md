@@ -467,7 +467,11 @@ as each channel is ready for testing.
    the Chatwoot panel or Staff → Tickets. Send the code in that conversation and
    redeem it from the intended account's Support page. If the contact's email
    address or number changed since issuance, generate a fresh code.
-6. In **Staff → Tickets**, open a queued or held request in Platform to reply
+6. If using the Chatwoot dashboard app, point it at
+   `https://<console-hostname>/desk-panel`. If the panel asks you to open
+   Platform in a new tab, follow the link. Paste the Chatwoot conversation
+   link in **Staff → Tickets** to generate the code after staff sign-in.
+7. In **Staff → Tickets**, open a queued or held request in Platform to reply
    while Chatwoot sync is delayed. The list shows requests still queued after
    15 minutes. For an uncertain send, check the linked Chatwoot conversation
    or contact before retrying. Platform checks for a receipt again before

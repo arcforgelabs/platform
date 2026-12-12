@@ -40,6 +40,36 @@ export function deskOrigin(env: SupportDeskEnv): string | null {
   return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null
 }
 
+export function configuredDeskOrigin(
+  env: SupportDeskEnv & { CHATWOOT_BRIDGE_URL?: string }
+): string | null {
+  return deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env)
+}
+
+// Cloud Chatwoot cannot use the console's SameSite=Lax session in its frame.
+// Show only a link here. Staff sign in and use the tools in their own tab.
+export function deskSignInLink(head: boolean): Response {
+  return new Response(
+    head
+      ? null
+      : `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc Forge staff ticket tools</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+</style>
+<main>
+  <p>To generate a support code, copy this conversation's link and paste it in Staff → Tickets.</p>
+  <a href="/staff/tickets" target="_blank" rel="noopener noreferrer">Open staff ticket tools in a new tab</a>
+</main>
+</html>`,
+    { headers: { 'content-type': 'text/html; charset=utf-8' } }
+  )
+}
+
 export type SupportChat = {
   url: string
   websiteToken: string
