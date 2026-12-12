@@ -1,0 +1,24 @@
+{
+  "role_type": "oidc",
+  "callback_mode": "direct",
+  "oidc_disable_confirmation": false,
+  "user_claim": "sub",
+  "bound_subject": "UNCONFIGURED",
+  "bound_audiences": ["openbao-support-ssh-approval"],
+  "bound_claims": {"azp": "openbao-support-ssh-approval"},
+  "allowed_redirect_uris": [
+    "https://prod-forge-openbao.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback",
+    "https://prod-forge-openbao-2.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback",
+    "https://prod-forge-openbao-3.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback",
+    "https://prod-forge-openbao-4.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback",
+    "https://prod-forge-openbao-5.tail652898.ts.net:8200/v1/auth/oidc-support-ssh/oidc/callback"
+  ],
+  "max_age": 1,
+  "token_type": "service",
+  "token_ttl": "5m",
+  "token_max_ttl": "5m",
+  "token_explicit_max_ttl": "5m",
+  "token_no_default_policy": true,
+  "token_num_uses": 2,
+  "token_policies": ["reef-support-approver"]
+}

@@ -1,0 +1,214 @@
+"""Bind a native OpenBao control-group approval to one Reef apply request."""
+
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import time
+from urllib.parse import parse_qs, urlsplit
+
+
+BOX = "cw42km"
+OPERATION = "reef-support-apply"
+SETTINGS = Path("/etc/arcforge/platform/reef-support-approval.json")
+TOKEN = Path("/run/openbao-reef-request/token")
+API_HOST = re.compile(r"https://(prod-forge-openbao(?:-[2-5])?\.tail652898\.ts\.net):8200")
+SOURCE = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+JOURNAL = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
+ENTITY = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ACCESSOR = re.compile(r"[a-zA-Z0-9_.-]{8,512}")
+TTL = 240
+CLIENT = "openbao-support-ssh-approval"
+OIDC = "auth/oidc-support-ssh/oidc"
+STAFF_ISSUER = "prod-staff-keycloak.tail652898.ts.net:8443"
+APPROVER_POLICY = "reef-support-approver"
+
+
+def require(condition, error):
+    if not condition:
+        raise ValueError(error)
+
+
+def exact_json(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate approval field")
+    return result
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def private_read(path):
+    for parent in path.parents:
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+                "Reef approval directory lost root custody")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600, "Reef approval file lost root custody")
+        data = stream.read(4097)
+    require(len(data) <= 4096, "Reef approval file exceeds limit")
+    return data
+
+
+def make_api(address):
+    match = API_HOST.fullmatch(address)
+    require(match, "Reef approval needs a reviewed OpenBao voter")
+    host = match[1]
+
+    def api(method, path, token, body=None):
+        connection = http.client.HTTPSConnection(host, 8200, timeout=8)
+        headers = {"X-Vault-Token": token} if token is not None else {}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        try:
+            connection.request(method, "/v1/" + path, None if body is None else encode(body), headers)
+            response = connection.getresponse()
+            expected = 204 if method == "DELETE" or path == "auth/token/revoke-self" else 200
+            expected_poll = path == f"{OIDC}/poll" and response.status == 400
+            require(response.status == expected or expected_poll, "OpenBao refused the Reef approval operation")
+            raw = response.read(32769)
+            require(len(raw) <= 32768, "OpenBao approval response exceeds limit")
+            return json.loads(raw, object_pairs_hook=exact_json) if raw else {}
+        finally:
+            connection.close()
+
+    return api
+
+
+def get_settings():
+    settings = json.loads(private_read(SETTINGS), object_pairs_hook=exact_json)
+    require(isinstance(settings, dict) and set(settings) == {"staff_entity_id"}
+            and isinstance(settings["staff_entity_id"], str) and ENTITY.fullmatch(settings["staff_entity_id"]),
+            "Reef approval needs the installed Staff approval identity")
+    secret = private_read(TOKEN).decode("ascii").rstrip("\n")
+    require(ACCESSOR.fullmatch(secret), "Reef approval requester token is unavailable")
+    return settings["staff_entity_id"], secret
+
+
+def require_match(pattern, value, name):
+    require(isinstance(value, str) and pattern.fullmatch(value), f"Invalid Reef approval {name}")
+    return value
+
+
+def job_request(receipt, source, journal, plan_id, expires_at, nonce):
+    require(receipt["box"] == BOX and receipt["plan_sha256"] == plan_id
+            and receipt["state_verified"] is True and receipt["approved"] is False and receipt["applied"] is False,
+            "Reef approval needs the verified retained plan")
+    data = {
+        "operation": OPERATION, "box": BOX,
+        "source": require_match(SOURCE, source, "source"),
+        "journal": require_match(JOURNAL, journal, "journal"),
+        "plan_sha256": require_match(DIGEST, plan_id, "plan hash"),
+        "plan_source": require_match(SOURCE, receipt["source"], "plan source"),
+        "state_sha256": require_match(DIGEST, receipt["state_sha256"], "state hash"),
+        "tools": require_match(SOURCE, receipt["tools"], "plan tool shelf"),
+        "expires_at": expires_at,
+    }
+    # A new attempt gets an unpredictable request path even for the same
+    # plan and journal. Only the wrapper created by this call is redeemable.
+    return dict(data, request_sha256=hashlib.sha256(encode(dict(data, nonce=nonce))).hexdigest())
+
+
+def authorize_staff(api, address, entity, request, accessor, deliver, *, now, sleep):
+    nonce = secrets.token_hex(32)
+    redirect = f"{address}/v1/{OIDC}/callback"
+    session = api("POST", f"{OIDC}/auth_url", None,
+                  {"role": "support-ssh-approver", "redirect_uri": redirect, "client_nonce": nonce})["data"]
+    link = session["auth_url"]
+    require(isinstance(link, str) and len(link) <= 4096 and not any(ord(char) < 32 for char in link),
+            "Invalid Staff sign-in URL")
+    url = urlsplit(link)
+    params = parse_qs(url.query, max_num_fields=32)
+    require(url.scheme == "https" and url.netloc == STAFF_ISSUER and not url.fragment
+            and url.path == "/realms/staff/protocol/openid-connect/auth"
+            and params.get("client_id") == [CLIENT] and params.get("redirect_uri") == [redirect]
+            and params.get("max_age") == ["1"] and params.get("response_type") == ["code"],
+            "Staff sign-in is not the exact fresh-authentication flow")
+    state, = params["state"]
+    require_match(ACCESSOR, state, "OIDC state")
+    require(session["state"] == state, "Staff sign-in is not a new direct callback")
+    interval_text = str(session["poll_interval"])
+    require(re.fullmatch(r"[1-9]|1[0-5]", interval_text), "Invalid Staff sign-in poll interval")
+    interval = int(interval_text)
+    expires = request["expires_at"]
+    require(now() < expires, "Reef approval request expired")
+    # The gateway initiates this sign-in after opening the exact waiting job.
+    # It cannot receive or use a token from a prior browser sign-in.
+    deliver(request, link)
+    while now() < expires:
+        sleep(min(interval, max(0, expires - now())))
+        require(now() < expires, "Reef approval request expired")
+        response = api("POST", f"{OIDC}/poll", None, {"state": state, "client_nonce": nonce})
+        if response.get("errors") == ["authorization_pending"]:
+            continue
+        if response.get("errors") == ["slow_down"]:
+            interval += 5
+            continue
+        auth = response["auth"]
+        staff_token = require_match(ACCESSOR, auth["client_token"], "Staff approval token")
+        try:
+            lease = auth["lease_duration"]
+            require(auth["entity_id"] == entity and auth["policies"] == [APPROVER_POLICY]
+                    and auth["token_policies"] == [APPROVER_POLICY] and not auth.get("identity_policies")
+                    and type(lease) is int and 0 < lease <= 300 and now() < expires,
+                    "Wrong Staff identity or policy for Reef")
+            approved = api("POST", "sys/control-group/authorize", staff_token, {"accessor": accessor})["data"]
+            require(approved["approved"] is True, "Staff sign-in did not approve the waiting Reef request")
+            return
+        finally:
+            api("POST", "auth/token/revoke-self", staff_token, {})
+    raise ValueError("Reef approval request expired")
+
+
+def wait_for_approval(api, requester, entity, request, authorize, *, now=time.time):
+    path = f"reef-support/data/jobs/{BOX}/{request['request_sha256']}"
+    metadata_path = path.replace("/data/", "/metadata/", 1)
+    expires = request["expires_at"]
+    api("POST", path, requester, {"options": {"cas": 0}, "data": request})
+    try:
+        wrap = api("GET", path, requester)["wrap_info"]
+        require(wrap["creation_path"] == path and isinstance(wrap["ttl"], int) and 0 < wrap["ttl"] <= 300,
+                "OpenBao wrapped a different Reef request")
+        accessor = require_match(ACCESSOR, wrap["accessor"], "accessor")
+        token = require_match(ACCESSOR, wrap["token"], "wrapper token")
+        require(now() < expires, "Reef approval request expired")
+        status = api("POST", "sys/control-group/request", requester, {"accessor": accessor})["data"]
+        require(status["request_path"] == path and status["request_operation"] == "read"
+                and status["approved"] is False and status["authorizations"] == [],
+                "OpenBao did not create a new waiting Reef approval")
+        authorize(request, accessor)
+        status = api("POST", "sys/control-group/request", requester, {"accessor": accessor})["data"]
+        require(status["request_path"] == path and status["request_operation"] == "read"
+                and status["approved"] is True, "OpenBao returned a different Reef approval")
+        approvers = status["authorizations"]
+        require(isinstance(approvers, list) and len(approvers) == 1 and approvers[0]["entity_id"] == entity,
+                "Wrong Staff approver for Reef")
+        require(now() < expires, "Reef approval request expired")
+        proof = api("POST", "sys/wrapping/unwrap", token, {})["data"]["data"]
+        require(encode(proof) == encode(request) and now() < expires,
+                "OpenBao returned a changed or expired Reef approval")
+        return proof
+    finally:
+        # A wrapper is single-use. Remove the non-secret request marker too.
+        # An uncertain cleanup must also stop the provider job.
+        api("DELETE", metadata_path, requester)
+
+
+def approve(receipt, source, journal, plan_id, address, deliver):
+    entity, requester = get_settings()
+    request = job_request(receipt, source, journal, plan_id, int(time.time()) + TTL, secrets.token_hex(32))
+    api = make_api(address)
+
+    def authorize(job, accessor):
+        authorize_staff(api, address, entity, job, accessor, deliver, now=time.time, sleep=time.sleep)
+
+    return wait_for_approval(api, requester, entity, request, authorize)

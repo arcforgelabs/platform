@@ -224,6 +224,22 @@ SHA = {SHA!r}
     def rows(self):
         return [json.loads(row) for row in self.events.read_text().splitlines()] if self.events.exists() else []
 
+    def test_reef_provider_child_is_fixed_to_its_direct_owner_and_saved_plan(self):
+        loader = importlib.machinery.SourceFileLoader("reef_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        wire = ["reef-support-apply", SHA, "reef-exact-job", "b" * 64]
+        job = module.Job.__new__(module.Job)
+        job.owner, job.owner_args, job.sha = "/installed/platform-role-direct", wire, SHA
+        job._policy(wire, {})
+        for changed in (wire[:-1] + ["c" * 64], wire[:2] + ["other-job", wire[3]],
+                        ["apply", "tofu/customers", SHA]):
+            with self.assertRaisesRegex(ValueError, "Reef apply differs"):
+                job._policy(changed, {})
+        job.owner = "/installed/platform-reviewed-apply"
+        with self.assertRaisesRegex(ValueError, "Reef apply differs"):
+            job._policy(wire, {})
+
     def test_fixed_listing_preservation_custody_and_selected_binary(self):
         loader = importlib.machinery.SourceFileLoader("listing_job_context", str(self.helper))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))

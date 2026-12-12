@@ -86,6 +86,12 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
+                self.assertNotIn(route + " ^reef-support-apply ", sudo)
+                opted_in = template.render(ansible_managed="fixture", platform_operators=[operator],
+                                           platform_mint_scripts=[], inventory_hostname=host,
+                                           platform_direct_role_enabled=enabled,
+                                           platform_reef_support_apply_enabled=True)
+                self.assertEqual(route + " ^reef-support-apply " in opted_in, offered)
                 self.assertEqual("!use_pty, !log_input, !log_output" in "\n".join(
                     line for line in sudo.splitlines() if "platform-role-direct" in line), offered)
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import time
 
 
 HOST = "support-ssh-auth.arcforge.space"
@@ -19,6 +20,11 @@ ZONE = "12fe42498f29eb06c3eefc6a147e5625"
 # from c10753b1919d4a99f18fcc6821a3771f038c6a01, before the temporary projection.
 REEF_SOURCE_DIGEST = "b8f860c6b4e66f1f3227b69faa2131f3d54be5f458d3a0a506ed05693cf01d44"
 REEF_SOURCE = "c10753b1919d4a99f18fcc6821a3771f038c6a01"
+# The same package from 6f03714d only changes tofu/customers/README.md.
+REEF_APPLY_SOURCE_DIGEST = "b0d0c997815354c2a74549f7e35d4b9cdb4424639e8d9346d3cb77fb94048e40"
+REEF_PATHS = ("customers", "tofu/customers", "tofu/modules")
+APPROVAL_LIMIT = 4096
+APPLY_ATTEMPT = "apply-attempt.json"
 PILOT_ROSTER_DIGEST = "e72e5327ce02e1286ad013609315f250211a497958abfe20c77c1f55a1b81a65"
 MAX_PLAN_BYTES = 64 * 1024 * 1024
 RESOURCES = {
@@ -48,9 +54,19 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def source_digest(root):
+def source_digest(root, scopes=()):
     digest = hashlib.sha256()
-    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
+    if scopes:
+        paths = []
+        for scope in scopes:
+            directory = root
+            for part in Path(scope).parts:
+                directory /= part
+                require(directory.is_dir() and not directory.is_symlink(), "Unexpected Reef source directory")
+            paths.extend(directory.rglob("*"))
+    else:
+        paths = root.rglob("*")
+    for path in sorted(paths, key=lambda item: item.relative_to(root).as_posix()):
         if path.is_dir() and not path.is_symlink():
             continue
         require(path.is_file() and not path.is_symlink(), "Unexpected file in the Reef checkout")
@@ -274,6 +290,9 @@ def custody_read(path, limit):
 def verify_retained(directory, plan_id):
     require(re.fullmatch(r"[0-9a-f]{64}", plan_id), "Invalid saved Reef plan ID")
     folder = Path(directory)
+    # Never open another approval for a spent plan, even if its recorded
+    # attempt is incomplete or the result file was never produced.
+    require(not os.path.lexists(folder / APPLY_ATTEMPT), "Saved Reef plan already has an apply attempt")
     plan = custody_read(folder / "plan", MAX_PLAN_BYTES)
     receipt = json.loads(custody_read(folder / "receipt.json", 4096))
     require(isinstance(receipt, dict) and receipt.get("plan_sha256") == plan_id,
@@ -283,6 +302,77 @@ def verify_retained(directory, plan_id):
             "Invalid saved Reef plan tool shelf")
     check_receipt(receipt, plan)
     return dict(receipt, tools=tools)
+
+
+def unique_object(pairs):
+    value = dict(pairs)
+    require(len(value) == len(pairs), "Duplicate Reef approval field")
+    return value
+
+
+def approval_proof(data, receipt, source, journal, plan_id, now):
+    require(len(data) <= APPROVAL_LIMIT, "Invalid Reef approval size")
+    proof = json.loads(data, object_pairs_hook=unique_object)
+    expected = dict(operation="reef-support-apply", box=receipt["box"], source=source,
+                    journal=journal, plan_sha256=plan_id, plan_source=receipt["source"],
+                    state_sha256=receipt["state_sha256"], tools=receipt["tools"])
+    require(isinstance(proof, dict) and proof.keys() == expected.keys() | {"request_sha256", "expires_at"}
+            and all(proof[key] == value for key, value in expected.items()),
+            "Reef approval does not match the retained plan and job")
+    require(isinstance(proof["request_sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", proof["request_sha256"]),
+            "Invalid Reef approval proof hash")
+    require(type(proof["expires_at"]) is int and now < proof["expires_at"] <= now + 300,
+            "Reef approval expired or has an invalid deadline")
+    return proof
+
+
+def sync_record(folder, filename, record):
+    fd = os.open(folder / filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump(record, out, sort_keys=True)
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def claim_apply(directory, source, journal, plan_id, proof_file, state_file):
+    folder = Path(directory)
+    receipt = verify_retained(folder, plan_id)
+    proof = approval_proof(custody_read(proof_file, APPROVAL_LIMIT), receipt, source,
+                           journal, plan_id, int(time.time()))
+    state, digest = state_fingerprint(state_file)
+    require(digest == receipt["state_sha256"], "Shared state changed since the Reef plan was saved")
+    verify_plan_inputs(state, os.environ)
+    sync_record(folder, APPLY_ATTEMPT, dict(proof, status="applying"))
+
+
+def finish_apply(directory, source, journal, plan_id, state_file):
+    # Keep both root-private records. An attempt without this result is
+    # uncertain and may be reconciled by reading live state, never by replay.
+    folder = Path(directory)
+    attempt = json.loads(custody_read(folder / APPLY_ATTEMPT, APPROVAL_LIMIT), object_pairs_hook=unique_object)
+    require(isinstance(attempt, dict) and attempt.get("status") == "applying"
+            and attempt.get("source") == source and attempt.get("journal") == journal
+            and attempt.get("box") == "cw42km" and attempt.get("plan_sha256") == plan_id,
+            "Reef apply receipt differs from the retained attempt")
+    state, digest = state_fingerprint(state_file)
+    require(digest != attempt["state_sha256"], "Reef apply returned the original state")
+    lookup = state["outputs"]["support_ssh_lookup"]
+    require(lookup.get("sensitive") is True and isinstance(lookup["value"], dict)
+            and lookup["value"].keys() == {"cw42km"}, "Reef applied lookup scope did not match")
+    reef = lookup["value"]["cw42km"]
+    require(reef.keys() == {"hostname", "token"} and reef.get("hostname") == HOST
+            and isinstance(reef.get("token"), str) and re.fullmatch(r"[0-9a-f]{64}", reef["token"]),
+            "Reef applied lookup is missing or invalid")
+    result = dict(operation="reef-support-apply", box="cw42km", source=source, journal=journal,
+                  plan_sha256=plan_id, request_sha256=attempt["request_sha256"], result="applied")
+    sync_record(folder, "apply-result.json", result)
+    print(json.dumps(result, sort_keys=True))
 
 
 def review(plan):
@@ -335,6 +425,12 @@ if __name__ == "__main__":
     try:
         if len(args) == 2 and args[0] == "--match-source":
             sys.exit(0 if source_digest(Path(args[1])) == REEF_SOURCE_DIGEST else 1)
+        if len(args) == 2 and args[0] == "--match-state-source":
+            digest = source_digest(Path(args[1]))
+            sys.exit(0 if digest in (REEF_SOURCE_DIGEST, REEF_APPLY_SOURCE_DIGEST) else 1)
+        if len(args) == 2 and args[0] == "--match-apply-source":
+            digest = source_digest(Path(args[1]), scopes=REEF_PATHS)
+            sys.exit(0 if digest == REEF_APPLY_SOURCE_DIGEST else 1)
         if len(args) == 6 and args[0] == "--saved-evidence":
             saved_evidence(*args[1:])
             sys.exit(0)
@@ -348,6 +444,23 @@ if __name__ == "__main__":
             state, digest = state_fingerprint(args[1])
             verify_plan_inputs(state, os.environ)
             print(digest)
+            sys.exit(0)
+        if len(args) == 2 and args[0] == "--review-display":
+            with Path(args[1]).open() as display:
+                review_display(display)
+            sys.exit(0)
+        if len(args) == 5 and args[0] == "--read-approval":
+            directory, source, journal, plan_id = args[1:]
+            receipt = verify_retained(directory, plan_id)
+            proof = approval_proof(sys.stdin.buffer.read(APPROVAL_LIMIT + 1), receipt, source,
+                                   journal, plan_id, int(time.time()))
+            print(json.dumps(proof, sort_keys=True))
+            sys.exit(0)
+        if len(args) == 7 and args[0] == "--claim-apply":
+            claim_apply(*args[1:])
+            sys.exit(0)
+        if len(args) == 6 and args[0] == "--finish-apply":
+            finish_apply(*args[1:])
             sys.exit(0)
         require(args in ([], ["--actions-only"]), "Unrecognized Reef plan check")
         if args:
