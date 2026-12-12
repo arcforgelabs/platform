@@ -859,6 +859,10 @@ control = "makes the key once, prints ciphertext only; no provider call"
 lane = "yubikey"
 why = "makes the stripe, clawrouter-access, clawrouter-router, ci-runner, website and chatwoot-host state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
+[job."order-setup.sure-state-bucket"]
+lane = "yubikey"
+why = "creates only the Sure state bucket for #2250; Samuel approves the mint and revoke of the 1 hour R2 bootstrap token"
+
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
 why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
