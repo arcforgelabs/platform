@@ -25,10 +25,25 @@ to own ordinary Staff sign-in and gateway role approval.
    root-only `/etc/arcforge/platform/reef-support-approval.json` contains
    only `staff_entity_id`, from the approved OpenBao entity. Both files
    need mode `0600`. Ordinary Staff tokens cannot use this approval.
-4. Qualify the role with harmless requests first. Verify two fresh
-   YubiKey touches in the same browser, wrong-account refusal, expiry,
-   and same-approval reuse refusal. Verify that the approval token has
-   only the named policy. Use the separate reviewed gateway cut to enable
+4. Qualify the role with `sudo -n platform-role-direct
+   reef-support-approval-check <main-commit> <journal> <plan-sha256>` from
+   Samuel's hardware-key SSH session on the pinned production gateway.
+   Keep `platform_reef_support_apply_enabled` off during qualification.
+   The check verifies the saved Reef file and state and uses the same
+   Staff flow and policy checks as the apply. It proves that OpenBao
+   refuses a second unwrap of the approval. Its approval record names the
+   check operation, and the command stops before loading provider write
+   keys or applying the plan.
+5. Use two different journals and require a fresh YubiKey touch for each
+   in the same browser. Keep the two `checked` receipts and verify that
+   their request hashes differ and both record `spent_wrap_refused`.
+   In another journal, sign in with the authorized test account that
+   lacks the approval role. Record the browser's account rejection and
+   the matching gateway request ending without approval. OpenBao 2.7.3
+   can leave the gateway polling until expiry after a browser rejection.
+   For the separate expiry check, let an unopened request reach its
+   printed deadline and retain its `expired` receipt. Only then use the
+   separate reviewed gateway cut to enable
    `platform_reef_support_apply_enabled` for the named pilot.
 
 ## Operator flow

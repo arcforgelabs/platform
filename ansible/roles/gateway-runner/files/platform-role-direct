@@ -145,6 +145,7 @@ ARCHIVE_CLEANUP_TASKS = {
 GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
+REEF_CHECK = "reef-support-approval-check"
 MODES = {
     "check": ("Rehearse gateway role", "role-check"),
     "tools": ("Update gateway tools only", "tools-run"),
@@ -164,7 +165,7 @@ def parse_request(argv):
     if (len(argv) == 4 and argv[0] == "recover" and SHA.fullmatch(argv[1])
             and JOURNAL.fullmatch(argv[2]) and JOURNAL.fullmatch(argv[3])):
         return argv[1], argv[3], argv[2]
-    if (len(argv) == 4 and argv[0] == REEF_WRITE and SHA.fullmatch(argv[1])
+    if (len(argv) == 4 and argv[0] in (REEF_WRITE, REEF_CHECK) and SHA.fullmatch(argv[1])
             and JOURNAL.fullmatch(argv[2]) and PLAN_SHA.fullmatch(argv[3])):
         return argv[1], argv[2], None
     raise ValueError("invalid fixed direct role argv")
@@ -485,12 +486,11 @@ class Approval:
             journals.journal_append(self.account, {"event": "end", "exit": result, "result": state, **who}, durable=True)
 
 
-def reef_support_apply(approval, launcher):
+def reef_support(approval, launcher):
     role, shelf = approval.role, approval.shelf
     libexec = shelf / "libexec/platform-runner"
     native = approval.load("reef_native_session", shelf / "sbin/platform-ordinary-provider")
     request = approval.load("reef_native_approval", libexec / "platform-reef-native-approval")
-    context = approval.load("reef_job_context", libexec / "platform-job-context")
     github = approval.load("reef_github", libexec / "platform-github-token")
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
@@ -515,6 +515,8 @@ def reef_support_apply(approval, launcher):
             raise ValueError("installed Reef tool differs from the reviewed source")
 
     plan_id = approval.argv[3]
+    operation = approval.argv[0]
+    check = operation == REEF_CHECK
     tofu = str(shelf / "sbin/platform-tofu")
     env = {"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
     with tempfile.TemporaryDirectory(prefix="platform-reef-", dir="/run") as work:
@@ -528,14 +530,22 @@ def reef_support_apply(approval, launcher):
             raise ValueError("Reef saved plan recheck failed before Staff approval")
         receipt = json.loads(checked.stdout)
         checkout = Path(work, "main")
-        checkout.mkdir(mode=0o700)
-        installed.checkout(approval.sha, str(checkout))
+        if not check:
+            checkout.mkdir(mode=0o700)
+            installed.checkout(approval.sha, str(checkout))
         host = approval.load("reef_openbao_address", shelf / "sbin/mint-token").openbao_addr()
         if approval.admitted_session(native) != approval.session:
             raise ValueError("Reef request lost its original admission")
+        receipt_fields = {"operation": operation, "box": request.BOX, "source": approval.sha,
+                          "journal": approval.journal, "plan_sha256": plan_id}
+        request_sha = None
         with open("/dev/tty", "w", encoding="utf-8", buffering=1) as tty:
             def deliver(job, link):
-                print(f"Approve the saved Reef support SSH plan\n"
+                nonlocal request_sha
+                request_sha = job["request_sha256"]
+                action = ("Check Staff approval for the exact Reef plan without applying it" if check
+                          else "Approve the saved Reef support SSH plan")
+                print(f"{action}\n"
                       f"Gateway {TARGET}\n"
                       f"Box {job['box']}\n"
                       f"Reviewed source {job['source']}\n"
@@ -547,9 +557,22 @@ def reef_support_apply(approval, launcher):
                       f"Open this Staff sign-in page and touch your YubiKey to approve this exact job:\n{link}",
                       file=tty, flush=True)
 
-            proof = request.approve(receipt, approval.sha, approval.journal, plan_id, host, deliver)
+            try:
+                proof = request.approve(receipt, approval.sha, approval.journal, plan_id, host, deliver,
+                                        operation=operation)
+            except (request.ApprovalExpired, request.StaffSignInRefused) as reason:
+                if not check:
+                    raise
+                result = "expired" if isinstance(reason, request.ApprovalExpired) else "staff-sign-in-refused"
+                print(json.dumps(dict(receipt_fields, result=result, applied=False, request_sha256=request_sha)))
+                return 1
         if approval.admitted_session(native) != approval.session or time.time() >= proof["expires_at"]:
             raise ValueError("Reef approval lost its original admission or expired")
+        if check:
+            print(json.dumps(dict(receipt_fields, result="checked", applied=False, spent_wrap_refused=True,
+                                  request_sha256=proof["request_sha256"])))
+            return 0
+        context = approval.load("reef_job_context", libexec / "platform-job-context")
         job = context.start(str(launcher), approval.sha, source=str(checkout), authority="installed")
         try:
             return job.run([tofu, *approval.argv], cwd=checkout, env=env,
@@ -580,8 +603,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status"):
         return approval.status()
     approval.prepare()
-    if argv[0] == REEF_WRITE:
-        return reef_support_apply(approval, launcher)
+    if argv[0] in (REEF_WRITE, REEF_CHECK):
+        return reef_support(approval, launcher)
     if approval.account == ARCHIVE_ACCOUNT:
         console = approval.load("direct_console", shelf / "sbin/platform-console")
         return console.main(["migrate", sha], direct=approval)
