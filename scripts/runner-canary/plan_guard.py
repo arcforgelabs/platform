@@ -12,9 +12,9 @@ from writer import Refused
 PROVIDER_SECRETS = ("linode_token", "tailscale_oauth_client")
 
 
-def check(plan, *, slot, label, region, size, support):
-    if not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", slot):
-        raise Refused("invalid canary box slot")
+def check(plan, *, account, slot, label, region, size, public_key, support):
+    if not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", slot) or not re.fullmatch(r"c[0-9a-hjkmnp-tv-z]{5}", account):
+        raise Refused("invalid canary box slot or account")
     if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
             or plan.get("resource_drift")):
         raise Refused("incomplete plan, deferred changes or resource drift")
@@ -22,12 +22,15 @@ def check(plan, *, slot, label, region, size, support):
     if any(name in plan.get("variables", {}) or declarations[name].get("ephemeral") is not True
            for name in PROVIDER_SECRETS):
         raise Refused("the saved plan does not use ephemeral provider inputs")
+    if plan["variables"]["runner_canary_access"]["value"] != {"account": account, "slot": slot}:
+        raise Refused("the saved plan does not select the reviewed canary access scope")
 
     box = f'module.gateway["{slot}"]'
     instance = f"{box}.module.host.linode_instance.gateway"
-    if (len(set(support)) != len(support) or instance in support
+    access_token = f"{box}.cloudflare_zero_trust_access_service_token.runner_canary[0]"
+    if (len(set(support)) != len(support) or instance in support or access_token not in support
             or any(not address.startswith(box + ".") for address in support)):
-        raise Refused("support changes must be unique and inside the canary box")
+        raise Refused("support changes need the dedicated token and must stay in the canary box")
     expected = set(support) | {instance}
     creates = set()
     changes = plan["resource_changes"]
@@ -42,9 +45,12 @@ def check(plan, *, slot, label, region, size, support):
                 or (row["type"] == "linode_instance") != (address == instance)):
             raise Refused("the plan includes an unapproved resource or action")
         if address == instance and any(data["after"].get(name) != value for name, value in {
-            "label": label, "region": region, "type": size,
+            "label": label, "region": region, "type": size, "authorized_keys": [public_key],
         }.items()):
-            raise Refused("the planned Linode identity differs from the reviewed box")
+            raise Refused("the planned Linode or SSH key differs from the reviewed box")
+        if address == access_token and (data["after"].get("name") != f"Arc Forge runner canary {slot}"
+                                        or data["after"].get("duration") != "24h"):
+            raise Refused("the canary Access token name or lifetime differs from the reviewed plan")
         creates.add(address)
     if creates != expected:
         raise Refused("the plan is missing an approved create")
@@ -60,8 +66,9 @@ def digest(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
-    for option in ("slot", "label", "region", "size"):
+    for option in ("account", "slot", "label", "region", "size"):
         parser.add_argument(f"--{option}", required=True)
+    parser.add_argument("--public-key", required=True, type=Path)
     parser.add_argument("--support", action="append", default=[])
     args = parser.parse_args()
     try:
@@ -71,8 +78,9 @@ def main():
             ["/usr/bin/tofu", "show", "-json", str(saved)], cwd=saved.parent,
             capture_output=True, timeout=60, check=True,
         )
-        proof = check(json.loads(result.stdout), slot=args.slot, label=args.label, region=args.region,
-                      size=args.size, support=args.support)
+        proof = check(json.loads(result.stdout), account=args.account, slot=args.slot, label=args.label,
+                      region=args.region, size=args.size, public_key=args.public_key.read_text().strip(),
+                      support=args.support)
         if digest(saved) != original:
             raise Refused("the saved plan changed during inspection")
     except Refused as exc:

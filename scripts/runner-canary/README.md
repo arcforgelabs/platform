@@ -48,9 +48,16 @@ verify the saved plan omits their values. Keep the customer checkout used
 by ordinary builds on its existing configuration. Pass the runner
 identity from the authenticated transport, never from the request payload.
 
+Set `runner_canary_access` to the reviewed account and its exact Standard
+box slot. OpenTofu requires that slot's workspace. The canary creates a
+24-hour Cloudflare Access token used only by the box's SSH policy. The
+existing support group is read by ID. Keep the canary token secret in the
+encrypted per-box state and use the independent writer's public SSH key
+for the host. Include the token in the same scoped cleanup plan.
+
 Before opening Staff approval, run `plan_guard.py` with the saved plan and
-the independently reviewed slot, Linode label, region, size and exact
-support addresses. Run it in the plan's private checkout with the same
+the independently reviewed account, slot, Linode label, region, size,
+public SSH key and exact support addresses. Run it in the plan's private checkout with the same
 read-side environment. The output contains the saved-plan digest and the
 resource-change digest. Record both in the private Deploy and approval
 manifest. Keep the original plan and raw JSON private. The checker

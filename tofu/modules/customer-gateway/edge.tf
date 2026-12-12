@@ -19,6 +19,14 @@ resource "random_bytes" "tunnel_secret" {
   length = 32
 }
 
+resource "cloudflare_zero_trust_access_service_token" "runner_canary" {
+  count = var.runner_canary_access ? 1 : 0
+
+  account_id = var.account_id
+  name       = "Arc Forge runner canary ${local.box_id}"
+  duration   = "24h"
+}
+
 module "edge" {
   source          = "../gateway-edge"
   name            = local.box_id
@@ -32,7 +40,7 @@ module "edge" {
   token_from_secret = true
   tunnel_secret     = random_bytes.tunnel_secret.base64
   # The gateway's build runs reach sshd through the tunnel.
-  build_service_token_id = var.build_service_token_id
+  build_service_token_id = var.runner_canary_access ? cloudflare_zero_trust_access_service_token.runner_canary[0].id : var.build_service_token_id
   # Only the customer's grant opens support access.
   support_until = var.support_until
   # Connect a computer: the OpenClaw desktop app passes Access with the
