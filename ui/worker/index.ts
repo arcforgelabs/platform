@@ -26,11 +26,8 @@ import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import { handleChatwootInbound } from './chatwoot-inbound'
-import {
-  CHATWOOT_INBOUND_CRON,
-  flushChatwootInbound,
-  type ChatwootSyncEnv,
-} from './chatwoot-sync'
+import { chatwootProvisionConfig } from './chatwoot-provision'
+import { CHATWOOT_INBOUND_CRON, flushChatwootInbound } from './chatwoot-sync'
 import {
   handleCheckout,
   flushCheckoutOutbox,
@@ -146,7 +143,6 @@ export interface Env
   extends
     BoxStatusEnv,
     CheckoutEnv,
-    ChatwootSyncEnv,
     ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
@@ -415,6 +411,7 @@ async function routeApi(
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === 'on',
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
+    provisionInChatwoot: Boolean(chatwootProvisionConfig(env)),
     archiveBoxes: archiveBoxes(
       signInOn(env) || archiveAccessOn(env) ? env.BOX_ARCHIVE_IDS : undefined
     ),

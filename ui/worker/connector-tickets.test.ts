@@ -113,6 +113,7 @@ beforeAll(async () => {
     '0020_support_tickets.sql',
     '0021_ticket_agent_access.sql',
     '0029_support_message_sessions.sql',
+    '0033_chatwoot_provision.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /--.*$/gm,
@@ -132,6 +133,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM account_audit'),
+    db.prepare('DELETE FROM support_chatwoot_provision'),
     db.prepare('DELETE FROM support_messages'),
     db.prepare('DELETE FROM support_tickets'),
     db.prepare('DELETE FROM ticket_agent_access'),
@@ -144,7 +146,8 @@ async function agent(
   box: string,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  provision = false
 ): Promise<{ status: number; data: Wire }> {
   const res = await handleConnectorTickets(
     new Request(`${ORIGIN}${path}`, {
@@ -157,7 +160,8 @@ async function agent(
       records.find((r) => r.name === box)!.account
     ),
     box,
-    claws
+    claws,
+    provision
   )
   return { status: res.status, data: await res.json().catch(() => null) }
 }
@@ -177,7 +181,8 @@ async function person(
   uid: string,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  provision = false
 ) {
   const text = body === undefined ? undefined : JSON.stringify(body)
   const res = await handleApi(
@@ -199,6 +204,17 @@ async function person(
       ACCESS_AUD: 'aud',
       CONSOLE_ORIGIN: ORIGIN,
       CHECKOUT_DB: db,
+      ...(provision
+        ? {
+            CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+            CHATWOOT_BRIDGE_INBOX_IDS: '7',
+            CHATWOOT_BRIDGE_PLATFORM_INBOX_ID: '7',
+            CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY: 'fixture-key',
+            CHATWOOT_BRIDGE_URL: 'https://chatwoot.example',
+            CHATWOOT_BRIDGE_API_TOKEN: 'fixture-token',
+            CHATWOOT_WEBHOOK_SECRET: 'fixture-secret',
+          }
+        : {}),
     } as unknown as Env,
     {
       verify: async () => ({
@@ -218,6 +234,39 @@ async function person(
 }
 
 const accessPath = (box: string) => `/api/claws/${box}/ticket-access`
+
+it('queues new signed-in and OpenClaw requests when the bridge is configured', async () => {
+  const payload = { title: 'Support request', body: 'Please take a look.' }
+  const older = await person(
+    OWNER,
+    'POST',
+    `/api/accounts/${ACC}/tickets`,
+    payload
+  )
+  const console = await person(
+    OWNER,
+    'POST',
+    `/api/accounts/${ACC}/tickets`,
+    payload,
+    true
+  )
+  const connector = await agent(
+    A,
+    'POST',
+    '/api/connector/tickets',
+    payload,
+    true
+  )
+  expect([older.status, console.status, connector.status]).toEqual([
+    201, 201, 201,
+  ])
+  const rows = await db
+    .prepare('SELECT ticket_id FROM support_chatwoot_provision')
+    .all<{ ticket_id: string }>()
+  expect(rows.results.map((row) => row.ticket_id).sort()).toEqual(
+    [console.data.ticket.id, connector.data.ticket.id].sort()
+  )
+})
 
 describe('agent tickets through the connector', () => {
   it('opens and follows its own tickets by default, and sees no others', async () => {

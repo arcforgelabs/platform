@@ -36,6 +36,13 @@ variable "chatwoot_bridge_api_token" {
   default     = ""
 }
 
+variable "chatwoot_bridge_platform_identity_key" {
+  description = "HMAC key for identity verification in the Platform Chatwoot API inbox."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 locals {
   chatwoot_bridge_on = var.chatwoot_bridge != null
   chatwoot_bridge_bindings = [for binding in [
@@ -45,6 +52,7 @@ locals {
     { type = "plain_text", name = "CHATWOOT_BRIDGE_PLATFORM_INBOX_ID", text = tostring(try(var.chatwoot_bridge.platform_inbox_id, null)), set = try(var.chatwoot_bridge.platform_inbox_id != null, false) },
     { type = "secret_text", name = "CHATWOOT_WEBHOOK_SECRET", text = var.chatwoot_bridge_webhook_secret, set = nonsensitive(var.chatwoot_bridge_webhook_secret != "") },
     { type = "secret_text", name = "CHATWOOT_BRIDGE_API_TOKEN", text = var.chatwoot_bridge_api_token, set = nonsensitive(var.chatwoot_bridge_api_token != "") },
+    { type = "secret_text", name = "CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY", text = var.chatwoot_bridge_platform_identity_key, set = nonsensitive(var.chatwoot_bridge_platform_identity_key != "") },
   ] : { for key, value in binding : key => value if key != "set" } if local.chatwoot_bridge_on && try(binding.set, true)]
 }
 

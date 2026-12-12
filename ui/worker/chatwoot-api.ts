@@ -1,5 +1,5 @@
 import type { ChatwootSyncHint } from './chatwoot-webhook'
-import { deskOrigin } from './support-desk'
+import { deskOrigin, hmac } from './support-desk'
 import type { TicketState } from './support-tickets'
 
 export type ChatwootConversation = {
@@ -34,6 +34,16 @@ export type ChatwootPlatformMessage = {
 
 const PLATFORM_SOURCE =
   /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const PLATFORM_TICKET =
+  /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/
+
+type PlatformConversationRequest = {
+  inboxId: number
+  contactId: number
+  identifier: string
+  reference: string
+}
 
 type Config = {
   origin: string
@@ -108,6 +118,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
   if (!origin || !config.token || !positiveId(config.accountId))
     throw new ChatwootApiError(503, 'Chatwoot bridge is not configured')
   const base = new URL(origin)
+  const accountPath = `/api/v1/accounts/${config.accountId}`
 
   function conversationPath(ref: ChatwootSyncHint) {
     if (
@@ -116,7 +127,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       !positiveId(ref.conversationId)
     )
       throw new ChatwootApiError(400, 'invalid Chatwoot conversation reference')
-    return `/api/v1/accounts/${config.accountId}/conversations/${ref.conversationId}`
+    return `${accountPath}/conversations/${ref.conversationId}`
   }
 
   async function request(path: string, body?: object) {
@@ -134,6 +145,74 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
     if (!response.ok)
       throw new ChatwootApiError(response.status, 'Chatwoot request failed')
     return object(await response.json())
+  }
+
+  async function findContact(identifier: string): Promise<number | undefined> {
+    const query = new URLSearchParams({
+      q: identifier,
+      include_contact_inboxes: 'false',
+    })
+    const result = await request(`${accountPath}/contacts/search?${query}`)
+    if (!Array.isArray(result.payload))
+      throw new ChatwootApiError(502, 'invalid Chatwoot contacts response')
+    const contacts = (result.payload as unknown[])
+      .map(object)
+      .filter((contact) => contact.identifier === identifier)
+    if (contacts.length > 1 || object(result.meta ?? {}).has_more === true)
+      throw new ChatwootApiError(409, 'ambiguous Chatwoot contact')
+    const [match] = contacts
+    if (!match) return undefined
+    return verifyContact(match, identifier)
+  }
+
+  function verifyContact(contact: Record<string, unknown>, identifier: string) {
+    if (
+      !positiveId(contact.id) ||
+      contact.identifier !== identifier ||
+      contact.blocked === true ||
+      (contact.account_id !== undefined &&
+        contact.account_id !== config.accountId)
+    )
+      throw new ChatwootApiError(409, 'unexpected Chatwoot contact')
+    return contact.id
+  }
+
+  function verifyConversationRequest(input: PlatformConversationRequest) {
+    if (
+      !config.inboxIds.has(input.inboxId) ||
+      !positiveId(input.contactId) ||
+      !PLATFORM_CONTACT.test(input.identifier) ||
+      !PLATFORM_TICKET.test(input.reference)
+    )
+      throw new ChatwootApiError(400, 'invalid Platform conversation reference')
+  }
+
+  function verifyProvisionedConversation(
+    row: Record<string, unknown>,
+    input: PlatformConversationRequest
+  ): LinkedChatwootConversation {
+    const meta = object(row.meta)
+    const contact = object(meta.sender)
+    if (
+      row.account_id !== config.accountId ||
+      row.inbox_id !== input.inboxId ||
+      !positiveId(row.id) ||
+      contact.id !== input.contactId ||
+      contact.identifier !== input.identifier ||
+      meta.hmac_verified !== true ||
+      meta.channel !== 'Channel::Api' ||
+      object(row.additional_attributes).arcforge_ticket_ref !== input.reference
+    )
+      throw new ChatwootApiError(
+        409,
+        'Chatwoot did not confirm the Platform ticket identity'
+      )
+    return {
+      accountId: config.accountId,
+      inboxId: input.inboxId,
+      conversationId: row.id,
+      contactId: input.contactId,
+    }
   }
 
   const reader = {
@@ -205,6 +284,122 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
 
   return {
     ...reader,
+    async requirePlatformInbox(inboxId: number) {
+      if (!config.inboxIds.has(inboxId))
+        throw new ChatwootApiError(400, 'invalid Platform inbox')
+      const inbox = await request(`${accountPath}/inboxes/${inboxId}`)
+      if (
+        inbox.id !== inboxId ||
+        inbox.channel_type !== 'Channel::Api' ||
+        inbox.hmac_mandatory !== true
+      )
+        throw new ChatwootApiError(
+          409,
+          'Platform inbox must require identity verification'
+        )
+    },
+    async getPlatformContact(
+      identifier: string,
+      name: string
+    ): Promise<number> {
+      if (!PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootApiError(400, 'invalid Platform contact identifier')
+      const existing = await findContact(identifier)
+      if (existing !== undefined) return existing
+      try {
+        const created = await request(`${accountPath}/contacts`, {
+          identifier,
+          name,
+        })
+        return verifyContact(
+          object(object(created.payload).contact),
+          identifier
+        )
+      } catch (error) {
+        // The identifier is unique per Chatwoot account. Re-read if another
+        // request created it concurrently or a response was lost.
+        const found = await findContact(identifier)
+        if (found !== undefined) return found
+        throw error
+      }
+    },
+    async createPlatformConversation(
+      input: PlatformConversationRequest,
+      identityKey: string,
+      title: string,
+      state: TicketState,
+      beforeSend: () => Promise<boolean>
+    ): Promise<LinkedChatwootConversation | undefined> {
+      verifyConversationRequest(input)
+      const identifierHash = await hmac(identityKey, input.identifier)
+      if (!(await beforeSend())) return
+      const conversation = await request(`${accountPath}/conversations`, {
+        inbox_id: input.inboxId,
+        contact_id: input.contactId,
+        identifier: input.identifier,
+        identifier_hash: identifierHash,
+        source_id: input.reference,
+        additional_attributes: {
+          arcforge_ticket_ref: input.reference,
+          arcforge_ticket_title: title,
+        },
+        status:
+          state === 'closed'
+            ? 'resolved'
+            : state === 'waiting'
+              ? 'pending'
+              : 'open',
+      })
+      return verifyProvisionedConversation(conversation, input)
+    },
+    async findPlatformConversation(input: PlatformConversationRequest) {
+      verifyConversationRequest(input)
+      const result = await request(
+        `${accountPath}/contacts/${input.contactId}/conversations`
+      )
+      if (!Array.isArray(result.payload))
+        throw new ChatwootApiError(
+          502,
+          'invalid Chatwoot contact conversations response'
+        )
+      const matches = (result.payload as unknown[])
+        .map(object)
+        .filter(
+          (row) =>
+            object(row.additional_attributes ?? {}).arcforge_ticket_ref ===
+            input.reference
+        )
+      if (matches.length > 1)
+        throw new ChatwootApiError(409, 'ambiguous Chatwoot conversation')
+      return matches[0]
+        ? verifyProvisionedConversation(matches[0], input)
+        : undefined
+    },
+    async provisionedReference(ref: ChatwootSyncHint) {
+      const row = await request(conversationPath(ref))
+      const reference = object(
+        row.additional_attributes ?? {}
+      ).arcforge_ticket_ref
+      if (typeof reference !== 'string' || !PLATFORM_TICKET.test(reference))
+        return
+      const contact = object(object(row.meta).sender)
+      if (!positiveId(contact.id) || typeof contact.identifier !== 'string')
+        return
+      const input = {
+        inboxId: ref.inboxId,
+        contactId: contact.id,
+        identifier: contact.identifier,
+        reference,
+      }
+      verifyConversationRequest(input)
+      const verified = verifyProvisionedConversation(row, input)
+      if (verified.conversationId !== ref.conversationId)
+        throw new ChatwootApiError(
+          409,
+          'Chatwoot conversation reference changed'
+        )
+      return { ...verified, reference, identifier: contact.identifier }
+    },
     async sendPlatformMessage(
       link: LinkedChatwootConversation,
       message: ChatwootPlatformMessage,

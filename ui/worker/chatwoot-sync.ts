@@ -8,11 +8,15 @@ import {
   chatwootBridgeScope,
   claimChatwootConversation,
   completeChatwootConversation,
-  enqueueChatwootConversation,
   retryChatwootConversation,
-  type ChatwootInboundEnv,
   type ClaimedConversation,
 } from './chatwoot-inbound'
+import {
+  chatwootProvisionConfig,
+  processChatwootProvision,
+  restoreProvisionedConversation,
+  type ChatwootProvisionEnv,
+} from './chatwoot-provision'
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import type { ConsoleDb } from './db'
 
@@ -20,12 +24,6 @@ type Reader = ReturnType<typeof createChatwootReader>
 type Snapshot = Awaited<ReturnType<typeof readLinkedChatwootConversation>>
 
 export const CHATWOOT_INBOUND_CRON = '* * * * *'
-
-export type ChatwootSyncEnv = ChatwootInboundEnv & {
-  CHATWOOT_BRIDGE_URL?: string
-  CHATWOOT_BRIDGE_API_TOKEN?: string
-  CHATWOOT_BRIDGE_PLATFORM_INBOX_ID?: string
-}
 
 type TicketLink = {
   ticket_id: string
@@ -35,45 +33,6 @@ type TicketLink = {
 
 function referenceValues(ref: ChatwootSyncHint) {
   return [ref.accountId, ref.inboxId, ref.conversationId]
-}
-
-/** The caller supplies a verified contact and an already-authorized Platform account. */
-export async function linkChatwootTicket(
-  db: ConsoleDb,
-  ref: ChatwootSyncHint,
-  ticket: { id: string; account: string },
-  verifiedContactId: number
-) {
-  if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
-    throw new Error('Verified Chatwoot contact required')
-
-  await db
-    .prepare(
-      `
-    INSERT INTO support_chatwoot_links
-      (ticket_id, account_id, inbox_id, conversation_id, contact_id)
-    SELECT id, ?, ?, ?, ? FROM support_tickets
-      WHERE id = ? AND account_id = ?
-    ON CONFLICT DO NOTHING
-  `
-    )
-    .bind(...referenceValues(ref), verifiedContactId, ticket.id, ticket.account)
-    .run()
-
-  const link = await db
-    .prepare(
-      `
-    SELECT 1 AS linked
-      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
-     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
-       AND l.contact_id = ? AND t.id = ? AND t.account_id = ?
-  `
-    )
-    .bind(...referenceValues(ref), verifiedContactId, ticket.id, ticket.account)
-    .first()
-  if (!link)
-    throw new Error('Chatwoot conversation cannot be linked to this ticket')
-  await enqueueChatwootConversation(db, ref)
 }
 
 async function findLink(db: ConsoleDb, ref: ChatwootSyncHint) {
@@ -225,12 +184,23 @@ async function applySnapshot(
   ])
 }
 
-export async function processChatwootInbound(db: ConsoleDb, reader: Reader) {
+export async function processChatwootInbound(
+  db: ConsoleDb,
+  reader: Reader,
+  platformInboxId?: number
+) {
   const claim = await claimChatwootConversation(db)
   if (!claim) return 'idle'
   try {
     const link = await findLink(db, claim)
     if (!link) {
+      if (
+        claim.inboxId === platformInboxId &&
+        (await restoreProvisionedConversation(db, reader, claim))
+      ) {
+        await completeChatwootConversation(db, claim)
+        return 'linked'
+      }
       // Keep unmatched conversations available for staff association.
       await retryChatwootConversation(db, claim, Date.now() + 15 * 60_000)
       return 'unmatched'
@@ -253,7 +223,7 @@ export async function processChatwootInbound(db: ConsoleDb, reader: Reader) {
 }
 
 export async function flushChatwootInbound(
-  env: ChatwootSyncEnv,
+  env: ChatwootProvisionEnv,
   db: ConsoleDb
 ) {
   const scope = chatwootBridgeScope(env)
@@ -262,11 +232,13 @@ export async function flushChatwootInbound(
   if (!scope || !origin || !token) return
   const reader = createChatwootReader({ ...scope, origin, token })
   const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
+  const provision = chatwootProvisionConfig(env)
   const outcomes = await Promise.allSettled([
-    processChatwootInbound(db, reader),
+    processChatwootInbound(db, reader, provision?.inboxId),
     scope.inboxIds.has(platformInbox)
       ? processChatwootDelivery(db, reader, scope.accountId, platformInbox)
       : undefined,
+    provision ? processChatwootProvision(db, reader, provision) : undefined,
   ])
   for (const result of outcomes)
     if (result.status === 'rejected') throw result.reason

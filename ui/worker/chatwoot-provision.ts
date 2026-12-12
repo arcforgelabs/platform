@@ -1,0 +1,193 @@
+import type { createChatwootReader } from './chatwoot-api'
+import {
+  chatwootBridgeScope,
+  type ChatwootInboundEnv,
+} from './chatwoot-inbound'
+import { linkChatwootTicket } from './chatwoot-links'
+import type { ChatwootSyncHint } from './chatwoot-webhook'
+import type { ConsoleDb } from './db'
+import type { TicketState } from './support-tickets'
+
+type Reader = ReturnType<typeof createChatwootReader>
+
+export type ChatwootProvisionEnv = ChatwootInboundEnv & {
+  CHATWOOT_BRIDGE_URL?: string
+  CHATWOOT_BRIDGE_API_TOKEN?: string
+  CHATWOOT_BRIDGE_PLATFORM_INBOX_ID?: string
+  CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY?: string
+}
+
+type PendingTicket = {
+  ticket_id: string
+  ticket_ref: string
+  contact_id: number | null
+  attempted_at: number | null
+  account_id: string
+  opened_by: string
+  opened_name: string
+  title: string
+  state: TicketState
+}
+
+const CHECK_DELAY = 60_000
+
+export function chatwootProvisionConfig(env: ChatwootProvisionEnv) {
+  const scope = chatwootBridgeScope(env)
+  const inboxId = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID)
+  const identityKey = env.CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY
+  return scope?.inboxIds.has(inboxId) &&
+    env.CHATWOOT_BRIDGE_URL &&
+    env.CHATWOOT_BRIDGE_API_TOKEN &&
+    env.CHATWOOT_WEBHOOK_SECRET &&
+    identityKey
+    ? { inboxId, identityKey }
+    : undefined
+}
+
+async function contactIdentifier(account: string, openedBy: string) {
+  const input = new TextEncoder().encode(JSON.stringify([account, openedBy]))
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input))
+  return (
+    'arcforge-' +
+    Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  )
+}
+
+export async function processChatwootProvision(
+  db: ConsoleDb,
+  reader: Reader,
+  config: { inboxId: number; identityKey: string },
+  now = Date.now()
+) {
+  const ticket = await db
+    .prepare(
+      `
+    SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
+           t.opened_by, t.opened_name, t.title, t.state
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE p.check_at <= ?
+       AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+     ORDER BY p.check_at, p.ticket_id LIMIT 1
+  `
+    )
+    .bind(now)
+    .first<PendingTicket>()
+  if (!ticket) return 'idle'
+  const ticketId = ticket.ticket_id
+
+  async function defer() {
+    await db
+      .prepare(
+        `
+      UPDATE support_chatwoot_provision SET check_at = ?
+       WHERE ticket_id = ? AND check_at < ?
+    `
+      )
+      .bind(now + CHECK_DELAY, ticketId, now + CHECK_DELAY)
+      .run()
+  }
+
+  try {
+    await reader.requirePlatformInbox(config.inboxId)
+    const identifier = await contactIdentifier(
+      ticket.account_id,
+      ticket.opened_by
+    )
+    const contactId =
+      ticket.contact_id ??
+      (await reader.getPlatformContact(identifier, ticket.opened_name))
+    const input = {
+      inboxId: config.inboxId,
+      contactId,
+      identifier,
+      reference: ticket.ticket_ref,
+    }
+    const conversation =
+      ticket.attempted_at === null
+        ? await reader.createPlatformConversation(
+            input,
+            config.identityKey,
+            ticket.title,
+            ticket.state,
+            async () => {
+              const result = await db
+                .prepare(
+                  `
+            UPDATE support_chatwoot_provision SET attempted_at = ?, contact_id = ?, check_at = ?
+             WHERE ticket_id = ? AND attempted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = ?)
+          `
+                )
+                .bind(
+                  now,
+                  contactId,
+                  now + CHECK_DELAY,
+                  ticket.ticket_id,
+                  ticket.ticket_id
+                )
+                .run()
+              return result.meta.changes === 1
+            }
+          )
+        : await reader.findPlatformConversation(input)
+    if (!conversation) {
+      await defer()
+      return 'awaiting-receipt'
+    }
+    await linkChatwootTicket(
+      db,
+      conversation,
+      { id: ticket.ticket_id, account: ticket.account_id },
+      contactId
+    )
+    await db
+      .prepare('DELETE FROM support_chatwoot_provision WHERE ticket_id = ?')
+      .bind(ticket.ticket_id)
+      .run()
+    return 'linked'
+  } catch (error) {
+    await defer()
+    throw error
+  }
+}
+
+/** Recover a lost creation receipt from an authenticated webhook's conversation. */
+export async function restoreProvisionedConversation(
+  db: ConsoleDb,
+  reader: Reader,
+  ref: ChatwootSyncHint
+): Promise<boolean> {
+  const candidate = await reader.provisionedReference(ref)
+  if (!candidate) return false
+  const ticket = await db
+    .prepare(
+      `
+    SELECT p.ticket_id, t.account_id, t.opened_by
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE p.ticket_ref = ? AND p.contact_id = ? AND p.attempted_at IS NOT NULL
+  `
+    )
+    .bind(candidate.reference, candidate.contactId)
+    .first<{
+      ticket_id: string
+      account_id: string
+      opened_by: string
+    }>()
+  if (
+    !ticket ||
+    candidate.identifier !==
+      (await contactIdentifier(ticket.account_id, ticket.opened_by))
+  )
+    return false
+  await linkChatwootTicket(
+    db,
+    candidate,
+    { id: ticket.ticket_id, account: ticket.account_id },
+    candidate.contactId
+  )
+  await db
+    .prepare('DELETE FROM support_chatwoot_provision WHERE ticket_id = ?')
+    .bind(ticket.ticket_id)
+    .run()
+  return true
+}

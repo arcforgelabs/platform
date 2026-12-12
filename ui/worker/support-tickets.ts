@@ -192,6 +192,7 @@ export async function createTicket(
     name: string
     kind: 'customer' | 'agent'
     originSession?: TicketSessionOrigin
+    provisionInChatwoot?: boolean
   },
   now = Date.now()
 ): Promise<Ticket> {
@@ -226,6 +227,15 @@ export async function createTicket(
         now
       ),
     insertMessage(db, id, input, now),
+    ...(input.provisionInChatwoot
+      ? [
+          db
+            .prepare(
+              'INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)'
+            )
+            .bind(id, `arcforge-ticket:${crypto.randomUUID()}`, now),
+        ]
+      : []),
   ])
   return toTicket({
     id,

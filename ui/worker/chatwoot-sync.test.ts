@@ -2,11 +2,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
 import { processChatwootDelivery } from './chatwoot-delivery'
 import { enqueueChatwootConversation } from './chatwoot-inbound'
-import {
-  CHATWOOT_INBOUND_CRON,
-  linkChatwootTicket,
-  processChatwootInbound,
-} from './chatwoot-sync'
+import { linkChatwootTicket } from './chatwoot-links'
+import { CHATWOOT_INBOUND_CRON, processChatwootInbound } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
 import worker, { type Env } from './index'
 import { migratedD1 } from './pg/d1-migrated'

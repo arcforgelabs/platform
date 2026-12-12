@@ -174,6 +174,7 @@ async function customerRoute(
       by: uid,
       name: ctx.identity.name || 'Customer',
       kind: 'customer',
+      provisionInChatwoot: ctx.provisionInChatwoot,
     })
     await audit(ctx, account, 'support.ticket', ticket.id)
     return json({ ticket }, 201)

@@ -37,6 +37,7 @@ export type RouteContext = {
   // The bigger box sizes on sale (tofu/console box_resizes, JSON). Unset or
   // empty: the resize routes answer 404 (routes/resizes.ts).
   resizeSizes?: string
+  provisionInChatwoot?: boolean
   // The person's own account pages (routes/me-account.ts): the public
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.

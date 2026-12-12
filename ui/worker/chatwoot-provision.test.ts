@@ -1,0 +1,231 @@
+import { createHmac } from 'node:crypto'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { createChatwootReader } from './chatwoot-api'
+import { enqueueChatwootConversation } from './chatwoot-inbound'
+import { processChatwootProvision } from './chatwoot-provision'
+import { processChatwootInbound } from './chatwoot-sync'
+import type { ConsoleDb } from './db'
+import { migratedD1 } from './pg/d1-migrated'
+import { createTicket } from './support-tickets'
+
+const key = 'fixture-identity-key'
+const provision = { inboxId: 7, identityKey: key }
+let fixture: Awaited<ReturnType<typeof migratedD1>>
+let db: ConsoleDb
+
+beforeAll(async () => {
+  fixture = await migratedD1('chatwoot-provision')
+  db = fixture.d1
+}, 60_000)
+afterAll(async () => {
+  await fixture?.dispose()
+})
+beforeEach(async () => {
+  for (const table of [
+    'support_chatwoot_inbound',
+    'support_chatwoot_links',
+    'support_chatwoot_provision',
+    'support_messages',
+    'support_tickets',
+  ])
+    await db.prepare(`DELETE FROM ${table}`).run()
+})
+
+function openTicket(account: string, now: number) {
+  return createTicket(
+    db,
+    {
+      account,
+      box: null,
+      originBox: null,
+      title: 'Support request',
+      body: 'Please check this request.',
+      by: 'same-person',
+      name: 'Fixture customer',
+      kind: 'customer',
+      provisionInChatwoot: true,
+    },
+    now
+  )
+}
+
+type Contact = { id: number; identifier: string; name: string }
+type Conversation = {
+  id: number
+  inbox_id: number
+  account_id: number
+  additional_attributes: Record<string, unknown>
+  meta: { sender: Contact; channel: string; hmac_verified: boolean }
+}
+
+function fakeDesk(options: { loseResponse?: boolean; verify?: boolean } = {}) {
+  let receive = Boolean(options.loseResponse)
+  const contacts: Contact[] = []
+  const conversations: Conversation[] = []
+  const base = '/api/v1/accounts/42'
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async (input, init) => {
+      const url = new URL(input.toString())
+      switch (url.pathname) {
+        case `${base}/inboxes/7`:
+          return Response.json({
+            id: 7,
+            channel_type: 'Channel::Api',
+            hmac_mandatory: options.verify ?? true,
+          })
+        case `${base}/contacts/search`:
+          return Response.json({
+            payload: contacts.filter(
+              (c) => c.identifier === url.searchParams.get('q')
+            ),
+            meta: { has_more: false },
+          })
+        case `${base}/contacts`: {
+          const body = JSON.parse(String(init?.body))
+          expect(Object.keys(body).sort()).toEqual(['identifier', 'name'])
+          const contact = { id: contacts.length + 500, ...body }
+          contacts.push(contact)
+          return Response.json({ payload: { contact } })
+        }
+        case `${base}/conversations`: {
+          const body = JSON.parse(String(init?.body))
+          const contact = contacts.find((c) => c.id === body.contact_id)!
+          expect(body.identifier).toBe(contact.identifier)
+          expect(body.identifier_hash).toBe(
+            createHmac('sha256', key).update(contact.identifier).digest('hex')
+          )
+          expect(body.source_id).toBe(
+            body.additional_attributes.arcforge_ticket_ref
+          )
+          const conversation = {
+            id: conversations.length + 100,
+            inbox_id: body.inbox_id,
+            account_id: 42,
+            additional_attributes: body.additional_attributes,
+            meta: {
+              sender: contact,
+              channel: 'Channel::Api',
+              hmac_verified: true,
+            },
+          }
+          conversations.push(conversation)
+          if (receive) {
+            receive = false
+            throw new Error(
+              'Connection ended after Chatwoot created the conversation'
+            )
+          }
+          return Response.json(conversation)
+        }
+        default: {
+          const direct = /\/conversations\/(\d+)$/.exec(url.pathname)
+          if (direct) {
+            const conversation = conversations.find(
+              (c) => c.id === Number(direct[1])
+            )
+            return conversation
+              ? Response.json(conversation)
+              : new Response(null, { status: 404 })
+          }
+          const match = /\/contacts\/(\d+)\/conversations$/.exec(url.pathname)
+          if (!match)
+            throw new Error(`Unexpected fixture path: ${url.pathname}`)
+          return Response.json({
+            payload: conversations.filter(
+              (c) => c.meta.sender.id === Number(match[1])
+            ),
+          })
+        }
+      }
+    })
+  const reader = createChatwootReader(
+    {
+      origin: 'https://chatwoot.example',
+      token: 'fixture-token',
+      accountId: 42,
+      inboxIds: new Set([7]),
+    },
+    fetcher
+  )
+  return { contacts, conversations, fetcher, reader }
+}
+
+it('reuses a contact within one account and creates a separate conversation per ticket', async () => {
+  await openTicket('ctest1', 10)
+  await openTicket('ctest1', 11)
+  await openTicket('ctest2', 12)
+  const desk = fakeDesk()
+  for (let i = 0; i < 3; i++)
+    expect(await processChatwootProvision(db, desk.reader, provision, 20)).toBe(
+      'linked'
+    )
+  expect(await processChatwootProvision(db, desk.reader, provision, 20)).toBe(
+    'idle'
+  )
+  expect(desk.contacts).toHaveLength(2)
+  expect(desk.conversations.map((c) => c.meta.sender.id)).toEqual([
+    500, 500, 501,
+  ])
+  expect(
+    new Set(
+      desk.conversations.map((c) => c.additional_attributes.arcforge_ticket_ref)
+    ).size
+  ).toBe(3)
+})
+
+it('recovers a lost create response without opening another conversation', async () => {
+  const ticket = await openTicket('ctest1', 10)
+  const desk = fakeDesk({ loseResponse: true })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 20)
+  ).rejects.toThrow('Connection ended')
+  expect(await processChatwootProvision(db, desk.reader, provision, 20)).toBe(
+    'idle'
+  )
+  expect(
+    await processChatwootProvision(db, desk.reader, provision, 60_020)
+  ).toBe('linked')
+  expect(desk.conversations).toHaveLength(1)
+  expect(
+    await db
+      .prepare(
+        'SELECT conversation_id FROM support_chatwoot_links WHERE ticket_id = ?'
+      )
+      .bind(ticket.id)
+      .first('conversation_id')
+  ).toBe(100)
+})
+
+it('never provisions a contact if the inbox does not enforce identity verification', async () => {
+  await openTicket('ctest1', 10)
+  const desk = fakeDesk({ verify: false })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 20)
+  ).rejects.toMatchObject({ status: 409 })
+  expect(desk.contacts).toHaveLength(0)
+  expect(desk.conversations).toHaveLength(0)
+})
+
+it('recovers a lost receipt from the exact conversation reported by a webhook', async () => {
+  const ticket = await openTicket('ctest1', 10)
+  const desk = fakeDesk({ loseResponse: true })
+  await expect(
+    processChatwootProvision(db, desk.reader, provision, 20)
+  ).rejects.toThrow('Connection ended')
+  await enqueueChatwootConversation(db, {
+    accountId: 42,
+    inboxId: 7,
+    conversationId: 100,
+  })
+  expect(await processChatwootInbound(db, desk.reader, 7)).toBe('linked')
+  expect(desk.conversations).toHaveLength(1)
+  expect(
+    await db
+      .prepare(
+        'SELECT conversation_id FROM support_chatwoot_links WHERE ticket_id = ?'
+      )
+      .bind(ticket.id)
+      .first('conversation_id')
+  ).toBe(100)
+})

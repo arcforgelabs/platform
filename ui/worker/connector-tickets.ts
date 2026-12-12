@@ -95,10 +95,11 @@ export async function handleConnectorTickets(
   request: Request,
   db: ConsoleDb,
   box: string,
-  claws: KVNamespace
+  claws: KVNamespace,
+  provisionInChatwoot = false
 ): Promise<Response> {
   try {
-    return await route(request, db, box, claws)
+    return await route(request, db, box, claws, provisionInChatwoot)
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
     throw e
@@ -109,7 +110,8 @@ async function route(
   request: Request,
   db: ConsoleDb,
   self: string,
-  claws: KVNamespace
+  claws: KVNamespace,
+  provisionInChatwoot: boolean
 ): Promise<Response> {
   const url = new URL(request.url)
   const m = PATH.exec(url.pathname)
@@ -163,6 +165,7 @@ async function route(
       name,
       kind: 'agent',
       originSession: await availableOrigin(db, v.originSession),
+      provisionInChatwoot,
     })
     await log('support.ticket', ticket.id)
     return json({ ticket }, 201)

@@ -208,4 +208,26 @@ CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
 `,
   },
+  {
+    version: 9,
+    d1: ['0033'],
+    sql: `
+CREATE TABLE support_chatwoot_provision (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  ticket_ref TEXT NOT NULL UNIQUE,
+  contact_id BIGINT,
+  attempted_at BIGINT,
+  check_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_provision_ready ON support_chatwoot_provision (check_at, ticket_id);
+ALTER TABLE support_chatwoot_provision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_provision FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_provision TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_enqueue ON support_chatwoot_provision FOR INSERT TO console_app
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id));
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_system;
+GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
+`,
+  },
 ]
