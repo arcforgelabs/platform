@@ -204,6 +204,24 @@ class ReefPlan(unittest.TestCase):
             self.assertFalse(receipt["approved"])
             self.assertFalse(receipt["applied"])
             self.assertEqual(len(receipt["create"]), 4)
+            for name in ("plan", "receipt.json"):
+                (output / name).chmod(0o600)
+            verify = [sys.executable, "-I", GUARD, "--verify-retained", output, receipt["plan_sha256"]]
+            result = subprocess.run(verify, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), receipt)
+            self.assertNotIn(b"fixture", result.stdout)
+            wrong_id = subprocess.run(verify[:-1] + ["f" * 64], capture_output=True)
+            self.assertEqual(wrong_id.returncode, 1)
+            self.assertEqual(wrong_id.stdout, b"")
+            (output / "plan").chmod(0o640)
+            self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
+            (output / "plan").chmod(0o600)
+            (output / "plan").write_text(saved.read_text().replace("fixture", "different"))
+            self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
+            (output / "plan").unlink()
+            (output / "plan").symlink_to(saved)
+            self.assertNotEqual(subprocess.run(verify, capture_output=True).returncode, 0)
 
             bundle.write_bytes(bundle.read_bytes() + b"changed")
             self.assertNotEqual(subprocess.run(keep, capture_output=True).returncode, 0)
@@ -253,6 +271,43 @@ class ReefPlan(unittest.TestCase):
             initial["resources"][0]["field"].reverse()
             state.write_text(json.dumps(initial))
             self.assertNotEqual(fingerprint(state)[1], digest)
+
+    def test_gateway_rejects_changed_state_before_printing_the_receipt(self):
+        source = (FILES / "platform-tofu").read_text()
+        verifier = source[source.index("verify_reef_plan() {"):source.index("# One installed target")]
+        plan_id = "a" * 64
+        recorded = "b" * 64
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / GUARD.name).write_text(
+                f'import json\nprint(json.dumps({{"state_sha256": "{recorded}", "approved": False, "applied": False}}))\n'
+            )
+            script = """
+set -euo pipefail
+die() { echo "$*" >&2; exit 1; }
+trusted() { :; }
+root_dir() { :; }
+lock() { [ "$*" = customers ]; locked=true; }
+state_passphrase() { [ "$locked" = true ] && [ "$1" = customers ]; }
+credentials() { [ "$locked" = true ] && [ "$1:$2" = plan:customers ]; }
+sandbox() {
+  [ "$locked" = true ] && [ "$1:$2:$3" = reef-support-state:tofu/customers:customers ] || return 1
+  printf '%s\\n' "$CURRENT_STATE"
+}
+""" + verifier + '\nverify_reef_plan "$1"'
+            env = dict(os.environ, LIBEXEC=str(root), REEF_SAVED_DIR=str(root), tmp=str(root),
+                       SUDO_USER="samuel")
+            good = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True,
+                                  capture_output=True, env=dict(env, CURRENT_STATE=recorded))
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertEqual(json.loads(good.stdout),
+                             {"state_sha256": recorded, "approved": False, "applied": False,
+                              "state_verified": True})
+            changed = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True,
+                                     capture_output=True, env=dict(env, CURRENT_STATE="c" * 64))
+            self.assertEqual(changed.returncode, 1)
+            self.assertEqual(changed.stdout, "")
+            self.assertIn("shared state changed", changed.stderr)
 
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -327,6 +382,7 @@ class ReefPlan(unittest.TestCase):
                 if tamper:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(b"directive has changed", result.stderr)
+                    altered_archive = archive.getvalue()
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertFalse(json.loads(result.stdout)["applied"])
@@ -362,6 +418,24 @@ class ReefPlan(unittest.TestCase):
             guard = runpy.run_path(str(guard_script))
             fixture_digest = guard["source_digest"](reviewed)
             guard_script.write_text(guard_script.read_text().replace(guard["REEF_SOURCE_DIGEST"], fixture_digest))
+            commands.write_text("")
+            result = subprocess.run(
+                ["bash", script, "reef-support-state", "tofu/customers"],
+                input=reviewed_archive, capture_output=True, env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.decode().strip(), guard["state_fingerprint"](state)[1])
+            self.assertEqual([json.loads(line)[0] for line in commands.read_text().splitlines()],
+                             ["init", "state"])
+            commands.write_text("")
+            result = subprocess.run(
+                ["bash", script, "reef-support-state", "tofu/customers"],
+                input=altered_archive, capture_output=True, env=env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"not the exact reviewed source", result.stderr)
+            self.assertEqual(commands.read_text(), "")
             result = subprocess.run(
                 ["bash", script, "reef-support-plan", "tofu/customers"],
                 input=reviewed_archive, capture_output=True, env=dict(env, FAIL_STAGE="show"),

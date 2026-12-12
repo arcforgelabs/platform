@@ -20,7 +20,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|reef-support-save|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
@@ -146,8 +146,8 @@ if [[ "$mode" = reef-support-* ]]; then
   if python3 -I "$guard" --match-source "$work" >/dev/null 2>&1; then
     reviewed_source=true
   fi
-  if [ "$mode" = reef-support-save ] && [ "$reviewed_source" != true ]; then
-    echo 'Reef save: the checkout is not the exact reviewed source' >&2
+  if [ "$mode" != reef-support-plan ] && [ "$reviewed_source" != true ]; then
+    echo 'Reef plan: the checkout is not the exact reviewed source' >&2
     exit 1
   fi
   move=retired-c0test-move.tf
@@ -166,9 +166,12 @@ if [[ "$mode" = reef-support-* ]]; then
     echo 'Reef plan: OpenTofu initialization failed' >&2
     exit 1
   fi
-  if [ "$mode" = reef-support-save ] && ! tofu state pull >"$top/reef.state" 2>"$top/reef.log"; then
+  if [ "$mode" != reef-support-plan ] && ! tofu state pull >"$top/reef.state" 2>"$top/reef.log"; then
     echo 'Reef save: could not read the shared state' >&2
     exit 1
+  fi
+  if [ "$mode" = reef-support-state ]; then
+    exec python3 -I "$guard" --state-fingerprint "$top/reef.state"
   fi
   if ! tofu plan -json -input=false -lock=false -no-color -out="$top/reef.tfplan" \
       '-target=cloudflare_zero_trust_access_group.ssh_support[0]' \

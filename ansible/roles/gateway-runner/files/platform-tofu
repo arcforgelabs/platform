@@ -7,6 +7,8 @@
 #                                             preview the four Reef additions
 #   platform-tofu plan tofu/customers --reef-support-save
 #                                             check and retain one exact encrypted Reef plan
+#   platform-tofu plan tofu/customers --reef-support-verify <plan SHA-256>
+#                                             check the retained plan and read the current shared state
 #   platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only
 #   platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only
 #   platform-tofu retire-state              root-only saved retirement read;
@@ -117,6 +119,7 @@ SOURCE_DIR=/var/lib/platform-tofu-source
 # The last commit applied to each state, one file each (main_source).
 APPLIED_DIR=/var/lib/platform-tofu-applied
 LEAK_GUARD_SAVED_DIR=/var/lib/platform-tofu-leak-guard
+REEF_SAVED_DIR=/var/lib/platform-tofu-reef
 applied=""
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
@@ -288,6 +291,12 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 
 plan() {
   local what=plan stack="${1:-}" name src
+  if [ "${2:-}" = --reef-support-verify ]; then
+    [ "$#" -eq 3 ] && [ "$stack" = tofu/customers ] && [ -z "$workspace" ] && \
+      [[ "$3" =~ ^[0-9a-f]{64}$ ]] || usage
+    verify_reef_plan "$3"
+    return
+  fi
   if [ $# -ne 1 ]; then
     [ $# -eq 2 ] && [ -z "$workspace" ] || usage
     case "$stack:$2" in
@@ -316,7 +325,7 @@ plan() {
 }
 
 save_reef_plan() { # verified encrypted provider plan; root custody only
-  local root=/var/lib/platform-tofu-reef tools guard
+  local root="$REEF_SAVED_DIR" tools guard
   tools="${TOOLS#/opt/platform-tools/releases/}"
   [[ "$tools" =~ ^[0-9a-f]{40}$ ]] || die "the Reef save needs a reviewed gateway tool shelf"
   guard="$LIBEXEC/platform-reef-plan-check"
@@ -340,6 +349,25 @@ save_reef_plan() { # verified encrypted provider plan; root custody only
     sync -f "$root"
     cat "$root/$ident/receipt.json"
   )
+}
+
+verify_reef_plan() { # read-only verification of the exact retained plan
+  local ident="$1" guard="$LIBEXEC/platform-reef-plan-check" receipt expected current
+  [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
+  lock customers
+  trusted "$guard"
+  root_dir "$REEF_SAVED_DIR"
+  trusted "$REEF_SAVED_DIR"
+  root_dir "$REEF_SAVED_DIR/$ident"
+  receipt="$(/usr/bin/python3 -I "$guard" --verify-retained "$REEF_SAVED_DIR/$ident" "$ident")" ||
+    die "Reef saved plan custody refused"
+  expected="$(jq -er '.state_sha256' <<<"$receipt")"
+  state_passphrase customers "$tmp/state-passphrase"
+  credentials plan customers "$tmp/provider.env"
+  current="$(sandbox reef-support-state tofu/customers customers "$(pwd -P)")" ||
+    die "Reef saved plan state check refused"
+  [ "$current" = "$expected" ] || die "shared state changed since the Reef plan was saved"
+  jq -cS '. + {state_verified: true}' <<<"$receipt"
 }
 
 # One installed target, with read-only plan keys. No caller stack or target.

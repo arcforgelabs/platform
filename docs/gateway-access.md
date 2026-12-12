@@ -510,6 +510,7 @@ At the time of writing (check the owner files above):
 | Form | Use |
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
+| `sudo -n platform-tofu plan tofu/customers --reef-support-verify PLAN_SHA256` | From the reviewed Reef plan checkout, verify the retained Reef plan and shared state with read-only credentials. This check prints the saved receipt with `state_verified: true` on success. It grants no approval or apply permission. |
 | `sudo -n platform-tofu apply tofu/<stack> FULL_SHA` | Apply activated source after verified ordinary hardware SSH/native admission and the existing plan prompt |
 | `sudo -n platform-tofu destroy-target tofu/<stack> EXACT_ADDRESS FULL_SHA` | Same admission; the saved plan must delete exactly that one resource |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
