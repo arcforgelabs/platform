@@ -33,7 +33,7 @@ def tools_root(path: str) -> str:
 TOOLS = tools_root(__file__)
 MINT = f"{TOOLS}/sbin/mint-token"
 ENTRY = (r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint"
-         r"|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)")
+         r"|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|stack-keys-sure-host|clawrouter-rotate-admin-token)")
 LIST = re.compile(ENTRY + r"(," + ENTRY + r"){0,7}")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+operation="${1:-free}"
+case "$operation" in free|preflight|verify) ;; *) exit 2 ;; esac
+if [ "$operation" = free ]; then
+    listeners="$(/usr/bin/ss -H -ltn 'sport = :8445')"
+    [ -z "$listeners" ] || exit 1
+fi
+
+/usr/bin/tailscale serve status --json | /usr/bin/jq -e --arg operation "$operation" '
+    def supportport: endswith(":8445");
+    def ownsport: (.TCP["8445"] != null) or ((.Web // {}) | keys | any(supportport));
+    def reachesbackend:
+        test("^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#]+:)?0*18445(?:[/?#]|$)"; "i");
+    def unsafe:
+        any(.. | objects;
+            ((.AllowFunnel // {}) | length != 0) or .Tun == true
+            or ((.Proxy // "") | reachesbackend)
+            or ((.TCPForward // "") | reachesbackend));
+    if type != "object" then false else
+        {
+            TCP: {"8445": {HTTPS: true}},
+            Web: {"prod-staff-keycloak.tail652898.ts.net:8445": {
+                Handlers: {"/": {Proxy: "http://127.0.0.1:18445"}}
+            }}
+        } as $expected
+        | [(.Foreground // {})[]] as $foreground
+        | [$foreground[] | select(. == $expected)] as $owned
+        | [del(.Foreground), ($foreground[] | select(. != $expected))] as $other
+        | ($other | all(.[]; type == "object" and ((ownsport or unsafe) | not)))
+          and ($owned | length <= 1)
+          and (if $operation == "free" then ($owned | length) == 0
+               elif $operation == "verify" then ($owned | length) == 1
+               else true end)
+    end
+' >/dev/null

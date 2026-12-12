@@ -220,7 +220,7 @@ WIRE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
 KEY_JOBS = ("order-state-setup", "order-console-key-scopes", "keycloak-host-key-scopes", "customers-key-scopes",
             "bootstrap-apply-revoke", "widgets-setup", "widgets-finish-mint", "widgets-remint",
             "stack-keys-clawrouter-access", "stack-keys-clawrouter-router", "stack-keys-website",
-            "stack-keys-chatwoot-host", "clawrouter-rotate-admin-token")
+            "stack-keys-chatwoot-host", "stack-keys-sure-host", "clawrouter-rotate-admin-token")
 
 
 def wire_key_job(wire: str):

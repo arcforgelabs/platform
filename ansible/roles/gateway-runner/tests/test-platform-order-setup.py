@@ -157,12 +157,15 @@ class Job(unittest.TestCase):
         text = (FILES.parents[3] / "tofu/vultr-identities/variables.tf").read_text()
         for identity, env_file in (("customers-read", "plan/customers.env"), ("customers", "apply/customers.env"),
                                    ("chatwoot-host-read", "plan/chatwoot-host.env"),
-                                   ("chatwoot-host", "apply/chatwoot-host.env")):
+                                   ("chatwoot-host", "apply/chatwoot-host.env"),
+                                   ("sure-host-read", "plan/sure-host.env"),
+                                   ("sure-host", "apply/sure-host.env")):
             block = re.search(r"\n    " + re.escape(identity) + r" = \{(.*?)\n    \}", text, re.DOTALL)
             self.assertIsNotNone(block, identity)
             self.assertIn('"' + env_file + '"', block[1])
         self.assertEqual(m.VULTR_IDENTITIES, {"vultr-keys": ("customers-read", "customers"),
-                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host")})
+                                              "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
+                                              "vultr-keys-sure-host": ("sure-host-read", "sure-host")})
 
     def test_the_chatwoot_mode_places_only_the_chatwoot_keys_dry_run_first(self):
         ran = []
@@ -275,7 +278,9 @@ class KeyInput(unittest.TestCase):
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
         sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
-        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
+        local_pilot = '{"account":"cabc12","id":"11111111-2222-4333-8444-555555555555","owner":"owner@example.test"}'
+        values = {"local-pilot-apply": local_pilot, "local-pilot-plan": local_pilot,
+                  "vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32, "meta-boxes": "MeTa5678_" + "m" * 32,
                   "boat": "boat_" + "q" * 40,
                   "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()), patch.object(pk, "require_local_owner_slot") :
@@ -297,7 +302,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "local-pilot-apply", "local-pilot-plan", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):
@@ -382,6 +387,22 @@ class PlanGate(unittest.TestCase):
         self.assertTrue(gate.startswith('  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then\n'
                                         '    order_setup_args "$@" || die "fixed order set-up command refused"\n'))
         self.assertNotIn("\n  fi", gate)
+
+    def test_sure_profile_accepts_only_the_sure_target(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text[text.index("# >>> order-setup-args"):text.index("# <<< order-setup-args")]
+        for profile, selection, allowed in (
+            ("sure-state-bucket", "-target=" + m.SURE_BUCKET, True),
+            ("sure-state-bucket", "-exclude=" + m.EXCLUDE, False),
+            ("sure-state-bucket", "-target=" + m.EXCLUDE, False),
+            ("", "-target=" + m.SURE_BUCKET, False),
+        ):
+            with self.subTest(profile=profile, selection=selection):
+                done = subprocess.run(["bash", "-c", fn +
+                                       'PLATFORM_TOFU_PROFILE="$1"; shift; order_setup_args "$@"',
+                                       "x", profile, "tofu/bootstrap", "plan", "-input=false", "-no-color",
+                                       selection, "-out=" + m.PLAN])
+                self.assertEqual(done.returncode == 0, allowed)
 
 
 CIPHER = b"passphrase: ENC[AES256_GCM,data:synthetic,type:str]\nsops:\n    age:\n        - recipient: age1synthetic\n    mac: ENC[AES256_GCM,data:synthetic,type:str]\n"
@@ -595,6 +616,34 @@ class Custody(unittest.TestCase):
         self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": [], "applied": False})
         self.assertEqual([c[0] for c in self.minted], ["mint", "revoke"])
         self.assertEqual(list(m.JOB.iterdir()), [])
+
+    def test_sure_bucket_job_reuses_custody_and_applies_only_the_selected_create(self):
+        before = {"stripe": "arcforge-platform-tfstate-stripe"}
+        output = {"actions": ["update"], "before": before, "after_unknown": False,
+                  "after": {**before, "sure-host": "arcforge-platform-tfstate-sure-host"}}
+        self.plans = [{**plan(bucket("sure-host")), "output_changes": {"state_buckets": output}}, plan()]
+        self.job(m.run, "sure-state-bucket", None, self.root / "tree")
+        selections = [args[5] for args in self.runs if args[2] == "plan"]
+        self.assertEqual(selections, ["-target=" + m.SURE_BUCKET] * 2)
+        self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show", "apply", "plan", "show"])
+        self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": ["sure-host"], "applied": True})
+        self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+        self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
+
+    def test_sure_bucket_job_refuses_other_effects_and_revokes(self):
+        dropped_entry = {"actions": ["update"], "before": {"stripe": "arcforge-platform-tfstate-stripe"},
+                         "after": {"sure-host": "arcforge-platform-tfstate-sure-host"}}
+        for result in (plan(bucket("stripe")), plan(bucket("sure-host"), bucket("stripe")),
+                       {**plan(bucket("sure-host")), "resource_drift": [bucket("stripe")]},
+                       {**plan(bucket("sure-host")), "output_changes": {"website_bucket": {"actions": ["update"]}}},
+                       {**plan(bucket("sure-host")), "output_changes": {"state_buckets": dropped_entry}},
+                       {**plan(), "output_changes": {"state_buckets": {"actions": ["delete"]}}}):
+            self.plans, self.runs, self.minted = [result], [], []
+            with self.subTest(plan=result), self.assertRaises(m.Refused):
+                self.job(m.run, "sure-state-bucket", None, self.root / "tree")
+            self.assertEqual([args[2] for args in self.runs], ["init", "plan", "show"])
+            self.assertEqual([args[0] for args in self.minted], ["mint", "revoke"])
+            self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))
 
     def test_a_refused_plan_or_a_stopped_tofu_applies_nothing_and_still_ends_the_token(self):
         for plans, fail in (([plan(bucket("stripe"), bucket("gateway-widgets"))], set()), ([plan(bucket("console"))], set()),

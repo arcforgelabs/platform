@@ -25,7 +25,7 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
             aria-pressed={mode === 'cloud'}
             onClick={() => setMode('cloud')}
           >
-            Cloud (Recommended)
+            Cloud
           </Button>
           <Button
             variant={mode === 'local' ? 'default' : 'outline'}

@@ -2,6 +2,11 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cable, Download, Unplug } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
+import {
+  localGatewayRequest as request,
+  localGatewaysPath,
+  localGatewaysQuery,
+} from '@/lib/local-gateways-api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,26 +24,6 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
-type Paired = { id: string; name: string; paired_at: number }
-
-async function request<T>(
-  path: string,
-  method = 'GET',
-  body?: unknown
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers:
-      body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => null)
-    throw new Error(data?.error ?? 'The Local Gateway request failed.')
-  }
-  return response.json()
-}
-
 export function LocalGateway({
   account,
   accountName,
@@ -48,11 +33,10 @@ export function LocalGateway({
   accountName: string
   canManage: boolean
 }) {
-  const path =
-    '/api/accounts/' + encodeURIComponent(account) + '/local-gateways'
-  const queryKey = ['local-gateways', account, path]
+  const path = localGatewaysPath(account)
+  const options = localGatewaysQuery(account)
   const client = useQueryClient()
-  const list = useQuery({ queryKey, queryFn: () => request<Paired[]>(path) })
+  const list = useQuery(options)
   const [pairing, setPairing] = useState('')
   const [proof, setProof] = useState('')
   const [error, setError] = useState('')
@@ -63,7 +47,7 @@ export function LocalGateway({
     setError('')
     try {
       await action()
-      await client.invalidateQueries({ queryKey })
+      await client.invalidateQueries({ queryKey: options.queryKey })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Request failed.')
     } finally {

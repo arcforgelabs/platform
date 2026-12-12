@@ -51,19 +51,22 @@ type NameRow = {
   updated_by: string | null
   version: number | null
   applied_version: number | null
+  style: StoredAppearance['style'] | null
+  palette: string | null
+  mascot: string | null
 }
 
-export async function readAgentNames(
+function readAgentRows(
   db: ConsoleDb,
   boxes: string[],
   connectorEnabled: boolean
 ) {
-  const rows = await inChunks(boxes, (part) =>
+  return inChunks(boxes, (part) =>
     db
       .prepare(
         `WITH boxes(box_id) AS (VALUES ${part.map(() => '(?)').join(', ')})
          SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
-                w.version, w.updated_by, r.applied_version
+                w.version, w.updated_by, r.applied_version, a.style, a.palette, a.mascot
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
          LEFT JOIN box_connectors c ON c.box_id = boxes.box_id AND ? = 1
@@ -73,6 +76,17 @@ export async function readAgentNames(
       .bind(...part, Number(connectorEnabled))
       .all<NameRow>()
   )
+}
+
+export async function readAgentNames(
+  db: ConsoleDb,
+  boxes: string[],
+  connectorEnabled: boolean
+) {
+  return agentNames(await readAgentRows(db, boxes, connectorEnabled))
+}
+
+function agentNames(rows: NameRow[]) {
   return new Map(
     rows.map((row) => {
       const read = (text: string | null) =>
@@ -113,21 +127,16 @@ export async function withAppearances(
 ): Promise<Claw[]> {
   if (!db || claws.length === 0) return claws
   const names = claws.map((c) => c.name)
-  const select = async () => ({
-    results: await inChunks(names, (part) =>
-      db
-        .prepare(
-          `SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (${marks(part)})`
-        )
-        .bind(...part)
-        .all<StoredAppearance>()
-    ),
-  })
+  const select = () => readAgentRows(db, names, connectorEnabled)
   let saved = await select()
-  const known = new Set(saved.results.map((r) => r.box_id))
+  const known = new Set(
+    saved.filter((r) => r.palette !== null).map((r) => r.box_id)
+  )
   const missing = claws.filter((c) => !known.has(c.name))
   // Agents saved before mascots existed (migration 0017).
-  const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id)
+  const bare = saved
+    .filter((r) => known.has(r.box_id) && !r.mascot)
+    .map((r) => r.box_id)
   if (missing.length || bare.length) {
     const account = (name: string) =>
       records.find((r) => r.name === name)?.account ?? 'legacy'
@@ -193,10 +202,10 @@ export async function withAppearances(
     // Re-read the persisted winner if another first request assigned it too.
     saved = await select()
   }
-  const appearances = new Map(
-    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
-  )
-  const labels = await readAgentNames(db, names, connectorEnabled)
+  const appearances = new Map<string, Omit<StoredAppearance, 'box_id'>>()
+  for (const { box_id, style, palette, mascot } of saved)
+    if (style && palette) appearances.set(box_id, { style, palette, mascot })
+  const labels = agentNames(saved)
   return claws
     .map((claw) => {
       const name = labels.get(claw.name)

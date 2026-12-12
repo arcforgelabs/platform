@@ -1,10 +1,13 @@
 #!/usr/bin/python3 -I
-"""Restore gate and restore switch for one customer Gateway. Runs on the host as the OpenClaw user.
+"""Restore gate and restore switch for one customer Gateway.
 
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
     restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
     restore-test.py --namespace <host> --point <backup key> --inspect-only
     restore-test.py --namespace archive-<request id> --capture-archive
+
+Backup and restore read agent data as the OpenClaw user. The Archive role
+freezes and thaws the exact worktree mount as root, between service-user steps.
 
 1. `openclaw backup create --verify --to offsite --namespace <host>`: a fresh, verified archive in R2.
 2. `openclaw backup restore --from offsite --namespace <host> latest --target <fresh folder>`.
@@ -55,9 +58,11 @@ from pathlib import Path
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import re
+import tarfile
 import tempfile
 import time
 
@@ -66,6 +71,10 @@ LIVE = os.path.join(HOME, ".openclaw")
 WORKTREES = Path("/srv/openclaw-worktrees")
 WORKTREE_IMAGE = "/var/lib/openclaw-worktrees.img"
 WORKTREE_LABEL = "openclaw-worktrees"
+WORKTREE_PAYLOAD = ".arcforge-{namespace}-worktrees.tar"
+WORKTREE_STAGE = ".arcforge-unarchive-worktrees"
+MOUNTINFO = Path("/proc/self/mountinfo")
+WORKTREE_FREEZE_RECORD = Path("/var/lib/arcforge-archive-worktrees.json")
 FSTAB = Path("/etc/fstab")
 BLOCK_DEVICES = Path("/sys/class/block")
 BTRFS_FILESYSTEMS = Path("/sys/fs/btrfs")
@@ -259,12 +268,15 @@ def sqlite_contents(path: Path) -> str:
 
 
 def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
-                durable_only: bool = False, workspaces: tuple = ()) -> str:
+                durable_only: bool = False, workspaces: tuple = (),
+                excluded_path: Path | None = None) -> str:
     def raise_walk_error(error):
         raise error
 
     def keep(path):
         relative = path.relative_to(root)
+        if path == excluded_path:
+            return False
         return not regenerable(relative) or any(relative.is_relative_to(workspace)
                                                or workspace.is_relative_to(relative) for workspace in workspaces)
 
@@ -319,7 +331,7 @@ def workspace_paths(root: Path) -> tuple:
     return tuple(source_relative(entry["workspace"], root) for entry in entries if entry.get("workspace"))
 
 
-def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) -> tuple:
+def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | None = None) -> tuple:
     source_paths = []
     state, assets, outside = state_asset(target, source_paths)
     source = source_paths[0]
@@ -330,7 +342,7 @@ def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) 
     root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
     restored_assets = []
     evidence = {"assets": assets, **recovery_components(root, Path(source), restored_assets)}
-    if compare_live:
+    if worktree_namespace is not None:
         live = Path(LIVE)
         source_assets = []
         recovery_components(live, live, source_assets)
@@ -338,9 +350,11 @@ def inspect_archive(target: str, *, portable: bool, compare_live: bool = False) 
                 live, source_assets, allow_links=False, durable_only=True):
             raise Failed("the backup omits or changes stopped Knowledge or Lossless data")
         workspaces = workspace_paths(live)
-        if fingerprint(root, [root], durable_only=True, workspaces=workspaces) != fingerprint(
+        payload = worktree_payload_path(root, worktree_namespace)
+        if fingerprint(root, [root], durable_only=True, workspaces=workspaces, excluded_path=payload) != fingerprint(
                 live, [live], durable_only=True, workspaces=workspaces):
             raise Failed("the backup omits or changes stopped workspace or other agent state")
+        evidence["worktree_entries"] = verify_archive_worktrees(payload)
     if portable:
         evidence["sha256"] = fingerprint(root, [root])
     return root, evidence
@@ -356,7 +370,8 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
     # Use a separate prefix so another restore job cannot remove an active inspection.
     with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
         fetch_point(namespace, point, cli, target)
-        _, evidence = inspect_archive(target, portable=portable, compare_live=compare_live)
+        _, evidence = inspect_archive(target, portable=portable,
+                                      worktree_namespace=namespace if compare_live else None)
         return {"result": "ok", "inspection": "storage", "namespace": namespace, "point": point, **evidence}
 
 
@@ -370,6 +385,8 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
         current = restored_path(live, marker)
         if json.loads(current.read_text(encoding="utf-8")) != identity:
             raise Failed("the replacement already contains different agent state")
+        sync_filesystem(live)
+        finish_worktree_restore(identity)
         return {"result": "ok", "staged": False, **identity}
 
     with tempfile.TemporaryDirectory(prefix=".openclaw-unarchive-", dir=HOME) as scratch:
@@ -380,12 +397,16 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
         state, evidence = inspect_archive(target, portable=True)
         if evidence["sha256"] != digest:
             raise Failed("the replacement recovery payload differs from the verified archive")
+        restore_archive_worktrees(state, identity)
         receipt = state / marker
         if receipt.is_symlink():
             raise Failed("the archive restoration receipt is a symbolic link")
         receipt.write_text(json.dumps(identity), encoding="utf-8")
+        sync_filesystem(state)
         # State and scratch both live on the replacement's home filesystem.
         os.replace(state, live)
+        sync_filesystem(live)
+        finish_worktree_restore(identity)
     return {"result": "ok", "staged": True, **identity}
 
 
@@ -445,36 +466,399 @@ def worktree_mount_verified() -> bool:
         return False
 
 
-def check_archive_worktrees() -> None:
-    # OpenClaw's state archive does not cover the separate bare-metal filesystem.
+def check_archive_worktree_mount(*, writable: bool | None = None) -> None:
     if WORKTREES.is_symlink() or not WORKTREES.is_dir() or not worktree_mount_verified():
         raise Failed("mount and verify the separate worktree filesystem before archiving this server")
-    if any(WORKTREES.iterdir()):
-        raise Failed("save and verify the separate worktree filesystem before archiving this server")
+    correct_mode = False
+    for line in MOUNTINFO.read_bytes().splitlines():
+        fields = line.split()
+        target = re.sub(rb"\\([0-7]{3})", lambda match: bytes([int(match[1], 8)]), fields[4])
+        if target.startswith(os.fsencode(WORKTREES) + b"/"):
+            raise Failed("the worktree filesystem contains a separate nested mount")
+        if target == os.fsencode(WORKTREES):
+            mode = b"rw" if writable else b"ro"
+            correct_mode = mode in fields[5].split(b",") and mode in fields[-1].split(b",")
+    if writable is not None and not correct_mode:
+        raise Failed("the worktree filesystem is not in the required read/write mode")
 
 
-def write_archive_record(path: Path, record: dict) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as pending:
+def set_worktree_freeze(namespace: str, *, freeze: bool) -> dict:
+    """A root-only operation on the exact provisioned worktree mount and its boot entry."""
+    if os.geteuid() != 0:
+        raise Failed("worktree freeze and thaw require the archive host role")
+    record = WORKTREE_FREEZE_RECORD
+    saved = json.loads(record.read_text()) if record.exists() else None
+    if saved is not None and saved.get("namespace") != namespace:
+        raise Failed("the worktree filesystem is held by a different archive")
+    if not freeze and saved is None:
+        return {"result": "ok", "changed": False}
+    check_archive_worktree_mount()
+    lines = FSTAB.read_text().splitlines(keepends=True)
+    matches = [index for index, line in enumerate(lines)
+               if line.partition("#")[0].split()[1:3] == [str(WORKTREES), "btrfs"]]
+    if len(matches) != 1:
+        raise Failed("the worktree boot mount entry is not unique")
+    index = matches[0]
+    entry = lines[index]
+    if saved is None:
+        check_archive_worktree_mount(writable=True)
+        options = list(re.finditer(r"\S+", entry.partition("#")[0]))[3]
+        original = options.group().split(",")
+        if "ro" in original:
+            raise Failed("the worktree boot mount is already read-only")
+        frozen_options = ",".join([*(option for option in original if option != "rw"), "ro"])
+        saved = {"namespace": namespace, "original": entry,
+                 "frozen": entry[:options.start()] + frozen_options + entry[options.end():]}
+        write_archive_record(record, saved)
+        sync_filesystem(record.parent)
+    if entry not in (saved["original"], saved["frozen"]):
+        raise Failed("the worktree boot mount entry changed during Archive")
+    desired = saved["frozen"] if freeze else saved["original"]
+    if entry != desired:
+        lines[index] = desired
+        with tempfile.NamedTemporaryFile(mode="w", dir=FSTAB.parent, delete=False) as pending:
+            try:
+                os.fchmod(pending.fileno(), stat.S_IMODE(FSTAB.stat().st_mode))
+                pending.writelines(lines)
+                pending.flush()
+                os.fsync(pending.fileno())
+                os.replace(pending.name, FSTAB)
+            finally:
+                Path(pending.name).unlink(missing_ok=True)
+        sync_filesystem(FSTAB.parent)
+    mount_options = "remount,ro" if freeze else "remount,rw"
+    result = subprocess.run(["/usr/bin/mount", "-o", mount_options, str(WORKTREES)],
+                            capture_output=True, timeout=120)
+    if result.returncode:
+        raise Failed("the worktree filesystem could not be remounted for Archive")
+    check_archive_worktree_mount(writable=not freeze)
+    if not freeze:
+        record.unlink()
+        sync_filesystem(record.parent)
+    return {"result": "ok", "changed": True}
+
+
+def sync_filesystem(path: Path) -> None:
+    result = subprocess.run(["/usr/bin/sync", "-f", str(path)], capture_output=True, timeout=3600)
+    if result.returncode:
+        raise Failed("the archive filesystem could not be synced")
+
+
+def check_worktree_root() -> None:
+    # The team role recreates the mounted root with the service owner and mode 0700.
+    info = WORKTREES.stat()
+    if (info.st_uid != os.geteuid() or info.st_gid != os.getegid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or os.listxattr(WORKTREES)):
+        raise Failed("the worktree root differs from the provisioned permissions or has extra attributes")
+
+
+def worktree_names(root: Path, *, staging: bool = False) -> list[str]:
+    names = sorted((path.name for path in root.iterdir()), key=os.fsencode)
+    if WORKTREE_STAGE in names:
+        if not staging:
+            raise Failed("the worktree filesystem has an unfinished restore")
+        names.remove(WORKTREE_STAGE)
+    return names
+
+
+def worktree_members(stream) -> tuple[str, int, list[str]]:
+    """Compare archive semantics without depending on tar padding or sparse block layout."""
+    digest = hashlib.sha256()
+    seen = {}
+    roots = []
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as archive:
+            for member in archive:
+                name = member.name
+                path = Path(name)
+                if (not path.parts or path.is_absolute() or ".." in path.parts
+                        or path.as_posix() != name or name in seen
+                        or path.parts[0] == WORKTREE_STAGE
+                        or (path.parent != Path(".") and seen.get(path.parent.as_posix()) != tarfile.DIRTYPE)
+                        or member.uid != 0 or member.gid != 0 or member.mode & 0o6000
+                        or member.type not in (tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE)):
+                    raise Failed("the worktree archive contains an unsupported entry")
+                if member.islnk() and seen.get(member.linkname) != tarfile.REGTYPE:
+                    raise Failed("the worktree archive has a hardlink without its original file")
+                if path.parent == Path("."):
+                    roots.append(name)
+                seen[name] = member.type
+                metadata = {key: value for key, value in member.pax_headers.items()
+                            if key.startswith(("SCHILY.acl.", "SCHILY.xattr."))}
+                modified = member.pax_headers.get("mtime", str(member.mtime))
+                content = None
+                if member.isfile():
+                    with archive.extractfile(member) as source:
+                        content = hashlib.file_digest(source, "sha256").hexdigest()
+                digest.update(json.dumps([name, member.type.decode("ascii"), member.linkname,
+                                          member.mode, modified, member.size, metadata, content],
+                                         sort_keys=True).encode() + b"\n")
+    except (tarfile.TarError, EOFError, ValueError) as exc:
+        raise Failed("the worktree archive could not be read") from exc
+    return digest.hexdigest(), len(seen), roots
+
+
+WORKTREE_TAR_METADATA = ["--acls", "--xattrs", "--xattrs-include=*"]
+WORKTREE_TAR = ["/usr/bin/timeout", "3600", "/usr/bin/tar"]
+
+
+@contextmanager
+def worktree_tar(root: Path, names: list[str], output):
+    def verify_entry(path):
+        info = path.lstat()
+        if (info.st_uid != os.geteuid() or info.st_gid != os.getegid()
+                or info.st_mode & 0o6000
+                or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode))):
+            raise Failed("the worktree filesystem contains a file that cannot be restored by the service user")
+        if stat.S_ISDIR(info.st_mode):
+            for child in path.iterdir():
+                verify_entry(child)
+
+    with tempfile.TemporaryFile() as paths:
+        for name in names:
+            verify_entry(root / name)
+            paths.write(os.fsencode(name) + b"\0")
+        paths.seek(0)
+        args = [*WORKTREE_TAR, "--create", "--file=-", "--format=pax", "--sparse",
+                *WORKTREE_TAR_METADATA, "--sort=name", "--numeric-owner", "--owner=0", "--group=0",
+                "--pax-option=delete=atime,delete=ctime", "-C", str(root), "--null", "-T", "-"]
+        with subprocess.Popen(args, stdin=paths, stdout=output, stderr=subprocess.DEVNULL,
+                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}) as tar:
+            try:
+                yield tar.stdout
+                if tar.wait():
+                    raise Failed("the worktree filesystem could not be saved in archive scratch")
+            finally:
+                if tar.poll() is None:
+                    tar.kill()
+
+
+def worktree_fingerprint(root: Path, names: list[str]) -> tuple[str, int, list[str]]:
+    with worktree_tar(root, names, subprocess.PIPE) as stream:
+        result = worktree_members(stream)
+        while stream.read(65536):
+            pass  # Let tar finish writing the end-of-archive padding.
+        return result
+
+
+def worktree_payload_path(root: Path, namespace: str) -> Path:
+    return root / WORKTREE_PAYLOAD.format(namespace=namespace)
+
+
+def has_worktree_payload(payload: Path) -> bool:
+    if payload.is_symlink() or (payload.exists() and not payload.is_file()):
+        raise Failed("the archived worktree payload is not a regular file")
+    return payload.is_file()
+
+
+def verify_archive_worktrees(payload: Path) -> int:
+    check_archive_worktree_mount(writable=False)
+    check_worktree_root()
+    names = worktree_names(WORKTREES)
+    if not has_worktree_payload(payload):
+        if names:
+            raise Failed("the offsite copy is missing the worktree payload")
+        return 0  # Early Archive points were allowed only with an empty worktree disk.
+    with payload.open("rb") as stream:
+        saved = worktree_members(stream)
+    if saved != worktree_fingerprint(WORKTREES, names):
+        raise Failed("the offsite copy differs from the stopped worktree filesystem")
+    return saved[1]
+
+
+def restore_archive_worktrees(state: Path, identity: dict) -> None:
+    check_archive_worktree_mount(writable=True)
+    check_worktree_root()
+    payload = worktree_payload_path(state, identity["namespace"])
+    if not has_worktree_payload(payload):
+        if worktree_names(WORKTREES):
+            raise Failed("the replacement worktree filesystem is not empty")
+        return
+    with payload.open("rb") as stream:
+        saved = worktree_members(stream)
+
+    stage = WORKTREES / WORKTREE_STAGE
+    names = worktree_names(WORKTREES, staging=True)
+    # A retry after promotion but before committing the state may find the whole disk in place.
+    if not stage.exists() and not stage.is_symlink() and names:
+        if saved != worktree_fingerprint(WORKTREES, names):
+            raise Failed("the replacement worktree filesystem already contains different data")
+        sync_filesystem(WORKTREES)
+        payload.unlink()
+        return
+    if not stage.exists() and not stage.is_symlink():
+        stage.mkdir(0o700)
+    if stage.is_symlink() or not stage.is_dir():
+        raise Failed("the worktree restore scratch is not a directory")
+    intent = stage / "intent.json"
+    ready = stage / "ready"
+    files = stage / "files"
+    if not os.path.lexists(intent) and not names:
+        # The only pre-intent file is our private atomic write. No files can have
+        # been extracted yet. Recover a process interrupted while creating it.
+        pending = stage / ".intent.pending"
+        if set(stage.iterdir()) <= {pending}:
+            pending.unlink(missing_ok=True)
+            write_archive_record(intent, identity, pending_path=pending)
+    marker = restored_path(stage, Path(intent.name))
+    if json.loads(marker.read_text(encoding="utf-8")) != identity:
+        raise Failed("the replacement has worktree scratch for a different archive")
+    if not ready.exists():
+        if names:
+            raise Failed("the replacement worktree filesystem is not empty")
+        if files.exists():
+            for parent, folders, _ in os.walk(files, followlinks=False):
+                for folder in folders:
+                    directory = Path(parent) / folder
+                    if not directory.is_symlink():
+                        directory.chmod(0o700)
+            shutil.rmtree(files)
+        files.mkdir(0o700)
+        result = subprocess.run(
+            [*WORKTREE_TAR, "--extract", "--file", str(payload), "--same-permissions", "--no-same-owner",
+             *WORKTREE_TAR_METADATA, "-C", str(files)],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if result.returncode or saved != worktree_fingerprint(files, worktree_names(files)):
+            raise Failed("the worktree files could not be restored and verified")
+        sync_filesystem(WORKTREES)
+        ready.touch(mode=0o600, exist_ok=False)
+        sync_filesystem(WORKTREES)
+
+    # Each rename stays on the mounted disk. Resume with the same point after a partial move.
+    if sorted(names + worktree_names(files), key=os.fsencode) != saved[2]:
+        raise Failed("the replacement worktree files conflict with the staged archive")
+    for name in worktree_names(files):
+        (files / name).rename(WORKTREES / name)
+    check_archive_worktree_mount(writable=True)
+    if saved != worktree_fingerprint(WORKTREES, worktree_names(WORKTREES, staging=True)):
+        raise Failed("the replacement worktree files differ from the verified archive")
+    sync_filesystem(WORKTREES)
+    payload.unlink()
+    # Leave the empty, identity-bound staging directory until state activation commits.
+    # Deleting its files here could make a retry mistake a partial cleanup for old data.
+
+
+def finish_worktree_restore(identity: dict) -> None:
+    check_archive_worktree_mount(writable=True)
+    stage = WORKTREES / WORKTREE_STAGE
+    if not os.path.lexists(stage):
+        return
+    if stage.is_symlink() or not stage.is_dir():
+        raise Failed("the worktree restore scratch is not a directory")
+    if any(stage.iterdir()):
+        marker = restored_path(stage, Path("intent.json"))
+        if json.loads(marker.read_text(encoding="utf-8")) != identity:
+            raise Failed("the replacement has worktree scratch for a different archive")
+        files = stage / "files"
+        if os.path.lexists(files):
+            files.rmdir()
+        (stage / "ready").unlink(missing_ok=True)
+        marker.unlink()
+    stage.rmdir()
+    sync_filesystem(WORKTREES)
+
+
+def remove_worktree_scratch(namespace: str) -> None:
+    staged = Path(HOME) / ".arcforge" / f"{namespace}.worktrees.tar"
+    linked = worktree_payload_path(Path(LIVE), namespace)
+    if staged.is_file() and not staged.is_symlink():
+        if linked.is_file() and not linked.is_symlink() and linked.samefile(staged):
+            linked.unlink()
+        staged.unlink()
+
+
+@contextmanager
+def capture_worktree_payload(namespace: str):
+    names = worktree_names(WORKTREES)
+    linked = worktree_payload_path(Path(LIVE), namespace)
+    if os.path.lexists(linked):
+        raise Failed("the agent state already contains an archive worktree payload")
+    if not names:
+        yield
+        return
+    scratch = Path(HOME) / ".arcforge" / f"{namespace}.worktrees.tar"
+    with scratch.open("xb") as output:
+        try:
+            os.fchmod(output.fileno(), 0o600)
+            with worktree_tar(WORKTREES, names, output):
+                pass
+            os.link(scratch, linked)
+            yield
+        finally:
+            remove_worktree_scratch(namespace)
+
+
+def write_archive_record(path: Path, record: dict, *, pending_path: Path | None = None) -> None:
+    if pending_path is not None:
+        pending = os.fdopen(os.open(pending_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w")
+    else:
+        pending = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+        pending_path = Path(pending.name)
+    with pending:
         try:
             json.dump(record, pending)
             pending.flush()
             os.fsync(pending.fileno())
-            os.replace(pending.name, path)
+            os.replace(pending_path, path)
         finally:
-            Path(pending.name).unlink(missing_ok=True)
+            pending_path.unlink(missing_ok=True)
+
+
+def prepare_archive(namespace: str) -> dict:
+    custody = Path(HOME) / ".arcforge"
+    receipt = custody / f"{namespace}.json"
+    intent = custody / f"{namespace}.pending.json"
+    check_archive_worktree_mount()
+    check_worktree_root()
+    worktree_names(WORKTREES)
+    if receipt.is_file():
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        if saved.get("namespace") != namespace:
+            raise Failed("the previous archive receipt needs reconciliation")
+        return {"result": "ok", "verified": True}
+    first = not intent.is_file()
+    if not first:
+        original = json.loads(intent.read_text(encoding="utf-8"))
+        if not valid_archive_intent(original, namespace):
+            raise Failed("the archive cannot prove the original service state")
+        remove_worktree_scratch(namespace)
+    else:
+        check_archive_worktree_mount(writable=True)
+        enabled = gateway_service("is-enabled").stdout.strip()
+        if enabled not in ("enabled", "disabled"):
+            raise Failed("the Gateway service is not in a known state")
+        active = gateway_service("is-active").stdout.strip() == "active"
+        original = {"namespace": namespace, "was_enabled": enabled == "enabled", "was_active": active}
+        write_archive_record(intent, original)
+        sync_filesystem(custody)
+    try:
+        if gateway_service("disable", "--now").returncode:
+            raise Failed("the Gateway did not stop before archive capture")
+        write_archive_record(intent, dict(original, service_epoch=archive_gateway_epoch()))
+    except BaseException:
+        if first:
+            resume_after_archive(namespace)
+        raise
+    return {"result": "ok", "verified": False}
+
+
+def valid_archive_intent(saved: dict, namespace: str) -> bool:
+    return (saved.get("namespace") == namespace and type(saved.get("was_enabled")) is bool
+            and type(saved.get("was_active")) is bool)
 
 
 def capture_archive(namespace: str, cli: list) -> dict:
     custody = Path(HOME) / ".arcforge"
     receipt = custody / f"{namespace}.json"
     intent = custody / f"{namespace}.pending.json"
+    check_archive_worktree_mount(writable=False)
     if receipt.is_file():
         saved = json.loads(receipt.read_text(encoding="utf-8"))
         if (saved.get("namespace") != namespace or saved.get("inspection") != "storage"
                 or not POINT.fullmatch(saved.get("point", "")) or not SHA256.fullmatch(saved.get("sha256", ""))
                 or saved.get("service_epoch") != archive_gateway_epoch()):
             raise Failed("the previous archive receipt needs reconciliation")
-        check_archive_worktrees()
         listing = json.loads(run(["backup", "list", "--from", "offsite", "--namespace", namespace, "--json"], cli=cli))
         if (listing.get("namespace") != namespace or not any(
                 row.get("key") == saved["point"] and row.get("storedBytes") == saved.get("stored_bytes")
@@ -483,44 +867,39 @@ def capture_archive(namespace: str, cli: list) -> dict:
         check = inspect_point(namespace, saved["point"], cli, portable=True, compare_live=True)
         if check["sha256"] != saved["sha256"] or saved["service_epoch"] != archive_gateway_epoch():
             raise Failed("the archive or its source service changed after verification")
-        check_archive_worktrees()
+        check_archive_worktree_mount(writable=False)
+        if saved.get("worktree_entries") != check["worktree_entries"]:
+            if "worktree_entries" in saved or check["worktree_entries"] != 0:
+                raise Failed("the worktree verification changed after the archive receipt")
+            saved["worktree_entries"] = 0
+            write_archive_record(receipt, saved)
+        sync_filesystem(custody)
         return saved
 
-    if intent.exists():
-        resume_after_archive(namespace)
-    check_archive_worktrees()
-    enabled = gateway_service("is-enabled").stdout.strip()
-    if enabled not in ("enabled", "disabled"):
-        raise Failed("the Gateway service is not in a known state")
-    was_active = gateway_service("is-active").stdout.strip() == "active"
-    original = {"namespace": namespace, "was_enabled": enabled == "enabled", "was_active": was_active}
-    write_archive_record(intent, original)
-    try:
-        if gateway_service("disable", "--now").returncode:
-            raise Failed("the Gateway did not stop before archive capture")
-        epoch = archive_gateway_epoch()
-        check_archive_worktrees()
+    original = json.loads(intent.read_text(encoding="utf-8")) if intent.is_file() else {}
+    epoch = archive_gateway_epoch()
+    if not valid_archive_intent(original, namespace) or original.get("service_epoch") != epoch:
+        raise Failed("the Gateway stop for this archive needs reconciliation")
+    with capture_worktree_payload(namespace):
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
-        location = backup.get("location") or {}
-        point = location.get("key")
-        stored = location.get("storedBytes")
-        if (location.get("namespace") != namespace or location.get("name") != "offsite"
-                or type(stored) is not int or stored <= 0
-                or not isinstance(point, str) or not POINT.fullmatch(point) or backup.get("verified") is not True):
-            raise Failed("offsite backup did not report a verified key in the archive namespace")
-        if any(row.get("reason") == "vanished" for row in backup.get("skipped", [])):
-            raise Failed("files disappeared during the final archive capture")
-        result = inspect_point(namespace, point, cli, portable=True, compare_live=True)
-        if epoch != archive_gateway_epoch():
-            raise Failed("the Gateway restarted during archive verification")
-        check_archive_worktrees()
-        result.update(original, service_epoch=epoch, stored_bytes=stored)
-        write_archive_record(receipt, result)
-        return result
-    except BaseException:
-        resume_after_archive(namespace)
-        raise
+    location = backup.get("location") or {}
+    point = location.get("key")
+    stored = location.get("storedBytes")
+    if (location.get("namespace") != namespace or location.get("name") != "offsite"
+            or type(stored) is not int or stored <= 0
+            or not isinstance(point, str) or not POINT.fullmatch(point) or backup.get("verified") is not True):
+        raise Failed("offsite backup did not report a verified key in the archive namespace")
+    if any(row.get("reason") == "vanished" for row in backup.get("skipped", [])):
+        raise Failed("files disappeared during the final archive capture")
+    result = inspect_point(namespace, point, cli, portable=True, compare_live=True)
+    if epoch != archive_gateway_epoch():
+        raise Failed("the Gateway restarted during archive verification")
+    check_archive_worktree_mount(writable=False)
+    result.update(original, stored_bytes=stored)
+    write_archive_record(receipt, result)
+    sync_filesystem(custody)
+    return result
 
 
 def resume_after_archive(namespace: str) -> dict:
@@ -530,9 +909,10 @@ def resume_after_archive(namespace: str) -> dict:
     record = receipt if receipt.exists() else intent
     if record.exists():
         saved = json.loads(record.read_text(encoding="utf-8"))
-        if (saved.get("namespace") != namespace or type(saved.get("was_enabled")) is not bool
-                or type(saved.get("was_active")) is not bool):
+        if not valid_archive_intent(saved, namespace):
             raise Failed("the archive cannot prove the original service state")
+        check_archive_worktree_mount(writable=True)
+        remove_worktree_scratch(namespace)
         args = (["enable", "--now"] if saved["was_active"] else ["enable"]) if saved["was_enabled"] else (
             ["start"] if saved["was_active"] else [])
         if args and gateway_service(*args).returncode:
@@ -672,9 +1052,13 @@ def main(argv: list) -> int:
     p.add_argument("--sha256", default="")
     p.add_argument("--switch", action="store_true")
     p.add_argument("--inspect-only", action="store_true")
-    p.add_argument("--capture-archive", action="store_true")
-    p.add_argument("--resume-archive", action="store_true")
-    p.add_argument("--stage-archive")
+    lifecycle = p.add_mutually_exclusive_group()
+    lifecycle.add_argument("--prepare-archive", action="store_true")
+    lifecycle.add_argument("--freeze-archive-worktrees", action="store_true")
+    lifecycle.add_argument("--thaw-archive-worktrees", action="store_true")
+    lifecycle.add_argument("--capture-archive", action="store_true")
+    lifecycle.add_argument("--resume-archive", action="store_true")
+    lifecycle.add_argument("--stage-archive")
     p.add_argument("--archive")
     a = p.parse_args(argv)
     cli = a.cli_json
@@ -683,18 +1067,20 @@ def main(argv: list) -> int:
                            or not POINT.fullmatch(a.point)):
         print(json.dumps({"result": "failed", "reason": "inspection needs one listed offsite backup key"}))
         return 1
-    if (a.capture_archive or a.resume_archive) and (a.inspect_only or a.switch or archive is not None or a.port is not None
-                              or a.point != "latest" or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
+    archive_host = (a.capture_archive or a.resume_archive or a.prepare_archive
+                    or a.freeze_archive_worktrees or a.thaw_archive_worktrees)
+    if archive_host and (a.inspect_only or a.switch or archive is not None or a.port is not None
+                         or a.point != "latest" or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
         print(json.dumps({"result": "failed", "reason": "archive capture needs its own namespace"}))
         return 1
-    if a.stage_archive and (a.inspect_only or a.capture_archive or a.resume_archive or a.switch or archive is not None
+    if a.stage_archive and (a.inspect_only or a.switch or archive is not None
                             or a.port is not None or not POINT.fullmatch(a.point)
                             or not SHA256.fullmatch(a.sha256)
                             or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)
                             or not os.path.isabs(a.stage_archive)):
         print(json.dumps({"result": "failed", "reason": "archive staging needs the exact recovery point and storage config"}))
         return 1
-    if not (a.inspect_only or a.capture_archive or a.resume_archive or a.stage_archive) and a.port is None:
+    if not (a.inspect_only or archive_host or a.stage_archive) and a.port is None:
         p.error("--port is required when running a restore Gateway")
     if archive is not None and (not a.switch or not os.path.isabs(archive) or not archive.endswith(".tar.gz")
                                 or not os.path.isfile(archive)):
@@ -706,10 +1092,14 @@ def main(argv: list) -> int:
     # A stopped run still cleans up (the finally below); a killed one is cleaned by the next run.
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, on_signal)
-    if a.inspect_only or a.capture_archive or a.resume_archive or a.stage_archive:
+    if a.inspect_only or archive_host or a.stage_archive:
         try:
             if a.stage_archive:
                 result = stage_archive(a.namespace, a.point, a.sha256, cli, a.stage_archive)
+            elif a.prepare_archive:
+                result = prepare_archive(a.namespace)
+            elif a.freeze_archive_worktrees or a.thaw_archive_worktrees:
+                result = set_worktree_freeze(a.namespace, freeze=a.freeze_archive_worktrees)
             elif a.capture_archive:
                 result = capture_archive(a.namespace, cli)
             elif a.resume_archive:

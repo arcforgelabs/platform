@@ -4,6 +4,7 @@ import type { Identity } from '../access'
 import type { CheckoutEnv } from '../checkout'
 import type { ConsoleData } from '../db'
 import type { AccountsDirectory } from '../keycloak'
+import type { Pilot } from '../self-hosted'
 
 export type RouteContext = {
   url: URL
@@ -14,6 +15,7 @@ export type RouteContext = {
   // person is authorised for that account, or system() on staff routes.
   data?: ConsoleData
   connectorEnabled?: boolean
+  selfHosted?: Pilot
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
   // Plain box exports (routes/backups.ts), written by the gateway's backup

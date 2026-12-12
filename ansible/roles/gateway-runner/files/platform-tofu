@@ -5,6 +5,12 @@
 #                                             checkout
 #   platform-tofu plan tofu/customers --reef-support-only
 #                                             preview the four Reef additions
+#   platform-tofu plan tofu/customers --reef-support-save
+#                                             check and retain one exact encrypted Reef plan
+#   platform-tofu plan tofu/customers --reef-support-verify <plan SHA-256>
+#                                             check the retained plan and read the current shared state
+#   platform-tofu reef-support-apply <main commit> <journal> <plan SHA-256>
+#                                             internal exact-plan apply with private approval proof on stdin
 #   platform-tofu plan tofu/keycloak-host --keycloak-tunnel-only
 #   platform-tofu plan tofu/keycloak-host --keycloak-production-peer-only
 #   platform-tofu retire-state              root-only saved retirement read;
@@ -115,6 +121,7 @@ SOURCE_DIR=/var/lib/platform-tofu-source
 # The last commit applied to each state, one file each (main_source).
 APPLIED_DIR=/var/lib/platform-tofu-applied
 LEAK_GUARD_SAVED_DIR=/var/lib/platform-tofu-leak-guard
+REEF_SAVED_DIR=/var/lib/platform-tofu-reef
 applied=""
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
@@ -286,10 +293,17 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 
 plan() {
   local what=plan stack="${1:-}" name src
+  if [ "${2:-}" = --reef-support-verify ]; then
+    [ "$#" -eq 3 ] && [ "$stack" = tofu/customers ] && [ -z "$workspace" ] && \
+      [[ "$3" =~ ^[0-9a-f]{64}$ ]] || usage
+    verify_reef_plan "$3"
+    return
+  fi
   if [ $# -ne 1 ]; then
     [ $# -eq 2 ] && [ -z "$workspace" ] || usage
     case "$stack:$2" in
       tofu/customers:--reef-support-only) what=reef-support-plan ;;
+      tofu/customers:--reef-support-save) what=reef-support-save ;;
       tofu/keycloak-host:--keycloak-tunnel-only) what=keycloak-tunnel-plan ;;
       tofu/keycloak-host:--keycloak-production-peer-only) what=keycloak-peer-plan ;;
       *) usage ;;
@@ -297,10 +311,145 @@ plan() {
   fi
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
-  role_shared # plans share a stack, but never overlap a role run
+  if [ "$what" = reef-support-save ]; then
+    [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
+    lock "$name"
+  else
+    role_shared # plans share a stack, but never overlap a role run
+  fi
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
-  sandbox "$what" "$stack" "$name" "$src"
+  if [ "$what" = reef-support-save ]; then
+    save_reef_plan "$stack" "$name" "$src"
+  else
+    sandbox "$what" "$stack" "$name" "$src"
+  fi
+}
+
+save_reef_plan() { # verified encrypted provider plan; root custody only
+  local root="$REEF_SAVED_DIR" tools guard
+  tools="${TOOLS#/opt/platform-tools/releases/}"
+  [[ "$tools" =~ ^[0-9a-f]{40}$ ]] || die "the Reef save needs a reviewed gateway tool shelf"
+  guard="$LIBEXEC/platform-reef-plan-check"
+  trusted "$guard"
+  mkdir -p -m 0700 "$root"
+  root_dir "$root"
+  [ "$(find "$root" -mindepth 1 -maxdepth 1 | wc -l)" -lt 8 ] || die "Reef saved plan custody is full"
+  # The unprivileged unit returns only its checked receipt and encrypted
+  # plan. The operator receives the public receipt, never the binary.
+  sandbox reef-support-save "$@" >"$tmp/reef.capture" || die "Reef saved plan was refused"
+  (
+    set -e
+    pending="$(mktemp -d "$root/.pending.XXXXXX")"
+    trap 'rm -rf -- "$pending"' EXIT
+    /usr/bin/python3 -I "$guard" --retain-evidence "$tmp/reef.capture" "$pending" "$tools" ||
+      die "Reef plan custody refused"
+    ident="$(jq -er '.plan_sha256 | select(test("^[0-9a-f]{64}$"))' "$pending/receipt.json")"
+    [ ! -e "$root/$ident" ] || die "Reef saved plan is already retained"
+    sync -f "$pending"
+    mv -T -- "$pending" "$root/$ident"
+    sync -f "$root"
+    cat "$root/$ident/receipt.json"
+  )
+}
+
+verify_reef_plan() { # read-only verification of the exact retained plan
+  local ident="$1" guard="$LIBEXEC/platform-reef-plan-check" receipt expected current
+  [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
+  lock customers
+  trusted "$guard"
+  root_dir "$REEF_SAVED_DIR"
+  trusted "$REEF_SAVED_DIR"
+  root_dir "$REEF_SAVED_DIR/$ident"
+  receipt="$(/usr/bin/python3 -I "$guard" --verify-retained "$REEF_SAVED_DIR/$ident" "$ident")" ||
+    die "Reef saved plan custody refused"
+  expected="$(jq -er '.state_sha256' <<<"$receipt")"
+  state_passphrase customers "$tmp/state-passphrase"
+  credentials plan customers "$tmp/provider.env"
+  current="$(sandbox reef-support-state tofu/customers customers "$(pwd -P)")" ||
+    die "Reef saved plan state check refused"
+  [ "$current" = "$expected" ] || die "shared state changed since the Reef plan was saved"
+  jq -cS '. + {state_verified: true}' <<<"$receipt"
+}
+
+reef_support_apply() { # registered direct approval child only
+  local sha="${1:-}" journal="${2:-}" ident="${3:-}" saved guard job_root expires key
+  [ "$#" -eq 3 ] && [ -z "$workspace" ] &&
+    [[ "$journal" =~ ^[a-z0-9][a-z0-9-]{2,63}$ && "$ident" =~ ^[0-9a-f]{64}$ ]] || usage
+  root_only
+  main_commit "$sha"
+  lock customers
+  job_check
+  job_root="$(pwd -P)"
+  guard="$LIBEXEC/platform-reef-plan-check"
+  saved="$REEF_SAVED_DIR/$ident"
+  trusted "$guard"
+  root_dir "$REEF_SAVED_DIR"
+  trusted "$REEF_SAVED_DIR"
+  root_dir "$saved"
+  /usr/bin/python3 -I "$guard" --read-approval "$saved" "$sha" "$journal" "$ident" \
+    >"$tmp/reef.approval" || die "Reef saved plan approval refused"
+  unset PLATFORM_TOFU_OLDER_COMMIT
+  main_source "$sha" tofu/customers strict-main
+  cmp -s "$SELF" "$src/tree/ansible/roles/gateway-runner/files/platform-tofu" &&
+    cmp -s "$guard" "$src/tree/ansible/roles/gateway-runner/files/platform-reef-plan-check" ||
+    die "installed Reef job differs from reviewed main"
+  /usr/bin/python3 -I "$guard" --match-apply-source "$src/tree" ||
+    die "reviewed Customers inputs differ from the retained Reef cut"
+  # The archive that produced this plan excluded only this reviewed move.
+  # Work in the private installed-source copy, never in the caller's checkout.
+  mv -- tofu/customers/retired-c0test-move.tf "$tmp/c0test-move.tf"
+  cd "$job_root"
+  (
+    cd "$src/tree"
+    load_env plan customers
+    cd tofu/customers
+    tofu init -input=false -lockfile=readonly -no-color >"$tmp/init.log" 2>&1 ||
+      die "Reef apply preflight initialization failed"
+    tofu show -no-color -plan="$saved/plan" >"$tmp/reef.display" 2>"$tmp/show.log" ||
+      die "Reef saved plan readback failed"
+    /usr/bin/python3 -I "$guard" --review-display "$tmp/reef.display" ||
+      die "Reef saved plan public settings differ"
+    tofu state pull >"$tmp/reef.state" 2>"$tmp/state.log" ||
+      die "Reef apply could not read the shared state"
+  )
+  # The installed checker must be a direct child of this registered shell,
+  # and the shell must be back in the source directory registered by its owner.
+  job_check
+  (
+    cd "$src/tree"
+    load_env plan customers
+    /usr/bin/python3 -I "$guard" --claim-apply "$saved" "$sha" "$journal" "$ident" \
+      "$tmp/reef.approval" "$tmp/reef.state" || die "Reef plan or approval no longer matches"
+  )
+  # The plan is spent before loading write credentials or opening a provider.
+  # A stopped run keeps the durable attempt and requires read-only reconciliation.
+  job_check
+  load_env apply customers
+  expires="$(jq -er .expires_at "$tmp/reef.approval")"
+  [ "$(date +%s)" -lt "$expires" ] || die "Reef approval expired after the plan was claimed"
+  applied_commit "$sha"
+  sync -f "$APPLIED_DIR"
+  # Credential setup and durable disk I/O can block. Recheck the live SSH
+  # owner in the registered cwd, then check expiry at provider launch.
+  job_check
+  (
+    cd "$src/tree/tofu/customers"
+    [ "$(date +%s)" -lt "$expires" ] || die "Reef approval expired before starting OpenTofu"
+    tofu apply -input=false -no-color "$saved/plan" >"$tmp/reef.apply.log" 2>&1 ||
+      die "Reef apply stopped; the saved plan is spent and needs reconciliation"
+  )
+  while IFS='=' read -r key _; do unset "$key"; done <"$tmp/provider.env"
+  unset TF_VAR_state_passphrase TF_IN_AUTOMATION
+  (
+    cd "$src/tree"
+    load_env plan customers
+    cd tofu/customers
+    tofu state pull >"$tmp/reef.after" 2>"$tmp/state.log" ||
+      die "Reef apply needs read-only reconciliation"
+    /usr/bin/python3 -I "$guard" --finish-apply "$saved" "$sha" "$journal" "$ident" "$tmp/reef.after" ||
+      die "Reef apply could not verify the lookup in shared state; reconcile before retry"
+  )
 }
 
 # One installed target, with read-only plan keys. No caller stack or target.
@@ -377,7 +526,7 @@ reviewed_apply_ok=0
 reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='reviewed\.tfplan'
   shift
-  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/sure-host | tofu/tailscale | tofu/website | tofu/edge-rules | tofu/github) ;;
     # Shared Access rows (#1439), the fixed c235hc SSH support job (#1534), or
     # the hooks apply of one box's own state (#1722); platform-reviewed-apply
     # checks each row of that saved plan before it applies it.
@@ -446,9 +595,10 @@ widgets_args() {
 
 # platform-order-setup state-buckets (handover #1166) runs root mode "tofu"
 # with no terminal, as PLATFORM_TOFU_JOB=order-setup, only for tofu/bootstrap
-# and only these four commands. The plan leaves out the gateway-widgets
-# bucket (its own job makes it, #1184); the job's own checks read the saved
-# plan before it applies it. Its key is its own 1 hour file (credentials).
+# and only these four commands. The default plan leaves out gateway-widgets
+# (its own job makes it, #1184). The Sure profile selects only its bucket.
+# The job's checks read the saved plan before applying it. Its key is its
+# own 1 hour file (credentials).
 order_setup_ok=0
 # >>> order-setup-args
 order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed command
@@ -458,8 +608,14 @@ order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed comm
   [ -z "${workspace:-}" ] || return 1
   local a IFS=' '
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  case "${PLATFORM_TOFU_PROFILE:-}" in
+    "")
+      [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0 ;;
+    sure-state-bucket)
+      [[ "$*" == 'plan -input=false -no-color -target=cloudflare_r2_bucket.state["sure-host"] -out=order-setup.tfplan' ]] && return 0 ;;
+    *) return 1 ;;
+  esac
   [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
-  [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0
   [[ "$*" == 'show -json order-setup.tfplan' ]] && return 0
   [[ "$*" == 'apply -input=false -no-color order-setup.tfplan' ]] && return 0
   return 1
@@ -3105,7 +3261,7 @@ fi
 # or an environment job selector alone never grants it. Sandbox readers stay
 # separate; direct interactive/candidate root invocations remain refused.
 case "$mode" in
-  tofu|output|roboforge-binding-input|roboforge-provider-id|roboforge-build-transport|c0test-health-inputs|apply|destroy-target|leak-guard-environment-plan|leak-guard-environment-apply|leak-guard-environment-reconcile)
+  tofu|output|roboforge-binding-input|roboforge-provider-id|roboforge-build-transport|c0test-health-inputs|apply|destroy-target|leak-guard-environment-plan|leak-guard-environment-apply|leak-guard-environment-reconcile|reef-support-apply)
     trusted "$LIBEXEC/platform-job-context"
     job_check
     job_context_ok=1 ;;
@@ -3113,6 +3269,7 @@ esac
 
 case "$mode" in
   plan) plan "$@" ;;
+  reef-support-apply) reef_support_apply "$@" ;;
   warp-profile-plan) warp_profile_plan "$@" ;;
   retire-state) retire_state "$@" ;;
   apply) apply "$@" ;;

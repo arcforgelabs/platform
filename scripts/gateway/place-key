@@ -146,6 +146,7 @@ NAMES = (
     # password, placed by scripts/aws/ses-mail smtp-key. Only
     # plan/keycloak.env and apply/keycloak.env accept them.
     "TF_VAR_ses_smtp_username", "TF_VAR_ses_smtp_password",
+    "TF_VAR_sure_owner_email",
     # tofu/ci-runner (#1316): the runner App's id (not secret) and its
     # private key (base64 of the PEM, one line). Only apply/ci-runner.env
     # accepts them: a plan runs without them.
@@ -160,6 +161,8 @@ NAMES = (
     "TF_VAR_box_status_read",
     # First production Archive pilot. This Console apply input is public.
     "TF_VAR_box_archive_ids",
+    # One approved Local Gateway pilot, scoped to the console stack.
+    "TF_VAR_self_hosted_pilot",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -221,6 +224,10 @@ VALUE_RES["TF_VAR_box_archive_ids"] = re.compile(r'^\[(?:"c235hc")?\]$')
 CONSOLE_ACCOUNT_NAMES = ("TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
                          "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
+VALUE_RES["TF_VAR_self_hosted_pilot"] = re.compile(
+    r'\A(?:null|\{"account":"c[0-9a-hjkmnp-tv-z]{5}","id":' + _UUID
+    + r',"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\})\Z'
+)
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
@@ -245,6 +252,8 @@ KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"] = re.compile(r"^[A-Za-z0-9+/]{44}$"
 VALUE_RES["TF_VAR_ses_smtp_username"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_username"]
 VALUE_RES["TF_VAR_ses_smtp_password"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"]
 KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
+SURE_OWNER_ENV_FILES = KEYCLOAK_ENV_FILES + ("plan/sure-host.env", "apply/sure-host.env")
+VALUE_RES["TF_VAR_sure_owner_email"] = re.compile(r"^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
 # Chatwoot makes it as a secure token: 24 letters and digits.
@@ -443,6 +452,8 @@ def check_name(target: str, name: str) -> None:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
         die(f"{name} goes only in {' or '.join(KEYCLOAK_ENV_FILES)}")
+    if name == "TF_VAR_sure_owner_email" and target not in SURE_OWNER_ENV_FILES:
+        die(f"{name} goes only in the Sure and Keycloak stack inputs")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":
@@ -456,7 +467,7 @@ def check_name(target: str, name: str) -> None:
     if name == "TF_VAR_sendgrid_api_key" and target not in WEBSITE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(WEBSITE_ENV_FILES)}")
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
-                "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+                "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs" and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
@@ -510,6 +521,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
 def remove_env(secrets: str, target: str, name: str) -> str:
     """Take one allowed name's line out of an env file. Nothing is read from
     stdin and nothing is printed but the name."""
+    if name == "TF_VAR_self_hosted_pilot":
+        check_name(target, name)
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:
@@ -535,6 +548,8 @@ def remove_env(secrets: str, target: str, name: str) -> str:
 
 def read_env_value(secrets: str, source: str, name: str) -> str:
     """The value of one allowed name in another env file, never printed."""
+    if name == "TF_VAR_self_hosted_pilot":
+        check_name(source, name)
     if not ENV_FILE_RE.match(source):
         die("the source must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:

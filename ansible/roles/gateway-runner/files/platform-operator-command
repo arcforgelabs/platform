@@ -91,9 +91,9 @@ UNGATED = frozenset((
     "workstation.check",
 ))
 # 1118 tofu-apply-<stack>: these stacks have a YubiKey row of their own (reviewed-apply.apply-<stack>).
-NAMED_GO_APPLY = frozenset(("chatwoot-host", "tailscale", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website", "github"))
+NAMED_GO_APPLY = frozenset(("chatwoot-host", "sure-host", "tailscale", "ci-runner", "customers", "edge-rules", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "website", "github"))
 SITTING_GOS = 16
-WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|clawrouter-rotate-admin-token)"
+WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|stack-keys-chatwoot-host|stack-keys-sure-host|clawrouter-rotate-admin-token)"
 WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
 
 
@@ -160,13 +160,13 @@ def owner_go(rows):
     if name in ("platform-customer-gateway", "platform-maintenance-gateway", "platform-team-gateway"):
         return args[0] not in ("git-check", "health", "roboforge-binding", "roboforge-groups-inspect")
     if name == "platform-console":
-        return args[0] == "migrate"
+        return args[0] in ("migrate", "local-pilot-handoff")
     if name == "platform-stripe-cleanup":
         return args[0] == "apply"
     if name == "platform-gateway-widgets":
         return args[0] not in ("reconcile", "clear-bootstrap-marker")
     if name == "platform-order-setup":
-        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host")
+        return args[0] in ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host")
     if name == "platform-reviewed-apply":
         # These gated runtime owners spend the exact wire themselves. The
         # selector must not consume it before the owner sees the same window.
@@ -265,7 +265,7 @@ def route(original):
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
             "tofu/customers@box-c235hc", support[2], "0", "1")
         return [("/usr/local/sbin/platform-reviewed-apply", *args)]
-    plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|box-images|chatwoot-host|sure-host|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     retire_key = re.fullmatch(r"199 (retire-read-key(?:-resend)?) ([0-9a-f]{40})", original)
     if retire_key:
         return [("/usr/local/sbin/platform-stack-setup", retire_key[1], "retire", retire_key[2])]
@@ -278,7 +278,7 @@ def route(original):
     if rotation:
         return [("/usr/local/sbin/platform-reviewed-apply", "keycloak-tunnel-rotate", rotation[1])]
     # #1118: apply at the journal's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|tailscale|website|edge-rules|customers|github) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|sure-host|tailscale|website|edge-rules|customers|github) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
@@ -286,7 +286,7 @@ def route(original):
     if counted:
         return [("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + counted[1], counted[2])]
     # #1196: first set-up of one named stack; the owner holds the scopes and the files.
-    setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) ([0-9a-f]{40})", original)
+    setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|sure-host|clawrouter-access|clawrouter-router|website) ([0-9a-f]{40})", original)
     if setup:
         return [("/usr/local/sbin/platform-stack-setup", *setup.groups())]
     # #1287: the ClawRouter snapshot (read only), the attended admin token
@@ -332,16 +332,19 @@ def route(original):
     console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values|pg-setup|pg-count|pg-copy|pg-copy-back|pg-backups|pg-restore-test|pg-restore|pg-backup-key) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
+    handoff = re.fullmatch(r"1580 console-local-pilot-handoff ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) ([0-9a-f]{40})", original)
+    if handoff:
+        return [("/usr/local/sbin/platform-console", "local-pilot-handoff", *handoff.groups())]
     # The restore test or a restore of one named copy: its stamp, then the SHA.
     named = re.fullmatch(r"1166 console-(pg-restore-test|pg-restore)-([0-9]{8}T[0-9]{6}Z) ([0-9a-f]{40})", original)
     if named:
         return [("/usr/local/sbin/platform-console", named[1], named[2], named[3])]
-    order = re.fullmatch(r"1166 order-(vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) ([0-9a-f]{40})", original)
+    order = re.fullmatch(r"1166 order-(vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) ([0-9a-f]{40})", original)
     if order:
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
     # the installed place-key writes it. remove-key takes the one-time Vultr owner key out again.
-    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|boat|website-sendgrid-plan|website-sendgrid-apply)", original)
+    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|local-pilot-plan|local-pilot-apply|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|baseten-boxes|meta-boxes|boat|website-sendgrid-plan|website-sendgrid-apply)", original)
     if keyed:
         return [("/usr/local/sbin/platform-order-setup", keyed[1], keyed[2])]
     if original == "1166 order-remove-key-vultr-owner":
@@ -411,9 +414,9 @@ def route(original):
     customer_keys = re.fullmatch(r"1842 customers-key-scopes ([0-9a-f]{40})", original)
     if customer_keys:
         return [("/usr/local/sbin/platform-order-setup", "customers-key-scopes", customer_keys[1])]
-    handoff = re.fullmatch(r"1212 keycloak-console-handoff ([0-9a-f]{40})", original)
+    handoff = re.fullmatch(r"1212 keycloak-(console-handoff|sure-activate) ([0-9a-f]{40})", original)
     if handoff:
-        return [("/usr/local/sbin/platform-keycloak", "console-handoff", handoff[1])]
+        return [("/usr/local/sbin/platform-keycloak", handoff[1], handoff[2])]
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
@@ -496,8 +499,17 @@ def own_box(rows):
     return False
 
 
+def local_pilot_placement(row):
+    return (row[0] == "/usr/local/sbin/platform-order-setup"
+            and row[-1] in ("local-pilot-plan", "local-pilot-apply"))
+
+
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][:2] == ("/usr/local/sbin/platform-console", "local-pilot-handoff"):
+        return account == "arc-operator"
+    if local_pilot_placement(rows[0]):
+        return account == "arc-operator"
     if rows[0][1] in KEYCLOAK_TUNNEL_STEPS:
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and (rows[0][1].startswith("grafana-key-dates") or rows[0][1] == "console-list-b2ka0z"):
@@ -520,7 +532,10 @@ def admitted(rows, account):
             wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
             if wire.startswith("support-git-repair ") and account not in ("arc-operator", "roboforge-operator"):
                 return False
-            if (route(wire)[0][1] in KEYCLOAK_TUNNEL_STEPS and account != "arc-operator"):
+            if wire.startswith("1580 console-local-pilot-handoff ") and account != "arc-operator":
+                return False
+            nested = route(wire)[0]
+            if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
                 return False
             if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False

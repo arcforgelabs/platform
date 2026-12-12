@@ -6,27 +6,28 @@ import { describe, expect, it } from "vitest";
 import { MASCOTS } from "./mascots.js";
 import { describePicture, mascotAvatar, mascotPng } from "./picture.js";
 import { syncOnce, type Box } from "./service.js";
-import type { BoxConfig } from "./sync.js";
+import type { BoxConfig, Wanted } from "./sync.js";
 import { ConsoleError, createConsoleClient, type ConsoleClient } from "./tickets.js";
 
 // A fake console that keeps the wanted state and the last report, with the
 // same rules as the platform worker: 204 when nothing is newer, and a user
 // change reported as "kept" becomes the next wanted version.
 function fakeConsole(fields: Record<string, unknown>) {
-  const c = { version: 1, fields: { ...fields }, reports: [] as any[] };
+  const c = { version: 1, fields: { ...fields }, reports: [] as any[], name_revision: undefined as Wanted["name_revision"] };
   const client: ConsoleClient = {
     async request(method, path, body) {
       if (method === "GET") {
         const after = Number(new URL(path, "https://x").searchParams.get("after"));
-        return c.version > after ? { box: "cqrs00", contract: 1, version: c.version, fields: { ...c.fields } } : null;
+        return c.version > after ? { box: "cqrs00", contract: 1, version: c.version, fields: { ...c.fields }, name_revision: c.name_revision } : null;
       }
       const r = body as any;
       if (r.applied_version > c.version) throw new ConsoleError(409, "stale");
       c.reports.push(r);
       const adopt = Object.entries(r.results).filter(([n, v]) => v === "kept" && n !== "telemetry.metrics" && n !== "update.channel");
-      if (adopt.length) {
+      if (adopt.length && r.applied_version === c.version) {
         for (const [n] of adopt) c.fields[n] = r.fields[n];
         c.version++;
+        if (adopt.some(([n]) => n === "agent.name")) c.name_revision = { version: c.version, source: "gateway" };
       }
       return { ok: true };
     },
@@ -82,6 +83,125 @@ describe("settings line", () => {
     expect(c.reports[1].results["agent.name"]).toBe("kept");
     expect(c.reports[2].fields["agent.name"]).toBe("Shelly");
     expect(box.writes).toBe(1);
+  });
+
+  it("preserves a local name when its report races an unrelated Console change", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    const racingClient: ConsoleClient = {
+      request(method, path, body) {
+        if (method === "POST") {
+          c.fields["update.auto"] = true;
+          c.version++;
+        }
+        return client.request(method, path, body);
+      },
+    };
+    await syncOnce(racingClient, box, state);
+    expect(c.fields["agent.name"]).toBe("Reef");
+    await syncOnce(client, box, state);
+    expect(c.reports[2].results["agent.name"]).toBe("kept");
+    expect(c.fields["agent.name"]).toBe("Shelly");
+    expect(box.cfg.agents?.entries?.main.identity?.name).toBe("Shelly");
+    expect(box.cfg.update?.auto?.enabled).toBe(true);
+  });
+
+  it("applies a newer Console change to the same field after a stale local report", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    const racingClient: ConsoleClient = {
+      request(method, path, body) {
+        if (method === "POST") {
+          c.fields["agent.name"] = "Shelly";
+          c.version++;
+          c.name_revision = { version: c.version, source: "console" };
+        }
+        return client.request(method, path, body);
+      },
+    };
+    await syncOnce(racingClient, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Harbour";
+    await syncOnce(client, box, state);
+    expect(c.reports[2].results["agent.name"]).toBe("applied");
+    expect(box.cfg.agents?.entries?.main.identity?.name).toBe("Shelly");
+  });
+
+  it("waits for the gateway to publish a saved name before reporting it", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const before = box.read();
+    const read = box.read;
+    const write = box.write;
+    box.write = async (mutate) => {
+      await write(mutate);
+      box.read = () => {
+        box.read = read;
+        return before;
+      };
+    };
+    await syncOnce(client, box, dir());
+    expect(c.reports[0].results["agent.name"]).toBe("applied");
+    expect(c.reports[0].fields["agent.name"]).toBe("Reef");
+  });
+
+  it("never puts a reported local name back over a newer local edit", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Harbour";
+    await syncOnce(client, box, state);
+    expect(c.reports[2].results["agent.name"]).toBe("kept");
+    expect(c.fields["agent.name"]).toBe("Harbour");
+    expect(box.writes).toBe(1);
+  });
+
+  it("recognizes the echo after the Worker accepts a local name but its response is lost", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: {} } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    const droppedResponse: ConsoleClient = {
+      async request(method, path, body) {
+        const result = await client.request(method, path, body);
+        if (method === "POST") throw new Error("response lost");
+        return result;
+      },
+    };
+    await expect(syncOnce(droppedResponse, box, state)).rejects.toThrow("response lost");
+    expect(c.fields["agent.name"]).toBe("Shelly");
+    box.cfg.agents!.entries!.main.identity!.name = "Harbour";
+    await syncOnce(client, box, state);
+    expect(c.fields["agent.name"]).toBe("Harbour");
+    expect(box.writes).toBe(1);
+  });
+
+  it("retries an unconfirmed Console rename and repairs a stale display name", async () => {
+    const { c, client } = fakeConsole({ "agent.name": "Reef" });
+    const box = fakeBox({ agents: { entries: { main: { name: "Earlier", identity: { name: "Reef" } } } } });
+    const state = dir();
+    await syncOnce(client, box, state);
+    expect(box.cfg.agents!.entries!.main.name).toBe("Reef");
+    box.cfg.agents!.entries!.main.identity!.name = "Shelly";
+    c.fields["agent.name"] = "Tidepool";
+    c.version++;
+    const write = box.write;
+    box.write = async () => { throw new Error("config write failed"); };
+    await syncOnce(client, box, state);
+    expect(c.reports[1].results["agent.name"]).toBe("failed");
+    box.write = write;
+    await syncOnce(client, box, state);
+    expect(c.reports[2].results["agent.name"]).toBe("applied");
+    expect(box.cfg.agents!.entries!.main.identity!.name).toBe("Tidepool");
   });
 
   it("keeps a user's own change in the box, and the console takes it on", async () => {

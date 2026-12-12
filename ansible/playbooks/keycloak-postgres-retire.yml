@@ -1,0 +1,54 @@
+---
+- name: Retire the frozen local PostgreSQL on the original Keycloak node
+  hosts: prod-keycloak
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require the peer in the managed Keycloak inventory
+      ansible.builtin.assert:
+        that: "'prod-keycloak-2' in groups.get('keycloak_peer', [])"
+
+    - name: Record the verified recovery point for this one-time retirement
+      ansible.builtin.debug:
+        msg: >-
+          For #1877 the owner waived the pre-cutover recovery point.
+          PlanetScale backup tipia01ml4dt of the live branch was restored
+          to keycloak-retirement-restore-check. A read-only query found
+          one arcforge realm, six users and thirteen clients. The test
+          login and restore branch were removed after verification.
+
+    - name: Require both Keycloak origins and both Cloudflare connectors to be ready
+      ansible.builtin.uri:
+        url: "{{ item.1 }}"
+        status_code: 200
+        timeout: 5
+      loop: "{{ ['prod-keycloak', 'prod-keycloak-2'] | product(keycloak_retire_readiness) | list }}"
+      delegate_to: "{{ item.0 }}"
+      vars:
+        keycloak_retire_readiness:
+          - http://127.0.0.1:9000/health/ready
+          - http://127.0.0.1:20241/ready
+
+    - name: Require the public customer issuer through Cloudflare
+      ansible.builtin.uri:
+        url: https://accounts.arcforge.au/realms/arcforge/.well-known/openid-configuration
+        return_content: true
+        status_code: 200
+        timeout: 8
+      register: keycloak_retire_discovery
+      failed_when: >-
+        keycloak_retire_discovery.status | default(0) != 200 or
+        keycloak_retire_discovery.json.issuer | default('') != 'https://accounts.arcforge.au/realms/arcforge'
+      delegate_to: localhost
+      become: false
+
+    - name: Remove the exact stopped container and detached PostgreSQL volume
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/keycloak/local-postgres.py retire"
+        executable: /usr/bin/python3
+      register: keycloak_retired
+      changed_when: keycloak_retired.stdout is search('^Retired local PostgreSQL volume', multiline=True)
+
+    - name: Report the verified volume retirement
+      ansible.builtin.debug:
+        msg: "{{ keycloak_retired.stdout | trim }}"

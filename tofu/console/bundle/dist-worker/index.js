@@ -1270,13 +1270,13 @@ async function inChunks(values2, ask3) {
   return out;
 }
 __name(inChunks, "inChunks");
-async function readAgentNames(db, boxes, connectorEnabled) {
-  const rows2 = await inChunks(
+function readAgentRows(db, boxes, connectorEnabled) {
+  return inChunks(
     boxes,
     (part) => db.prepare(
       `WITH boxes(box_id) AS (VALUES ${part.map(() => "(?)").join(", ")})
          SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
-                w.version, w.updated_by, r.applied_version
+                w.version, w.updated_by, r.applied_version, a.style, a.palette, a.mascot
          FROM boxes
          LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
          LEFT JOIN box_connectors c ON c.box_id = boxes.box_id AND ? = 1
@@ -1284,6 +1284,13 @@ async function readAgentNames(db, boxes, connectorEnabled) {
          LEFT JOIN box_reported_state r ON r.box_id = c.box_id`
     ).bind(...part, Number(connectorEnabled)).all()
   );
+}
+__name(readAgentRows, "readAgentRows");
+async function readAgentNames(db, boxes, connectorEnabled) {
+  return agentNames(await readAgentRows(db, boxes, connectorEnabled));
+}
+__name(readAgentNames, "readAgentNames");
+function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
@@ -1300,22 +1307,17 @@ async function readAgentNames(db, boxes, connectorEnabled) {
     })
   );
 }
-__name(readAgentNames, "readAgentNames");
+__name(agentNames, "agentNames");
 async function withAppearances(db, claws, records, connectorEnabled = false) {
   if (!db || claws.length === 0) return claws;
   const names2 = claws.map((c) => c.name);
-  const select2 = /* @__PURE__ */ __name(async () => ({
-    results: await inChunks(
-      names2,
-      (part) => db.prepare(
-        `SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (${marks(part)})`
-      ).bind(...part).all()
-    )
-  }), "select");
+  const select2 = /* @__PURE__ */ __name(() => readAgentRows(db, names2, connectorEnabled), "select");
   let saved = await select2();
-  const known = new Set(saved.results.map((r) => r.box_id));
+  const known = new Set(
+    saved.filter((r) => r.palette !== null).map((r) => r.box_id)
+  );
   const missing = claws.filter((c) => !known.has(c.name));
-  const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id);
+  const bare = saved.filter((r) => known.has(r.box_id) && !r.mascot).map((r) => r.box_id);
   if (missing.length || bare.length) {
     const account2 = /* @__PURE__ */ __name((name) => records.find((r) => r.name === name)?.account ?? "legacy", "account");
     const accounts = [
@@ -1369,10 +1371,10 @@ async function withAppearances(db, claws, records, connectorEnabled = false) {
     ]);
     saved = await select2();
   }
-  const appearances = new Map(
-    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
-  );
-  const labels = await readAgentNames(db, names2, connectorEnabled);
+  const appearances = /* @__PURE__ */ new Map();
+  for (const { box_id, style, palette, mascot } of saved)
+    if (style && palette) appearances.set(box_id, { style, palette, mascot });
+  const labels = agentNames(saved);
   return claws.map((claw) => {
     const name = labels.get(claw.name);
     return {
@@ -26187,33 +26189,56 @@ async function readWanted(db, boxId) {
   const row = await db.prepare(
     "SELECT version, fields, updated_by, updated_at FROM box_wanted_state WHERE box_id = ?"
   ).bind(boxId).first();
-  return row ? { ...row, fields: JSON.parse(row.fields) } : null;
+  if (!row) return null;
+  const { _name_revision: name_revision, ...fields } = JSON.parse(
+    row.fields
+  );
+  return { ...row, fields, name_revision };
 }
 __name(readWanted, "readWanted");
-async function readReported(db, boxId) {
-  const row = await db.prepare(
+function readReportRow(db, boxId) {
+  return db.prepare(
     "SELECT applied_version, fields, results, status, reported_at FROM box_reported_state WHERE box_id = ?"
   ).bind(boxId).first();
+}
+__name(readReportRow, "readReportRow");
+async function readReported(db, boxId) {
+  const row = await readReportRow(db, boxId);
   return row ? {
     applied_version: row.applied_version,
     fields: JSON.parse(row.fields),
     results: JSON.parse(row.results),
-    status: JSON.parse(row.status),
+    status: publicStatus(row.status),
     reported_at: row.reported_at
   } : null;
 }
 __name(readReported, "readReported");
-async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
-  const current2 = await readWanted(db, boxId);
-  if (expectedVersion !== void 0 && current2?.version !== expectedVersion)
-    throw new StaleError("wanted state changed");
-  const fields = { ...current2?.fields ?? {} };
+function publicStatus(text6) {
+  const { openclaw, connector, observed_at } = JSON.parse(text6);
+  return {
+    openclaw,
+    connector,
+    ...observed_at === void 0 ? {} : { observed_at }
+  };
+}
+__name(publicStatus, "publicStatus");
+function mergeFields(current2, change3) {
+  const fields = { ...current2 };
   for (const [name, value] of Object.entries(change3)) {
     if (value === null) delete fields[name];
     else fields[name] = value;
   }
+  return fields;
+}
+__name(mergeFields, "mergeFields");
+async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
+  const current2 = await readWanted(db, boxId);
+  if (expectedVersion !== void 0 && current2?.version !== expectedVersion)
+    throw new StaleError("wanted state changed");
+  const fields = mergeFields(current2?.fields, change3);
   const version = (current2?.version ?? 0) + 1;
-  const text6 = JSON.stringify(fields);
+  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current2?.name_revision;
+  const text6 = JSON.stringify({ ...fields, _name_revision: name_revision });
   const result = current2 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
@@ -26222,39 +26247,81 @@ async function changeWanted(db, accountId, boxId, change3, by, now, expectedVers
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
   if (result.meta.changes !== 1) throw new StaleError("wanted state changed");
-  return { version, fields, updated_by: by, updated_at: now };
+  return { version, fields, updated_by: by, updated_at: now, name_revision };
 }
 __name(changeWanted, "changeWanted");
+async function saveReport(db, boxId, report2, now) {
+  const observed = report2.status.observed_at;
+  const status2 = JSON.stringify({ ...report2.status, sample_received_at: now });
+  const values2 = [
+    report2.applied_version,
+    JSON.stringify(report2.fields),
+    JSON.stringify(report2.results),
+    status2,
+    now
+  ];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const previous = await readReportRow(db, boxId);
+    if (!previous) {
+      const result2 = await db.prepare(
+        `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
+      ).bind(boxId, ...values2).run();
+      if (result2.meta.changes) return status2;
+      continue;
+    }
+    const last = JSON.parse(previous.status);
+    const sampledAt = last.sample_received_at ?? previous.reported_at;
+    const previousObservation = last.observed_at ?? sampledAt;
+    const sameVersion = previous.applied_version === report2.applied_version;
+    const old = previous.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
+    if (old) {
+      if (now <= previous.reported_at) return null;
+      const result2 = await db.prepare(
+        `UPDATE box_reported_state SET reported_at = ?, status = ?
+           WHERE box_id = ? AND reported_at = ? AND status = ? AND applied_version = ?`
+      ).bind(
+        now,
+        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous.status,
+        boxId,
+        previous.reported_at,
+        previous.status,
+        previous.applied_version
+      ).run();
+      if (result2.meta.changes) return null;
+      continue;
+    }
+    const result = await db.prepare(
+      `UPDATE box_reported_state
+         SET applied_version = ?, fields = ?, results = ?, status = ?, reported_at = ?
+         WHERE box_id = ? AND applied_version = ? AND fields = ? AND results = ?
+           AND status = ? AND reported_at = ?
+           AND (? = 1 OR COALESCE((SELECT version FROM box_wanted_state WHERE box_id = ?), 0) = ?)`
+    ).bind(
+      ...values2,
+      boxId,
+      previous.applied_version,
+      previous.fields,
+      previous.results,
+      previous.status,
+      previous.reported_at,
+      Number(
+        observed !== void 0 || previous.applied_version < report2.applied_version
+      ),
+      boxId,
+      report2.applied_version
+    ).run();
+    if (result.meta.changes) return status2;
+  }
+  return null;
+}
+__name(saveReport, "saveReport");
 async function keepReport(db, boxId, report2, now) {
   const wanted = await readWanted(db, boxId);
   if (report2.applied_version > (wanted?.version ?? 0))
     throw new StaleError("applied a version the console never wrote");
-  const observed = report2.status.observed_at;
-  const stored = await db.prepare(
-    `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
-         fields = excluded.fields, results = excluded.results,
-         status = excluded.status, reported_at = excluded.reported_at
-       WHERE box_reported_state.applied_version < excluded.applied_version
-          OR (box_reported_state.applied_version = excluded.applied_version
-              AND box_reported_state.reported_at <= excluded.reported_at
-              AND CASE WHEN ? = 1
-                    THEN box_reported_state.reported_at < excluded.reported_at
-                    ELSE COALESCE((SELECT version FROM box_wanted_state
-                                   WHERE box_id = excluded.box_id), 0) = excluded.applied_version
-                  END)`
-  ).bind(
-    boxId,
-    report2.applied_version,
-    JSON.stringify(report2.fields),
-    JSON.stringify(report2.results),
-    JSON.stringify(report2.status),
-    Math.min(observed ?? now, now),
-    Number(observed !== void 0)
-  ).run();
-  if (!stored.meta.changes || !wanted || report2.applied_version !== wanted.version)
-    return;
+  const stored = await saveReport(db, boxId, report2, now);
+  if (!stored || !wanted || report2.applied_version !== wanted.version) return;
   const adopt = {};
   for (const [name, result] of Object.entries(report2.results)) {
     if (result !== "kept" || ownerOf(name) !== "user") continue;
@@ -26269,19 +26336,28 @@ async function keepReport(db, boxId, report2, now) {
     ([name, value]) => JSON.stringify(wanted.fields[name] ?? null) !== JSON.stringify(value)
   );
   if (!changed.length) return;
-  try {
-    await changeWanted(
-      db,
-      "",
-      boxId,
-      Object.fromEntries(changed),
-      "box",
-      now,
-      wanted.version
-    );
-  } catch (e) {
-    if (!(e instanceof StaleError)) throw e;
-  }
+  const version = wanted.version + 1;
+  const name_revision = changed.some(
+    ([name]) => name === "agent.name"
+  ) ? { version, source: "gateway" } : wanted.name_revision;
+  const fields = mergeFields(wanted.fields, Object.fromEntries(changed));
+  await db.prepare(
+    `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
+       WHERE box_id = ? AND version = ?
+         AND EXISTS (SELECT 1 FROM box_reported_state WHERE box_id = ?
+           AND applied_version = ? AND status = ? AND fields = ? AND results = ?)`
+  ).bind(
+    version,
+    JSON.stringify({ ...fields, _name_revision: name_revision }),
+    now,
+    boxId,
+    wanted.version,
+    boxId,
+    report2.applied_version,
+    stored,
+    JSON.stringify(report2.fields),
+    JSON.stringify(report2.results)
+  ).run();
 }
 __name(keepReport, "keepReport");
 function publicWanted(wanted) {
@@ -26329,7 +26405,11 @@ async function handleConnector(request, env, deps = {}) {
     const wanted = await readWanted(db, box3);
     if ((wanted?.version ?? 0) <= after)
       return new Response(null, { status: 204 });
-    return json({ box: box3, ...publicWanted(wanted) });
+    return json({
+      box: box3,
+      ...publicWanted(wanted),
+      ...url.searchParams.get("name_revision") === "1" && wanted?.name_revision ? { name_revision: wanted.name_revision } : {}
+    });
   }
   if (url.pathname === "/api/connector/report") {
     if (request.method !== "POST")
@@ -27613,6 +27693,18 @@ CREATE POLICY account_followup ON box_archives FOR UPDATE TO console_app
 GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
 GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
   UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
+`
+  },
+  {
+    version: 4,
+    d1: ["0028"],
+    sql: `
+ALTER TABLE local_gateways ADD COLUMN remote_owner TEXT;
+ALTER TABLE local_gateways ADD COLUMN remote_revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE local_gateways ADD COLUMN remote_changed_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
 `
   }
 ];
@@ -30926,9 +31018,8 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
-// worker/routes/local-gateways.ts
-var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
-function decode2(value, size2) {
+// worker/local-gateway-proof.ts
+function decodeProof(value, size2) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
   const bytes = Uint8Array.from(
     atob(value.replaceAll("-", "+").replaceAll("_", "/")),
@@ -30938,21 +31029,386 @@ function decode2(value, size2) {
     throw new Error("invalid encoding");
   return bytes;
 }
-__name(decode2, "decode");
+__name(decodeProof, "decodeProof");
+async function verifyLocalProof(key, signature, fields) {
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      decodeProof(key, 32),
+      "Ed25519",
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify(
+      "Ed25519",
+      publicKey,
+      decodeProof(signature, 64),
+      new TextEncoder().encode(JSON.stringify(fields))
+    );
+  } catch {
+    return false;
+  }
+}
+__name(verifyLocalProof, "verifyLocalProof");
+
+// worker/self-hosted.ts
+var ENROLLMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var SELF_HOSTED_REPORT = "/api/self-hosted/report";
+var FRESH_MS = 45e3;
+var REPORT_AGE_MS = 12e3;
+var SOCKET_LEASE_MS = 25e3;
+function selfHostedPilot(env) {
+  if (!env.SELF_HOSTED_PILOT || !env.SELF_HOSTED_ORIGIN || !env.SELF_HOSTED_REPORT_AUD || !env.SELF_HOSTED_REPORT_CLIENT_ID)
+    return;
+  try {
+    const value = JSON.parse(env.SELF_HOSTED_PILOT);
+    const { account: account2, id, hostname, audience, email } = value;
+    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id !== "string" || !ENROLLMENT_ID.test(id) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
+      return;
+    return {
+      account: account2,
+      id,
+      hostname,
+      audience,
+      email: email.toLowerCase(),
+      origin: env.SELF_HOSTED_ORIGIN,
+      reportAudience: env.SELF_HOSTED_REPORT_AUD,
+      reportClientId: env.SELF_HOSTED_REPORT_CLIENT_ID
+    };
+  } catch {
+    return;
+  }
+}
+__name(selfHostedPilot, "selfHostedPilot");
+function remoteReadyFor(row, now = Date.now()) {
+  const { remote_owner, rpc_seen_at, tunnel_seen_at } = row;
+  if (!remote_owner || rpc_seen_at === null || tunnel_seen_at === null || rpc_seen_at > now || tunnel_seen_at > now)
+    return 0;
+  return Math.max(0, Math.min(rpc_seen_at, tunnel_seen_at) + FRESH_MS - now);
+}
+__name(remoteReadyFor, "remoteReadyFor");
+function pilotRow(db, pilot) {
+  return db.prepare(
+    `SELECT connector_key, remote_owner, remote_revision, remote_changed_at,
+       rpc_seen_at, tunnel_seen_at, remote_seen_at FROM local_gateways
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL`
+  ).bind(pilot.account, pilot.id).first();
+}
+__name(pilotRow, "pilotRow");
+async function changeRemote(db, pilot, owner2, revision) {
+  const result = await db.prepare(
+    `UPDATE local_gateways SET remote_owner = ?, remote_revision = remote_revision + 1,
+       remote_changed_at = ?, rpc_seen_at = NULL, tunnel_seen_at = NULL
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL
+       AND remote_revision = ? AND remote_owner IS DISTINCT FROM ?`
+  ).bind(owner2, Date.now(), pilot.account, pilot.id, revision, owner2).run();
+  if (result.meta.changes) return "ok";
+  const row = await pilotRow(db, pilot);
+  if (!row) return "missing";
+  return row.remote_owner === owner2 && (row.remote_revision === revision || row.remote_revision === revision + 1) ? "ok" : "conflict";
+}
+__name(changeRemote, "changeRemote");
+function denied(status2 = 404) {
+  return new Response(null, {
+    status: status2,
+    headers: { "cache-control": "no-store" }
+  });
+}
+__name(denied, "denied");
+async function readReport(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+  let body8 = "";
+  let size2 = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size2 += chunk.value.byteLength;
+      if (size2 > 1024) {
+        void reader.cancel().catch(() => void 0);
+        return null;
+      }
+      body8 += decoder2.decode(chunk.value, { stream: true });
+    }
+    const value = JSON.parse(body8 + decoder2.decode());
+    if (typeof value.at === "number" && Number.isSafeInteger(value.at) && typeof value.signature === "string" && value.signature.length === 86)
+      return { at: value.at, signature: value.signature };
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+  return null;
+}
+__name(readReport, "readReport");
+async function reportSelfHosted(request, env, data, verify2 = verifyService) {
+  const pilot = selfHostedPilot(env);
+  if (!pilot || !data || request.method !== "POST") return denied();
+  try {
+    await verify2(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: pilot.reportAudience,
+      clientId: pilot.reportClientId
+    });
+  } catch {
+    return denied(403);
+  }
+  const report2 = await readReport(request);
+  const now = Date.now();
+  if (!report2 || report2.at <= now - REPORT_AGE_MS || report2.at > now)
+    return json({ error: "Invalid or expired Gateway report." }, 400);
+  const db = await data.forAccount(pilot.account);
+  const row = await pilotRow(db, pilot);
+  if (!row?.remote_owner || row.remote_changed_at === null || report2.at <= row.remote_changed_at || row.rpc_seen_at !== null && report2.at <= row.rpc_seen_at)
+    return denied();
+  if (!await verifyLocalProof(row.connector_key, report2.signature, [
+    "arcforge-local-ready-v1",
+    pilot.account,
+    pilot.id,
+    report2.at
+  ]))
+    return denied(403);
+  let tunnelSeen = null;
+  try {
+    const reachable = await pilot.origin.fetch("http://127.0.0.1/readyz", {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(3500)
+    });
+    if (reachable.status === 200) tunnelSeen = Date.now();
+    void reachable.body?.cancel().catch(() => void 0);
+  } catch {
+  }
+  const result = await db.prepare(
+    `UPDATE local_gateways SET rpc_seen_at = ?, tunnel_seen_at = ?,
+       remote_seen_at = COALESCE(?, remote_seen_at)
+     WHERE account_id = ? AND id = ? AND revoked_at IS NULL
+       AND remote_revision = ? AND remote_owner IS NOT NULL
+       AND (rpc_seen_at IS NULL OR rpc_seen_at < ?)`
+  ).bind(
+    report2.at,
+    tunnelSeen,
+    tunnelSeen,
+    pilot.account,
+    pilot.id,
+    row.remote_revision,
+    report2.at
+  ).run();
+  return result.meta.changes ? denied(204) : denied();
+}
+__name(reportSelfHosted, "reportSelfHosted");
+function privateRequest(request, publicHostname, clientIp) {
+  const url = new URL(request.url);
+  const origin = new URL(`http://${publicHostname}`);
+  origin.pathname = url.pathname;
+  origin.search = url.search;
+  const headers2 = new Headers(request.headers);
+  for (const name of [...headers2.keys()]) {
+    if (name === "host" || name === "cookie" || name === "forwarded" || name === "x-real-ip" || name.startsWith("cf-") || name.startsWith("x-forwarded-"))
+      headers2.delete(name);
+  }
+  headers2.set("x-forwarded-for", clientIp);
+  headers2.set("x-forwarded-host", publicHostname);
+  headers2.set("x-forwarded-proto", "https");
+  return new Request(origin, {
+    method: request.method,
+    headers: headers2,
+    body: request.body,
+    redirect: "manual",
+    signal: AbortSignal.timeout(SOCKET_LEASE_MS)
+  });
+}
+__name(privateRequest, "privateRequest");
+function leasedSocket(upstream, waitUntil, leaseMs = SOCKET_LEASE_MS) {
+  const [client, edge] = Object.values(new WebSocketPair());
+  edge.binaryType = "arraybuffer";
+  upstream.binaryType = "arraybuffer";
+  edge.accept();
+  upstream.accept();
+  const deadline = Date.now() + leaseMs;
+  const expiry = new Promise((done2) => {
+    let closed = false;
+    const timer2 = setTimeout(close, leaseMs);
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer2);
+      for (const socket of [edge, upstream]) {
+        try {
+          socket.close(1001, "Reconnect through Platform");
+        } catch {
+        }
+      }
+      done2();
+    }
+    __name(close, "close");
+    for (const [source, destination] of [
+      [edge, upstream],
+      [upstream, edge]
+    ]) {
+      source.addEventListener("message", ({ data }) => {
+        if (closed || Date.now() >= deadline) return close();
+        try {
+          destination.send(data);
+        } catch {
+          close();
+        }
+      });
+      source.addEventListener("close", close, { once: true });
+      source.addEventListener("error", close, { once: true });
+    }
+  });
+  waitUntil(expiry);
+  return client;
+}
+__name(leasedSocket, "leasedSocket");
+async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = verifyAccess) {
+  const began = Date.now();
+  const pilot = selfHostedPilot(env);
+  const url = new URL(request.url);
+  if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
+    return denied();
+  const access = await verify2(request, {
+    teamDomain: env.ACCESS_TEAM_DOMAIN,
+    audience: pilot.audience
+  }).catch((error) => {
+    if (error instanceof AccessError) return null;
+    throw error;
+  });
+  if (!access?.uid || access.email !== pilot.email) return denied(403);
+  const row = await pilotRow(await data.forAccount(pilot.account), pilot);
+  if (row?.remote_owner !== access.uid || !remoteReadyFor(row) || await dir.roleOf(pilot.account, access.uid) !== "owner")
+    return denied(403);
+  const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  const origin = request.headers.get("origin");
+  const requiresOrigin = upgrade || !["GET", "HEAD"].includes(request.method);
+  if ((origin !== null || requiresOrigin) && origin !== url.origin)
+    return denied(403);
+  if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
+  const clientIp = request.headers.get("cf-connecting-ip");
+  if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
+  let upstream;
+  try {
+    upstream = await pilot.origin.fetch(
+      privateRequest(request, pilot.hostname, clientIp)
+    );
+  } catch {
+    return denied(502);
+  }
+  const headers2 = new Headers(upstream.headers);
+  for (const name of [...headers2.keys()]) {
+    if (name.startsWith("access-control-")) headers2.delete(name);
+  }
+  headers2.delete("set-cookie");
+  headers2.delete("clear-site-data");
+  headers2.set("cross-origin-opener-policy", "same-origin");
+  headers2.set("origin-agent-cluster", "?1");
+  headers2.set("cache-control", "no-store");
+  headers2.set("referrer-policy", "no-referrer");
+  if (upgrade) {
+    const remaining = SOCKET_LEASE_MS - (Date.now() - began);
+    if (upstream.status !== 101 || !upstream.webSocket || !ctx || remaining <= 0) {
+      if (upstream.webSocket) {
+        upstream.webSocket.accept();
+        upstream.webSocket.close(1001, "Reconnect through Platform");
+      }
+      void upstream.body?.cancel().catch(() => void 0);
+      return denied(502);
+    }
+    headers2.delete("sec-websocket-accept");
+    const webSocket = leasedSocket(
+      upstream.webSocket,
+      ctx.waitUntil.bind(ctx),
+      remaining
+    );
+    return new Response(null, { status: 101, webSocket, headers: headers2 });
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: headers2 });
+}
+__name(openSelfHostedBrowser, "openSelfHostedBrowser");
+
+// worker/routes/local-gateways.ts
+var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36})(?:\/(remote|open))?)?$/;
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
-  const [, account2, id] = match;
+  const [, account2, id, action2] = match;
   const { data, dir, identity } = ctx;
-  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2))
+  if (!data || !dir || !identity.uid || !ACCOUNT_ID.test(account2) || id && !ENROLLMENT_ID.test(id))
     return json({ error: "not found" }, 404);
+  const pilot = ctx.selfHosted?.account === account2 ? ctx.selfHosted : void 0;
+  const eligible = pilot && identity.email.toLowerCase() === pilot.email;
+  if (action2) {
+    if (!pilot || pilot.id !== id) return json({ error: "not found" }, 404);
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const db = await data.forAccount(account2);
+    if (action2 === "open" && request.method === "GET") {
+      const row = await pilotRow(db, pilot);
+      if (!eligible || row?.remote_owner !== identity.uid || !remoteReadyFor(row))
+        return json({ error: "Remote access is unavailable." }, 409);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `https://${pilot.hostname}/`,
+          "cache-control": "no-store"
+        }
+      });
+    }
+    if (action2 === "remote" && request.method === "PUT") {
+      const body8 = await request.json().catch(() => null);
+      if (!body8 || typeof body8 !== "object" || !("enabled" in body8) || typeof body8.enabled !== "boolean" || !("revision" in body8) || typeof body8.revision !== "number" || !Number.isSafeInteger(body8.revision) || body8.revision < 0)
+        return json({ error: "Send an enabled setting and revision." }, 400);
+      if (body8.enabled && !eligible)
+        return json(
+          { error: "This Gateway is set up for a different Owner." },
+          403
+        );
+      const result = await changeRemote(
+        db,
+        pilot,
+        body8.enabled ? identity.uid : null,
+        body8.revision
+      );
+      if (result === "missing") return json({ error: "not found" }, 404);
+      if (result === "conflict")
+        return json(
+          { error: "Remote access changed. Check its status and try again." },
+          409
+        );
+      return json({ enabled: body8.enabled });
+    }
+    return json({ error: "method not allowed" }, 405);
+  }
   if (request.method === "GET" && !id) {
-    await authorize(dir, identity, account2, "boxes.read");
+    const role = await authorize(dir, identity, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
       "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
     ).bind(account2).all();
-    return json(results);
+    if (!pilot || !results.some((gateway) => gateway.id === pilot.id))
+      return json(results);
+    const row = await pilotRow(db, pilot);
+    if (!row) return json(results.filter((gateway) => gateway.id !== pilot.id));
+    const readyForMs = remoteReadyFor(row);
+    return json(
+      results.map(
+        (gateway) => gateway.id === pilot.id ? {
+          ...gateway,
+          ...role === "owner" && eligible ? { connectorPublicKey: row.connector_key } : {},
+          remote: {
+            status: row.remote_owner ? readyForMs > 0 ? "ready" : "unavailable" : row.remote_changed_at ? "paused" : "disabled",
+            lastSeen: row.remote_seen_at,
+            revision: row.remote_revision,
+            readyForMs,
+            canManage: role === "owner" && Boolean(eligible || row.remote_owner),
+            canOpen: readyForMs > 0 && eligible && role === "owner" && row.remote_owner === identity.uid,
+            enabled: !!row.remote_owner
+          }
+        } : gateway
+      )
+    );
   }
   if (request.method === "POST" && !id) {
     await authorize(dir, identity, account2, "local-gateways.manage");
@@ -30978,22 +31434,12 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
         return json({ error: "Invalid pairing response." }, 400);
       key = proof.key;
       name = proof.name;
-      const publicKey = await crypto.subtle.importKey(
-        "raw",
-        decode2(key, 32),
-        "Ed25519",
-        false,
-        ["verify"]
-      );
-      const challenge = new TextEncoder().encode(
-        JSON.stringify(["arcforge-local-v1", account2, id, name])
-      );
-      if (!await crypto.subtle.verify(
-        "Ed25519",
-        publicKey,
-        decode2(proof.signature, 64),
-        challenge
-      ))
+      if (!await verifyLocalProof(key, proof.signature, [
+        "arcforge-local-v1",
+        account2,
+        id,
+        name
+      ]))
         return json({ error: "Invalid pairing response." }, 400);
     } catch {
       return json({ error: "Invalid pairing response." }, 400);
@@ -33809,6 +34255,7 @@ async function routeApi(request, env, url, identity, deps) {
     dir,
     data,
     connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
+    selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
@@ -33981,7 +34428,15 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = refusedByFreeze(request, url, env) ? paused() : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST)
+        return await openSelfHostedBrowser(
+          request,
+          env,
+          consoleData(env),
+          directoryFrom(env),
+          ctx
+        );
+      res = refusedByFreeze(request, url, env) ? paused() : url.pathname === SELF_HOSTED_REPORT ? await reportSelfHosted(request, env, consoleData(env)) : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0

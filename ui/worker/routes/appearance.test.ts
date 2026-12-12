@@ -2,7 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { readAgentNames } from '../agent-appearance'
-import { keepReport } from '../connector/store'
+import { keepReport, readWanted } from '../connector/store'
 import { d1Data } from '../db'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
@@ -189,11 +189,7 @@ const label = async () =>
   )?.label
 
 const wanted = async () =>
-  JSON.parse(
-    (await db
-      .prepare("SELECT fields FROM box_wanted_state WHERE box_id = 'cqrs00'")
-      .first<string>('fields')) ?? '{}'
-  )
+  (await readWanted(d1Data(db).system(), 'cqrs00'))?.fields ?? {}
 
 describe('PUT /api/claws/:box/label', () => {
   it('lets an Owner rename the agent, as written, and logs it', async () => {

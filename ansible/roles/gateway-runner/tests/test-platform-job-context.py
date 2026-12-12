@@ -224,6 +224,22 @@ SHA = {SHA!r}
     def rows(self):
         return [json.loads(row) for row in self.events.read_text().splitlines()] if self.events.exists() else []
 
+    def test_reef_provider_child_is_fixed_to_its_direct_owner_and_saved_plan(self):
+        loader = importlib.machinery.SourceFileLoader("reef_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        wire = ["reef-support-apply", SHA, "reef-exact-job", "b" * 64]
+        job = module.Job.__new__(module.Job)
+        job.owner, job.owner_args, job.sha = "/installed/platform-role-direct", wire, SHA
+        job._policy(wire, {})
+        for changed in (wire[:-1] + ["c" * 64], wire[:2] + ["other-job", wire[3]],
+                        ["apply", "tofu/customers", SHA]):
+            with self.assertRaisesRegex(ValueError, "Reef apply differs"):
+                job._policy(changed, {})
+        job.owner = "/installed/platform-reviewed-apply"
+        with self.assertRaisesRegex(ValueError, "Reef apply differs"):
+            job._policy(wire, {})
+
     def test_fixed_listing_preservation_custody_and_selected_binary(self):
         loader = importlib.machinery.SourceFileLoader("listing_job_context", str(self.helper))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -295,15 +311,17 @@ SHA = {SHA!r}
         # admission because copying an environment selector does not enroll it.
         cases = (("platform-retire-worker", "hooks", "retire", "import.tfplan"),
                  ("platform-gateway-widgets", "apply", "gateway-widgets", "widgets.tfplan"),
-                 ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan"))
+                 ("platform-order-setup", "state-buckets", "bootstrap", "order-setup.tfplan"),
+                 ("platform-order-setup", "sure-state-bucket", "bootstrap", "order-setup.tfplan"))
         for name, mode, stack, plan in cases:
             with self.subTest(owner=name):
                 self.events.unlink(missing_ok=True)
                 self.owner = (self.lib if name == "platform-retire-worker" else self.shelf / "sbin") / name
                 wrapper = self.base / (name + "-actual.py")
                 shutil.copyfile(FILES / name, wrapper)
-                flags = (["-exclude=cloudflare_r2_bucket.state[\"gateway-widgets\"]"]
-                         if name == "platform-order-setup" else [])
+                selections = {"state-buckets": '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]',
+                              "sure-state-bucket": '-target=cloudflare_r2_bucket.state["sure-host"]'}
+                flags = [selections[mode]] if mode in selections else []
                 commands = [["init", "-input=false", "-lockfile=readonly"],
                             ["plan", "-input=false", *flags, "-out=" + plan],
                             ["show", "-json", plan], ["apply", "-input=false", plan]]
@@ -324,6 +342,8 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
     for args in {commands!r}:
         if {name!r} == "platform-gateway-widgets":
             actual.tofu(TREE, "tofu/{stack}", *args)
+        elif {mode!r} == "sure-state-bucket":
+            actual.tofu(TREE, *args, sure_only=True)
         else:
             actual.tofu(TREE, *args)
 '''
@@ -333,6 +353,26 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
                 # Each flow must use its own source/plan contract, not leave a
                 # previous sibling's artifacts in the next installed copy.
                 (self.tree / "tofu" / stack / plan).unlink()
+
+    def test_sure_bucket_scope_cannot_be_borrowed_by_the_other_setup_mode(self):
+        loader = importlib.machinery.SourceFileLoader("bucket_job_context", str(self.helper))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        job = module.Job.__new__(module.Job)
+        job.owner, job.sha = str(self.shelf / "sbin/platform-order-setup"), SHA
+        job.authority = {"kind": "installed"}
+        target = '-target=cloudflare_r2_bucket.state["sure-host"]'
+        exclude = '-exclude=cloudflare_r2_bucket.state["gateway-widgets"]'
+        env = {"PLATFORM_TOFU_JOB": "order-setup"}
+        for mode, profile, selection in (
+            ("sure-state-bucket", "", target), ("sure-state-bucket", "sure-state-bucket", exclude),
+            ("state-buckets", "sure-state-bucket", target), ("state-buckets", "", target),
+        ):
+            job.owner_args = [mode, SHA]
+            args = ["tofu", "tofu/bootstrap", "plan", "-input=false", "-no-color", selection, "-out=order-setup.tfplan"]
+            with self.subTest(mode=mode, profile=profile, selection=selection):
+                with self.assertRaisesRegex(ValueError, "fixed bucket plan"):
+                    job._policy(args, {**env, "PLATFORM_TOFU_PROFILE": profile})
 
     def test_widgets_plan_requires_read_profile_and_rejects_apply_before_provider(self):
         self.owner = self.shelf / "sbin/platform-gateway-widgets"

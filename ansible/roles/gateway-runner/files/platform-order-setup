@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
+    platform-order-setup vultr-keys|vultr-keys-chatwoot-host|vultr-keys-sure-host|stripe-state-key|state-buckets|sure-state-bucket|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|customers-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
@@ -29,6 +29,10 @@ with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
 only creates of those buckets with their exact names; a second plan must be
 empty. The gateway-widgets bucket is left to its own job (#1184).
+
+sure-state-bucket: uses the same token lifecycle to create just the Sure
+state bucket (#2250) in tofu/bootstrap. The saved plan and the follow-up
+plan are both scoped to the one address.
 
 stripe-state-keys: mints the two R2 state keys of tofu/stripe, each with a
 person's approval, into plan/stripe.env (read) and apply/stripe.env (write).
@@ -162,8 +166,9 @@ PLACE_KEY = f"{TOOLS}/sbin/place-key"
 VULTR_IDENTITIES = {
     "vultr-keys": ("customers-read", "customers"),
     "vultr-keys-chatwoot-host": ("chatwoot-host-read", "chatwoot-host"),
+    "vultr-keys-sure-host": ("sure-host-read", "sure-host"),
 }
-MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
+MODES = ("vultr-keys", "vultr-keys-chatwoot-host", "vultr-keys-sure-host", "stripe-state-key", "state-buckets", "sure-state-bucket", "stripe-state-keys", "state-setup", "console-key-scopes",
          "keycloak-host-key-scopes", "customers-key-scopes", "bootstrap-apply-revoke", "minter-check")
 # The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
 BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
@@ -201,6 +206,8 @@ KEY_SLOTS = {
     "stripe-plan": ("plan/stripe.env", "TF_VAR_stripe_api_key"),
     "stripe-apply": ("apply/stripe.env", "TF_VAR_stripe_api_key"),
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
+    "local-pilot-plan": ("plan/console.env", "TF_VAR_self_hosted_pilot"),
+    "local-pilot-apply": ("apply/console.env", "TF_VAR_self_hosted_pilot"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
     # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
@@ -246,11 +253,12 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "website")
+STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "sure-host", "website")
 # Other buckets of tofu/bootstrap this job may make: address -> name. The
 # arcforge.au site's build output (tofu/website, #1365).
 SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
+SURE_BUCKET = 'cloudflare_r2_bucket.state["sure-host"]'
 PLAN = "order-setup.tfplan"
 RS = None
 LOCKS = []  # the host locks main() holds, for a child that must keep them if this process ends
@@ -555,13 +563,16 @@ def stop_cause(stderr):
     return kind, says
 
 
-def tofu(dest, *args):
+def tofu(dest, *args, sure_only=False):
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for tofu/bootstrap and only the four commands order_setup_args admits.
     tries = INIT_TRIES if args[0] == "init" else 1
+    child_env = {**env(), "PLATFORM_TOFU_JOB": "order-setup"}
+    if sure_only:
+        child_env["PLATFORM_TOFU_PROFILE"] = "sure-state-bucket"
     for attempt in range(1, tries + 1):
         result = provider_run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
-                                env={**env(), "PLATFORM_TOFU_JOB": "order-setup"},
+                                env=child_env,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if not result.returncode:
             return json.loads(result.stdout) if args[0] == "show" else None
@@ -600,9 +611,26 @@ def planned_buckets(plan):
     return sorted(names)
 
 
-def saved_plan(dest):
-    tofu(dest, "plan", "-input=false", "-no-color", "-exclude=" + EXCLUDE, "-out=" + PLAN)
-    return planned_buckets(tofu(dest, "show", "-json", PLAN))
+def saved_plan(dest, *, sure_only=False):
+    selection = "-target=" + SURE_BUCKET if sure_only else "-exclude=" + EXCLUDE
+    tofu(dest, "plan", "-input=false", "-no-color", selection, "-out=" + PLAN, sure_only=sure_only)
+    plan = tofu(dest, "show", "-json", PLAN, sure_only=sure_only)
+    names = planned_buckets(plan)
+    if sure_only:
+        if names not in ([], ["sure-host"]) or plan.get("resource_drift"):
+            raise Refused("the Sure bucket plan contains another resource effect or drift")
+        for name, change in plan.get("output_changes", {}).items():
+            actions = change["actions"]
+            if actions == ["no-op"]:
+                continue
+            before = change.get("before")
+            if actions == ["create"] and before is None:
+                before = {}
+            if (name != "state_buckets" or not names or actions not in (["create"], ["update"])
+                    or not isinstance(before, dict) or "sure-host" in before or change.get("after_unknown")
+                    or change.get("after") != {**before, "sure-host": "arcforge-platform-tfstate-sure-host"}):
+                raise Refused("the Sure bucket plan changes outputs beyond adding the Sure entry")
+    return names
 
 
 def revoke_bootstrap(marker, path):
@@ -643,7 +671,7 @@ def bootstrap_revoke(name):
     return ["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"]
 
 
-def state_buckets(dest, name=None):
+def state_buckets(dest, name=None, *, sure_only=False):
     custody()
     marker = JOB / "state-buckets.pending"
     path = JOB / "bootstrap.env"
@@ -669,13 +697,13 @@ def state_buckets(dest, name=None):
         except Stopped as stopped:
             maybe_made = stopped.maybe_made
             raise
-        tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color")
-        names = saved_plan(dest)
+        tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color", sure_only=sure_only)
+        names = saved_plan(dest, sure_only=sure_only)
         receipt["made"] = names
         if names:
-            tofu(dest, "apply", "-input=false", "-no-color", PLAN)
+            tofu(dest, "apply", "-input=false", "-no-color", PLAN, sure_only=sure_only)
             receipt["applied"] = True
-            if saved_plan(dest):
+            if saved_plan(dest, sure_only=sure_only):
                 raise Refused("the buckets were made, but the second plan is not empty")
         # Before the revoke: a revoke that stops must not hide what was made.
         print(json.dumps(receipt), flush=True)
@@ -1192,8 +1220,8 @@ def run(mode, box, dest):
     elif mode == "stripe-state-key":
         sys.stdout.buffer.write(stripe_state_key(dest))
         sys.stdout.buffer.flush()
-    elif mode == "state-buckets":
-        state_buckets(dest)
+    elif mode in ("state-buckets", "sure-state-bucket"):
+        state_buckets(dest, sure_only=mode == "sure-state-bucket")
     elif mode == "stripe-state-keys":
         stripe_state_keys()
     elif mode == "state-setup":
@@ -1250,7 +1278,7 @@ def main(argv):
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
-    if mode in ("backup-key", "archive-backup-key", "state-buckets", *VULTR_IDENTITIES):
+    if mode in ("backup-key", "archive-backup-key", "state-buckets", "sure-state-bucket", *VULTR_IDENTITIES):
         approved = RS.installed_source()
         approved.snapshot(sha)
         context = RS.load("platform_job_context", RS.LIBEXEC + "/platform-job-context")

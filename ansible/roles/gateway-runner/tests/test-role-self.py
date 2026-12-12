@@ -902,10 +902,16 @@ class RoleSelfTests(unittest.TestCase):
               mock.patch.object(direct.subprocess, "run") as run):
             for reason, expected in (
                     ("the standing minter could not preview a replacement backup key", "backup-minter-preview-failed"),
+                    ("Keycloak request failed; nothing deployed", "owner-lookup-unavailable"),
+                    ("the archive request must come from an account Owner", "owner-check-failed"),
                     ("tofu plan in tofu/customers@box-c235hc exited 2", "provider-plan-failed"),
-                    ("platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
+                    ("the tofu/customers@box-c235hc plan cannot be read", "provider-plan-unreadable"),
+                    ("unsupported code and data pair: private fixture path", "unsupported-customer-file"),
+                    ("[capture] platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
+                    ("[source-plan] fixture log data", "archive-source-plan-failed"),
+                    ("[unknown-label] fixture log data", "unclassified-stop"),
                     ("fixture log data", "unclassified-stop")):
-                run.return_value = mock.Mock(stdout=marker + reason + "\n", stderr="", returncode=0)
+                run.return_value = mock.Mock(stdout=json.dumps({"MESSAGE": marker + reason}), stderr="", returncode=0)
                 with self.subTest(reason=reason), mock.patch("builtins.print") as output:
                     self.assertEqual(approval.status(), 0)
                     self.assertEqual(json.loads(output.call_args.args[0]),
@@ -931,6 +937,90 @@ class RoleSelfTests(unittest.TestCase):
                 self.assertEqual(json.loads(output.call_args.args[0]),
                                  {"journal": journal, "entries": records.journal_entries.return_value})
             run.assert_not_called()
+
+    def test_archive_capture_status_reads_only_the_failed_invocation(self):
+        direct = rs.load("direct_archive_capture_stop", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        request = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        invocation = "1" * 32
+        stopped = {
+            "MESSAGE": f"platform-order-runner: archive {request} stopped: [capture] "
+                       "platform-customer-gateway archive-capture exited 1",
+            "_SYSTEMD_INVOCATION_ID": invocation,
+        }
+        native = mock.Mock()
+        native.root_file.return_value = Path("/usr/bin/journalctl")
+        with mock.patch.object(direct.subprocess, "run") as run:
+            for text, expected in (
+                ('fatal: [box]: FAILED! => {"msg": "save and verify the separate worktree filesystem", '
+                 '"detail": "private fixture data"}\n'
+                 'fatal: [box]: FAILED! => {"msg": "openclaw backup create exited 2"}',
+                 "archive-worktree-backup-required"),
+                ('fatal: [box]: UNREACHABLE! => {"msg": "Permission denied (publickey)"}',
+                 "archive-host-ssh-refused"),
+                ('fatal: [box]: FAILED! => {"assertion": "roboforge_instance.stdout == roboforge_server_id"}',
+                 "archive-host-identity-mismatch"),
+                ('fatal: [box]: FAILED! => {"msg": "the Gateway did not stop", '
+                 '"stderr": "fixture text\u2028save and verify the separate worktree filesystem"}',
+                 "archive-service-stop-failed"),
+                ("fatal: [box]: FAILED! with a new reason\n"
+                 "TASK [openclaw-gateway : Install the archive recovery checker] *****\n"
+                 "fatal: [box]: FAILED! openclaw backup create exited 2",
+                 "archive-checker-install-failed"),
+                ("fatal: [box]: FAILED! with a new summary\n"
+                 "TASK [openclaw-gateway : Stop the Archive job after capture or recheck fails] *****\n"
+                 "TASK [openclaw-gateway : Resume the Gateway after the disk is writable] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the archive filesystem could not be synced"}\n'
+                 "TASK [openclaw-gateway : Return the worktree filesystem and its boot mount to their original mode] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the worktree archive contains an unsupported entry"}\n'
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-worktree-payload-invalid"),
+                ("fatal: [box]: FAILED! with a new error\n"
+                 "TASK [openclaw-gateway : Resume the Gateway after the disk is writable] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the backup omits or changes stopped Knowledge or Lossless data"}',
+                 "archive-service-resume-failed"),
+                ('fatal: [box]: FAILED! => {"msg": "the archive filesystem could not be synced"}\n'
+                 "TASK [openclaw-gateway : Return the worktree filesystem and its boot mount to their original mode] *****\n"
+                 'fatal: [box]: FAILED! => {"msg": "the worktree archive could not be read"}',
+                 "archive-worktree-thaw-failed"),
+                ("[ERROR]: Task failed: Action failed: Archive stopped in Require the verified archive receipt. "
+                 "a required recovery file or directory is missing\n"
+                 "TASK [openclaw-gateway : Stop the Archive job after capture or recheck fails] *****\n"
+                 "[ERROR]: Task failed: Action failed: a required recovery file or directory is missing\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-file-missing"),
+                ("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.assert' failed: "
+                 "Error while resolving value for 'fail_msg': The filter plugin 'ansible.builtin.from_json' "
+                 "failed: Expecting value: line 1 column 1 (char 0)\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-receipt-output-invalid"),
+                ("[ERROR]: Task failed: Error while resolving value for 'fail_msg': 'receipt' is undefined\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-receipt-rejected"),
+                ("[ERROR]: Task failed: Action failed: Lossless has an unsafe SQLite sidecar\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-knowledge-lossless-invalid"),
+                ("[ERROR]: Task failed: Action failed: the restore has 2 manifests, not 1\n"
+                 "TASK [openclaw-gateway : Require the verified archive receipt] *****",
+                 "archive-recovery-manifest-invalid"),
+            ):
+                with self.subTest(expected=expected):
+                    run.reset_mock()
+                    run.side_effect = [
+                        mock.Mock(stdout=json.dumps(stopped), returncode=0),
+                        mock.Mock(stdout=text, returncode=0),
+                    ]
+                    self.assertEqual(direct.archive_stop_status(native, request), expected)
+                    first, lookup = [call.args[0] for call in run.call_args_list]
+                    self.assertIn("--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID", first)
+                    self.assertIn(f"_SYSTEMD_INVOCATION_ID={invocation}", lookup)
+                    self.assertIn("_SYSTEMD_UNIT=platform-archive-runner.service", lookup)
+                    self.assertIn("--lines=40", lookup)
+                    self.assertIn("--reverse", lookup)
+            run.reset_mock(side_effect=True)
+            stopped["_SYSTEMD_INVOCATION_ID"] = "unsafe invocation"
+            run.return_value = mock.Mock(stdout=json.dumps(stopped), returncode=0)
+            self.assertEqual(direct.archive_stop_status(native, request), "gateway-archive-capture-failed")
+            run.assert_called_once()
 
     def test_attended_request_journals_one_consumption_and_refuses_replay(self):
         direct = rs.load("direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

@@ -20,7 +20,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
@@ -38,7 +38,7 @@ if [ "$mode" = warp-profile-plan ] && { [ "$stack" != tofu/customers ] || [ -n "
   echo 'profile plan: invalid arguments' >&2
   exit 2
 fi
-if [ "$mode" = reef-support-plan ] && { [ "$stack" != tofu/customers ] || [ "$#" -ne 2 ]; }; then
+if [[ "$mode" = reef-support-* ]] && { [ "$stack" != tofu/customers ] || [ "$#" -ne 2 ]; }; then
   echo 'Reef plan: expected the shared customers state' >&2
   exit 2
 fi
@@ -139,8 +139,19 @@ except Exception:
 RETIRE_STATE
   exit
 fi
-if [ "$mode" = reef-support-plan ]; then
+if [[ "$mode" = reef-support-* ]]; then
   [ "${PLAN_REFRESH:-}" != false ] || { echo 'Reef plan needs live refresh' >&2; exit 1; }
+  guard="$(dirname -- "$(readlink -f -- "$0")")/platform-reef-plan-check"
+  match_source=--match-source
+  if [ "$mode" = reef-support-state ]; then match_source=--match-state-source; fi
+  reviewed_source=false
+  if python3 -I "$guard" "$match_source" "$work" >/dev/null 2>&1; then
+    reviewed_source=true
+  fi
+  if [ "$mode" != reef-support-plan ] && [ "$reviewed_source" != true ]; then
+    echo 'Reef plan: the checkout is not the exact reviewed source' >&2
+    exit 1
+  fi
   move=retired-c0test-move.tf
   # Normal plans still see the retirement move. Exclude the reviewed directive
   # in this temporary, read-only checkout so it cannot enter the Reef plan.
@@ -157,24 +168,48 @@ if [ "$mode" = reef-support-plan ]; then
     echo 'Reef plan: OpenTofu initialization failed' >&2
     exit 1
   fi
-  if ! tofu plan -input=false -lock=false -no-color -out="$top/reef.tfplan" \
+  if [ "$mode" != reef-support-plan ] && ! tofu state pull >"$top/reef.state" 2>"$top/reef.log"; then
+    echo 'Reef save: could not read the shared state' >&2
+    exit 1
+  fi
+  if [ "$mode" = reef-support-state ]; then
+    exec python3 -I "$guard" --state-fingerprint "$top/reef.state"
+  fi
+  if ! tofu plan -json -input=false -lock=false -no-color -out="$top/reef.tfplan" \
       '-target=cloudflare_zero_trust_access_group.ssh_support[0]' \
       '-target=cloudflare_workers_script.support_ssh[0]' \
       '-target=cloudflare_workers_custom_domain.support_ssh[0]' \
-      '-target=random_bytes.support_ssh_lookup["cw42km"]' >"$top/reef.log" 2>&1; then
-    if grep -Fqx 'Error: Moved resource instances excluded by targeting' "$top/reef.log"; then
+      '-target=random_bytes.support_ssh_lookup["cw42km"]' >"$top/reef.events" 2>"$top/reef.log"; then
+    if grep -Fq '"summary":"Moved resource instances excluded by targeting"' "$top/reef.events"; then
       echo 'Reef plan: a pending state move blocks the selected resources' >&2
     else
       echo 'Reef plan: OpenTofu planning failed' >&2
     fi
     exit 1
   fi
-  if ! tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>"$top/reef.log"; then
-    echo 'Reef plan: OpenTofu could not read the saved plan' >&2
-    exit 1
+  if [ "$mode" = reef-support-save ]; then
+    if ! tofu state pull >"$top/reef.after" 2>"$top/reef.log"; then
+      echo 'Reef save: could not reread the shared state' >&2
+      exit 1
+    fi
+    if ! tofu show -no-color -plan="$top/reef.tfplan" >"$top/reef.display" 2>"$top/reef.log"; then
+      echo 'Reef save: OpenTofu could not display the saved plan' >&2
+      exit 1
+    fi
+    exec python3 -I "$guard" --saved-evidence "$top/reef.events" "$top/reef.display" \
+      "$top/reef.state" "$top/reef.after" "$top/reef.tfplan"
   fi
-  guard="$(dirname -- "$(readlink -f -- "$0")")/platform-reef-plan-check"
-  exec python3 -I "$guard" <"$top/reef.json"
+  if tofu show -json "$top/reef.tfplan" >"$top/reef.json" 2>"$top/reef.log"; then
+    exec python3 -I "$guard" <"$top/reef.json"
+  fi
+  # The native planner can report the four operations even if the saved
+  # plan reader cannot stringify unrelated prior state. This summary gives
+  # no approval to apply and is limited to the exact reviewed source.
+  if [ "$reviewed_source" = true ]; then
+    exec python3 -I "$guard" --actions-only <"$top/reef.events"
+  fi
+  echo 'Reef plan: OpenTofu could not read the saved plan' >&2
+  exit 1
 fi
 if [ "$mode" = outputs ]; then
   # Only the outputs go to stdout.

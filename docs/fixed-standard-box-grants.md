@@ -51,8 +51,65 @@ An unresolved reservation blocks another apply. Reconcile provider and box
 state against the journal; do not clear or delete the ledger to retry.
 Expiry prevents new provisioning. It does not destroy running infrastructure.
 
+### Fixed grants assigned outside the gateway
+
+The optional `write_owner` field selects the writer named in the reviewed
+grant. Omitted fields keep the gateway owner. The gateway refuses any
+explicit value other than `prod-forge-gateway` before opening the deploy
+record, planning, reserving the slot or calling a provider. This applies
+to both the timer and the signed handoff path.
+
+The gateway compares the grant in its installed checkout against the
+grant fetched separately at the exact reviewed main commit. Either copy
+can refuse gateway ownership. Missing, invalid or different grant data
+stops the run. The reviewed grant does not replace files in the installed
+checkout.
+
+Before assigning a slot to an independent writer, verify this refusal on
+the installed gateway, reconcile any earlier attempt, and confirm no
+gateway write is in flight for that grant or slot. Keep the grant out of
+the gateway's timer inventory. The field only excludes the gateway.
+Independent writer admission and provider credentials require their own
+reviewed runtime configuration.
+
+Before rolling back to a gateway build that predates this check, stop new
+work on the independent writer, withdraw its write access, and reconcile
+any in-flight or uncertain effects. Keep gateway admission for the slot
+closed until that handoff is verified.
+
 For a selected pair, inspect `systemctl status platform-fixed-grant@UUID-BOX.timer`
 for the next attempt and `journalctl -u platform-fixed-grant@UUID-BOX.service`
 for runner outcomes. Timer activation alone is not provisioning success.
 Remove the pair from the reviewed list and apply the role to stop future
 attempts. Withdrawal does not interrupt an operation already in progress.
+
+## Signed runner handoff
+
+A reviewed Staff grant can set `"runner_handoff": true` to require the
+gateway's root-only `platform-order-runner claim-grant` entry point. The
+ordinary grant timer cannot run that grant. Installing this code does not
+enroll a caller, expose a remote command, or create an active lease.
+
+The entry point reads a bounded JSON object from stdin. The object has
+base64 `body` and `signature` fields. The signature is an OpenSSH Ed25519
+signature over the exact body bytes in namespace `arcforge-staff-grant-v1`.
+The body has `audience` (`prod-forge-gateway`), `runner`, `grant_id`, `box`,
+`source` (reviewed commit), `changes_sha256` (reviewed quote digest),
+`generation`, `not_before`, and `expires`. Times are Unix seconds. The
+lease lasts at most five minutes. Expiry is exclusive.
+
+The gateway checks the current lease and pinned public key from a root-owned
+private record at `/etc/arcforge/platform/staff-runner-claims/<grant UUID>.json`.
+The record has a `claim` object matching the signed body and a `public_key`
+string of the form `ssh-ed25519 <base64>`. The lease publisher must use
+monotonically increasing generations. It replaces or withdraws the record
+under an exclusive lock on
+`/var/lib/platform-order-runner/staff-runner-claim-<grant UUID>.lock`.
+The gateway holds that same lock during admission to a write and while the
+admitted call runs. A call already in progress can finish. The next write
+requires a current lease. If a claim expires after reservation, the gateway
+holds the original effect for reconciliation.
+
+The reviewed grant, quote, Owner, one-slot plan and provider reservations
+still apply. The publisher and the transport allowed to call this entry
+point need production owner review and a separate Deploy before use.

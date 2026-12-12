@@ -16,14 +16,19 @@ const claws: Claw[] = [
 describe('Agents page', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     localStorage.removeItem('agents-view')
   })
 
-  it('pairs a Local Gateway from the Create agent menu, not a panel per account', async () => {
+  it('labels paired Local and Cloud agents in both views', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json([{ id: 'g1', name: 'studio-box', paired_at: 1 }])
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/c7k2mq/local-gateways')
+            ? [{ id: 'g1', name: 'studio-box', paired_at: 1 }]
+            : []
+        )
       )
     )
     const s = await renderRoute('/agents', {
@@ -40,6 +45,24 @@ describe('Agents page', () => {
     })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     await expect
+      .element(s.getByRole('heading', { name: 'studio-box' }))
+      .toBeVisible()
+    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
+    await s.getByRole('tab', { name: 'List' }).click()
+    await expect
+      .element(
+        s
+          .getByRole('list', { name: 'Agents', exact: true })
+          .getByRole('heading', { name: 'studio-box' })
+      )
+      .toBeVisible()
+    await expect.element(s.getByText('Local', { exact: true })).toBeVisible()
+    await expect.element(s.getByText('Cloud', { exact: true })).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Open in browser' }))
+      .not.toBeInTheDocument()
+    await expect
       .element(s.getByRole('heading', { name: 'Local Gateways' }))
       .not.toBeInTheDocument()
     await s.getByRole('button', { name: 'More ways to add an agent' }).click()
@@ -50,13 +73,89 @@ describe('Agents page', () => {
     await expect
       .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
       .toBeVisible()
-    await expect.element(s.getByText('studio-box')).toBeVisible()
+    const dialog = s.getByRole('dialog', { name: 'Pair a Local Gateway' })
+    await expect.element(dialog.getByText('studio-box')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
       .toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Get a pairing code' }))
       .toBeVisible()
+  })
+
+  it('uses an account-scoped browser launch only for a ready Local agent', async () => {
+    let refetchUnavailable = false
+    const readinessTimer = vi.spyOn(window, 'setTimeout')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        refetchUnavailable && url.endsWith('/local-gateways')
+          ? Response.json({ error: 'temporary failure' }, { status: 503 })
+          : Response.json(
+              url.endsWith('/local-gateways')
+                ? [
+                    {
+                      id: 'shared',
+                      name: 'Acme assistant',
+                      paired_at: 1,
+                      remote: {
+                        status: 'ready',
+                        lastSeen: null,
+                        canOpen: true,
+                        canManage: true,
+                        enabled: true,
+                        revision: 1,
+                        readyForMs: 45_000,
+                      },
+                    },
+                  ]
+                : []
+            )
+      )
+    )
+    const page = await renderRoute('/agents', {
+      claws,
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await expect
+      .element(page.getByRole('link', { name: 'Open in browser' }))
+      .toHaveAttribute(
+        'href',
+        '/api/accounts/c7k2mq/local-gateways/shared/open'
+      )
+    await expect
+      .element(page.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeVisible()
+    await expect
+      .element(page.getByRole('button', { name: 'Pause remote access' }))
+      .toBeVisible()
+    expect(
+      page
+        .getByRole('heading', { name: 'Acme assistant', exact: true })
+        .elements()
+    ).toHaveLength(2)
+    refetchUnavailable = true
+    const expiry = readinessTimer.mock.calls.find(
+      ([handler, delay]) =>
+        typeof handler === 'function' &&
+        delay != null &&
+        delay > 40_000 &&
+        delay <= 45_000
+    )?.[0]
+    expect(typeof expiry).toBe('function')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    if (typeof expiry === 'function') expiry()
+    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
+    await expect
+      .element(page.getByRole('link', { name: 'Open in browser' }))
+      .not.toBeInTheDocument()
+    await page.getByRole('button', { name: 'Offline 1' }).click()
+    await expect.element(page.getByText('Remote unavailable')).toBeVisible()
   })
 
   it('reveals only the hovered card’s Open label in Cards and List', async () => {
