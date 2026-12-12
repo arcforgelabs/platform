@@ -1,5 +1,13 @@
-import { createHash } from 'node:crypto'
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { createHash, createHmac } from 'node:crypto'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { createChatwootReader } from './chatwoot-api'
 import { claimChatwootTicket, issueChatwootClaim } from './chatwoot-claims'
 import { processChatwootDelivery } from './chatwoot-delivery'
@@ -16,7 +24,8 @@ import {
   processChatwootInbound,
 } from './chatwoot-sync'
 import type { ConsoleDb } from './db'
-import worker, { type Env } from './index'
+import worker, { handleApi, type Env } from './index'
+import type { AccountsDirectory } from './keycloak'
 import { migratedD1 } from './pg/d1-migrated'
 import {
   createTicket,
@@ -50,6 +59,7 @@ beforeEach(async () => {
     'support_chatwoot_delivery',
     'support_chatwoot_inbound',
     'support_chatwoot_links',
+    'support_chatwoot_webhook_receipts',
     'support_messages',
     'support_tickets',
   ])
@@ -350,8 +360,99 @@ it('links only after staff send the code exclusively to the verified email', asy
   ).resolves.toHaveProperty('id')
 })
 
-it('keeps email history scoped to the verified address when the ticket reopens', async () => {
+it('links an email through the staff and customer routes and reconciles signed close and reopen events', async () => {
   const desk = chatwoot()
+  vi.stubGlobal('fetch', desk.fetcher)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const origin = 'https://platform.example'
+  const account = 'ctest1'
+  const otherAccount = 'ctest2'
+  const staffAccount = 'cstaf0'
+  const staff = 'staff-user'
+  const customer = 'signed-user'
+  const teammate = 'teammate-user'
+  const env = {
+    CHECKOUT_DB: fixture.d1,
+    CONSOLE_ORIGIN: origin,
+    STAFF_ACCOUNT_ID: staffAccount,
+    CHATWOOT_BRIDGE_URL: 'https://chatwoot.example',
+    CHATWOOT_BRIDGE_API_TOKEN: 'fixture-token',
+    CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+    CHATWOOT_BRIDGE_INBOX_IDS: '7',
+    CHATWOOT_BRIDGE_DESTINATION_KEY: 'fixture-destination-key',
+    CHATWOOT_WEBHOOK_SECRET: 'fixture-webhook',
+  } as Env
+  const directory = {
+    roleOf: async (id, uid) => {
+      if (id === staffAccount && uid === staff) return 'owner'
+      if (id === account && (uid === customer || uid === teammate))
+        return 'member'
+      if (id === otherAccount && uid === teammate) return 'owner'
+      return null
+    },
+  } satisfies Pick<AccountsDirectory, 'roleOf'>
+  const call = (uid: string, path: string, body?: object) => {
+    const data = body ? JSON.stringify(body) : undefined
+    return handleApi(
+      new Request(
+        origin + path,
+        data
+          ? {
+              method: 'POST',
+              body: data,
+              headers: {
+                origin,
+                'content-type': 'application/json',
+                'content-length': String(data.length),
+              },
+            }
+          : undefined
+      ),
+      env,
+      {
+        verify: async () => ({
+          uid,
+          name: 'Tester',
+          email: 'customer@example.test',
+          orgs: [uid === staff ? staffAccount : account],
+        }),
+        directory: directory as AccountsDirectory,
+      }
+    )
+  }
+  const reconcile = () =>
+    worker.scheduled(
+      { cron: CHATWOOT_INBOUND_CRON } as ScheduledController,
+      env
+    )
+  const statusEvent = async (status: string) => {
+    const body = JSON.stringify({
+      event: 'conversation_status_changed',
+      id: ref.conversationId,
+      account_id: ref.accountId,
+      inbox_id: ref.inboxId,
+      status,
+    })
+    const timestamp = Math.floor(Date.now() / 1000)
+    const signature = createHmac('sha256', env.CHATWOOT_WEBHOOK_SECRET!)
+      .update(timestamp + '.' + body)
+      .digest('hex')
+    const received = await worker.fetch(
+      new Request(origin + '/webhooks/chatwoot', {
+        method: 'POST',
+        body,
+        headers: {
+          'X-Chatwoot-Timestamp': String(timestamp),
+          'X-Chatwoot-Signature': 'sha256=' + signature,
+        },
+      }),
+      env
+    )
+    expect(received.status).toBe(204)
+    await reconcile()
+  }
   desk.setChannel('Channel::Email')
   desk.setMailSubject('  Cannot\n finish setup  ')
   desk.setStatus('open', 1797089000.5)
@@ -369,28 +470,43 @@ it('keeps email history scoped to the verified address when the ticket reopens',
       to_emails: ['customer@example.test'],
     },
   }
-  const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  const issue = await call(staff, '/api/staff/tickets/issue-claim', ref)
+  expect(issue.status).toBe(201)
+  const { code } = await issue.json<{ code: string }>()
   const codeMessage = emailReply(2, `Link this request with ${code}`)
   desk.setMessages([codeMessage, firstEmail])
-  const claimed = await claimChatwootTicket(db, desk.reader, {
-    code,
-    account: 'ctest1',
-    uid: 'signed-user',
-    name: 'Customer',
+  const requests = `/api/accounts/${account}/tickets`
+  const claim = await call(customer, requests + '/claim', { code })
+  expect(claim.status).toBe(201)
+  const {
+    ticket: { id },
+  } = await claim.json<{ ticket: { id: string } }>()
+  const path = `${requests}/${id}`
+  await reconcile()
+  const initial = await call(customer, path)
+  expect(initial.status).toBe(200)
+  expect(await initial.json()).toMatchObject({
+    ticket: {
+      title: 'Cannot finish setup',
+      channel: 'email',
+      state: 'open',
+      account,
+    },
+    messages: [{ body: firstEmail.content }, { body: codeMessage.content }],
   })
-  expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
-  expect(await getTicket(db, claimed.id)).toMatchObject({
-    title: 'Cannot finish setup',
-    channel: 'email',
-    state: 'open',
-    account: 'ctest1',
-  })
+  expect((await call(teammate, path)).status).toBe(404)
+  expect(
+    (await call(teammate, `/api/accounts/${otherAccount}/tickets/${id}`)).status
+  ).toBe(404)
 
   desk.setMessages([staffForward, staffReply, codeMessage, firstEmail])
   desk.setStatus('resolved', 1797089004.5)
-  await enqueueChatwootConversation(db, ref)
-  await processChatwootInbound(db, desk.reader)
-  expect((await getTicket(db, claimed.id))?.state).toBe('closed')
+  await statusEvent('resolved')
+  const closed = await call(customer, requests)
+  expect(closed.status).toBe(200)
+  expect(await closed.json()).toMatchObject({
+    tickets: [{ id, state: 'closed', channel: 'email' }],
+  })
 
   const followup = {
     ...message(5, 'The setup still fails.\n\n> Try the updated setup link.'),
@@ -435,11 +551,16 @@ it('keeps email history scoped to the verified address when the ticket reopens',
     firstEmail,
   ])
   desk.setStatus('open', 1797089009.5)
-  await enqueueChatwootConversation(db, ref)
-  await processChatwootInbound(db, desk.reader)
-  expect((await getTicket(db, claimed.id))?.state).toBe('open')
+  await statusEvent('open')
+  const reopened = await call(customer, path)
+  expect(reopened.status).toBe(200)
+  const thread = await reopened.json<{
+    ticket: { state: string }
+    messages: { body: string; kind: string }[]
+  }>()
+  expect(thread.ticket.state).toBe('open')
   expect(
-    (await ticketMessages(db, claimed.id)).map(({ body, kind }) => ({
+    thread.messages.map(({ body, kind }) => ({
       body,
       kind,
     }))
