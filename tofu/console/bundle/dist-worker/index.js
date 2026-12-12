@@ -1717,6 +1717,276 @@ function framedByDesk(csp, origin) {
 }
 __name(framedByDesk, "framedByDesk");
 
+// worker/support-tickets.ts
+var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
+var STATES = ["open", "waiting", "closed"];
+var TITLE_MAX = 120;
+var BODY_MAX = 4e3;
+var OPEN_MAX = 50;
+var MESSAGES_MAX = 200;
+var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+function newTicketId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
+}
+__name(newTicketId, "newTicketId");
+var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
+function toTicket(r) {
+  return {
+    id: r.id,
+    account: r.account_id,
+    box: r.box_id,
+    originBox: r.origin_box,
+    title: r.title,
+    state: r.state,
+    openedBy: r.opened_by,
+    openedName: r.opened_name,
+    source: r.source,
+    created: new Date(r.created_at).toISOString(),
+    updated: new Date(r.updated_at).toISOString()
+  };
+}
+__name(toTicket, "toTicket");
+async function readBody(request, keys, hint) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, hint);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, hint);
+  return value;
+}
+__name(readBody, "readBody");
+function text(value, max, what) {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (!v || v.length > max)
+    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
+  return v;
+}
+__name(text, "text");
+var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
+var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
+async function acceptsSessionOrigin(db) {
+  try {
+    await db.prepare(
+      "SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0"
+    ).all();
+    return true;
+  } catch (error) {
+    if (error instanceof Error && /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
+      error.message
+    ))
+      return false;
+    throw error;
+  }
+}
+__name(acceptsSessionOrigin, "acceptsSessionOrigin");
+function insertMessage(db, ticketId, input2, now) {
+  const { by, name, kind, body: body8, originSession } = input2;
+  if (kind === "agent" && originSession) {
+    return db.prepare(
+      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      originSession.key,
+      originSession.id,
+      originSession.revision
+    );
+  }
+  return db.prepare(
+    "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(ticketId, by, name, kind, body8, now);
+}
+__name(insertMessage, "insertMessage");
+async function createTicket(db, input2, now = Date.now()) {
+  const open3 = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
+  ).bind(input2.account).first();
+  if ((open3?.n ?? 0) >= OPEN_MAX)
+    throw new HttpError(
+      400,
+      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
+    );
+  const id2 = newTicketId();
+  const source = input2.kind === "agent" ? "agent" : "console";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+    ).bind(
+      id2,
+      input2.account,
+      input2.box,
+      input2.originBox,
+      input2.title,
+      input2.by,
+      input2.name,
+      source,
+      now,
+      now
+    ),
+    insertMessage(db, id2, input2, now),
+    ...input2.provisionInChatwoot ? [
+      db.prepare(
+        "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
+      ).bind(id2, `arcforge-ticket:${crypto.randomUUID()}`, now)
+    ] : []
+  ]);
+  return toTicket({
+    id: id2,
+    account_id: input2.account,
+    box_id: input2.box,
+    origin_box: input2.originBox,
+    title: input2.title,
+    state: "open",
+    opened_by: input2.by,
+    opened_name: input2.name,
+    source,
+    created_at: now,
+    updated_at: now
+  });
+}
+__name(createTicket, "createTicket");
+async function listTickets(db, filter, limit = 200) {
+  const where = [];
+  const args = [];
+  if (filter.account) {
+    where.push("account_id = ?");
+    args.push(filter.account);
+  }
+  if (filter.by) {
+    where.push("opened_by = ?");
+    args.push(filter.by);
+  }
+  if (filter.state) {
+    where.push("state = ?");
+    args.push(filter.state);
+  }
+  const rows2 = await db.prepare(
+    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
+  ).bind(...args, limit).all();
+  return rows2.results.map(toTicket);
+}
+__name(listTickets, "listTickets");
+async function getTicket(db, id2) {
+  if (!TICKET_ID.test(id2)) return null;
+  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id2).first();
+  return row ? toTicket(row) : null;
+}
+__name(getTicket, "getTicket");
+async function ticketMessages(db, id2, maySeeOrigin, sessionLink) {
+  return (await ticketMessagePage(db, id2, maySeeOrigin, sessionLink)).messages;
+}
+__name(ticketMessages, "ticketMessages");
+async function ticketMessagePage(db, id2, maySeeOrigin, sessionLink, before) {
+  const cursor = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
+  const at2 = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
+  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER;
+  if (before != null && !cursor || !Number.isSafeInteger(messageId))
+    throw new HttpError(400, "This message page is unavailable.");
+  const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
+  const rows2 = await db.prepare(
+    `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
+       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
+       ORDER BY at DESC, id DESC LIMIT ?`
+  ).bind(id2, at2, messageId, MESSAGES_MAX + 1).all();
+  const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
+  const oldest = page[0];
+  const messages2 = await Promise.all(
+    page.map(async (m) => {
+      const message2 = {
+        id: m.id,
+        author: m.author_name,
+        kind: m.author_kind,
+        body: m.body,
+        at: new Date(m.at).toISOString()
+      };
+      const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1];
+      if (m.author_kind === "agent" && origin && maySeeOrigin) {
+        if (await maySeeOrigin(origin)) {
+          message2.originBox = origin;
+          if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
+            message2.sessionLink = sessionLink?.(m.id);
+        } else message2.author = "OpenClaw";
+      }
+      return message2;
+    })
+  );
+  return {
+    messages: messages2,
+    ...oldest && rows2.results.length > MESSAGES_MAX ? { before: `${oldest.at}.${oldest.id}` } : {}
+  };
+}
+__name(ticketMessagePage, "ticketMessagePage");
+async function ticketMessageSession(db, ticket, messageId) {
+  if (!Number.isSafeInteger(messageId) || !await acceptsSessionOrigin(db))
+    return;
+  const row = await db.prepare(
+    "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
+  ).bind(ticket, messageId).first();
+  if (!row?.origin_session_id || !row.origin_session_key || !row.origin_session_revision)
+    return;
+  const box3 = AGENT_ORIGIN.exec(row.author_uid)?.[1];
+  const agent2 = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1];
+  if (box3 && agent2)
+    return {
+      box: box3,
+      agent: agent2,
+      session: row.origin_session_id,
+      revision: row.origin_session_revision
+    };
+}
+__name(ticketMessageSession, "ticketMessageSession");
+async function reply(db, ticket, input2, now = Date.now()) {
+  const count = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+  ).bind(ticket.id).first();
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      "This ticket is full. Open a new ticket and name this one."
+    );
+  await db.batch([
+    insertMessage(db, ticket.id, input2, now),
+    ticketStateWrite(
+      db,
+      ticket.id,
+      input2.state,
+      now,
+      input2.syncStatusInChatwoot
+    )
+  ]);
+}
+__name(reply, "reply");
+async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
+  await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
+}
+__name(setState, "setState");
+function ticketStateWrite(db, id2, state, now, syncStatusInChatwoot = false) {
+  return syncStatusInChatwoot ? db.prepare(
+    `
+        UPDATE support_tickets SET state = ?, updated_at = ?,
+          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+        WHERE id = ?
+      `
+  ).bind(state, now, crypto.randomUUID(), now, id2) : db.prepare(
+    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, now, id2);
+}
+__name(ticketStateWrite, "ticketStateWrite");
+async function setBox(db, id2, box3, now = Date.now()) {
+  await db.prepare(
+    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
+  ).bind(box3, now, id2).run();
+}
+__name(setBox, "setBox");
+
 // worker/chatwoot-api.ts
 var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -1747,7 +2017,7 @@ function retryAt(header) {
   return Number.isSafeInteger(time3) ? time3 : void 0;
 }
 __name(retryAt, "retryAt");
-var STATES = /* @__PURE__ */ new Map([
+var STATES2 = /* @__PURE__ */ new Map([
   ["open", "open"],
   ["pending", "waiting"],
   ["snoozed", "waiting"],
@@ -1782,8 +2052,8 @@ function textMessage(row, privateNote = false) {
   if (row.private !== privateNote || row.status === "failed") return void 0;
   const { id: id2, content, content_type, created_at, message_type } = row;
   const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
-  const deleted = row.content_attributes && object(row.content_attributes).deleted === true;
-  if (deleted || !direction || !positiveId(id2) || !timestamp(created_at) || typeof content !== "string" || !content.trim() || content_type !== "text" && content_type !== "incoming_email")
+  const attributes = row.content_attributes == null ? void 0 : object(row.content_attributes);
+  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id2) || !timestamp(created_at) || typeof content !== "string" || !content.trim() || content_type !== "text" && content_type !== "incoming_email")
     return void 0;
   const sourceId = row.source_id;
   const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
@@ -1875,7 +2145,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
   const reader = {
     async conversation(ref) {
       const payload = await request(conversationPath(ref));
-      const state = typeof payload.status === "string" ? STATES.get(payload.status) : void 0;
+      const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
       if (ref.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config.inboxIds.has(payload.inbox_id)))
         throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
       if (payload.id !== ref.conversationId || payload.account_id !== ref.accountId || !positiveId(payload.inbox_id) || ref.inboxId !== void 0 && payload.inbox_id !== ref.inboxId || !state || !timestamp(payload.updated_at))
@@ -1884,6 +2154,8 @@ function createChatwootReader(config, fetchImpl = fetch) {
       const sender = object(meta.sender);
       if (!positiveId(sender.id))
         throw new ChatwootApiError(502, "Chatwoot conversation has no contact");
+      const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
+      const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
       return {
         inboxId: payload.inbox_id,
         state,
@@ -1891,6 +2163,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
         lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
         contactId: sender.id,
         channel: typeof meta.channel === "string" ? meta.channel : null,
+        ...subject ? { emailSubject: subject } : {},
         verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
       };
     },
@@ -2128,7 +2401,7 @@ var CONVERSATION_EVENTS = /* @__PURE__ */ new Set([
   "conversation_status_changed"
 ]);
 var encoder2 = new TextEncoder();
-async function readBody(request) {
+async function readBody2(request) {
   if (!request.body) throw new ChatwootWebhookError(400, "missing webhook body");
   const reader = request.body.getReader();
   const chunks = [];
@@ -2155,7 +2428,7 @@ async function readBody(request) {
   }
   return body8;
 }
-__name(readBody, "readBody");
+__name(readBody2, "readBody");
 function record(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 }
@@ -2194,7 +2467,7 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   )?.[1];
   if (!config.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
     throw new ChatwootWebhookError(401, "invalid webhook signature");
-  const body8 = await readBody(request);
+  const body8 = await readBody2(request);
   const prefix = encoder2.encode(`${timestamp2}.`);
   const signed = new Uint8Array(prefix.length + body8.length);
   signed.set(prefix);
@@ -2566,276 +2839,6 @@ async function restoreProvisionedConversation(db, reader, ref) {
 }
 __name(restoreProvisionedConversation, "restoreProvisionedConversation");
 
-// worker/support-tickets.ts
-var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
-var STATES2 = ["open", "waiting", "closed"];
-var TITLE_MAX = 120;
-var BODY_MAX = 4e3;
-var OPEN_MAX = 50;
-var MESSAGES_MAX = 200;
-var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
-function newTicketId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes].map((b2) => ALPHABET[b2 % 32]).join("");
-}
-__name(newTicketId, "newTicketId");
-var COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
-function toTicket(r) {
-  return {
-    id: r.id,
-    account: r.account_id,
-    box: r.box_id,
-    originBox: r.origin_box,
-    title: r.title,
-    state: r.state,
-    openedBy: r.opened_by,
-    openedName: r.opened_name,
-    source: r.source,
-    created: new Date(r.created_at).toISOString(),
-    updated: new Date(r.updated_at).toISOString()
-  };
-}
-__name(toTicket, "toTicket");
-async function readBody2(request, keys, hint) {
-  let value;
-  try {
-    value = await request.json();
-  } catch {
-    throw new HttpError(400, hint);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
-    throw new HttpError(400, hint);
-  return value;
-}
-__name(readBody2, "readBody");
-function text(value, max, what) {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (!v || v.length > max)
-    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
-  return v;
-}
-__name(text, "text");
-var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
-var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
-async function acceptsSessionOrigin(db) {
-  try {
-    await db.prepare(
-      "SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0"
-    ).all();
-    return true;
-  } catch (error) {
-    if (error instanceof Error && /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
-      error.message
-    ))
-      return false;
-    throw error;
-  }
-}
-__name(acceptsSessionOrigin, "acceptsSessionOrigin");
-function insertMessage(db, ticketId, input2, now) {
-  const { by, name, kind, body: body8, originSession } = input2;
-  if (kind === "agent" && originSession) {
-    return db.prepare(
-      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(
-      ticketId,
-      by,
-      name,
-      kind,
-      body8,
-      now,
-      originSession.key,
-      originSession.id,
-      originSession.revision
-    );
-  }
-  return db.prepare(
-    "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(ticketId, by, name, kind, body8, now);
-}
-__name(insertMessage, "insertMessage");
-async function createTicket(db, input2, now = Date.now()) {
-  const open3 = await db.prepare(
-    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
-  ).bind(input2.account).first();
-  if ((open3?.n ?? 0) >= OPEN_MAX)
-    throw new HttpError(
-      400,
-      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
-    );
-  const id2 = newTicketId();
-  const source = input2.kind === "agent" ? "agent" : "console";
-  await db.batch([
-    db.prepare(
-      `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
-    ).bind(
-      id2,
-      input2.account,
-      input2.box,
-      input2.originBox,
-      input2.title,
-      input2.by,
-      input2.name,
-      source,
-      now,
-      now
-    ),
-    insertMessage(db, id2, input2, now),
-    ...input2.provisionInChatwoot ? [
-      db.prepare(
-        "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
-      ).bind(id2, `arcforge-ticket:${crypto.randomUUID()}`, now)
-    ] : []
-  ]);
-  return toTicket({
-    id: id2,
-    account_id: input2.account,
-    box_id: input2.box,
-    origin_box: input2.originBox,
-    title: input2.title,
-    state: "open",
-    opened_by: input2.by,
-    opened_name: input2.name,
-    source,
-    created_at: now,
-    updated_at: now
-  });
-}
-__name(createTicket, "createTicket");
-async function listTickets(db, filter, limit = 200) {
-  const where = [];
-  const args = [];
-  if (filter.account) {
-    where.push("account_id = ?");
-    args.push(filter.account);
-  }
-  if (filter.by) {
-    where.push("opened_by = ?");
-    args.push(filter.by);
-  }
-  if (filter.state) {
-    where.push("state = ?");
-    args.push(filter.state);
-  }
-  const rows2 = await db.prepare(
-    `SELECT ${COLUMNS} FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`
-  ).bind(...args, limit).all();
-  return rows2.results.map(toTicket);
-}
-__name(listTickets, "listTickets");
-async function getTicket(db, id2) {
-  if (!TICKET_ID.test(id2)) return null;
-  const row = await db.prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`).bind(id2).first();
-  return row ? toTicket(row) : null;
-}
-__name(getTicket, "getTicket");
-async function ticketMessages(db, id2, maySeeOrigin, sessionLink) {
-  return (await ticketMessagePage(db, id2, maySeeOrigin, sessionLink)).messages;
-}
-__name(ticketMessages, "ticketMessages");
-async function ticketMessagePage(db, id2, maySeeOrigin, sessionLink, before) {
-  const cursor = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
-  const at2 = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
-  const messageId = cursor ? Number(cursor[2]) : Number.MAX_SAFE_INTEGER;
-  if (before != null && !cursor || !Number.isSafeInteger(messageId))
-    throw new HttpError(400, "This message page is unavailable.");
-  const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
-  const rows2 = await db.prepare(
-    `SELECT id, author_uid, author_name, author_kind, body, at${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
-       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
-       ORDER BY at DESC, id DESC LIMIT ?`
-  ).bind(id2, at2, messageId, MESSAGES_MAX + 1).all();
-  const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
-  const oldest = page[0];
-  const messages2 = await Promise.all(
-    page.map(async (m) => {
-      const message2 = {
-        id: m.id,
-        author: m.author_name,
-        kind: m.author_kind,
-        body: m.body,
-        at: new Date(m.at).toISOString()
-      };
-      const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1];
-      if (m.author_kind === "agent" && origin && maySeeOrigin) {
-        if (await maySeeOrigin(origin)) {
-          message2.originBox = origin;
-          if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
-            message2.sessionLink = sessionLink?.(m.id);
-        } else message2.author = "OpenClaw";
-      }
-      return message2;
-    })
-  );
-  return {
-    messages: messages2,
-    ...oldest && rows2.results.length > MESSAGES_MAX ? { before: `${oldest.at}.${oldest.id}` } : {}
-  };
-}
-__name(ticketMessagePage, "ticketMessagePage");
-async function ticketMessageSession(db, ticket, messageId) {
-  if (!Number.isSafeInteger(messageId) || !await acceptsSessionOrigin(db))
-    return;
-  const row = await db.prepare(
-    "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
-  ).bind(ticket, messageId).first();
-  if (!row?.origin_session_id || !row.origin_session_key || !row.origin_session_revision)
-    return;
-  const box3 = AGENT_ORIGIN.exec(row.author_uid)?.[1];
-  const agent2 = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1];
-  if (box3 && agent2)
-    return {
-      box: box3,
-      agent: agent2,
-      session: row.origin_session_id,
-      revision: row.origin_session_revision
-    };
-}
-__name(ticketMessageSession, "ticketMessageSession");
-async function reply(db, ticket, input2, now = Date.now()) {
-  const count = await db.prepare(
-    "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
-  ).bind(ticket.id).first();
-  if ((count?.n ?? 0) >= MESSAGES_MAX)
-    throw new HttpError(
-      400,
-      "This ticket is full. Open a new ticket and name this one."
-    );
-  await db.batch([
-    insertMessage(db, ticket.id, input2, now),
-    ticketStateWrite(
-      db,
-      ticket.id,
-      input2.state,
-      now,
-      input2.syncStatusInChatwoot
-    )
-  ]);
-}
-__name(reply, "reply");
-async function setState(db, id2, state, now = Date.now(), syncStatusInChatwoot = false) {
-  await ticketStateWrite(db, id2, state, now, syncStatusInChatwoot).run();
-}
-__name(setState, "setState");
-function ticketStateWrite(db, id2, state, now, syncStatusInChatwoot = false) {
-  return syncStatusInChatwoot ? db.prepare(
-    `
-        UPDATE support_tickets SET state = ?, updated_at = ?,
-          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
-        WHERE id = ?
-      `
-  ).bind(state, now, crypto.randomUUID(), now, id2) : db.prepare(
-    "UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, now, id2);
-}
-__name(ticketStateWrite, "ticketStateWrite");
-async function setBox(db, id2, box3, now = Date.now()) {
-  await db.prepare(
-    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
-  ).bind(box3, now, id2).run();
-}
-__name(setBox, "setBox");
-
 // worker/chatwoot-claims.ts
 var CODE = /^[a-f0-9]{32}$/;
 var LIFETIME = 24 * 60 * 6e4;
@@ -2937,7 +2940,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     throw unavailable();
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
-  const title = stored.channel === "email" ? "Email support request" : "SMS support request";
+  const title = stored.channel === "email" ? current2.emailSubject || "Email support request" : "SMS support request";
   const [take] = await db.batch([
     db.prepare(
       `
@@ -34954,7 +34957,7 @@ async function recoveryRoute(request, ctx) {
   }
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
-  const body8 = await readBody2(
+  const body8 = await readBody(
     request,
     ["kind", "id", "attemptedAt", "checked"],
     "Select a send to review."
@@ -34980,7 +34983,7 @@ async function issueClaimRoute(request, ctx) {
   const desk = ctx.chatwootClaims?.();
   if (!ctx.data || !desk)
     throw new HttpError(404, "Support inbox is not connected.");
-  const body8 = await readBody2(
+  const body8 = await readBody(
     request,
     ["accountId", "inboxId", "conversationId"],
     "Send the Chatwoot conversation."
@@ -35006,7 +35009,7 @@ async function claimRoute(request, ctx, account2) {
   await authorize(ctx.dir, ctx.identity, account2, "support.tickets");
   const desk = ctx.chatwootClaims?.();
   if (!desk) throw new HttpError(404, "Support inbox is not connected.");
-  const body8 = await readBody2(request, ["code"], "Send a support code.");
+  const body8 = await readBody(request, ["code"], "Send a support code.");
   if (typeof body8.code !== "string" || body8.code.length > 64)
     throw new HttpError(400, "Enter a support code.");
   const ticket = await claimChatwootTicket(ctx.data.system(), desk.reader, {
@@ -35081,7 +35084,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody2(
+    const v2 = await readBody(
       request,
       ["title", "body", "box"],
       "send {title, body, box?}"
@@ -35117,7 +35120,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody2(request, ["body"], "send {body}");
+    const v2 = await readBody(request, ["body"], "send {body}");
     await reply(db, ticket, {
       by: uid2,
       name: ctx.identity.name || "Customer",
@@ -35142,7 +35145,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody2(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
   if ("box" in v) {
     if (role === "member" || "state" in v) throw new HttpError(403, "forbidden");
     const box3 = await accountBox(ctx, account2, v.box);
@@ -35166,7 +35169,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const s = ctx.url.searchParams.get("state");
-    const state2 = STATES2.find((x) => x === s);
+    const state2 = STATES.find((x) => x === s);
     return json({ tickets: await listTickets(db, { state: state2 }) });
   }
   const ticket = await getTicket(db, ticketId);
@@ -35183,14 +35186,14 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
     );
   const pickState = /* @__PURE__ */ __name((value, fallback) => {
     if (value === void 0 && fallback) return fallback;
-    const state2 = STATES2.find((x) => x === value);
+    const state2 = STATES.find((x) => x === value);
     if (!state2) throw new HttpError(400, "state is open, waiting or closed");
     return state2;
   }, "pickState");
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await readBody2(request, ["body", "state"], "send {body, state?}");
+    const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
     const state2 = pickState(v2.state, "waiting");
     await reply(db, ticket, {
       by: ctx.identity.uid,
@@ -35216,7 +35219,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId) {
     });
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await readBody2(request, ["state", "box"], "send {state} or {box}");
+  const v = await readBody(request, ["state", "box"], "send {state} or {box}");
   if ("box" in v) {
     if ("state" in v) throw new HttpError(400, "send {state} or {box}");
     const box3 = await accountBox(ctx, ticket.account, v.box);

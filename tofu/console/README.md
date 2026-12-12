@@ -442,6 +442,22 @@ The bridge runs with or without the website widget.
 4. Check a signed-in request and an OpenClaw request. Verify staff replies, closure and reopening in both systems. For an email or SMS request, generate a code from the Chatwoot panel or Staff → Tickets. Send the code in that conversation and redeem it from the intended account's Support page.
 5. For a send with an uncertain outcome, open Staff → Tickets. After 15 minutes the review list links to the relevant Chatwoot conversation or contact. Check the desk before retrying. Platform checks for a receipt again before it queues another attempt.
 
+#### Support email
+
+Configure the support mailbox to forward incoming mail to its Chatwoot email
+inbox. If SendGrid sends the replies, configure custom SMTP on that inbox with
+`smtp.sendgrid.net`, port `587` with STARTTLS, username `apikey`, and a dedicated
+Mail Send key as the password. Use a verified support sender address.
+[Chatwoot email inbox guide](https://www.chatwoot.com/blog/better-email-tables-forwarding-quoted-text-and-subjects)
+[SendGrid SMTP guide](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/integrating-with-the-smtp-api)
+
+For the live check, send a fresh email from a test mailbox, redeem the link code
+in the intended Platform account, and confirm the subject and first message
+appear on its Support page. Reply from Chatwoot, verify delivery to the mailbox
+and visibility on the ticket, then close the ticket. Reply to the same email
+thread from the test mailbox and verify the existing ticket reopens. Confirm a
+staff-only note and a staff forward are both absent from the customer history.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`

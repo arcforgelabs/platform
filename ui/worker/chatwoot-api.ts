@@ -1,6 +1,6 @@
 import type { ChatwootSyncHint } from './chatwoot-webhook'
 import { deskOrigin, hmac } from './support-desk'
-import type { TicketState } from './support-tickets'
+import { TITLE_MAX, type TicketState } from './support-tickets'
 
 export type ChatwootConversation = {
   inboxId: number
@@ -10,6 +10,7 @@ export type ChatwootConversation = {
   contactId: number
   verifiedIdentifier: string | null
   channel: string | null
+  emailSubject?: string
 }
 
 export type ChatwootPublicMessage = {
@@ -121,10 +122,11 @@ function textMessage(
   const { id, content, content_type, created_at, message_type } = row
   const direction =
     message_type === 0 ? 'incoming' : message_type === 1 ? 'outgoing' : null
-  const deleted =
-    row.content_attributes && object(row.content_attributes).deleted === true
+  const attributes =
+    row.content_attributes == null ? undefined : object(row.content_attributes)
   if (
-    deleted ||
+    attributes?.deleted === true ||
+    attributes?.forwarded_message_id != null ||
     !direction ||
     !positiveId(id) ||
     !timestamp(created_at) ||
@@ -279,6 +281,14 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
       const sender = object(meta.sender)
       if (!positiveId(sender.id))
         throw new ChatwootApiError(502, 'Chatwoot conversation has no contact')
+      const emailSubject =
+        meta.channel === 'Channel::Email'
+          ? object(payload.additional_attributes ?? {}).mail_subject
+          : undefined
+      const subject =
+        typeof emailSubject === 'string'
+          ? emailSubject.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX).trim()
+          : ''
       return {
         inboxId: payload.inbox_id,
         state,
@@ -288,6 +298,7 @@ export function createChatwootReader(config: Config, fetchImpl = fetch) {
           : null,
         contactId: sender.id,
         channel: typeof meta.channel === 'string' ? meta.channel : null,
+        ...(subject ? { emailSubject: subject } : {}),
         verifiedIdentifier:
           meta.hmac_verified === true &&
           typeof sender.identifier === 'string' &&

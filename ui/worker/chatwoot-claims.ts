@@ -145,7 +145,9 @@ export async function claimChatwootTicket(
   const ticket = newTicketId()
   const claimedAt = Math.max(now, Date.now())
   const title =
-    stored.channel === 'email' ? 'Email support request' : 'SMS support request'
+    stored.channel === 'email'
+      ? current.emailSubject || 'Email support request'
+      : 'SMS support request'
   const [take] = await db.batch([
     db
       .prepare(

@@ -94,6 +94,14 @@ describe('Chatwoot conversation reader', () => {
             message(33, { private: undefined }),
             message(34, { content_attributes: { deleted: true } }),
             message(35, { status: 'failed' }),
+            message(36, {
+              private: false,
+              content: 'A staff forward to a third party',
+              content_attributes: {
+                forwarded_message_id: 28,
+                to_emails: ['partner@example.test'],
+              },
+            }),
           ],
         })
       )

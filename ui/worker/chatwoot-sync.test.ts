@@ -89,6 +89,7 @@ function chatwoot() {
     inbox_id: 7,
     status: 'resolved',
     updated_at: 1797089000.25,
+    additional_attributes: { mail_subject: '' },
     meta: { sender: { id: 500 }, channel: 'Channel::Api' },
   }
   let messages = [
@@ -167,6 +168,12 @@ function chatwoot() {
     setChannel(channel: string) {
       snapshot = { ...snapshot, meta: { ...snapshot.meta, channel } }
     },
+    setMailSubject(subject: string) {
+      snapshot = {
+        ...snapshot,
+        additional_attributes: { mail_subject: subject },
+      }
+    },
     dropMessageReceipt() {
       dropReply = true
     },
@@ -228,6 +235,67 @@ it('links one email conversation after a signed-in account redeems its code', as
   await expect(issueChatwootClaim(db, desk.reader, ref)).rejects.toThrow(
     'already linked'
   )
+})
+
+it('keeps customer email replies in the same ticket while excluding staff forwards', async () => {
+  const desk = chatwoot()
+  desk.setChannel('Channel::Email')
+  desk.setMailSubject('  Cannot\n finish setup  ')
+  desk.setStatus('open', 1797089000.5)
+  const firstEmail = {
+    ...message(1, 'I cannot finish setup.'),
+    message_type: 0,
+    content_type: 'incoming_email',
+  }
+  const staffReply = message(2, 'Try the updated setup link.')
+  const staffForward = {
+    ...message(3, 'Internal escalation for the supplier'),
+    content_attributes: {
+      forwarded_message_id: 1,
+      to_emails: ['supplier@example.test'],
+    },
+  }
+  desk.setMessages([firstEmail])
+  const { code } = await issueChatwootClaim(db, desk.reader, ref)
+  const claimed = await claimChatwootTicket(db, desk.reader, {
+    code,
+    account: 'ctest1',
+    uid: 'signed-user',
+    name: 'Customer',
+  })
+  expect(await processChatwootInbound(db, desk.reader)).toBe('processed')
+  expect(await getTicket(db, claimed.id)).toMatchObject({
+    title: 'Cannot finish setup',
+    state: 'open',
+    account: 'ctest1',
+  })
+
+  desk.setMessages([staffForward, staffReply, firstEmail])
+  desk.setStatus('resolved', 1797089003.5)
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, claimed.id))?.state).toBe('closed')
+
+  const followup = {
+    ...message(4, 'The setup still fails.'),
+    message_type: 0,
+    content_type: 'incoming_email',
+  }
+  desk.setMessages([followup, staffForward, staffReply, firstEmail])
+  desk.setStatus('open', 1797089004.5)
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, claimed.id))?.state).toBe('open')
+  expect(
+    (await ticketMessages(db, claimed.id)).map(({ body, kind }) => ({
+      body,
+      kind,
+    }))
+  ).toEqual([
+    { body: firstEmail.content, kind: 'customer' },
+    { body: staffReply.content, kind: 'staff' },
+    { body: followup.content, kind: 'customer' },
+  ])
 })
 
 it('replaces an SMS code and rejects expiry or changes to the remote contact', async () => {
