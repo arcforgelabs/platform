@@ -1,0 +1,211 @@
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { createChatwootReader } from './chatwoot-api'
+import { enqueueChatwootConversation } from './chatwoot-inbound'
+import {
+  CHATWOOT_INBOUND_CRON,
+  linkChatwootTicket,
+  processChatwootInbound,
+} from './chatwoot-sync'
+import type { ConsoleDb } from './db'
+import worker, { type Env } from './index'
+import { migratedD1 } from './pg/d1-migrated'
+import { createTicket, getTicket, ticketMessages } from './support-tickets'
+
+const ref = { accountId: 42, inboxId: 7, conversationId: 113 }
+let fixture: Awaited<ReturnType<typeof migratedD1>>
+let db: ConsoleDb
+
+beforeAll(async () => {
+  fixture = await migratedD1('chatwoot-sync')
+  db = fixture.d1
+}, 60_000)
+
+afterAll(async () => {
+  await fixture?.dispose()
+})
+
+beforeEach(async () => {
+  for (const table of [
+    'support_chatwoot_inbound',
+    'support_chatwoot_links',
+    'support_messages',
+    'support_tickets',
+  ])
+    await db.prepare(`DELETE FROM ${table}`).run()
+})
+
+function ticket(account = 'ctest1') {
+  return createTicket(db, {
+    account,
+    box: null,
+    originBox: null,
+    title: 'Console support request',
+    body: 'Customer asks for help.',
+    by: 'fixture-user',
+    name: 'Customer',
+    kind: 'customer',
+  })
+}
+
+function message(id: number, body: string, privateMessage = false) {
+  return {
+    id,
+    inbox_id: 7,
+    conversation_id: 113,
+    private: privateMessage,
+    message_type: 1,
+    content_type: 'text',
+    content: body,
+    created_at: 1797089000 + id,
+  }
+}
+
+function chatwoot() {
+  let snapshot = {
+    id: 113,
+    account_id: 42,
+    inbox_id: 7,
+    status: 'resolved',
+    updated_at: 1797089000.25,
+    meta: { sender: { id: 500 } },
+  }
+  let messages = [
+    message(1, 'Staff replied.'),
+    message(2, 'Private staff note.', true),
+  ]
+  let duringRead: (() => Promise<void>) | undefined
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    const url = new URL(input.toString())
+    if (!url.pathname.endsWith('/messages')) return Response.json(snapshot)
+    if (duringRead) {
+      const callback = duringRead
+      duringRead = undefined
+      await callback()
+    }
+    return Response.json({
+      payload: url.searchParams.has('before') ? [] : messages,
+    })
+  })
+  return {
+    reader: createChatwootReader(
+      {
+        origin: 'https://chatwoot.example',
+        token: 'fixture-token',
+        accountId: 42,
+        inboxIds: new Set([7]),
+      },
+      fetcher
+    ),
+    setStatus(status: string, updatedAt: number) {
+      snapshot = { ...snapshot, status, updated_at: updatedAt }
+    },
+    setMessages(value: ReturnType<typeof message>[]) {
+      messages = value
+    },
+    setContact(id: number) {
+      snapshot = { ...snapshot, meta: { sender: { id } } }
+    },
+    onMessageRead(callback: () => Promise<void>) {
+      duringRead = callback
+    },
+    fetcher,
+  }
+}
+
+it('projects public messages, deduplicates replay, and reflects closure and reopening', async () => {
+  const initial = await ticket()
+  const other = await ticket('ctest2')
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  vi.stubGlobal('fetch', desk.fetcher)
+  try {
+    await worker.scheduled(
+      { cron: CHATWOOT_INBOUND_CRON } as ScheduledController,
+      {
+        CHECKOUT_DB: fixture.d1,
+        CHATWOOT_BRIDGE_URL: 'https://chatwoot.example',
+        CHATWOOT_BRIDGE_API_TOKEN: 'fixture-token',
+        CHATWOOT_BRIDGE_ACCOUNT_ID: '42',
+        CHATWOOT_BRIDGE_INBOX_IDS: '7',
+      } as Env
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  expect((await getTicket(db, initial.id))?.state).toBe('closed')
+  expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+    'Staff replied.',
+  ])
+  expect((await ticketMessages(db, other.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+  ])
+
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect(await ticketMessages(db, initial.id)).toHaveLength(2)
+
+  desk.setStatus('open', 1797089001)
+  desk.setMessages([
+    message(1, 'Now private.', true),
+    message(3, 'Staff reopened the request.'),
+  ])
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('open')
+  expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+    'Staff reopened the request.',
+  ])
+
+  desk.setStatus('resolved', 1797089000.25)
+  desk.setMessages([message(1, 'Stale staff reply.')])
+  await enqueueChatwootConversation(db, ref)
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('open')
+  expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+    'Staff reopened the request.',
+  ])
+})
+
+it('rejects a snapshot superseded by a webhook during pagination', async () => {
+  const initial = await ticket()
+  const desk = chatwoot()
+  await linkChatwootTicket(db, ref, initial, 500)
+  desk.onMessageRead(() => enqueueChatwootConversation(db, ref))
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('open')
+  expect(await ticketMessages(db, initial.id)).toHaveLength(1)
+
+  await processChatwootInbound(db, desk.reader)
+  expect((await getTicket(db, initial.id))?.state).toBe('closed')
+  expect(await ticketMessages(db, initial.id)).toHaveLength(2)
+})
+
+it('keeps unmatched conversations pending and refuses mismatched accounts and contact changes', async () => {
+  const initial = await ticket()
+  const other = await ticket('ctest2')
+  const desk = chatwoot()
+  await enqueueChatwootConversation(db, ref)
+  await expect(processChatwootInbound(db, desk.reader)).resolves.toBe(
+    'unmatched'
+  )
+  expect(desk.fetcher).not.toHaveBeenCalled()
+
+  await expect(
+    linkChatwootTicket(db, ref, { ...initial, account: other.account }, 500)
+  ).rejects.toThrow('cannot be linked')
+  await linkChatwootTicket(db, ref, initial, 500)
+  await expect(linkChatwootTicket(db, ref, other, 500)).rejects.toThrow(
+    'cannot be linked'
+  )
+  desk.setContact(501)
+  await expect(processChatwootInbound(db, desk.reader)).rejects.toMatchObject({
+    status: 409,
+  })
+  expect(desk.fetcher).toHaveBeenCalledTimes(1)
+  expect((await ticketMessages(db, initial.id)).map((m) => m.body)).toEqual([
+    'Customer asks for help.',
+  ])
+})

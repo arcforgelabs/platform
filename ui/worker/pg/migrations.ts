@@ -165,4 +165,29 @@ CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
 `,
   },
+  {
+    version: 7,
+    d1: ['0031'],
+    sql: `
+CREATE TABLE support_chatwoot_links (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  remote_updated_at DOUBLE PRECISION,
+  applied_revision TEXT,
+  UNIQUE (account_id, conversation_id)
+);
+ALTER TABLE support_messages ADD COLUMN chatwoot_message_id BIGINT;
+ALTER TABLE support_messages ADD COLUMN chatwoot_seen_revision TEXT;
+CREATE UNIQUE INDEX support_messages_chatwoot_id
+  ON support_messages (ticket_id, chatwoot_message_id);
+ALTER TABLE support_chatwoot_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_links TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
+`,
+  },
 ]

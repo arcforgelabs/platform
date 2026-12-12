@@ -12,7 +12,7 @@ export type ChatwootInboundEnv = {
   CHATWOOT_BRIDGE_INBOX_IDS?: string
 }
 
-type ClaimedConversation = ChatwootSyncHint & {
+export type ClaimedConversation = ChatwootSyncHint & {
   leaseToken: string
   revision: string
 }
@@ -139,6 +139,16 @@ function chatwootId(value: string): number | undefined {
     : undefined
 }
 
+export function chatwootBridgeScope(env: ChatwootInboundEnv) {
+  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? '')
+  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? '')
+    .split(',')
+    .map((id) => chatwootId(id.trim()))
+  return accountId && inboxIds.every((id) => id !== undefined)
+    ? { accountId, inboxIds: new Set(inboxIds) }
+    : undefined
+}
+
 export async function handleChatwootInbound(
   request: Request,
   env: ChatwootInboundEnv,
@@ -146,19 +156,15 @@ export async function handleChatwootInbound(
   now = Date.now()
 ): Promise<Response> {
   const secret = env.CHATWOOT_WEBHOOK_SECRET
-  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? '')
-  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? '')
-    .split(',')
-    .map((id) => chatwootId(id.trim()))
-  if (!secret || !accountId || !inboxIds.every((id) => id !== undefined))
-    return json({ error: 'not found' }, 404)
+  const scope = chatwootBridgeScope(env)
+  if (!secret || !scope) return json({ error: 'not found' }, 404)
   if (request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
 
   try {
     const reference = await receiveChatwootWebhook(
       request,
-      { secret, accountId, inboxIds: new Set(inboxIds) },
+      { secret, ...scope },
       Math.floor(now / 1000)
     )
     if (reference) {

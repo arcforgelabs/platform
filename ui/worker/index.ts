@@ -25,10 +25,12 @@ import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
+import { handleChatwootInbound } from './chatwoot-inbound'
 import {
-  handleChatwootInbound,
-  type ChatwootInboundEnv,
-} from './chatwoot-inbound'
+  CHATWOOT_INBOUND_CRON,
+  flushChatwootInbound,
+  type ChatwootSyncEnv,
+} from './chatwoot-sync'
 import {
   handleCheckout,
   flushCheckoutOutbox,
@@ -144,7 +146,7 @@ export interface Env
   extends
     BoxStatusEnv,
     CheckoutEnv,
-    ChatwootInboundEnv,
+    ChatwootSyncEnv,
     ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
@@ -716,6 +718,12 @@ export default {
       return
     }
     // The outbox calls outside services, then writes: not during the freeze.
-    if (consoleData(env) && !frozen(env)) await flushCheckoutOutbox(env)
+    const data = consoleData(env)
+    if (!data || frozen(env)) return
+    if (event.cron === CHATWOOT_INBOUND_CRON) {
+      await flushChatwootInbound(env, data.system())
+      return
+    }
+    await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>
