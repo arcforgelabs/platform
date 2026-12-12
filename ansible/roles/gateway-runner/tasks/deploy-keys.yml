@@ -23,6 +23,13 @@
   loop: "{{ platform_deploy_keys }}"
   loop_control:
     label: "{{ item.name }}"
+  register: platform_deploy_key_creation
+
+- name: Select deploy keys available for inspection
+  ansible.builtin.set_fact:
+    platform_deploy_keys_available: >-
+      {{ platform_deploy_key_creation.results | rejectattr('changed') | map(attribute='item') | list
+         if ansible_check_mode else platform_deploy_keys }}
 
 - name: Keep each private key root-only
   ansible.builtin.file:
@@ -30,14 +37,14 @@
     owner: "{{ platform_deploy_key_owner }}"
     group: "{{ platform_deploy_key_group }}"
     mode: "0600"
-  loop: "{{ platform_deploy_keys }}"
+  loop: "{{ platform_deploy_keys_available }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Read each public half
   ansible.builtin.slurp:
     src: "{{ platform_deploy_key_dir }}/{{ item.name }}.pub"
-  loop: "{{ platform_deploy_keys }}"
+  loop: "{{ platform_deploy_keys_available }}"
   loop_control:
     label: "{{ item.name }}"
   register: platform_deploy_key_pubs
@@ -104,7 +111,7 @@
 - name: Look for each stack's plan and apply files
   ansible.builtin.stat:
     path: "{{ platform_secrets_dir }}/{{ item.1 }}/{{ item.0.stack }}.env"
-  loop: "{{ platform_deploy_keys | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
+  loop: "{{ platform_deploy_keys_available | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
   loop_control:
     label: "{{ item.1 }}/{{ item.0.stack }}.env"
   register: platform_deploy_key_envs
