@@ -131,14 +131,11 @@
 - name: Set the agent and CLI
   ansible.builtin.set_fact:
     openclaw_gateway_agent_id: >-
-      {{ openclaw_gateway_identity.agent_id | default((openclaw_gateway_identity.agent_name | trim | lower
-         | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64]) }}
+      {{ openclaw_gateway_identity.agent_id | default('main')
+         if openclaw_gateway_profile == 'customer' else openclaw_gateway_identity.agent_id }}
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
 
-# An imported agent keeps its own id (platform-customer-gateway import,
-# docs/plans/agent-backup-import.md): stock OpenClaw cannot rename an agent,
-# so the box takes the archive's id. The import job writes it to the keys
-# folder, outside the state folder, and every later run reads it here.
+# The import job records the archive's agent ID outside the state folder.
 - name: Read the id of an imported agent
   ansible.builtin.slurp:
     src: "{{ openclaw_gateway_home }}/.arcforge/agent-id"
@@ -153,6 +150,39 @@
     - openclaw_gateway_profile == 'customer'
     - openclaw_gateway_imported_agent.content is defined
     - openclaw_gateway_imported_agent.content | b64decode | trim is match('^[a-z0-9][a-z0-9_-]{0,63}$')
+
+# Older boxes used the name to derive the agent ID. Resolve it from the
+# existing roster so a display-name change cannot move history or routing.
+- name: Read the customer Gateway's existing roster
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+  register: openclaw_gateway_roster_raw
+  failed_when: false
+  no_log: true
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_imported_agent.content | default('') | b64decode | trim is not match('^[a-z0-9][a-z0-9_-]{0,63}$')
+
+- name: Keep the customer Gateway's existing primary agent ID
+  ansible.builtin.set_fact:
+    openclaw_gateway_agent_id: >-
+      {%- set config = openclaw_gateway_roster_raw.content | b64decode | from_json -%}
+      {%- set agents = config.agents | default({}) -%}
+      {%- set entries = agents.entries | default({}) -%}
+      {%- set roster = entries | dict2items(key_name='id', value_name='entry')
+          if entries else (agents.list | default([])) -%}
+      {%- set defaults = (roster | selectattr('entry.default', 'defined') | selectattr('entry.default') | list)
+          if entries else (roster | selectattr('default', 'defined') | selectattr('default') | list) -%}
+      {%- set bound = config.gateway.roles.definitions.member.agents | default([]) -%}
+      {%- set assigned = (roster | selectattr('id', 'equalto', bound[0]) | list)
+          if bound is sequence and bound is not string and bound | length == 1 else [] -%}
+      {%- set legacy_id = (openclaw_gateway_identity.agent_name | trim | lower
+          | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64] -%}
+      {%- set existing_id = openclaw_gateway_identity.agent_id | default(legacy_id) -%}
+      {%- set existing = roster | selectattr('id', 'equalto', existing_id) | list -%}
+      {{ (assigned or existing or defaults or roster or [{'id': 'main'}])[0].id }}
+  when: openclaw_gateway_roster_raw.content is defined
+  no_log: true
 
 - name: Use the team's verified source entry point, not an older package on PATH
   ansible.builtin.set_fact:

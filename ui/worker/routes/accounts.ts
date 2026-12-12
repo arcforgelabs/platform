@@ -59,6 +59,7 @@ export interface OrdersPort {
     uid: string
     sku: string
     agentName: string
+    previousDefaultAgentName?: string
     requestId: string
   }): Promise<{ order_id: string }>
   resume(
@@ -218,6 +219,7 @@ async function firstBox(
       uid,
       sku: input.sku,
       agentName,
+      ...previousDefault(input),
       requestId: input.request_id,
     }),
     201
@@ -227,11 +229,8 @@ async function firstBox(
 const AGENT_ERROR =
   'Name the agent with 1 to 40 letters, digits, spaces or dashes'
 
-// A buyer does not name the agent at purchase: naming slows the purchase
-// down (Samuel, 17 Nov 2026). OpenClaw has no name generator, so the order
-// takes a name from this short list. The pick comes from the purchase
-// request ID, so a retried request gets the same name.
-export const AGENT_NAMES = [
+// The previous pool is only used to recognize in-flight checkout retries.
+const PREVIOUS_NAMES = [
   'Aspen',
   'Banjo',
   'Cove',
@@ -250,13 +249,47 @@ export const AGENT_NAMES = [
   'Wren',
 ] as const
 
-export function defaultAgentName(requestId: string): string {
-  return AGENT_NAMES[parseInt(requestId.slice(0, 8), 16) % AGENT_NAMES.length]
+const AGENT_NAMES = [
+  'Rock Lobster',
+  'Clawdia',
+  'Coral',
+  'Crabcake',
+  'Pincer',
+  'Barnacle',
+  'Scuttle',
+  'Mantis',
+  'Snapper',
+  'Pebble',
+  'Reef',
+  'Tidepool',
+  'Shelly',
+  'Lobster Roll',
+  'Crusty',
+  'Crawdad',
+] as const
+
+function pickName(requestId: string, pool: readonly string[]): string {
+  return pool[parseInt(requestId.slice(0, 8), 16) % pool.length]
+}
+
+function unnamed(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && !value.trim())
+}
+
+function previousDefault(input: Record<string, unknown>) {
+  return unnamed(input.agent_name)
+    ? {
+        previousDefaultAgentName: pickName(
+          input.request_id as string,
+          PREVIOUS_NAMES
+        ),
+      }
+    : {}
 }
 
 function agent(input: Record<string, unknown>): string | null {
-  if (input.agent_name === undefined)
-    return defaultAgentName(input.request_id as string)
+  if (unnamed(input.agent_name))
+    return pickName(input.request_id as string, AGENT_NAMES)
   const name =
     typeof input.agent_name === 'string' ? input.agent_name.trim() : ''
   return AGENT.test(name) ? name : null
@@ -302,6 +335,7 @@ async function orderRoute(
     uid: ctx.identity.uid,
     sku: input.sku,
     agentName,
+    ...previousDefault(input),
     requestId: input.request_id,
   })
   await audit(ctx, accountId, 'order.create', made.order_id)

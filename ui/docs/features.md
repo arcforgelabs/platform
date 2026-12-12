@@ -69,6 +69,22 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 
 ### Customer accounts
 
+#### Agent names
+
+The Create agent form accepts an optional name. A blank field lets Platform
+pick an OpenClaw-themed name and save it with the order. New managed Gateways
+use OpenClaw's default `main` ID and set the display name through
+`openclaw agents set-identity`. Existing Gateways take their agent ID from
+their saved roster or import record.
+
+Owners and admins can edit the name on the Agents card. Platform shows the
+current name while the Gateway applies the request. On a Gateway with the
+Arc Forge connector enrolled, a name saved in OpenClaw also updates the
+Platform card and account's agent list. Until enrollment, the card edits
+the Platform name. In OpenClaw chat, ask to change this
+agent's display name and approve the saved change if OpenClaw asks.
+Settings → Agents → Overview → Identity is the direct OpenClaw editor.
+
 Roles are read live from Keycloak (`worker/authz.ts`, `worker/keycloak.ts`).
 Every write passes the write guard: the console's own origin, JSON, at most
 8 KB. Each part adds rows to its own table.

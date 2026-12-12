@@ -431,7 +431,7 @@ class Batch:
             self.errors = None
 
 
-def attended(*args):
+def attended(*args, delivery=None):
     if BATCH is not None:
         BATCH.step(args)
         return
@@ -441,6 +441,11 @@ def attended(*args):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
     print(f"platform-order-setup: approval process {child.pid}", file=sys.stderr, flush=True)
+    if delivery is not None:
+        try:
+            delivery(child, args[0])
+        except (OSError, ValueError) as error:
+            raise Stopped(None, f" ({args[0]}, private terminal)", args[0]) from error
     code = child.wait()
     if code:
         raise Stopped(code, f" ({args[0]})", args[0])
@@ -633,13 +638,13 @@ def saved_plan(dest, *, sure_only=False):
     return names
 
 
-def revoke_bootstrap(marker, path):
+def revoke_bootstrap(marker, path, *, delivery=None):
     """End the 1 hour token that the marker names; the marker goes only after that."""
     name = json.loads(private(marker)).get("token", "")
     if not re.fullmatch(r"platform-1166-bootstrap-[0-9a-f]{32}", name):
         raise Refused("the marker names no token of this job")
     try:
-        attended(*bootstrap_revoke(name))
+        attended(*bootstrap_revoke(name), delivery=delivery)
     finally:
         if os.path.lexists(path):
             os.unlink(path)  # the broad key never stays on disk
@@ -671,7 +676,7 @@ def bootstrap_revoke(name):
     return ["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"]
 
 
-def state_buckets(dest, name=None, *, sure_only=False):
+def state_buckets(dest, name=None, *, sure_only=False, delivery=None):
     custody()
     marker = JOB / "state-buckets.pending"
     path = JOB / "bootstrap.env"
@@ -682,7 +687,7 @@ def state_buckets(dest, name=None, *, sure_only=False):
     if os.path.lexists(marker):
         # An earlier run made its token and did not end it. End it now; the
         # buckets wait for the next run.
-        revoke_bootstrap(marker, path)
+        revoke_bootstrap(marker, path, delivery=delivery)
         raise Refused("the token of an earlier run is now revoked; nothing else ran, run again")
     if os.path.lexists(path):
         raise Refused("an unknown bootstrap key file is there; reconcile it first")
@@ -693,7 +698,7 @@ def state_buckets(dest, name=None, *, sure_only=False):
     maybe_made = True
     try:
         try:
-            attended(*bootstrap_mint(name, path))
+            attended(*bootstrap_mint(name, path), delivery=delivery)
         except Stopped as stopped:
             maybe_made = stopped.maybe_made
             raise
@@ -715,7 +720,7 @@ def state_buckets(dest, name=None, *, sure_only=False):
         if os.path.lexists(path):
             # The token exists. A revoke that fails keeps the marker; the next
             # run tries the revoke again, and the 1 hour life is the backstop.
-            revoke_bootstrap(marker, path)
+            revoke_bootstrap(marker, path, delivery=delivery)
         elif maybe_made:
             # mint-token stopped after it asked for the token and wrote no
             # file: the token can exist. The marker stays, so the next run
@@ -1214,14 +1219,14 @@ def key_slot(verb, slot, stdin=None):
     print("platform-order-setup: " + (said[-1] if said else "place-key ended") + " (slot " + slot + ")", flush=True)
 
 
-def run(mode, box, dest):
+def run(mode, box, dest, *, delivery=None):
     if mode in VULTR_IDENTITIES:
         vultr_keys(dest, mode)
     elif mode == "stripe-state-key":
         sys.stdout.buffer.write(stripe_state_key(dest))
         sys.stdout.buffer.flush()
     elif mode in ("state-buckets", "sure-state-bucket"):
-        state_buckets(dest, sure_only=mode == "sure-state-bucket")
+        state_buckets(dest, sure_only=mode == "sure-state-bucket", delivery=delivery)
     elif mode == "stripe-state-keys":
         stripe_state_keys()
     elif mode == "state-setup":
@@ -1278,6 +1283,10 @@ def main(argv):
     tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
     sha = RS.resolve(tt.github, repo, token, commit)
+    delivery = None
+    if mode == "sure-state-bucket" and os.environ.get("SUDO_USER") == "samuel":
+        pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
+        delivery = pickup.sure_terminal(RS, argv)
     if mode in ("backup-key", "archive-backup-key", "state-buckets", "sure-state-bucket", *VULTR_IDENTITIES):
         approved = RS.installed_source()
         approved.snapshot(sha)
@@ -1288,7 +1297,10 @@ def main(argv):
             with context.start(__file__, sha, source=dest, authority="installed") as job:
                 _JOB = job
                 try:
-                    run(mode, box, dest)
+                    if delivery is None:
+                        run(mode, box, dest)
+                    else:
+                        run(mode, box, dest, delivery=delivery)
                 finally:
                     _JOB = None
         return 0

@@ -15,6 +15,12 @@ variable "linode_token" {
   description = "Linode API token. platform-tofu sets it from plan/ or apply/customers.env on the gateway."
 }
 
+variable "runner_canary_access" {
+  type        = object({ account = string, slot = string })
+  default     = null
+  description = "The exact internal account and slot admitted to use its own canary SSH service token."
+}
+
 variable "vultr_api_key" {
   type        = string
   sensitive   = true

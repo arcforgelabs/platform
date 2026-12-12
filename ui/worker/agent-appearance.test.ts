@@ -24,6 +24,7 @@ beforeAll(async () => {
   db = (await mf.getD1Database('DB', 'appearance')) as unknown as D1Database
   const sql = [
     '0014_agent_appearance.sql',
+    '0022_box_connector.sql',
     '0017_agent_mascot.sql',
     '0023_agent_label.sql',
   ]

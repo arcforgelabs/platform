@@ -1254,6 +1254,13 @@ var shell_colors_default = {
 // worker/agent-appearance.ts
 var palettes = Object.keys(shell_colors_default);
 var mascots = Object.keys(mascots_default);
+async function savePlatformLabel(db, box3, account2, label) {
+  await db.prepare(
+    `INSERT INTO agent_appearance (box_id, account_id, palette, label)
+       VALUES (?, ?, ?, ?) ON CONFLICT(box_id) DO UPDATE SET label = excluded.label`
+  ).bind(box3, account2, palettes[0], label).run();
+}
+__name(savePlatformLabel, "savePlatformLabel");
 var PART = 90;
 var marks = /* @__PURE__ */ __name((part) => part.map(() => "?").join(", "), "marks");
 async function inChunks(values2, ask3) {
@@ -1263,21 +1270,54 @@ async function inChunks(values2, ask3) {
   return out;
 }
 __name(inChunks, "inChunks");
-async function withAppearances(db, claws, records) {
+function readAgentRows(db, boxes, connectorEnabled) {
+  return inChunks(
+    boxes,
+    (part) => db.prepare(
+      `WITH boxes(box_id) AS (VALUES ${part.map(() => "(?)").join(", ")})
+         SELECT boxes.box_id, a.label, w.fields AS wanted, r.fields AS reported, r.results,
+                w.version, w.updated_by, r.applied_version, a.style, a.palette, a.mascot
+         FROM boxes
+         LEFT JOIN agent_appearance a ON a.box_id = boxes.box_id
+         LEFT JOIN box_connectors c ON c.box_id = boxes.box_id AND ? = 1
+         LEFT JOIN box_wanted_state w ON w.box_id = c.box_id
+         LEFT JOIN box_reported_state r ON r.box_id = c.box_id`
+    ).bind(...part, Number(connectorEnabled)).all()
+  );
+}
+__name(readAgentRows, "readAgentRows");
+async function readAgentNames(db, boxes, connectorEnabled) {
+  return agentNames(await readAgentRows(db, boxes, connectorEnabled));
+}
+__name(readAgentNames, "readAgentNames");
+function agentNames(rows2) {
+  return new Map(
+    rows2.map((row) => {
+      const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
+      const active = read2(row.reported);
+      const wanted = read2(row.wanted);
+      const state = !wanted || active === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      return [
+        row.box_id,
+        {
+          label: active || row.label || void 0,
+          ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
+        }
+      ];
+    })
+  );
+}
+__name(agentNames, "agentNames");
+async function withAppearances(db, claws, records, connectorEnabled = false) {
   if (!db || claws.length === 0) return claws;
   const names2 = claws.map((c) => c.name);
-  const select2 = /* @__PURE__ */ __name(async () => ({
-    results: await inChunks(
-      names2,
-      (part) => db.prepare(
-        `SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (${marks(part)})`
-      ).bind(...part).all()
-    )
-  }), "select");
+  const select2 = /* @__PURE__ */ __name(() => readAgentRows(db, names2, connectorEnabled), "select");
   let saved = await select2();
-  const known = new Set(saved.results.map((r) => r.box_id));
+  const known = new Set(
+    saved.filter((r) => r.palette !== null).map((r) => r.box_id)
+  );
   const missing = claws.filter((c) => !known.has(c.name));
-  const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id);
+  const bare = saved.filter((r) => known.has(r.box_id) && !r.mascot).map((r) => r.box_id);
   if (missing.length || bare.length) {
     const account2 = /* @__PURE__ */ __name((name) => records.find((r) => r.name === name)?.account ?? "legacy", "account");
     const accounts = [
@@ -1331,18 +1371,17 @@ async function withAppearances(db, claws, records) {
     ]);
     saved = await select2();
   }
-  const appearances = new Map(
-    saved.results.map(({ box_id, label, ...appearance }) => [
-      box_id,
-      { appearance, label }
-    ])
-  );
+  const appearances = /* @__PURE__ */ new Map();
+  for (const { box_id, style, palette, mascot } of saved)
+    if (style && palette) appearances.set(box_id, { style, palette, mascot });
+  const labels = agentNames(saved);
   return claws.map((claw) => {
-    const saved2 = appearances.get(claw.name);
+    const name = labels.get(claw.name);
     return {
       ...claw,
-      ...saved2?.label ? { label: saved2.label } : {},
-      appearance: saved2?.appearance
+      label: name?.label ?? claw.label,
+      nameUpdate: name?.nameUpdate,
+      appearance: appearances.get(claw.name)
     };
   }).sort((a, b2) => a.label.localeCompare(b2.label));
 }
@@ -22653,7 +22692,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
   function toBuffer(q) {
     if (q.parameters.length >= 65534)
       throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
-    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed(q);
+    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
   }
   __name(toBuffer, "toBuffer");
   function describe(q) {
@@ -22670,14 +22709,14 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
     ]);
   }
   __name(prepared, "prepared");
-  function unnamed(q) {
+  function unnamed2(q) {
     return Buffer5.concat([
       Parse(q.statement.string, q.parameters, q.statement.types),
       DescribeUnnamed,
       prepared(q)
     ]);
   }
-  __name(unnamed, "unnamed");
+  __name(unnamed2, "unnamed");
   function build2(q) {
     const parameters = [], types2 = [];
     const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
@@ -25477,18 +25516,15 @@ async function createAccountOrder(env, input2) {
   ))
     reject2(400, "A purchase request ID is required");
   const scope = input2.accountId || "first";
-  const selection = JSON.stringify([
-    scope,
-    input2.sku,
-    input2.agentName,
-    input2.accountName ?? null
-  ]);
+  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope, input2.sku, name, input2.accountName ?? null]), "selectionFor");
+  const selection = selectionFor(input2.agentName);
+  const matches = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
   const find = /* @__PURE__ */ __name(() => db.prepare(
     "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
   ).bind(input2.uid, input2.requestId).first(), "find");
   const existing = await find();
   if (existing) {
-    if (existing.selection !== selection)
+    if (!matches(existing))
       reject2(409, "Purchase request already used for another selection");
     return { order_id: existing.id };
   }
@@ -25536,7 +25572,7 @@ async function createAccountOrder(env, input2) {
     Number(live)
   ).run();
   const saved = await find();
-  if (saved.selection !== selection)
+  if (!matches(saved))
     reject2(409, "Purchase request already used for another selection");
   return { order_id: saved.id };
 }
@@ -26135,14 +26171,22 @@ function parseReport(input2) {
     if (!isField(name) || !RESULTS.has(value))
       throw new ContractError(`bad result for ${name}`);
   }
-  if (!keysAre(status2, ["openclaw", "connector"]) || typeof status2.openclaw !== "string" || typeof status2.connector !== "string" || !VERSION.test(status2.openclaw) || !VERSION.test(status2.connector))
+  if (!keysAre(status2, [
+    "openclaw",
+    "connector",
+    ..."observed_at" in status2 ? ["observed_at"] : []
+  ]) || typeof status2.openclaw !== "string" || typeof status2.connector !== "string" || !VERSION.test(status2.openclaw) || !VERSION.test(status2.connector) || status2.observed_at !== void 0 && (typeof status2.observed_at !== "number" || !Number.isSafeInteger(status2.observed_at) || status2.observed_at < 1))
     throw new ContractError("bad status");
   return {
     contract: CONTRACT_VERSION,
     applied_version: applied,
     fields,
     results,
-    status: { openclaw: status2.openclaw, connector: status2.connector }
+    status: {
+      openclaw: status2.openclaw,
+      connector: status2.connector,
+      ...typeof status2.observed_at === "number" ? { observed_at: status2.observed_at } : {}
+    }
   };
 }
 __name(parseReport, "parseReport");
@@ -26157,31 +26201,56 @@ async function readWanted(db, boxId) {
   const row = await db.prepare(
     "SELECT version, fields, updated_by, updated_at FROM box_wanted_state WHERE box_id = ?"
   ).bind(boxId).first();
-  return row ? { ...row, fields: JSON.parse(row.fields) } : null;
+  if (!row) return null;
+  const { _name_revision: name_revision, ...fields } = JSON.parse(
+    row.fields
+  );
+  return { ...row, fields, name_revision };
 }
 __name(readWanted, "readWanted");
-async function readReported(db, boxId) {
-  const row = await db.prepare(
+function readReportRow(db, boxId) {
+  return db.prepare(
     "SELECT applied_version, fields, results, status, reported_at FROM box_reported_state WHERE box_id = ?"
   ).bind(boxId).first();
+}
+__name(readReportRow, "readReportRow");
+async function readReported(db, boxId) {
+  const row = await readReportRow(db, boxId);
   return row ? {
     applied_version: row.applied_version,
     fields: JSON.parse(row.fields),
     results: JSON.parse(row.results),
-    status: JSON.parse(row.status),
+    status: publicStatus(row.status),
     reported_at: row.reported_at
   } : null;
 }
 __name(readReported, "readReported");
-async function changeWanted(db, accountId, boxId, change3, by, now) {
-  const current2 = await readWanted(db, boxId);
-  const fields = { ...current2?.fields ?? {} };
+function publicStatus(text6) {
+  const { openclaw, connector, observed_at } = JSON.parse(text6);
+  return {
+    openclaw,
+    connector,
+    ...observed_at === void 0 ? {} : { observed_at }
+  };
+}
+__name(publicStatus, "publicStatus");
+function mergeFields(current2, change3) {
+  const fields = { ...current2 };
   for (const [name, value] of Object.entries(change3)) {
     if (value === null) delete fields[name];
     else fields[name] = value;
   }
+  return fields;
+}
+__name(mergeFields, "mergeFields");
+async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
+  const current2 = await readWanted(db, boxId);
+  if (expectedVersion !== void 0 && current2?.version !== expectedVersion)
+    throw new StaleError("wanted state changed");
+  const fields = mergeFields(current2?.fields, change3);
   const version = (current2?.version ?? 0) + 1;
-  const text6 = JSON.stringify(fields);
+  const name_revision = "agent.name" in change3 ? { version, source: "console" } : current2?.name_revision;
+  const text6 = JSON.stringify({ ...fields, _name_revision: name_revision });
   const result = current2 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
@@ -26190,28 +26259,81 @@ async function changeWanted(db, accountId, boxId, change3, by, now) {
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
   if (result.meta.changes !== 1) throw new StaleError("wanted state changed");
-  return { version, fields, updated_by: by, updated_at: now };
+  return { version, fields, updated_by: by, updated_at: now, name_revision };
 }
 __name(changeWanted, "changeWanted");
+async function saveReport(db, boxId, report2, now) {
+  const observed = report2.status.observed_at;
+  const status2 = JSON.stringify({ ...report2.status, sample_received_at: now });
+  const values2 = [
+    report2.applied_version,
+    JSON.stringify(report2.fields),
+    JSON.stringify(report2.results),
+    status2,
+    now
+  ];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const previous = await readReportRow(db, boxId);
+    if (!previous) {
+      const result2 = await db.prepare(
+        `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
+      ).bind(boxId, ...values2).run();
+      if (result2.meta.changes) return status2;
+      continue;
+    }
+    const last = JSON.parse(previous.status);
+    const sampledAt = last.sample_received_at ?? previous.reported_at;
+    const previousObservation = last.observed_at ?? sampledAt;
+    const sameVersion = previous.applied_version === report2.applied_version;
+    const old = previous.applied_version > report2.applied_version || sameVersion && (observed !== void 0 ? previousObservation > sampledAt && observed > now ? observed <= previousObservation : Math.min(observed, now) <= Math.min(previousObservation, sampledAt) : report2.applied_version !== ((await readWanted(db, boxId))?.version ?? 0));
+    if (old) {
+      if (now <= previous.reported_at) return null;
+      const result2 = await db.prepare(
+        `UPDATE box_reported_state SET reported_at = ?, status = ?
+           WHERE box_id = ? AND reported_at = ? AND status = ? AND applied_version = ?`
+      ).bind(
+        now,
+        last.sample_received_at === void 0 ? JSON.stringify({ ...last, sample_received_at: sampledAt }) : previous.status,
+        boxId,
+        previous.reported_at,
+        previous.status,
+        previous.applied_version
+      ).run();
+      if (result2.meta.changes) return null;
+      continue;
+    }
+    const result = await db.prepare(
+      `UPDATE box_reported_state
+         SET applied_version = ?, fields = ?, results = ?, status = ?, reported_at = ?
+         WHERE box_id = ? AND applied_version = ? AND fields = ? AND results = ?
+           AND status = ? AND reported_at = ?
+           AND (? = 1 OR COALESCE((SELECT version FROM box_wanted_state WHERE box_id = ?), 0) = ?)`
+    ).bind(
+      ...values2,
+      boxId,
+      previous.applied_version,
+      previous.fields,
+      previous.results,
+      previous.status,
+      previous.reported_at,
+      Number(
+        observed !== void 0 || previous.applied_version < report2.applied_version
+      ),
+      boxId,
+      report2.applied_version
+    ).run();
+    if (result.meta.changes) return status2;
+  }
+  return null;
+}
+__name(saveReport, "saveReport");
 async function keepReport(db, boxId, report2, now) {
   const wanted = await readWanted(db, boxId);
   if (report2.applied_version > (wanted?.version ?? 0))
     throw new StaleError("applied a version the console never wrote");
-  await db.prepare(
-    `INSERT INTO box_reported_state (box_id, applied_version, fields, results, status, reported_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(box_id) DO UPDATE SET applied_version = excluded.applied_version,
-         fields = excluded.fields, results = excluded.results,
-         status = excluded.status, reported_at = excluded.reported_at`
-  ).bind(
-    boxId,
-    report2.applied_version,
-    JSON.stringify(report2.fields),
-    JSON.stringify(report2.results),
-    JSON.stringify(report2.status),
-    now
-  ).run();
-  if (!wanted) return;
+  const stored = await saveReport(db, boxId, report2, now);
+  if (!stored || !wanted || report2.applied_version !== wanted.version) return;
   const adopt = {};
   for (const [name, result] of Object.entries(report2.results)) {
     if (result !== "kept" || ownerOf(name) !== "user") continue;
@@ -26226,11 +26348,28 @@ async function keepReport(db, boxId, report2, now) {
     ([name, value]) => JSON.stringify(wanted.fields[name] ?? null) !== JSON.stringify(value)
   );
   if (!changed.length) return;
-  try {
-    await changeWanted(db, "", boxId, Object.fromEntries(changed), "box", now);
-  } catch (e) {
-    if (!(e instanceof StaleError)) throw e;
-  }
+  const version = wanted.version + 1;
+  const name_revision = changed.some(
+    ([name]) => name === "agent.name"
+  ) ? { version, source: "gateway" } : wanted.name_revision;
+  const fields = mergeFields(wanted.fields, Object.fromEntries(changed));
+  await db.prepare(
+    `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
+       WHERE box_id = ? AND version = ?
+         AND EXISTS (SELECT 1 FROM box_reported_state WHERE box_id = ?
+           AND applied_version = ? AND status = ? AND fields = ? AND results = ?)`
+  ).bind(
+    version,
+    JSON.stringify({ ...fields, _name_revision: name_revision }),
+    now,
+    boxId,
+    wanted.version,
+    boxId,
+    report2.applied_version,
+    stored,
+    JSON.stringify(report2.fields),
+    JSON.stringify(report2.results)
+  ).run();
 }
 __name(keepReport, "keepReport");
 function publicWanted(wanted) {
@@ -26278,7 +26417,11 @@ async function handleConnector(request, env, deps = {}) {
     const wanted = await readWanted(db, box3);
     if ((wanted?.version ?? 0) <= after)
       return new Response(null, { status: 204 });
-    return json({ box: box3, ...publicWanted(wanted) });
+    return json({
+      box: box3,
+      ...publicWanted(wanted),
+      ...url.searchParams.get("name_revision") === "1" && wanted?.name_revision ? { name_revision: wanted.name_revision } : {}
+    });
   }
   if (url.pathname === "/api/connector/report") {
     if (request.method !== "POST")
@@ -28552,6 +28695,7 @@ async function firstBox(request, ctx, orders, orderId) {
       uid: uid2,
       sku: input2.sku,
       agentName,
+      ...previousDefault(input2),
       requestId: input2.request_id
     }),
     201
@@ -28559,7 +28703,7 @@ async function firstBox(request, ctx, orders, orderId) {
 }
 __name(firstBox, "firstBox");
 var AGENT_ERROR = "Name the agent with 1 to 40 letters, digits, spaces or dashes";
-var AGENT_NAMES = [
+var PREVIOUS_NAMES = [
   "Aspen",
   "Banjo",
   "Cove",
@@ -28577,13 +28721,44 @@ var AGENT_NAMES = [
   "Tasman",
   "Wren"
 ];
-function defaultAgentName(requestId) {
-  return AGENT_NAMES[parseInt(requestId.slice(0, 8), 16) % AGENT_NAMES.length];
+var AGENT_NAMES = [
+  "Rock Lobster",
+  "Clawdia",
+  "Coral",
+  "Crabcake",
+  "Pincer",
+  "Barnacle",
+  "Scuttle",
+  "Mantis",
+  "Snapper",
+  "Pebble",
+  "Reef",
+  "Tidepool",
+  "Shelly",
+  "Lobster Roll",
+  "Crusty",
+  "Crawdad"
+];
+function pickName(requestId, pool) {
+  return pool[parseInt(requestId.slice(0, 8), 16) % pool.length];
 }
-__name(defaultAgentName, "defaultAgentName");
+__name(pickName, "pickName");
+function unnamed(value) {
+  return value === void 0 || typeof value === "string" && !value.trim();
+}
+__name(unnamed, "unnamed");
+function previousDefault(input2) {
+  return unnamed(input2.agent_name) ? {
+    previousDefaultAgentName: pickName(
+      input2.request_id,
+      PREVIOUS_NAMES
+    )
+  } : {};
+}
+__name(previousDefault, "previousDefault");
 function agent(input2) {
-  if (input2.agent_name === void 0)
-    return defaultAgentName(input2.request_id);
+  if (unnamed(input2.agent_name))
+    return pickName(input2.request_id, AGENT_NAMES);
   const name = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
   return AGENT.test(name) ? name : null;
 }
@@ -28619,6 +28794,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     uid: ctx.identity.uid,
     sku: input2.sku,
     agentName,
+    ...previousDefault(input2),
     requestId: input2.request_id
   });
   await audit(ctx, accountId, "order.create", made.order_id);
@@ -28904,18 +29080,41 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   if (m[2] === "label") {
     const given = one.label;
     const label = typeof given === "string" ? given.trim() : given;
-    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /[\p{Cc}\p{Cf}]/u.test(label)))
+    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)))
       return json(
         {
           error: `send {"label": <a name of at most ${LABEL_MAX} characters, or null>}`
         },
         400
       );
-    const saved = label || null;
-    const done3 = await db.prepare("UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2").bind(saved, record.name).run();
-    if (!done3.meta.changes) return json({ error: "not found" }, 404);
+    const target = label || record.label || record.name;
+    const enrolled = ctx.connectorEnabled && await db.prepare("SELECT 1 FROM box_connectors WHERE box_id = ?").bind(record.name).first();
+    if (!enrolled) {
+      await savePlatformLabel(db, record.name, record.account, label || null);
+      await audit(ctx, record.account, "box.label", record.name);
+      return json({ label: target, pending: false, platformOnly: true });
+    }
+    try {
+      await changeWanted(
+        db,
+        record.account,
+        record.name,
+        parseChange({ "agent.name": target }),
+        ctx.identity.uid ?? "",
+        Date.now()
+      );
+    } catch (e) {
+      if (e instanceof StaleError)
+        return json(
+          { error: "Someone changed this agent a moment ago. Try again." },
+          409
+        );
+      if (e instanceof ContractError)
+        return json({ error: "Choose a valid agent name." }, 400);
+      throw e;
+    }
     await audit(ctx, record.account, "box.label", record.name);
-    return json({ label: saved ?? record.label ?? record.name });
+    return json({ label: target, pending: true });
   }
   const mascot = one.mascot;
   if (typeof mascot !== "string" || !names.has(mascot))
@@ -30197,14 +30396,26 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       const accountId2 = list3[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
-      const [lists, blocked] = await Promise.all([
+      const db = await ctx.data?.forAccount(accountId2);
+      const [lists, blocked, names2] = await Promise.all([
         Promise.all(records.map((r) => dir.boxUsers(accountId2, r.name))),
         Promise.all(
           records.map((r) => dir.groupMemberIds(accountId2, blockedPath(r.name)))
-        )
+        ),
+        db ? readAgentNames(
+          db,
+          records.map((r) => r.name),
+          Boolean(ctx.connectorEnabled)
+        ) : void 0
       ]);
       const me = ctx.identity.uid;
-      const open3 = records.map((r, i) => ({ r, users: lists[i], blocked: blocked[i] })).filter((b2) => role === "owner" || !b2.blocked.includes(me));
+      const open3 = records.map((r, i) => ({
+        r: { ...r, label: names2?.get(r.name)?.label ?? r.label },
+        users: lists[i],
+        blocked: blocked[i]
+      })).filter((b2) => role === "owner" || !b2.blocked.includes(me)).sort(
+        (a, b2) => (a.r.label || a.r.name).localeCompare(b2.r.label || b2.r.name)
+      );
       if (role === "owner" || role === "admin")
         return json({
           boxes: open3.map((b2) => view(b2.r, b2.users, b2.blocked))
@@ -34075,6 +34286,7 @@ async function routeApi(request, env, url, identity, deps) {
     identity,
     dir,
     data,
+    connectorEnabled: Boolean(env.CONNECTOR_ACCESS_AUD),
     selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
@@ -34184,7 +34396,8 @@ async function builtIn(url, env, ctx) {
             const box3 = live.get(c.name);
             return box3 ? { ...c, status: box3.status, checks: box3.checks } : c;
           }),
-          records
+          records,
+          ctx.connectorEnabled
         )
       });
     }

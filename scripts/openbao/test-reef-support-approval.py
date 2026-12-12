@@ -24,7 +24,7 @@ POLICY = ROOT / "scripts/openbao/reef-support-approval"
 APPROVAL = runpy.run_path(str(FILES / "platform-reef-native-approval"))
 
 
-def fixture(bao):
+def fixture(bao, checks=None):
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         port = reserved.getsockname()[1]
@@ -59,8 +59,11 @@ def fixture(bao):
                         time.sleep(0.1)
                 else:
                     raise RuntimeError("loopback OpenBao did not start")
-                exercise(call, token)
-                native_direct_request(call, token, port)
+                if checks is None:
+                    exercise(call, token)
+                    native_direct_request(call, token, port)
+                else:
+                    checks(call, token)
             finally:
                 server.terminate()
 

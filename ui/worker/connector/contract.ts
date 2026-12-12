@@ -53,6 +53,7 @@ type FieldResult = 'applied' | 'kept' | 'failed'
 type Status = {
   openclaw: string
   connector: string
+  observed_at?: number
 }
 
 const MASCOTS = new Set(Object.keys(sprites))
@@ -203,11 +204,19 @@ export function parseReport(input: unknown): Report {
       throw new ContractError(`bad result for ${name}`)
   }
   if (
-    !keysAre(status, ['openclaw', 'connector']) ||
+    !keysAre(status, [
+      'openclaw',
+      'connector',
+      ...('observed_at' in status ? ['observed_at'] : []),
+    ]) ||
     typeof status.openclaw !== 'string' ||
     typeof status.connector !== 'string' ||
     !VERSION.test(status.openclaw) ||
-    !VERSION.test(status.connector)
+    !VERSION.test(status.connector) ||
+    (status.observed_at !== undefined &&
+      (typeof status.observed_at !== 'number' ||
+        !Number.isSafeInteger(status.observed_at) ||
+        status.observed_at < 1))
   )
     throw new ContractError('bad status')
   return {
@@ -215,6 +224,12 @@ export function parseReport(input: unknown): Report {
     applied_version: applied as number,
     fields: fields as ReportedFields,
     results: results as Report['results'],
-    status: { openclaw: status.openclaw, connector: status.connector },
+    status: {
+      openclaw: status.openclaw,
+      connector: status.connector,
+      ...(typeof status.observed_at === 'number'
+        ? { observed_at: status.observed_at }
+        : {}),
+    },
   }
 }

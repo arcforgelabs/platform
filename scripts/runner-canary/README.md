@@ -1,0 +1,240 @@
+# Gatewayless runner canary admission
+
+`admission.sql` creates an empty, private schema for the one-box Staff
+pilot. A reviewed deployment must provide the one grant, account, box slot,
+plan digest, quote, cost ceiling, effect ID, state lineage and time window.
+The two runner logins and separate writer login must be dedicated to this
+pilot. Give runners execute access to `claim` and give the writer execute
+access to `reserve_create`, `record_create_exit`, `can_reconcile` and `finish`. Keep all three off the admission
+table. Only the writer has provider write access.
+
+1. A runner claims its turn using its database identity. The writer obtains
+   that runner identity from the authenticated transport.
+2. The writer checks the Staff grant, exact plan bytes, quote and backend.
+   It matches the retained Staff approval digest, cost cap and expiry
+   against the admitted row. It commits `reserve_create` and receives an affirmative result before
+   it can submit one provider create. An uncertain database or provider
+   response keeps the permit spent. A new runner cannot spend it again.
+   After OpenTofu exits and the relay has drained, the writer records that
+   generation's exit. Lease expiry alone cannot permit a takeover while
+   the old apply is active. An interrupted writer or unconfirmed exit
+   requires operator reconciliation before any further actions.
+3. The replacement looks up the original effect. The writer verifies the
+   Linode ID and OpenTofu state against the admitted lineage, then records
+   completion under the current claim. Recovery can continue after the
+   create approval expires. Further provider writes need separate approval.
+
+Run `test-admission.sql` only in a disposable PostgreSQL database after
+`admission.sql`. It uses synthetic logins and grant data. Production
+transport, credentials, deployment and provider calls are separate work.
+
+`test-integration.py` uses that same disposable Unix-socket database and
+the fixture roles. It requires `PGHOST` under a temporary
+`arcforge-canary-db.*` directory, `PGDATABASE=postgres`, and
+`PSQL_FIXTURE` pointing to the local psql binary. Run it as root in
+disposable Linux so the two runner subprocesses can use distinct UIDs.
+It exercises the assembled bridge, writer and database permit with a
+substitute apply executable and synthetic provider readback.
+
+`writer.py` is the saved-plan entry point for the service. Give it only a
+trusted approval and private, initialized execution directory. Build the
+saved plan there with the dedicated backend from the state PR. Use the
+approved HTTPS state endpoint and a private environment. Copy the reviewed
+`tofu/customers/runner-canary-credentials.tfoverride` into that checkout as
+`runner-canary-credentials_override.tf` before initializing or saving the
+plan. It makes the Linode and Tailscale inputs ephemeral for the pilot.
+Supply them through `TF_VAR_` environment variables to each command and
+verify the saved plan omits their values. Keep the customer checkout used
+by ordinary builds on its existing configuration. Pass the runner
+identity from the authenticated transport, never from the request payload.
+
+Also copy `tofu/modules/gateway-edge/runner-canary-r2.tfoverride` to
+`runner-canary-r2_override.tf` in that private checkout's gateway-edge
+module. The disposable box runs no backup jobs and creates no protected
+backup bucket. Its separately provisioned encrypted state bucket remains
+required. Keep this override with the private checkout through cleanup.
+
+Set `runner_canary_access` to the reviewed account and its exact Standard
+box slot. OpenTofu requires that slot's workspace. The canary creates a
+24-hour Cloudflare Access token used only by the box's SSH policy. The
+existing support group is read by ID. Keep the canary token secret in the
+encrypted per-box state and use the independent writer's public SSH key
+for the host. Include the token in the same scoped cleanup plan.
+
+Before opening Staff approval, run `plan_guard.py` with a new plan output
+path and the independently reviewed account, slot, Linode label, region,
+size, public SSH key, state endpoint and exact support addresses. The
+trusted planning operator runs it with read-only credentials in a private
+reviewed checkout inaccessible to either runner. Use the same approved
+environment inputs throughout the run. The planner checks the initialized
+empty state, backend, selected inventory and SSH roster before and after
+planning. It refuses variable files or existing managed resources.
+Its receipt includes the exact managed addresses, Linode label, region
+and size, state lineage, and the plan, resource-change, backend and
+configuration digests. Transfer the receipt from the trusted planner
+into root custody as `plan-receipt.json` alongside the approval manifest.
+The Staff verifier matches those terms before requesting approval. Keep
+the original plan and raw JSON private. The checker
+requires a create-only footprint inside the selected box module and
+refuses retained provider inputs, moves, imports and reported drift.
+The writer checks the backend and plan digest before it asks Postgres for
+the permit. It only submits the checked saved plan. A refused permit
+holds the job, and any uncertain apply result needs readback before a
+receipt can be recorded.
+
+Use `runner-canary.sysusers.conf` on the named Linux writer to prepare
+three distinct accounts with one private socket group. Assign no login
+key to the writer service. The `runner-canary.sshd.conf` match block limits
+each runner account to its own root-custodied Ed25519 key and the fixed
+`bridge.py` command. Install the public halves in the named authorized
+keys directory and keep the private halves on their respective runners.
+Verify the full active SSH configuration for both pilot logins and an
+ordinary administrative login before reloading SSH. The bridge sends one bounded request on the writer's private
+Unix socket. The socket identifies the caller by operating-system UID and
+maps it to the enrolled database runner name. Requests contain the claim
+generation and an optional operation name (`create` or `reconcile`).
+The service and its configuration own the socket path,
+UID mapping, plan and credentials. Use a runtime directory writable only
+by the writer and a socket group containing just the two login accounts.
+
+For reconciliation, supply separately scoped read credentials for Linode,
+Cloudflare, Tailscale and the isolated R2 bucket. Keep the Cloudflare, R2
+and Tailscale values in `tofu-read-environment.json` and the Linode value
+in `linode-read-token`.
+Verify their provider-side policies in the Deploy. The writer reads the
+provider and state, then checks that a fresh OpenTofu plan has no changes.
+The approved configuration must still match and every approved managed
+address must appear exactly once in the isolated state.
+It plans without writing an R2 lock and checks that state is identical
+before and after that plan. Keep separately approved state writes out of
+this readback window. It holds when no box is visible, multiple records
+are visible, state and provider disagree, or the plan would make a
+change. An absent state entry needs the separately reviewed adoption
+step. Linode provider 4.7.0 can omit `firewall_id` on import. Verify
+the actual attached firewall before any separately reviewed state
+correction. A matching Linode ID alone cannot clear the hold.
+
+`prepare-state-repair.py` can prepare that correction after an approved
+import. Give it the private state export, original plan JSON, independent
+Linode lookup, Linode's attached-firewall result for that exact ID, and
+the writer's drop receipt. Pin the slot, effect ID, lineage, current serial
+and original resource-change digest. It creates a private candidate and
+prints its digest and changed field names. It makes no provider or state
+API calls. Review the candidate against a fresh state pull before any
+approved push. Keep OpenTofu locking and lineage checks in force, and
+require an unchanged plan before marking completion.
+
+During the one approved apply, the service binds a short-lived loopback
+relay and directs the Linode provider to it. The relay checks the writer's
+pilot credential, permits only the matching firewall and one matching
+instance create, and uses Linode's fixed HTTPS API upstream. It records
+the successful provider ID before closing the downstream connection
+without sending the create response. Replay is refused even when the
+upstream outcome is uncertain. Completion requires the saved reply-drop
+receipt to match the independently observed provider ID. The local relay
+tests use synthetic requests. Verify the pinned plugin and full canary
+plan against the relay before any production use.
+
+The supplied systemd unit starts `service.py` as a dedicated writer
+account. Install the reviewed Python files under
+`/opt/arcforge/runner-canary`. Keep the initialized workspace and approved
+saved plan under `/var/lib/arcforge-runner-canary`. Supply the approval,
+retained Staff proof, OpenTofu inputs, writer database connection, and provider read credential
+through the named systemd credentials. The service derives the workspace
+from the approved slot and keeps the database environment separate from
+the OpenTofu environment.
+
+Run `runner_client.py create` on Runner A and `runner_client.py reconcile`
+on Runner B. Each receives its own private `--config` with the approved
+grant, writer host, pinned SSH host key file, SSH identity and PostgreSQL
+service and password file paths. Postgres permits only A to claim the
+first create and only B to claim after the writer records the create exit
+and A's lease expires. A separate invocation can check a waiting claim.
+For an unknown result, inspect the private receipt and claim state before
+choosing the next action.
+
+Keep the unit stopped until the pilot deployment provisions the distinct
+writer and runner users, restricts SSH to the bridge, verifies the
+installed gateway exclusion, and admits the exact plan. The unit does
+not create accounts, credentials, the state bucket or a grant.
+
+## Production admission
+
+This route applies to one disposable Standard box for one dedicated
+internal account and its verified Owner. Ordinary production work continues
+through the gateway. Keep both runner identities separate from the writer,
+and keep the writer's plan, provider credentials and isolated state off
+their hosts.
+
+1. Name the independent writer host and source commit in a private Deploy
+   record. Verify the reviewed source is installed, the old gateway refuses
+   this grant through both entry points, and no older gateway write for the
+   slot is in flight. Remove the grant from gateway timer inventory.
+2. Save the reviewed Staff grant and the exact one-box plan. Record the
+   account, grant, slot, effect ID, plan digests, allowed provider changes,
+   quote, cap, state scope and expiry. Include the deliberate reply drop.
+3. Use the existing attended hardware approval to bind that exact plan
+   and cost to the named writer. A separate authorized operator verifies
+   the approval before populating the singleton admission row. The same
+   verifier supplies the retained `staff-approval.json` through the writer's
+   systemd credentials. Record the SHA-256 of its exact bytes in the row
+   along with the approved cap and expiry in whole Unix seconds. The proof
+   contains no token or login link. The writer checks the local hostname
+   and the matching scope fields before serving. The deployed verifier
+   must establish the proof's origin through the native Staff approval.
+   The writer
+   and runner roles cannot create or edit that row. Source merge, access
+   to the Deploy record and Staff intake do not approve an apply.
+4. On an uncertain reply, hold the create permit. Use verified discovery
+   and the original provider ID for recovery. Any state push or teardown
+   must follow its reviewed scope and recorded approval. Require matching
+   provider and state evidence and a fresh plan with no changes before
+   completion. Close the writer's access after verified cleanup.
+
+### Native approval on the independent writer
+
+Install `staff_approval.py` and the reviewed
+`ansible/roles/gateway-runner/files/platform-reef-native-approval` helper
+in the writer's root-owned program directory. The verifier uses the same
+native direct callback and control-group unwrap as Reef. Reef keeps its
+existing client, role and request path. The canary needs a separately
+reviewed `openbao-runner-canary` Staff client, `oidc-runner-canary` mount and
+`runner-canary-approver` role, with a single pinned Staff entity and fresh
+passkey authentication. Keep the approver token limited to authorization
+and self-revoke. The Staff client is absent from the default OpenTofu plan.
+Use the reviewed configuration in `openbao/oidc-role.json`, replacing
+`UNCONFIGURED` with the approved Staff subject only in private setup.
+Qualify the voter with OpenBao 2.7.3's single-use unwrap behavior before
+enrolling the writer.
+
+Bind the short-lived writer requester to create and controlled read at
+`runner-canary/data/jobs/<exact grant UUID>/*`, metadata deletion at the
+matching prefix, and control-group request inspection. Give it no
+approval, general secrets, or provider rights. The control group needs
+one member of the pilot-only Staff group and forbids self-approval. The
+policy template in `openbao/requester.hcl.tmpl` takes only the exact grant
+UUID. Confirm the resulting policy and group membership before issuing
+the requester. The proof test uses a disposable OpenBao with no live
+network, credentials or Staff accounts.
+The root-only settings file supplies the pinned entity and OpenBao voter.
+The requester token stays in the root-only runtime file. No token enters
+the receipt or the runner service environment.
+
+With the exact saved plan available, the authorized operator runs the
+verifier in an attended private terminal and checks the proposed terms.
+It opens a fresh private Staff link and retains one approval only after
+the native one-use response matches the waiting request. After verifying
+the installed gateway exclusion for the same private Deploy record, the
+authorized operator runs `admit.py` in the private attended terminal.
+Give its separate `canary_admitter` Postgres login schema usage and
+`INSERT` on the admission table. It needs no update, delete, claim or
+provider permission. The root-only `admitter-pg-service` and
+`admitter-pg-pass` files own that connection and stay outside the
+writer unit. The approval settings also provide the existing pilot
+writer's database login name. The command binds the retained proof,
+checks the saved plan again and commits at most one row before expiry.
+A prior proof,
+changed plan or failed request holds the operation for reconciliation.
+This draft supplies the writer-side verifier. Its Staff client, policy,
+requester enrollment and installed browser flow still need review and
+qualification before production.

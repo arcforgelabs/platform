@@ -308,10 +308,68 @@ and prints its SHA-256 with the shared state fingerprint. The receipt shows
 `approved: false` and `applied: false`. Use a separate plan-bound approval
 before any write.
 
+Before that approval, run `sudo -n platform-tofu plan tofu/customers --reef-support-verify <saved-plan-sha256>`
+from the reviewed Customers checkout. The command checks the retained file
+and reads the current shared state. It refuses a checkout without the
+Customers inputs and reports if the saved state no longer matches.
+
 A pilot rollback should close the host grant and verify denial before
 removing the box from the pilot list. A converted host keeps the group gate
 closed if its lookup credential goes missing. Removing a box from the pilot
 does not restore the old static principal.
+
+### Open a support session from the gateway
+
+Use this for the approved Reef pilot. For routine support, use it on a box
+that has passed the rollout and has an open timed grant. Choose the box ID
+shown in Console. Reef is `cw42km`, so its SSH host
+is `cw42km-ssh.arcforge.space`. The host address stays the same if the
+customer renames the agent. Wait for the host receipt that says its grant
+is active.
+
+Sign in to `prod-forge-gateway` with your own account. Use the gateway's
+installed `cloudflared` from your personal shell. Before the first use on a
+box, get its public SSH host key from the verified onboarding record or
+from the host through its existing trusted admin path. Pin that key for
+the exact SSH hostname in your `~/.ssh/support-known-hosts`. If the pin is
+missing or the server presents a different key, stop and verify the host
+before changing the file.
+
+```bash
+box_id=cw42km
+host="$box_id-ssh.arcforge.space"
+pins="$HOME/.ssh/support-known-hosts"
+key="$HOME/.cloudflared/$host-cf_key"
+
+[[ $box_id =~ ^[bc][0-9a-hjkmnp-tv-z]{5}$ ]] &&
+  ssh-keygen -F "$host" -f "$pins" >/dev/null &&
+  cloudflared access ssh-gen --hostname "$host" &&
+  ssh-keygen -L -f "$key-cert.pub"
+```
+
+If the gateway prints an Access sign-in link, open it privately in your
+browser and sign in as yourself. Before connecting, check
+its full signed key ID, its matching local-part principal, the signing CA
+from the approved box record, and the validity time. The certificate and
+key names match [Cloudflare's pinned client](https://github.com/cloudflare/cloudflared/blob/2026.8.2/cmd/cloudflared/access/cmd.go#L38-L48).
+
+Connect from the same shell using that certificate. `arcforge` is the
+account on the customer host.
+
+```bash
+env -u TUNNEL_SERVICE_TOKEN_ID -u TUNNEL_SERVICE_TOKEN_SECRET \
+  -u TUNNEL_SERVICE_DESTINATION -u TUNNEL_SERVICE_URL \
+  ssh -F /dev/null -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+  -o "UserKnownHostsFile=$pins" -o GlobalKnownHostsFile=/dev/null \
+  -o IdentityAgent=none -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
+  -o 'ProxyCommand=cloudflared access ssh --hostname %h' \
+  -i "$key" -o "CertificateFile=$key-cert.pub" "arcforge@$host"
+```
+
+If the connection fails, record which step stopped. Check the grant
+receipt, certificate, host pin, and fresh SSH admission separately. End
+your shell when the support task is done. Follow the connection check
+below if a grant is ended while a shell is still open.
 
 OpenSSH checks the box's Access CA, exact signed certificate key ID and
 matching local-part principal. A verified full Arc Forge address must match

@@ -15,7 +15,7 @@ import {
   useBlobMotion,
 } from '@/lib/agent-picture'
 import { lineColor } from '@/lib/agent-status'
-import { type Check, CHECKS_MAX, type Claw, useMe } from '@/lib/api'
+import { type Check, CHECKS_MAX, type Claw, demo, useMe } from '@/lib/api'
 import { useBackups, useBoxRemoval, useBoxResizes } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -186,7 +186,14 @@ export function ClawCard({
   layout?: 'poster' | 'row' | 'feature'
 }) {
   const row = layout === 'row'
-  const { managed } = useUpdateState(claw.name)
+  const { data: me } = useMe()
+  const canRename =
+    demo ||
+    me?.accounts?.some(
+      (account) =>
+        account.id === claw.account &&
+        (account.role === 'owner' || account.role === 'admin')
+    ) === true
   const last = useLastBackup(claw.name)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
@@ -265,11 +272,18 @@ export function ClawCard({
             )}
             <AgentName
               claw={claw}
-              canRename={managed}
+              canRename={canRename}
               className={row ? 'text-lg' : 'text-xl'}
             />
             {row && <ClawStatus claw={claw} />}
           </div>
+          {claw.nameUpdate && (
+            <p className='mt-1 text-xs text-muted-foreground' role='status'>
+              {claw.nameUpdate.state === 'failed'
+                ? `OpenClaw could not save “${claw.nameUpdate.target}”.`
+                : `Waiting for OpenClaw to save “${claw.nameUpdate.target}”.`}
+            </p>
+          )}
           <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
             {new URL(claw.url).host}
             {claw.version && ` · v${claw.version}`}
