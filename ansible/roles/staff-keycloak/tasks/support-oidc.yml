@@ -86,38 +86,120 @@
       loop: [staff-keycloak-support-oidc-proxy.service, staff-keycloak-support-oidc-link.service]
       register: staff_keycloak_support_oidc_units
 
-    - name: Start the loopback proxy
-      ansible.builtin.systemd_service:
-        name: staff-keycloak-support-oidc-proxy.service
-        enabled: true
-        daemon_reload: true
-        state: "{{ 'restarted' if staff_keycloak_support_oidc_proxy_config.changed or staff_keycloak_support_oidc_units.changed else 'started' }}"
-
-    - name: Start the private Tailnet listener after the proxy
-      ansible.builtin.systemd_service:
-        name: staff-keycloak-support-oidc-link.service
-        enabled: true
-        state: "{{ 'restarted' if staff_keycloak_support_oidc_units.changed else 'started' }}"
-
-    - name: Check the proxy can read Staff discovery over trusted TLS
-      ansible.builtin.uri:
-        url: http://127.0.0.1:18445/realms/staff/.well-known/openid-configuration
-        return_content: true
-      register: staff_keycloak_support_oidc_discovery
-      when: not ansible_check_mode
-
-    - name: Require the original Staff issuer
-      ansible.builtin.assert:
-        that:
-          - staff_keycloak_support_oidc_discovery.json.issuer == 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
-      when: not ansible_check_mode
-
-    - name: Verify the private listener owns only its exact port and backend
+    - name: Read the state of the support units before starting the pair
       ansible.builtin.command:
-        argv: [/usr/local/libexec/staff-keycloak-support-oidc-port, verify]
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop: [staff-keycloak-support-oidc-link.service, staff-keycloak-support-oidc-proxy.service]
+      register: staff_keycloak_support_oidc_before
       changed_when: false
-      register: staff_keycloak_support_oidc_serve
-      until: staff_keycloak_support_oidc_serve.rc == 0
-      retries: 5
-      delay: 2
+      failed_when: >-
+        staff_keycloak_support_oidc_before.stdout not in ['active', 'inactive', 'failed', 'unknown']
       when: not ansible_check_mode
+
+    - name: Refuse other routes to the private backend before starting Nginx
+      ansible.builtin.command:
+        argv:
+          - /usr/local/libexec/staff-keycloak-support-oidc-port
+          - "{{ 'verify' if staff_keycloak_support_oidc_before.results[0].stdout == 'active' else 'free' }}"
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Start and verify the Staff support listener before enabling it at boot
+      when: not ansible_check_mode
+      block:
+        - name: Start the loopback proxy
+          ansible.builtin.systemd_service:
+            name: staff-keycloak-support-oidc-proxy.service
+            daemon_reload: true
+            state: "{{ 'restarted' if staff_keycloak_support_oidc_proxy_config.changed or staff_keycloak_support_oidc_units.changed else 'started' }}"
+
+        - name: Start the private Tailnet listener after the proxy
+          ansible.builtin.systemd_service:
+            name: staff-keycloak-support-oidc-link.service
+            state: "{{ 'restarted' if staff_keycloak_support_oidc_units.changed else 'started' }}"
+
+        - name: Check the proxy can read Staff discovery over trusted TLS
+          ansible.builtin.uri:
+            url: http://127.0.0.1:18445/realms/staff/.well-known/openid-configuration
+            follow_redirects: none
+            use_proxy: false
+          register: staff_keycloak_support_oidc_discovery
+
+        - name: Require the original Staff issuer and sign-in endpoints
+          ansible.builtin.assert:
+            that:
+              - staff_keycloak_support_oidc_discovery.json.issuer == 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
+              - staff_keycloak_support_oidc_discovery.json.authorization_endpoint == staff_keycloak_support_oidc_discovery.json.issuer ~ '/protocol/openid-connect/auth'
+              - staff_keycloak_support_oidc_discovery.json.jwks_uri == staff_keycloak_support_oidc_discovery.json.issuer ~ '/protocol/openid-connect/certs'
+              - staff_keycloak_support_oidc_discovery.json.token_endpoint == staff_keycloak_support_oidc_discovery.json.issuer ~ '/protocol/openid-connect/token'
+
+        - name: Check Staff signing keys are present through the loopback proxy
+          ansible.builtin.uri:
+            url: http://127.0.0.1:18445/realms/staff/protocol/openid-connect/certs
+            follow_redirects: none
+            use_proxy: false
+          register: staff_keycloak_support_oidc_keys
+          failed_when: >-
+            staff_keycloak_support_oidc_keys.status != 200 or
+            staff_keycloak_support_oidc_keys.json is not mapping or
+            (staff_keycloak_support_oidc_keys.json.get('keys', [])
+             | selectattr('kid', 'defined') | selectattr('kty', 'defined') | list | length) == 0
+
+        - name: Check Staff accepts token POSTs by sending a form with no grant or credentials
+          ansible.builtin.uri:
+            url: http://127.0.0.1:18445/realms/staff/protocol/openid-connect/token
+            method: POST
+            body_format: form-urlencoded
+            body:
+              probe: readiness
+            status_code: 400
+            follow_redirects: none
+            use_proxy: false
+          register: staff_keycloak_support_oidc_token_probe
+          failed_when: >-
+            staff_keycloak_support_oidc_token_probe.status != 400 or
+            ((staff_keycloak_support_oidc_token_probe.json | default({})).error | default('')) != 'invalid_request'
+          no_log: true
+
+        - name: Require the private proxy to deny other paths and methods
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:18445{{ item.path }}"
+            method: "{{ item.method }}"
+            status_code: "{{ item.status }}"
+            follow_redirects: none
+            use_proxy: false
+          loop:
+            - {path: /admin/realms/staff, method: GET, status: 404}
+            - {path: /realms/master/.well-known/openid-configuration, method: GET, status: 404}
+            - {path: /realms/staff/protocol/openid-connect/auth, method: GET, status: 404}
+            - {path: /realms/staff/protocol/openid-connect/token, method: GET, status: 403}
+            - {path: /realms/staff/protocol/openid-connect/certs, method: POST, status: 403}
+
+        - name: Verify the private listener owns only its exact port and backend
+          ansible.builtin.command:
+            argv: [/usr/local/libexec/staff-keycloak-support-oidc-port, verify]
+          changed_when: false
+          register: staff_keycloak_support_oidc_serve
+          until: staff_keycloak_support_oidc_serve.rc == 0
+          retries: 5
+          delay: 2
+
+        - name: Enable the verified support units at boot
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            enabled: true
+          loop: [staff-keycloak-support-oidc-proxy.service, staff-keycloak-support-oidc-link.service]
+      rescue:
+        - name: Stop and disable only the support units started or replaced by this run
+          ansible.builtin.systemd_service:
+            name: "{{ item.item }}"
+            enabled: false
+            state: stopped
+          loop: "{{ staff_keycloak_support_oidc_before.results }}"
+          when: >-
+            item.stdout != 'active' or staff_keycloak_support_oidc_units.changed or
+            (item.item == 'staff-keycloak-support-oidc-proxy.service' and staff_keycloak_support_oidc_proxy_config.changed)
+
+        - name: Report the failed support listener readiness check
+          ansible.builtin.fail:
+            msg: Staff support listener did not pass readiness and may not be used for the network grant.
