@@ -1,0 +1,65 @@
+---
+- name: Look for the managed sandbox browser image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ openclaw_gateway_sandbox_browser_image }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: openclaw_gateway_sandbox_browser_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build the pinned upstream sandbox browser image once
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when:
+    - openclaw_gateway_sandbox_browser_found.rc != 0
+    - not ansible_check_mode
+  vars:
+    openclaw_sandbox_browser_source: https://raw.githubusercontent.com/openclaw/openclaw/6a27c358fd6ccffdaa274b0760eb99085835b588
+  block:
+    - name: Install Buildx for the upstream browser Dockerfile
+      ansible.builtin.apt:
+        name: docker-buildx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      become_user: root
+
+    - name: Create a temporary browser build context
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: openclaw-sandbox-browser-
+      register: openclaw_sandbox_browser_build
+
+    - name: Create the upstream entrypoint directory
+      ansible.builtin.file:
+        path: "{{ openclaw_sandbox_browser_build.path }}/scripts"
+        state: directory
+        mode: "0700"
+
+    # Stock OpenClaw v2026.12.1. The npm runtime omits these build inputs.
+    - name: Fetch the reviewed browser Dockerfile and entrypoint
+      ansible.builtin.get_url:
+        url: "{{ openclaw_sandbox_browser_source }}/{{ item.source }}"
+        checksum: "sha256:{{ item.sha256 }}"
+        dest: "{{ openclaw_sandbox_browser_build.path }}/{{ item.dest }}"
+        mode: "0600"
+      loop:
+        - source: scripts/docker/sandbox/Dockerfile.browser
+          dest: Dockerfile
+          sha256: 16d3d0ba83cf362416a4c0f8e04576d4d733aab1f600949c210eb2e71ba7975f
+        - source: scripts/sandbox-browser-entrypoint.sh
+          dest: scripts/sandbox-browser-entrypoint.sh
+          sha256: a796bf7dcc495a9c5bf72b1d36c322b6f246ec175e04ccb87d81de87d28e5e06
+
+    - name: Build the separate Chromium image
+      ansible.builtin.command:
+        argv: [docker, buildx, build, --load, --tag, "{{ openclaw_gateway_sandbox_browser_image }}", "{{ openclaw_sandbox_browser_build.path }}"]
+      changed_when: true
+  always:
+    - name: Remove the temporary browser build context
+      ansible.builtin.file:
+        path: "{{ openclaw_sandbox_browser_build.path }}"
+        state: absent
+      when: openclaw_sandbox_browser_build.path is defined

@@ -1,0 +1,228 @@
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import {
+  Check,
+  CircleAlert,
+  CircleHelp,
+  CircleMinus,
+  CirclePause,
+  Cloud,
+  Link2,
+  Monitor,
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+
+function CardTooltip({
+  children,
+  content,
+  className,
+  onAction,
+}: {
+  children: ReactElement
+  content: ReactNode | ((touchPreview: boolean) => ReactNode)
+  className?: string
+  onAction?: () => void
+}) {
+  const [mode, setMode] = useState<'standard' | 'touch' | null>(null)
+  const press = useRef<{ mode: typeof mode; touch: boolean } | null>(null)
+  const open = mode !== null
+  return (
+    <Tooltip
+      open={open}
+      onOpenChange={(shown) => setMode(shown ? 'standard' : null)}
+    >
+      <TooltipTrigger
+        asChild
+        onPointerDown={(event) => {
+          const touch = event.pointerType === 'touch'
+          press.current = { mode, touch }
+          // Let the tap toggle the tooltip instead of dismissing it on press.
+          if (touch) event.preventDefault()
+        }}
+        onClick={(event) => {
+          const pointer = event.detail === 0 ? null : press.current
+          press.current = null
+          const priorMode = pointer ? pointer.mode : mode
+          if (onAction) {
+            if (!pointer?.touch) {
+              onAction()
+              return
+            }
+            // Only a touch preview arms the next tap to copy.
+            event.preventDefault()
+            if (priorMode === 'touch') onAction()
+            setMode(priorMode === 'touch' ? null : 'touch')
+            return
+          }
+          event.preventDefault()
+          setMode(priorMode === null ? 'standard' : null)
+        }}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent className={className}>
+        {typeof content === 'function' ? content(mode === 'touch') : content}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+export function MetadataIcon({
+  label,
+  detail,
+  className,
+  children,
+}: {
+  label: string
+  detail?: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <CardTooltip
+      content={
+        <>
+          {label}
+          {detail && (
+            <div className='mt-0.5 text-muted-foreground'>{detail}</div>
+          )}
+        </>
+      }
+    >
+      <Button
+        type='button'
+        variant='ghost'
+        size='icon'
+        aria-label={detail ? `${label}. ${detail}` : label}
+        className={cn(
+          'size-8 cursor-help text-muted-foreground any-pointer-coarse:size-11',
+          className
+        )}
+      >
+        {children}
+      </Button>
+    </CardTooltip>
+  )
+}
+
+export function AgentKind({ local = false }: { local?: boolean }) {
+  const Icon = local ? Monitor : Cloud
+  return (
+    <MetadataIcon label={local ? 'Local agent' : 'Cloud agent'}>
+      <Icon aria-hidden />
+    </MetadataIcon>
+  )
+}
+
+const statusSymbols = {
+  down: CircleMinus,
+  paused: CirclePause,
+  unknown: CircleHelp,
+}
+
+export function AgentStatus({
+  label,
+  detail,
+  state,
+}: {
+  label: string
+  detail?: string
+  state: 'ok' | 'off' | keyof typeof statusSymbols
+}) {
+  if (state === 'ok' || state === 'off') {
+    return (
+      <MetadataIcon label={label} detail={detail}>
+        <span
+          aria-hidden
+          className={cn(
+            'size-2 rounded-full',
+            state === 'ok' ? 'bg-ok' : 'border border-muted-foreground'
+          )}
+        />
+      </MetadataIcon>
+    )
+  }
+  const Icon = statusSymbols[state]
+  return (
+    <MetadataIcon
+      label={label}
+      detail={detail}
+      className={state === 'down' ? 'text-destructive' : 'text-warn'}
+    >
+      <Icon aria-hidden />
+    </MetadataIcon>
+  )
+}
+
+export function CopyAgentUrl({ url, label }: { url: string; label: string }) {
+  const [feedback, setFeedback] = useState<{ copied: boolean }>()
+  useEffect(() => {
+    if (!feedback) return
+    const timeout = window.setTimeout(() => setFeedback(undefined), 1500)
+    return () => window.clearTimeout(timeout)
+  }, [feedback])
+
+  const Icon = feedback ? (feedback.copied ? Check : CircleAlert) : Link2
+  const message = feedback
+    ? feedback.copied
+      ? 'Link copied'
+      : 'Could not copy link'
+    : ''
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setFeedback({ copied: true })
+    } catch {
+      setFeedback({ copied: false })
+    }
+  }
+
+  return (
+    <>
+      <CardTooltip
+        onAction={copy}
+        className='max-w-[min(24rem,calc(100vw-2rem))] text-start wrap-anywhere'
+        content={(touchPreview) => (
+          <>
+            <div>
+              {touchPreview ? 'Tap again to copy' : message || 'Copy link'}
+            </div>
+            <div className='mt-0.5 text-muted-foreground'>{url}</div>
+          </>
+        )}
+      >
+        <Button
+          type='button'
+          size='icon'
+          variant='ghost'
+          aria-label={`Copy URL for ${label}`}
+          className='size-8 cursor-pointer text-muted-foreground any-pointer-coarse:size-11'
+        >
+          <Icon
+            aria-hidden
+            className={cn(
+              feedback &&
+                'motion-safe:animate-in motion-safe:duration-150 motion-safe:zoom-in-75',
+              feedback && (feedback.copied ? 'text-ok' : 'text-destructive')
+            )}
+          />
+        </Button>
+      </CardTooltip>
+      <span className='sr-only' role='status'>
+        {message}
+      </span>
+    </>
+  )
+}

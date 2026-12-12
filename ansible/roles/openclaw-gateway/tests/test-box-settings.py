@@ -78,7 +78,7 @@ def under(path, roots):
 
 
 class BoxSettings(unittest.TestCase):
-    def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True):
+    def merge(self, saved, profile='customer', customer=None, limited=False, box_stats=True, existing_browser=False):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
         self.assertIn(LAST, names)
@@ -102,6 +102,7 @@ class BoxSettings(unittest.TestCase):
                 **SYNTHETIC,
                 'openclaw_gateway_home': str(work), 'openclaw_gateway_profile': profile,
                 'openclaw_gateway_customer': customer, 'openclaw_gateway_limited_access': limited,
+                'openclaw_gateway_seed_existing_sandbox_browser': existing_browser,
                 'openclaw_gateway_hubspot': bool(customer.get('hubspot')),
                 'openclaw_gateway_twilio_account_sid': 'AC00000000000000000000000000000000',
                 'openclaw_gateway_update_channel': 'beta', 'openclaw_gateway_meeting_capture': True,
@@ -135,8 +136,59 @@ class BoxSettings(unittest.TestCase):
                          'clawrouter/openai/gpt-6-luna')
         self.assertEqual(get(out['want'], 'tools.sessions.visibility'), 'agent')
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.sessionToolsVisibility'), 'all')
+        self.assertEqual(get(out['want'], 'tools.web.search'), {'provider': 'parallel-free'})
+        self.assertTrue(get(out['want'], 'plugins.entries.parallel.enabled'))
+        self.assertIn('browser', get(out['want'], 'tools.sandbox.tools.alsoAllow'))
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.browser'), {
+            'enabled': True, 'image': SYNTHETIC['openclaw_gateway_sandbox_browser_image'],
+            'allowHostControl': False, 'headless': True, 'noVncEnabled': False, 'binds': [],
+        })
+        self.assertEqual(get(out['want'], 'agents.defaults.sandbox.docker.network'), 'none')
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
+
+    def test_a_box_can_disable_search_and_the_browser(self):
+        saved = {
+            'tools': {'web': {'search': {'enabled': False}},
+                      'sandbox': {'tools': {'alsoAllow': ['group:web']}}},
+            'agents': {'defaults': {'sandbox': {'browser': {'enabled': False}}}},
+            'plugins': {'entries': {'parallel': {'enabled': False}}},
+        }
+        out = self.merge(saved)['want']
+        self.assertEqual(get(out, 'tools.web.search'), {'enabled': False})
+        self.assertEqual(get(out, 'agents.defaults.sandbox.browser'), {'enabled': False})
+        self.assertEqual(get(out, 'tools.sandbox.tools.alsoAllow'), ['group:web'])
+        self.assertFalse(get(out, 'plugins.entries.parallel.enabled'))
+
+    def test_existing_gateway_browser_opt_in_preserves_saved_tool_choices(self):
+        saved = {
+            'gateway': {'auth': {'mode': 'trusted-proxy'}},
+            'tools': {'sandbox': {'tools': {'alsoAllow': ['group:web'], 'deny': ['gateway']}}},
+        }
+        ordinary = self.merge(saved)['want']
+        self.assertIsNone(get(ordinary, 'agents.defaults.sandbox.browser'))
+        self.assertEqual(get(ordinary, 'tools.sandbox.tools.alsoAllow'), ['group:web'])
+
+        pilot = self.merge(saved, existing_browser=True)['want']
+        self.assertTrue(get(pilot, 'agents.defaults.sandbox.browser.enabled'))
+        self.assertEqual(get(pilot, 'tools.sandbox.tools.alsoAllow'), ['group:web', 'browser'])
+        self.assertEqual(get(pilot, 'tools.sandbox.tools.deny'), ['gateway'])
+
+        put(pilot, 'agents.defaults.sandbox.browser.enabled', False)
+        put(pilot, 'tools.sandbox.tools.alsoAllow', ['group:web'])
+        second = self.merge(pilot, existing_browser=True)['want']
+        self.assertFalse(get(second, 'agents.defaults.sandbox.browser.enabled'))
+        self.assertEqual(get(second, 'tools.sandbox.tools.alsoAllow'), ['group:web'])
+
+    def test_browser_default_does_not_break_a_saved_non_docker_backend(self):
+        for path in ('agents.defaults.sandbox.backend', 'agents.entries.helper.sandbox.backend'):
+            with self.subTest(path=path):
+                saved = {}
+                put(saved, path, 'ssh')
+                merged = self.merge(saved, existing_browser=True)['want']
+                self.assertEqual(get(merged, path), 'ssh')
+                self.assertIsNone(get(merged, 'agents.defaults.sandbox.browser'))
+                self.assertNotIn('browser', get(merged, 'tools.sandbox.tools.alsoAllow'))
 
     def test_session_visibility_fills_missing_values_and_keeps_explicit_values(self):
         for saved, expected in (({}, 'agent'), ({'visibility': 'self'}, 'self')):
