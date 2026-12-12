@@ -80,6 +80,13 @@ import { handleTicketAccess } from './routes/ticket-access'
 import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
 import { cookieKey } from './sealed-cookie'
+import {
+  openSelfHostedBrowser,
+  reportSelfHosted,
+  SELF_HOSTED_REPORT,
+  selfHostedPilot,
+  type SelfHostedEnv,
+} from './self-hosted'
 import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
 import {
@@ -138,6 +145,7 @@ export interface Env
     ErrorsEnv,
     KeycloakEnv,
     RunnerEnv,
+    SelfHostedEnv,
     SignInEnv,
     SupportDeskEnv {
   ASSETS: Fetcher
@@ -391,6 +399,7 @@ async function routeApi(
     identity,
     dir,
     data,
+    selfHosted: selfHostedPilot(env),
     claws: env.CLAWS,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
@@ -600,29 +609,39 @@ export default {
     const url = new URL(request.url)
     let res: Response
     try {
+      if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST)
+        return await openSelfHostedBrowser(
+          request,
+          env,
+          consoleData(env),
+          directoryFrom(env),
+          ctx
+        )
       // The runner API has its own Access app and token (runner.ts): it never
       // takes a person's sign-in, and a person's route never takes the token.
       res = refusedByFreeze(request, url, env)
         ? paused()
-        : url.pathname.startsWith('/auth/')
-          ? ((await handleConsoleSignIn(request, url, env)) ??
-            handleSignOut(request, env) ??
-            (await env.ASSETS.fetch(request)))
-          : url.pathname.startsWith('/api/runner/')
-            ? await handleRunner(request, env)
-            : url.pathname.startsWith('/api/connector/')
-              ? await handleConnector(request, env)
-              : url.pathname.startsWith('/api/')
-                ? await handleApi(request, env)
-                : url.pathname.startsWith('/checkout/') ||
-                    url.pathname === '/webhooks/stripe'
-                  ? await handleCheckout(
-                      request,
-                      env,
-                      directoryFrom(env) ?? undefined
-                    )
-                  : ((await pageGate(request, url, env)) ??
-                    (await env.ASSETS.fetch(request)))
+        : url.pathname === SELF_HOSTED_REPORT
+          ? await reportSelfHosted(request, env, consoleData(env))
+          : url.pathname.startsWith('/auth/')
+            ? ((await handleConsoleSignIn(request, url, env)) ??
+              handleSignOut(request, env) ??
+              (await env.ASSETS.fetch(request)))
+            : url.pathname.startsWith('/api/runner/')
+              ? await handleRunner(request, env)
+              : url.pathname.startsWith('/api/connector/')
+                ? await handleConnector(request, env)
+                : url.pathname.startsWith('/api/')
+                  ? await handleApi(request, env)
+                  : url.pathname.startsWith('/checkout/') ||
+                      url.pathname === '/webhooks/stripe'
+                    ? await handleCheckout(
+                        request,
+                        env,
+                        directoryFrom(env) ?? undefined
+                      )
+                    : ((await pageGate(request, url, env)) ??
+                      (await env.ASSETS.fetch(request)))
     } catch (e) {
       // The cutover's write freeze is not an error: ask to send again later.
       if (e instanceof WritesPaused) res = paused()

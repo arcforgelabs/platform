@@ -90,7 +90,7 @@ export function startUseTicker(
     }).catch(() => null)
     if (!res || res.status !== 401) return
     const body = (await res.json().catch(() => ({}))) as { error?: string }
-    if (body.error === 'idle') {
+    if (!done && body.error === 'idle') {
       done = true
       signOutIdle()
     }

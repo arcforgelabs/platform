@@ -62,7 +62,8 @@ class Migrations(unittest.TestCase):
         self.assertNotIn("later", tables)
 
     def test_attended_migration_refuses_a_receipt_without_the_archive_table(self):
-        m.apply(self.query, self.entries)
+        archive_prefix = [entry for entry in self.entries if entry[0] <= m.ARCHIVE_MIGRATION]
+        m.apply(self.query, archive_prefix)
         self.db.execute("DROP TABLE box_archives;")
         with self.assertRaisesRegex(ValueError, "table and migration history disagree"):
             m.apply(self.query, self.entries, archive_only=True)

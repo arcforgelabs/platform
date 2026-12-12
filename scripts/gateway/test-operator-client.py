@@ -61,6 +61,31 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused):
                 client.request(bad, {"machine_identity": "prod-arc-haven"})
 
+    def test_local_pilot_binding_is_placed_only_by_arc(self):
+        packed = b'{"account":"cabc12","id":"11111111-2222-4333-8444-555555555555","owner":"owner@example.test"}'
+        for slot in client.LOCAL_PILOT_SLOTS:
+            wire = "1166 order-replace-key-" + slot
+            rows = forced.commands(wire)
+            sitting = "sitting - - | " + wire
+            self.assertTrue(forced.takes_input(rows))
+            for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
+                self.assertEqual(forced.admitted(rows, account), account == "arc-operator")
+                self.assertEqual(forced.admitted(forced.commands(sitting), account), account == "arc-operator")
+                self.assertEqual(any("local-pilot-plan|local-pilot-apply" in row for row in sudo_rows(account)),
+                                 account == "arc-operator")
+            for data in (packed, b"null"):
+                with patch.object(client, "request") as send:
+                    client.place_key(slot, {}, lambda: data, replace=True)
+                    send.assert_called_once_with(wire, {}, data + b"\n")
+            with self.assertRaises(client.Refused):
+                client.place_key(slot, {}, lambda: b'{"unsupported":true}', replace=True)
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(wire, {"machine_identity": "prod-arc-haven"}, packed + b"\n")
+            with self.assertRaisesRegex(client.Refused, "Haven only"):
+                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"}, packed + b"\n")
+            with self.assertRaisesRegex(client.Refused, "Haven only"):
+                client.request(sitting, {"machine_identity": "prod-gw-c235hc-01"})
+
     def test_reset_id_arities_and_human_view_are_not_generic_routes(self):
         sha, ident = 'a' * 40, 'b' * 64
         for mode in ('c0test-reset', 'c0test-reset-reconcile'):
@@ -1263,7 +1288,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["baseten-boxes", "boat", "console-checkout", "local-pilot-apply", "local-pilot-plan", "meta-boxes", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
