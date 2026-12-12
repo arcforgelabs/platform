@@ -271,6 +271,13 @@
       "ip": ["tcp:8200"],
     },
     {
+      // Private Staff discovery, signing keys and token endpoint for the five
+      // production voters. Recheck the pinned addresses if a node rejoins.
+      "src": ["100.120.55.81", "100.99.119.40", "100.111.32.94", "100.76.221.89", "100.92.93.109"],
+      "dst": ["100.125.65.33"],
+      "ip": ["tcp:8445"],
+    },
+    {
       // Customer Keycloak (tofu/keycloak-host, #215 step 5.1): the admin
       // console and admin API, on the tailnet only (tailscale serve 443).
       // People sign in at accounts.arcforge.au through the tunnel, not here.
@@ -534,11 +541,19 @@
       // Voters reach each other's API and Raft port, never another host's SSH.
       "src": "tag:openbao",
       "accept": ["tag:openbao:8200", "tag:openbao:8201"],
-      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:8445", "tag:workstation:22"],
+      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
     },
+    {"src": "100.120.55.81", "accept": ["100.125.65.33:8445"], "deny": ["100.125.65.33:8443"]},
+    {"src": "100.99.119.40", "accept": ["100.125.65.33:8445"], "deny": ["100.125.65.33:8443"]},
+    {"src": "100.111.32.94", "accept": ["100.125.65.33:8445"], "deny": ["100.125.65.33:8443"]},
+    {"src": "100.76.221.89", "accept": ["100.125.65.33:8445"], "deny": ["100.125.65.33:8443"]},
+    {"src": "100.92.93.109", "accept": ["100.125.65.33:8445"], "deny": ["100.125.65.33:8443"]},
+    {"src": "tag:gateway", "deny": ["100.125.65.33:8445"]},
+    {"src": "tag:workstation", "deny": ["100.125.65.33:8445"]},
+    {"src": "tag:openbao-unseal", "deny": ["100.125.65.33:8445"]},
     {
       "src": "tag:customer",
-      "deny": ["tag:openbao:8200", "tag:openbao:8201", "tag:openbao:22"],
+      "deny": ["tag:openbao:8200", "tag:openbao:8201", "tag:openbao:22", "100.125.65.33:8445"],
     },
     {
       "src": "tag:openbao-drill",
