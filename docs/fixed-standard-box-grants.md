@@ -51,6 +51,21 @@ An unresolved reservation blocks another apply. Reconcile provider and box
 state against the journal; do not clear or delete the ledger to retry.
 Expiry prevents new provisioning. It does not destroy running infrastructure.
 
+### Fixed grants assigned outside the gateway
+
+The optional `write_owner` field selects the writer named in the reviewed
+grant. Omitted fields keep the gateway owner. The gateway refuses any
+explicit value other than `prod-forge-gateway` before opening the deploy
+record, planning, reserving the slot or calling a provider. This applies
+to both the timer and the signed handoff path.
+
+Before assigning a slot to an independent writer, verify this refusal on
+the installed gateway, reconcile any earlier attempt, and confirm no
+gateway write is in flight for that grant or slot. Keep the grant out of
+the gateway's timer inventory. The field only excludes the gateway.
+Independent writer admission and provider credentials require their own
+reviewed runtime configuration.
+
 For a selected pair, inspect `systemctl status platform-fixed-grant@UUID-BOX.timer`
 for the next attempt and `journalctl -u platform-fixed-grant@UUID-BOX.service`
 for runner outcomes. Timer activation alone is not provisioning success.

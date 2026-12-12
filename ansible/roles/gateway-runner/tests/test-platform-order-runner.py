@@ -2166,6 +2166,23 @@ class FixedGrant(unittest.TestCase):
     def provision(self, box=None):
         return r.provision_grant(ORDER_B, box or self.box, **self.deps)
 
+    def test_gateway_refuses_a_grant_assigned_to_an_independent_writer(self):
+        root = Path(self.ledger).parent
+        folder = root / "config/fixed-grants"
+        folder.mkdir(parents=True)
+        grant = self.g | {"staff_request": True, "slots": {self.box: "Client"}}
+        deps = dict(main=lambda: "sha", halt=root / "HALT", gh=mock.Mock(), tofu=mock.Mock())
+        for owner in ("runner-takeover-canary", "", None):
+            for handoff in (None, object()):
+                with self.subTest(owner=owner, signed=handoff is not None):
+                    grant.update(write_owner=owner, runner_handoff=handoff is not None)
+                    (folder / (ORDER_B + ".json")).write_text(json.dumps(grant))
+                    with self.assertRaisesRegex(Refused, "assigned outside the gateway"):
+                        r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, "sha", deps,
+                                          signed_claim=handoff)
+        deps["gh"].assert_not_called()
+        deps["tofu"].assert_not_called()
+
     def test_production_caller_applies_only_the_reviewed_quote(self):
         import hashlib
         import contextlib
