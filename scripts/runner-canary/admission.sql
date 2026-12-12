@@ -11,6 +11,7 @@ CREATE TABLE runner_canary.admission (
     account_id text NOT NULL CHECK (account_id ~ '^c[0-9a-hjkmnp-tv-z]{5}$'),
     slot text NOT NULL CHECK (slot ~ '^b[0-9a-hjkmnp-tv-z]{5}$'),
     plan_sha256 text NOT NULL CHECK (plan_sha256 ~ '^[0-9a-f]{64}$'),
+    staff_approval_sha256 text NOT NULL UNIQUE CHECK (staff_approval_sha256 ~ '^[0-9a-f]{64}$'),
     effect_id uuid NOT NULL UNIQUE,
     monthly_cap_cents integer NOT NULL CHECK (monthly_cap_cents > 0),
     monthly_quote_cents integer NOT NULL CHECK (monthly_quote_cents BETWEEN 1 AND monthly_cap_cents),
@@ -49,7 +50,8 @@ $$;
 
 CREATE FUNCTION runner_canary.reserve_create(
     p_grant uuid, p_runner name, p_generation bigint, p_account text, p_slot text,
-    p_plan_sha256 text, p_effect uuid, p_monthly_cents integer
+    p_plan_sha256 text, p_effect uuid, p_monthly_cents integer,
+    p_cap_cents integer, p_expires_at bigint, p_approval_sha256 text
 ) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     -- Commit this permit before submitting the create. An uncertain result
@@ -62,6 +64,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
           AND clock_timestamp() >= starts_at AND clock_timestamp() < expires_at
           AND account_id = p_account AND slot = p_slot AND plan_sha256 = p_plan_sha256
           AND effect_id = p_effect AND p_monthly_cents = monthly_quote_cents
+          AND monthly_cap_cents = p_cap_cents AND expires_at = to_timestamp(p_expires_at)
+          AND staff_approval_sha256 = p_approval_sha256
           AND intent_generation IS NULL
         RETURNING 1
     )

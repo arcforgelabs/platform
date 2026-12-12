@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 
@@ -22,15 +23,18 @@ class ServiceConfiguration(unittest.TestCase):
             "grant": "10000000-0000-0000-0000-000000000000", "account": "c7k2mq",
             "slot": "b4m6qz", "effect": "20000000-0000-0000-0000-000000000000",
             "plan_sha256": "a" * 64, "monthly_quote_cents": 2000, "workspace": str(workspace),
+            "monthly_cap_cents": 3000, "expires_at": 1797000000, "writer": socket.gethostname(), "source": "b" * 40,
             "plan": str(workspace / "approved.plan"), "state_endpoint": "https://fixture.invalid",
             "state_lineage": "30000000-0000-0000-0000-000000000000",
             "linode_label": "fixture", "linode_region": "ap-southeast", "linode_size": "g6-standard-2",
             "runners": {"41001": "runner_a", "41002": "runner_b"},
         }
+        self.staff_proof = self.manifest | {"operation": "runner-canary-create"}
         (self.credentials / "linode-read-token").write_text("fixture-only")
 
     def prepare(self, environment):
         (self.credentials / "approval.json").write_text(json.dumps(self.manifest))
+        (self.credentials / "staff-approval.json").write_text(json.dumps(self.staff_proof))
         (self.credentials / "tofu-environment.json").write_text(json.dumps({"TF_VAR_linode_token": "fixture-only"} | environment))
         return configuration(self.credentials, self.state)
 
@@ -51,6 +55,18 @@ class ServiceConfiguration(unittest.TestCase):
     def test_writer_cannot_impersonate_a_runner(self):
         self.manifest["runners"] = {str(os.geteuid()): "runner_a", "41002": "runner_b"}
         with self.assertRaisesRegex(Refused, "share a runner UID"):
+            self.prepare({})
+
+    def test_changed_scope_and_foreign_writer_are_refused(self):
+        for field, value in (("monthly_cap_cents", 3100), ("expires_at", 1797000001), ("plan_sha256", "d" * 64)):
+            with self.subTest(field=field):
+                old = self.manifest[field]
+                self.manifest[field] = value
+                with self.assertRaisesRegex(Refused, "different canary"):
+                    self.prepare({})
+                self.manifest[field] = old
+        self.manifest["writer"] = self.staff_proof["writer"] = "different-writer"
+        with self.assertRaisesRegex(Refused, "different canary"):
             self.prepare({})
 
 

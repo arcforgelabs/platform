@@ -1,7 +1,9 @@
 """Start the single-canary writer from a systemd credential directory."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from uuid import UUID
@@ -19,9 +21,18 @@ PROVIDER_ENV = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN
 
 def configuration(credentials: Path, state_root=STATE_ROOT):
     manifest = json.loads((credentials / "approval.json").read_bytes())
+    staff_proof = (credentials / "staff-approval.json").read_bytes()
+    scope = json.loads(staff_proof)
+    fields = ("grant", "account", "slot", "plan_sha256", "effect", "monthly_quote_cents",
+              "monthly_cap_cents", "state_endpoint", "state_lineage", "expires_at",
+              "linode_label", "linode_region", "linode_size", "writer", "source")
+    if (scope["operation"] != "runner-canary-create" or scope["writer"] != socket.gethostname()
+            or any(scope[field] != manifest[field] for field in fields)):
+        raise Refused("Staff approval is for a different canary")
     approval = Approval(UUID(manifest["grant"]), manifest["account"], manifest["slot"],
                         manifest["plan_sha256"], UUID(manifest["effect"]), manifest["monthly_quote_cents"],
-                        manifest["state_endpoint"])
+                        manifest["state_endpoint"], manifest["monthly_cap_cents"], manifest["expires_at"],
+                        hashlib.sha256(staff_proof).hexdigest())
     workspace = Path(manifest["workspace"])
     plan = Path(manifest["plan"])
     if (not workspace.is_absolute() or not workspace.resolve().is_relative_to(state_root)

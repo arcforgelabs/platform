@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -50,7 +51,8 @@ def main():
         tofu.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$MARKER"\nexit 1\n')
         tofu.chmod(0o700)
         approval = Approval(UUID("10000000-0000-0000-0000-000000000000"), "c7k2mq", "b4m6qz", digest,
-                            UUID("20000000-0000-0000-0000-000000000000"), 2000, "https://fixture.invalid")
+                            UUID("20000000-0000-0000-0000-000000000000"), 2000, "https://fixture.invalid",
+                            3000, int(time.time()) + 600, "c" * 64)
         recovery = Mock()
         recovery.observe.return_value = Observation(901, 901, UUID("30000000-0000-0000-0000-000000000000"))
         permit = PostgresPermit(psql, dict(os.environ, PGUSER="canary_fixture_writer"))
@@ -76,7 +78,7 @@ def main():
             UPDATE runner_canary.admission
             SET generation = 0, holder = NULL, lease_until = NULL, intent_generation = NULL,
                 create_exited = false, completion_generation = NULL, provider_id = NULL, state_lineage = NULL,
-                plan_sha256 = '{digest}';
+                plan_sha256 = '{digest}', expires_at = to_timestamp({approval.expires_at});
         """)
         assert db("canary_fixture_a", claim) == "1"
         with WriterSocket(endpoint, writer, os_users) as server:

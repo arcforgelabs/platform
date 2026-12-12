@@ -27,6 +27,9 @@ class Approval:
     effect: UUID
     monthly_quote_cents: int
     state_endpoint: str
+    monthly_cap_cents: int
+    expires_at: int
+    staff_approval_sha256: str
 
     def __post_init__(self):
         endpoint = urlsplit(self.state_endpoint)
@@ -34,6 +37,9 @@ class Approval:
                 or not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", self.slot)
                 or not re.fullmatch(r"[0-9a-f]{64}", self.plan_sha256)
                 or type(self.monthly_quote_cents) is not int or self.monthly_quote_cents < 1
+                or type(self.monthly_cap_cents) is not int or self.monthly_cap_cents < self.monthly_quote_cents
+                or type(self.expires_at) is not int or self.expires_at < 1
+                or not re.fullmatch(r"[0-9a-f]{64}", self.staff_approval_sha256)
                 or endpoint.scheme != "https" or not endpoint.netloc or endpoint.username is not None
                 or endpoint.path or endpoint.query or endpoint.fragment):
             raise Refused("invalid one-box approval")
@@ -63,10 +69,12 @@ class PostgresPermit:
         return self._request("""
             SELECT runner_canary.reserve_create(
                 :'grant'::uuid, :'runner'::name, :'generation'::bigint, :'account', :'slot',
-                :'digest', :'effect'::uuid, :'quote'::integer);
+                :'digest', :'effect'::uuid, :'quote'::integer, :'cap'::integer,
+                :'expires'::bigint, :'approval_digest');
         """, grant=approval.grant, runner=authenticated_runner, generation=generation,
             account=approval.account, slot=approval.slot, digest=approval.plan_sha256,
-            effect=approval.effect, quote=approval.monthly_quote_cents)
+            effect=approval.effect, quote=approval.monthly_quote_cents, cap=approval.monthly_cap_cents,
+            expires=approval.expires_at, approval_digest=approval.staff_approval_sha256)
 
     def record_create_exit(self, approval: Approval, authenticated_runner: str, generation: int) -> bool:
         return self._request("""

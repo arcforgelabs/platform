@@ -11,7 +11,8 @@ table. Only the writer has provider write access.
 1. A runner claims its turn using its database identity. The writer obtains
    that runner identity from the authenticated transport.
 2. The writer checks the Staff grant, exact plan bytes, quote and backend.
-   It commits `reserve_create` and receives an affirmative result before
+   It matches the retained Staff approval digest, cost cap and expiry
+   against the admitted row. It commits `reserve_create` and receives an affirmative result before
    it can submit one provider create. An uncertain database or provider
    response keeps the permit spent. A new runner cannot spend it again.
    After OpenTofu exits and the relay has drained, the writer records that
@@ -91,7 +92,7 @@ The supplied systemd unit starts `service.py` as a dedicated writer
 account. Install the reviewed Python files under
 `/opt/arcforge/runner-canary`. Keep the initialized workspace and approved
 saved plan under `/var/lib/arcforge-runner-canary`. Supply the approval,
-OpenTofu inputs, writer database connection, and provider read credential
+retained Staff proof, OpenTofu inputs, writer database connection, and provider read credential
 through the named systemd credentials. The service derives the workspace
 from the approved slot and keeps the database environment separate from
 the OpenTofu environment.
@@ -118,7 +119,14 @@ their hosts.
    quote, cap, state scope and expiry. Include the deliberate reply drop.
 3. Use the existing attended hardware approval to bind that exact plan
    and cost to the named writer. A separate authorized operator verifies
-   the approval before populating the singleton admission row. The writer
+   the approval before populating the singleton admission row. The same
+   verifier supplies the retained `staff-approval.json` through the writer's
+   systemd credentials. Record the SHA-256 of its exact bytes in the row
+   along with the approved cap and expiry in whole Unix seconds. The proof
+   contains no token or login link. The writer checks the local hostname
+   and the matching scope fields before serving. The deployed verifier
+   must establish the proof's origin through the native Staff approval.
+   The writer
    and runner roles cannot create or edit that row. Source merge, access
    to the Deploy record and Staff intake do not approve an apply.
 4. On an uncertain reply, hold the create permit. Use verified discovery

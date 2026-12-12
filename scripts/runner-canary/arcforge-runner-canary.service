@@ -13,6 +13,7 @@ StateDirectory=arcforge-runner-canary
 StateDirectoryMode=0700
 UMask=0007
 LoadCredential=approval.json:/etc/arcforge/runner-canary/approval.json
+LoadCredential=staff-approval.json:/etc/arcforge/runner-canary/staff-approval.json
 LoadCredential=tofu-environment.json:/etc/arcforge/runner-canary/tofu-environment.json
 LoadCredential=pg-service:/etc/arcforge/runner-canary/pg-service
 LoadCredential=pg-pass:/etc/arcforge/runner-canary/pg-pass

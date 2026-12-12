@@ -22,7 +22,7 @@ class SavedPlan(unittest.TestCase):
         plan = root / "original.plan"
         plan.write_bytes(payload)
         self.approval = Approval(UUID(int=1), "c7k2mq", "b4m6qz", hashlib.sha256(payload).hexdigest(),
-                                 UUID(int=2), 2000, "https://example.invalid")
+                                 UUID(int=2), 2000, "https://example.invalid", 3000, 1797000000, "a" * 64)
         self.backend = root / ".terraform/terraform.tfstate"
         self.backend.parent.mkdir()
         self.backend.write_text(json.dumps({"backend": {"type": "s3", "config": {
