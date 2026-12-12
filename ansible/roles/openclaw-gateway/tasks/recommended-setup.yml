@@ -88,8 +88,8 @@
             'model_plan': (openclaw_gateway_customer | default({})).model_default | default('own') == 'plan',
             'internal': openclaw_gateway_profile != 'customer'},
            openclaw_gateway_seed_whole, openclaw_gateway_removed_settings)
-         | box_browser_defaults(now, openclaw_gateway_first_setup | bool
-           or openclaw_gateway_seed_existing_sandbox_browser | default(false) | bool) }}
+         | box_browser_defaults(now, openclaw_gateway_first_setup | bool,
+           openclaw_gateway_seed_existing_sandbox_browser | default(false) | bool) }}
 
 - name: Take the merged config
   ansible.builtin.set_fact:

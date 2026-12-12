@@ -55,7 +55,7 @@ def _on(item, switches):
     return not name or bool(switches.get(name))
 
 
-def box_browser_defaults(merged, now, provision=False):
+def box_browser_defaults(merged, now, first_setup=False, existing_opt_in=False):
     """Seed the isolated browser only for the first setup or a selected box."""
     browser_path = 'agents.defaults.sandbox.browser'
     tools_path = 'tools.sandbox.tools.alsoAllow'
@@ -67,10 +67,13 @@ def box_browser_defaults(merged, now, provision=False):
     provided = _get(now, browser_path) not in (MISSING, None)
     result = copy.deepcopy(merged['config'])
     allowed = _get(result, tools_path)
-    if not compatible or not provision or provided:
+    saved_tools = _get(now, tools_path)
+    allow_default = saved_tools in (MISSING, None) or (isinstance(allowed, list) and 'browser' in allowed)
+    provision = compatible and not provided and (existing_opt_in or (first_setup and allow_default))
+    if not provision:
         if not provided:
             _drop(result, browser_path)
-        if isinstance(allowed, list) and _get(now, tools_path) in (MISSING, None):
+        if isinstance(allowed, list) and saved_tools in (MISSING, None):
             _set(result, tools_path, [tool for tool in allowed if tool != 'browser'])
     elif isinstance(allowed, list) and 'browser' not in allowed:
         # An enrolled existing box may already have the standard tool list.
