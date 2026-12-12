@@ -46,10 +46,14 @@ the permit. It only submits the checked saved plan. A refused permit
 holds the job, and any uncertain apply result needs readback before a
 receipt can be recorded.
 
-Use the existing OpenSSH public-key authentication for the two remote
-runners. Restrict each runner login to the fixed `bridge.py` command.
-Disable SSH forwarding, terminal allocation and user startup scripts for
-these logins. The bridge sends one bounded request on the writer's private
+Use `runner-canary.sysusers.conf` on the named Linux writer to prepare
+three distinct accounts with one private socket group. Assign no login
+key to the writer service. The `runner-canary.sshd.conf` match block limits
+each runner account to its own root-custodied Ed25519 key and the fixed
+`bridge.py` command. Install the public halves in the named authorized
+keys directory and keep the private halves on their respective runners.
+Verify the full active SSH configuration for both pilot logins and an
+ordinary administrative login before reloading SSH. The bridge sends one bounded request on the writer's private
 Unix socket. The socket identifies the caller by operating-system UID and
 maps it to the enrolled database runner name. Requests contain the claim
 generation and an optional operation name (`create` or `reconcile`).
